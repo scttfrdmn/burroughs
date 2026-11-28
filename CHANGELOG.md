@@ -106,8 +106,8 @@ with one exception named below:
 - **`func (c *Component) Handler() http.Handler`**, closed by `Component.Close`, and **`burroughs serve [--addr
   HOST:PORT] [--dir HOST[:/GUEST]]... [--scratch HOST[:/GUEST]]... [--inherit-network] [--allow-ip-name-lookup]
   <file.wasm>`**, with `--addr` defaulting to `0.0.0.0:8080`, wasmtime serve's (ADR 0137). `serve` grants outgoing HTTP
-  and takes no `--allow-http`, on the same ruling. **The exception:** its four grant flags are `run`'s, with their
-  syntax and meaning, and ADR 0137 records them as permitted by the slice's brief in session, not by a ruling on #1375;
+  and takes no `--allow-http`, on the same ruling. Its four grant flags are `run`'s, with their syntax and meaning.
+  ADR 0137 recorded them as permitted by the slice's brief, and Scott ratified them on 2026-11-28, recorded on #1375;
 - **`InheritNetwork` and `--inherit-network` grant UDP as well as TCP.** No field or flag is added: the field's doc
   comment and both commands' help say *TCP and UDP* (ADR 0140).
 
@@ -568,6 +568,14 @@ are its readings.
   moves with it.
 
 ### Fixed
+
+- **Two paragraphs of the root package's godoc no longer describe an earlier release** (`component.go`, in this
+  release's PR).
+  - `ComponentConfig`'s said the filesystem slice served seven `descriptor` methods and refused every other by name.
+    Since E1b–E1d every method is served, and it now says so.
+  - The type's opening said ADR 0085's value surface *"has not landed"*, in releases that already shipped
+    `LoadComponent`, `Component.Call` and `ComponentValue`. It now names them, and `Component.Handler`.
+  - No code changes.
 
 - **A UDP receive whose datagram has already arrived returns STARTED every time, as wasmtime 49.0.3's does**
   ([#1414](https://github.com/scttfrdmn/burroughs/issues/1414), ADR 0140). The socket's reader was started inside the
