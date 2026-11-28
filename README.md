@@ -99,17 +99,21 @@ it does not show.
 
 ## Status
 
-*Written against `v0.15.0`.*
+*Written against `v0.16.0`.*
 
 - **The threads phase**, v1 (decision 0099). The MVP core suite is green.
 - **On by default:** threads, SIMD, relaxed SIMD, extended constant expressions, tail calls, multi-memory, memory64,
   and the component model. Exception handling and GC stay off.
 - **WASI preview 1** runs, with explicit preopens and no default grant. A guest can start its own threads on that
   path.
-- **WASI 0.3** is served to a component: `wasi:cli`, `wasi:clocks`, `wasi:random`, and `wasi:sockets` TCP and name
-  lookup. The network is denied unless granted with `--inherit-network` or `--allow-ip-name-lookup`. A Go program
-  built by the Phase 4 fork for `GOOS=wasip3` runs on it, up to a `net/http` server whose responses match stock Go's
-  and wasmtime 49.0.3's byte for byte. By default a component executes guest code on one agent at a time.
+- **WASI 0.3** is served to a component: `wasi:cli`, `wasi:clocks`, `wasi:random`, `wasi:filesystem`, `wasi:sockets`
+  TCP, UDP and name lookup, and `wasi:http` outgoing and incoming. Each grant is denied unless given: a directory with
+  `--dir` (read-only) or `--scratch` (writable), the network with `--inherit-network` (TCP and UDP) or
+  `--allow-ip-name-lookup`, and outgoing HTTP with `--allow-http`, which `burroughs serve` grants as `wasmtime serve`
+  does. A Go service built by the Phase 4 fork for `GOOS=wasip3` runs on it under `burroughs serve`: it serves HTTP
+  through `wasi:http`, reads its configuration from a preopened directory, and makes outgoing requests, and its
+  responses match stock Go's and wasmtime 49.0.3's byte for byte. By default a component executes guest code on one
+  agent at a time.
 - **WASI 0.3 across more than one thread** is behind `gate:cm-shared-memory`, off by default
   (`BURROUGHS_CM_SHARED_MEMORY=1`). With it on, a fork-built Go program at GOMAXPROCS 4 runs inside a component on
   four agents at once, and its output matches stock Go's byte for byte. It is a Burroughs-only extension: the
