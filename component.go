@@ -84,19 +84,16 @@ func resolveFeatures(fs []Feature) (bin.Features, error) {
 // not: `Run` reaches whatever `wasi:cli/run` the component exports. Preview 1's version is in its type
 // name because the *host* chooses it; a component's is the guest's own declaration.
 //
-// This slice runs a `wasi:cli/run` world with the standard streams. Value-carrying component exports an
-// embedder calls with typed arguments are a **separate surface that ADR 0085 decides and that has not
-// landed**: a tagged union over the WIT value types, distinct from the core-wasm [Value], reached through
-// `LoadComponent(wasm) (*Component, error)` — and, by that ADR's amendment 1,
-// `Component.Call(ctx, name, args...)` with cancellation as a distinct outcome. It lands with its first
-// embedder consumer, a component export called with values, which this stdio-run entry is not.
+// This entry runs a `wasi:cli/run` world with the standard streams. Value-carrying component exports an
+// embedder calls with typed arguments are ADR 0085's separate surface: [LoadComponent] returns a [Component],
+// whose [Component.Call] takes and returns [ComponentValue]s, a tagged union over the WIT value types distinct
+// from the core-wasm [Value], with cancellation as a distinct outcome (the ADR's amendment 1). Its
+// [Component.Handler] serves `wasi:http/handler` (ADR 0137).
 //
-// This sentence named a `ComponentValue` type until grave #850's sibling, #856: **ADR 0085 contains no such
-// identifier.** The citation resolved — the ADR exists and the link is well-formed — while the claim about
-// what it says did not, which is the half no citation sweep can check. The value type's exported name is
-// genuinely still open (the ADR commits to the *shape* and shows a `Variant("closed", nil)` constructor), so
-// this comment names the shape and the entry points that are decided, rather than inventing the one that
-// is not.
+// Until v0.16.0 this paragraph said that surface "has not landed", in releases that already shipped it. That is
+// the foreclosing-words shape on a public godoc. Before that, it named a `ComponentValue` type while ADR 0085
+// contained no such identifier (#856, grave #850's sibling). The citation resolved, and the claim about what the
+// ADR says did not, which is the half no citation sweep can check.
 // # Where this differs from WASIP1Config, field by field
 //
 // The names are the same and two of the meanings are not, so an embedder who knows one does **not**
@@ -125,9 +122,9 @@ func resolveFeatures(fs []Feature) (bin.Features, error) {
 // which case the component may create, truncate and write beneath it. Either way every path is resolved
 // through an `os.Root` opened for the grant, so a `..`, a symlink pointing out, or an absolute path cannot
 // leave it. A Host that is not an existing directory fails the run (or the load) naming it. WASI 0.3 only:
-// a `wasi:filesystem@0.2` component is granted nothing. This slice serves `open-at`, `stat`, `stat-at`,
-// `get-flags`, `get-type`, `read-via-stream` and `write-via-stream`; every other descriptor method is
-// refused by name at its call.
+// a `wasi:filesystem@0.2` component is granted nothing. Every `descriptor` method is served: the reads,
+// writes and stats (ADR 0133), `read-directory` (ADR 0134), and the mutations, links, sizes, times, sync,
+// advice, metadata hashes, `is-same-object` and `append-via-stream` (ADR 0138).
 //
 // Two fields this has and a [WASIP1Config] does not: InheritNetwork, the grant of WASI 0.3's TCP and UDP
 // sockets (ADR 0123, ADR 0140), and AllowNameLookup, the grant of its name lookup (ADR 0126). Each zero value
