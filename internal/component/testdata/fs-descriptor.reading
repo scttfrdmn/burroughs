@@ -39,6 +39,12 @@ create: 33562624
 read-only-opens: 2694881281
 read-only-truncate: 721056
 #
+# The two empty-path rows were added for #1403 and read on the same engine and tree, 10 of 10 each, on 2026-11-29. Every
+# earlier row was read again from the reassembled fixture at the same time, 10 of 10, and none changed (rows 20 and 21
+# read wasmtime's grant values, 33 and 0, as their meanings below say).
+open-at-empty: 2475922323
+stat-at-empty: 2475922323
+#
 # Meaning: four bytes, byte 0 the low one. An operation's byte is 0 for ok and 0x80 | its error-code case for an error
 # (0x82 bad-descriptor, 0x8e loop, 0x93 no-entry, 0x97 not-directory, 0x9e not-permitted, 0xa0 read-only). A stream
 # copy's byte is its payload, progress << 4 | COMPLETED (0) or DROPPED (1).
@@ -75,3 +81,8 @@ read-only-truncate: 721056
 #   read-only-truncate 0x000b00a0: on a read-only grant, open-at hello.txt with truncate is read-only; hello.txt read to its
 #                      end has its future ok and 11 bytes, so nothing was truncated. On wasmtime's grant the row reads 0:
 #                      the truncate is ok, and 0 bytes are read back.
+#   open-at-empty      0x93939393: open-at "" on the grant is no-entry followed with read, unfollowed with read, with
+#                      open-flags directory, and with open-flags create|truncate and read|write. POSIX's ENOENT for an
+#                      empty pathname, and nothing is created.
+#   stat-at-empty      0x93939393: stat-at "" is no-entry on the grant, followed and unfollowed, and on sub opened as a
+#                      directory, followed and unfollowed.
