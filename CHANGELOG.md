@@ -23,6 +23,16 @@ says what it now requires and what it gives up.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`open-at` and `stat-at` answer `no-entry` for an empty path, as wasmtime 49.0.3 does**
+  ([#1403](https://github.com/scttfrdmn/burroughs/issues/1403), ADR 0138). They handed it to `os.Root`, whose
+  unexported *"empty path"* error mapped to `other`. Both now ask ADR 0138's `pathRefusal` first, as every other
+  descriptor method does. `fs-descriptor.wat` has two new rows, `open-at-empty` (four opens: followed, unfollowed,
+  `directory`, and `create|truncate`) and `stat-at-empty` (followed and unfollowed, on the grant and on a child), each
+  read `no-entry` on all four calls, 10 of 10 on wasmtime. Every earlier row was read again, unchanged. Without the
+  refusal, each row reads `other` for all four.
+
 ## [0.16.0] - 2026-11-28
 *Implements contract v0.1.*
 

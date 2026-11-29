@@ -49,6 +49,8 @@ var fsRows = []fsRow{
 	{name: "create"},
 	{name: "read-only-opens", readOnly: true},
 	{name: "read-only-truncate", readOnly: true},
+	{name: "open-at-empty"},
+	{name: "stat-at-empty"},
 }
 
 // fsTree makes fs-descriptor's directory, as fs-descriptor.reading's header names it, in a fresh temporary directory.
