@@ -1095,10 +1095,10 @@ def resolves_in_fork(arg: str, bases: list[str]) -> bool:
 
 
 def pathlike(arg: str) -> bool:
-    """Whether an operand could be a path: not a count (`12`, `+5`), and not bare punctuation such as a field
-    separator (`:`) or a redirection."""
+    """Whether an operand could be a path: not a count or a range (`12`, `+5`, `1-80`), and not bare punctuation
+    such as a field separator (`:`) or a redirection."""
     a = arg.strip()
-    return bool(a) and not re.fullmatch(r"[+-]?\d+[A-Za-z]?", a) and bool(re.search(r"[A-Za-z0-9_.~/]", a))
+    return bool(a) and not re.fullmatch(r"[+-]?\d[\d,.-]*[A-Za-z]?", a) and bool(re.search(r"[A-Za-z0-9_.~/]", a))
 
 
 def git_pathspec(sub: str, args: list[str]) -> str | None:
@@ -1155,7 +1155,15 @@ def fork_search_refusal(
         prog = basename(cmdv[head])
         args = cmdv[head + 1 :]
         argi = idx[head + 1 :]
-        operands = [(a, i) for a, i in zip(args, argi) if not a.startswith("-")]
+        # An output redirection's target is written, not read, so it is no operand; `<`'s is read, and stays one.
+        #
+        # NEUTER, run: keep the target, and TestEditRouteHookRefusesBashEditsOfTrackedFiles' stdin-readers allow arm is
+        # refused, `cut` reading its `> status.txt`. (pathlike's range, neutered to counts only, refuses the same arm
+        # for `cut -c 1-80`.)
+        operands = [
+            (a, i) for k, (a, i) in enumerate(zip(args, argi))
+            if not a.startswith("-") and a not in REDIRECTS and not (k > 0 and args[k - 1] in REDIRECTS)
+        ]
         # **An unquoted glob over a fork path is refused for every program** (#1381), safegrep.sh and ls included:
         # the shell expands it over the fork before any program, or any exclusion, sees the names.
         #

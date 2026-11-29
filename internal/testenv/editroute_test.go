@@ -573,7 +573,8 @@ func TestEditRouteHookRefusesBashEditsOfTrackedFiles(t *testing.T) {
 			// fork, and git's names-only forms there.
 			name: "safegrep_on_a_directory_and_stdin_readers_in_the_fork_are_permitted",
 			cmd: "cd ~/src/wp-phase4 && phase4/safegrep.sh -n RoundTrip src/net/http && git log --oneline | head -5 && " +
-				"git diff --stat a b -- src/runtime | tail -1 && git diff --name-only a b | cut -d / -f 2 | sort | uniq -c",
+				"git diff --stat a b -- src/runtime | tail -1 && git diff --name-only a b | cut -d / -f 2 | sort | uniq -c && " +
+				"git status --short | cut -c 1-80 > status.txt",
 			deny: false,
 		},
 		{
