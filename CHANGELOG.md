@@ -36,6 +36,15 @@ says what it now requires and what it gives up.
   probe unnecessary: a bound socket that never listens is refused on Linux, but darwin does not answer a SYN to one.
   **Not covered:** UDP's `refused` row and p3udp's closed-port line, whose closed port the guest picks, so the host
   cannot probe it; and the root package's and `cmd/burroughs`' own closed ports.
+- **`scripts/ciwatch.sh` reads the Windows triage map at the SHA it judges**, `git show
+  <sha>:.github/windows-triage.tsv`, not from its checkout's working tree
+  ([#1419](https://github.com/scttfrdmn/burroughs/issues/1419)). On C4's PR #1412 the watch ended FAIL because the
+  checkout had moved back to main, whose map lacked the head's new row. The other direction could forge a green, a
+  local row excusing a failure the SHA's map does not. `CIWATCH_TRIAGE` still names a file instead. A map that cannot be
+  read fails the verdict only when a failing name needs it, and says so. The verdict's `windows.triage` names the
+  map's source. `TestCIWatchTakesEachJobClassFromItsOwnRun` copies the script into a temporary repository and judges
+  its commit against a working-tree map that differs in each direction. Reading the working tree again fails both arms,
+  and the arm for a SHA the repository lacks.
 
 ### Fixed
 

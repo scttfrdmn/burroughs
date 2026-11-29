@@ -503,7 +503,26 @@ assert_class "$prefix.$bodyrun.json" "body-subject (run $bodyrun)" "$bodykeys" |
 #
 # The comparison is by the top-level name `--- FAIL:` prints, which is how the map is keyed; a subtest's failure
 # also fails its parent, so the parent's row covers it.
-triage=${CIWATCH_TRIAGE:-$(cd "$(dirname "$0")/.." && pwd)/.github/windows-triage.tsv}
+#
+# **The map is read at the SHA judged, not from this checkout's working tree** (#1419): `git show <sha>:` in the
+# repository this script lives in. C4's PR #1412 added a row in its head, and the watch ended FAIL because the main
+# checkout had moved back to main by the time the run completed, so the head was judged against main's map. The other
+# direction forges a green: a row in the working tree excuses a failure the SHA's own map does not. `CIWATCH_TRIAGE`
+# names a file to read instead, the override the fixtures use. A map that cannot be read is a failure only when a
+# failing name needs it, and says why.
+#
+# NEUTER, run: `cat` the working tree's "$(dirname "$0")/../.github/windows-triage.tsv" in place of the `git show`,
+# and three of TestCIWatchTakesEachJobClassFromItsOwnRun's map-at-the-SHA arms fail: a failure mapped at the SHA and
+# not in the checkout reads red, one mapped in the checkout and not at the SHA reads green, and a SHA the repository
+# lacks reads green from the checkout's row.
+if [ -n "${CIWATCH_TRIAGE:-}" ]; then
+	triage=$CIWATCH_TRIAGE
+	triage_src=$CIWATCH_TRIAGE
+else
+	triage="$prefix.triage.tsv"
+	triage_src="$sha:.github/windows-triage.tsv"
+fi
+triage_err=""
 winrun=""
 for id in $runs; do
 	fetch_run "$id" >"$prefix.$id.win.json" 2>&1 || continue
@@ -519,15 +538,18 @@ winok=null
 winnote="unchecked: no windows run for this SHA ran its job"
 if [ -n "$winrun" ]; then
 	fetch_failed_log "$winrun" >"$prefix.$winrun.log" 2>&1 || true
-	if winnote=$(python3 - "$prefix.$winrun.win.json" "$prefix.$winrun.log" "$triage" <<'PYWIN'
+	if [ -z "${CIWATCH_TRIAGE:-}" ]; then
+		rm -f "$triage"
+		if ! git -C "$(cd "$(dirname "$0")/.." && pwd)" show "$sha:.github/windows-triage.tsv" >"$triage" 2>"$triage.err"; then
+			triage_err=$(tr -d '"' <"$triage.err" | tr '\n' ' ')
+			rm -f "$triage" # a partial or empty map would classify against nothing
+		fi
+	fi
+	if winnote=$(python3 - "$prefix.$winrun.win.json" "$prefix.$winrun.log" "$triage" "$triage_src" "$triage_err" <<'PYWIN'
 import json, re, sys
-run, log, triage = sys.argv[1], sys.argv[2], sys.argv[3]
+run, log, triage, triage_src, triage_err = sys.argv[1:6]
 v = json.load(open(run))
 failed = [j["name"] for j in v.get("jobs", []) if j.get("conclusion") not in ("success", "skipped", None, "")]
-mapped = set()
-for line in open(triage, encoding="utf-8"):
-    if line.strip() and not line.startswith("#"):
-        mapped.add(line.split("\t")[0].strip())
 text = open(log, encoding="utf-8", errors="replace").read()
 names = sorted(set(re.findall(r"--- FAIL: (Test[A-Za-z0-9_]+)", text)))
 # A package can FAIL with no test named: a build or setup failure, or a timeout panic, which lists the running
@@ -545,7 +567,6 @@ for line in text.splitlines():
         if m.group(1) == "FAIL" and block == 0:
             unnamed.append(m.group(2))
         block = 0
-unmapped = [n for n in names if n not in mapped]
 if not failed:
     print("windows job passed")
     raise SystemExit(0)
@@ -555,10 +576,22 @@ if not names:
 if unnamed:
     print("%d package(s) failed with no test named, which the map cannot classify: %s" % (len(unnamed), " ".join(unnamed)))
     raise SystemExit(1)
-if unmapped:
-    print("%d failing test(s), %d not in the triage map: %s" % (len(names), len(unmapped), " ".join(unmapped)))
+# The map is read only here, where a failing name needs it, so a passing job is not refused for a map it never reads.
+mapped = set()
+try:
+    for line in open(triage, encoding="utf-8"):
+        if line.strip() and not line.startswith("#"):
+            mapped.add(line.split("\t")[0].strip())
+except OSError as e:
+    print("%d failing test(s), and the triage map %s could not be read (%s), so none can be classified"
+          % (len(names), triage_src, triage_err.strip() or e))
     raise SystemExit(1)
-print("%d failing test(s), all in the triage map" % len(names))
+unmapped = [n for n in names if n not in mapped]
+if unmapped:
+    print("%d failing test(s), %d not in the triage map at %s: %s"
+          % (len(names), len(unmapped), triage_src, " ".join(unmapped)))
+    raise SystemExit(1)
+print("%d failing test(s), all in the triage map at %s" % (len(names), triage_src))
 PYWIN
 	); then
 		winok=true
@@ -592,7 +625,7 @@ cat > "$prefix.verdict" <<VERDICT
   "body_subject": { "run": "$bodyrun", "ok": $bodyok, "keys": "$(printf '%s ' $bodykeys)", "json": "$prefix.$bodyrun.json" },
   "body_stale": $body_stale,
   "body_stale_note": "$body_stale_note",
-  "windows": { "run": "$winrun", "ok": $winok, "note": "$winnote", "triage": "$triage" },
+  "windows": { "run": "$winrun", "ok": $winok, "note": "$winnote", "triage": "$triage_src" },
   "note": "A run's own conclusion is NOT this verdict: a tree run may conclude failure on a body job that read a superseded body, and a run may conclude success over skipped jobs. Read ciwatch_verdict."
 }
 VERDICT
