@@ -32,6 +32,17 @@ says what it now requires and what it gives up.
   `directory`, and `create|truncate`) and `stat-at-empty` (followed and unfollowed, on the grant and on a child), each
   read `no-entry` on all four calls, 10 of 10 on wasmtime. Every earlier row was read again, unchanged. Without the
   refusal, each row reads `other` for all four.
+- **A TCP `connect` and a name lookup return STARTED from their async lower every time, as wasmtime 49.0.3's do**
+  ([#1416](https://github.com/scttfrdmn/burroughs/issues/1416), #1414's shape). Each started its goroutine inside the
+  impl's host window, so a dial or a hosts-file answer that resolved first was applied before the lower read the
+  subtask's state, and the lower returned RETURNED. Both now start as the window closes (`asyncHandles.afterHost`).
+  The witnesses are new rows that read the lower's status, each STARTED on wasmtime: `tcp-bind-listen`'s
+  `connect-status` (40 of 40) and `name-lookup`'s `run-status` (localhost 50 of 50, the inline rows RETURNED).
+  - In a Linux container under `-race`, `run-status(0)` read RETURNED in 3 of 400 runs before the change, and in 32 of
+    2000 with the old start restored. After it, 0 of 2400 under `-race` and 0 of 2400 plain.
+  - `connect-status` never read RETURNED in the container, in 1200 runs under `-race` and 1200 plain, so its repair is
+    taken by construction. With the window widened by a bounded wait, both rows read RETURNED in every run on darwin
+    with the old start, and STARTED in every run with the new one.
 
 ## [0.16.0] - 2026-11-28
 *Implements contract v0.1.*
