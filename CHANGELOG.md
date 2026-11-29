@@ -25,17 +25,21 @@ says what it now requires and what it gives up.
 
 ### Changed
 
-- **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is inconclusive rather
+- **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
   than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
   `gotEOF` once per connection, so a second connection panicked the package with *"close of closed channel"*, as E3's
   `-race` run did. It now closes it through a `sync.Once` and logs any further connection
-  (`TestADrainPeerLogsASecondConnection`; without the `Once`, the package panics). A row that connects to a peer's
-  closed port and reads otherwise now asks whether a socket holds that port, by listening on it, and skips as
-  inconclusive when one does. That covers `tcp-connect-park`'s `closed` row, p3tcp's closed-port line and p3http's
-  `refused` row (`TestATakenClosedPortIsInconclusive`; with the verdict neutered, it fails). No port source makes the
-  probe unnecessary: a bound socket that never listens is refused on Linux, but darwin does not answer a SYN to one.
-  **Not covered:** UDP's `refused` row and p3udp's closed-port line, whose closed port the guest picks, so the host
-  cannot probe it; and the root package's and `cmd/burroughs`' own closed ports.
+  (`TestADrainPeerLogsASecondConnection`; without the `Once`, the package panics).
+  - A row that connects to a peer's closed port and reads otherwise now checks whether a socket holds that port, by
+    listening on it. If one does, the attempt is **inconclusive**: it is logged and asked again on a fresh closed port,
+    up to three attempts, and a row with no conclusive attempt fails. It is never skipped, since a skip is not a
+    verdict and CI runs under `BURROUGHS_NO_SKIP=1`.
+  - That covers `tcp-connect-park`'s `closed` row, p3tcp's closed-port line and p3http's `refused` row.
+    `TestATakenClosedPortIsInconclusive` takes the port itself, and with the verdict or the re-ask neutered it fails.
+  - No port source makes the probe unnecessary: Linux refuses a SYN to a bound socket that never listens, but darwin
+    does not answer one.
+  - **Not covered:** UDP's `refused` row and p3udp's closed-port line, where the guest picks the closed port, so the
+    host cannot probe it; and the root package's and `cmd/burroughs`' own closed ports.
 - **`scripts/ciwatch.sh` reads the Windows triage map at the SHA it judges**, `git show
   <sha>:.github/windows-triage.tsv`, not from its checkout's working tree
   ([#1419](https://github.com/scttfrdmn/burroughs/issues/1419)). On C4's PR #1412 the watch ended FAIL because the
