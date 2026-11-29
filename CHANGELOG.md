@@ -23,6 +23,21 @@ says what it now requires and what it gives up.
 
 ## [Unreleased]
 
+### Added
+
+- **A witness of a UDP receive in a free instance, taken before any repair**
+  ([#1417](https://github.com/scttfrdmn/burroughs/issues/1417), behind `gate:cm-shared-memory`).
+  `TestAUDPReceiveInAFreeInstanceIsRefusedAtItsStore` runs udp.wat's queued-status sequence in two new components,
+  `udp-free.wat` and `udp-free-unshared.wat`, that differ only in whether their canonical memory is shared.
+  - **The unshared control** reads wasmtime 49.0.3's majority value: STARTED, ok, and the datagram stored.
+  - **The free instance traps at the receive's result store, by ADR 0130's §3 refusal.** The reader resolves on its
+    own goroutine after the impl's window has closed, so the store goes through `offAgentHeap`, which refuses the
+    `cabi_realloc` the datagram's `list<u8>` needs. That is #1417's limit, now measured. It is pinned as the limit,
+    and its repair is not designed here.
+  - With `offAgentHeap.Realloc` answering a pointer, the free arm stores and reads the control's value.
+  - Found on the oracle: wasmtime read the control's receive RETURNED inline in 2 of 150 runs, so its STARTED for an
+    arrived datagram is a timing outcome. udp.wasm's own queued-status row read STARTED in 190 of 190 the same day.
+
 ### Changed
 
 - **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather

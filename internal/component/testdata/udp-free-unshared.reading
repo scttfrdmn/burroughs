@@ -1,0 +1,17 @@
+# Committed wasmtime reading for udp-free-unshared.wasm, the control of #1417's free-instance witness: udp.wat's
+# queued-status sequence (A sends five bytes to B, then B's receive is async-lowered with the datagram arrived) in a
+# component whose canonical memory is unshared.
+# Built:       wasm-tools parse udp-free-unshared.wat -o udp-free-unshared.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  .oracle/wasmtime-49.0.3/wasmtime run -W component-model-async=y -W component-model-more-async-builtins=y \
+#                -S p3=y -S inherit-network --invoke 'run()' udp-free-unshared.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), darwin/arm64. Taken 2026-11-29.
+# Runs:        150. **Not identical:** 148 read 0x01000100 and 2 read 0x01000200, the receive RETURNED inline. The same
+#              day, udp.wasm's queued-status row read 0x01000100 in 190 of 190 runs.
+#
+# The line below is the value the test asserts, wasmtime's majority reading, which Burroughs' receive reads every time
+# since #1414 (ADR 0140: the reader starts as the impl's window closes, so the status is deterministic).
+run(): 16777472
+#
+# Meaning: four bytes, byte 0 the low one. send ok (0); the receive's lower STARTED (1); its result ok (0); the datagram
+# is the five bytes sent (1). wasmtime's 2 of 150 read byte 1 as RETURNED (2), so wasmtime can resolve a receive whose
+# datagram has arrived inline: its STARTED is a timing outcome, not a rule.
