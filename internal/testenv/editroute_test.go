@@ -460,8 +460,8 @@ func TestEditRouteHookRefusesBashEditsOfTrackedFiles(t *testing.T) {
 		// are never named. Three agents' recursive greps read those files' contents despite briefs carrying the
 		// rule. The third specimen is verbatim in shape: the exclusions passed through an unquoted variable,
 		// which zsh does not split.
-		// **Neuter, run:** fork_search_refusal returning None admits the five Bash deny arms below, and nothing
-		// else; dropping the Read/Grep block in main admits the two tool arms.
+		// **Neuter, run:** fork_search_refusal returning None admits the fifteen Bash deny arms below (#1381's
+		// eight among them), and nothing else; dropping the Read/Grep block in main admits the two tool arms.
 		{
 			name:   "a_raw_recursive_grep_in_the_fork_is_refused",
 			cmd:    "cd ~/src/wp-phase4 && grep -rn wasip3 src",
@@ -486,7 +486,8 @@ func TestEditRouteHookRefusesBashEditsOfTrackedFiles(t *testing.T) {
 		{
 			// #1340's slice, verbatim in shape: a non-recursive grep whose `*.go` the shell expanded over the
 			// excluded files in src/runtime before any exclusion could apply.
-			// **Neuter, run:** the glob check removed from fork_search_refusal admits this arm and the cat arm.
+			// **Neuter, run:** the glob check removed from fork_search_refusal admitted this arm and the cat arm until
+			// #1381; since, the content-reader check refuses both, and they fail on the reason they name.
 			name:   "a_glob_to_a_reader_in_the_fork_is_refused",
 			cmd:    "cd ~/src/wp-phase4/src/runtime && grep -n 'func minit' *.go",
 			deny:   true,
@@ -501,10 +502,84 @@ func TestEditRouteHookRefusesBashEditsOfTrackedFiles(t *testing.T) {
 			routes: []string{"safegrep.sh"},
 		},
 		{
-			// A glob in grep's pattern or sed's script is not a file operand, and a listing names paths only.
-			name: "a_glob_in_a_pattern_or_a_listing_in_the_fork_is_permitted",
-			cmd: "cd ~/src/wp-phase4 && grep -n 'wasip3.*spawn' src/runtime/os_wasip3.go && " +
-				"sed -n 's/a*/b/p' src/runtime/os_wasip3.go && ls src/runtime/*.go",
+			// A quoted pattern is not a glob the shell expands, and a listing of a directory or a named file names
+			// paths only (#1381). Before #1381 this arm read a named fork file with grep and sed and listed a glob,
+			// each of which route 11 now refuses.
+			name: "a_quoted_pattern_to_safegrep_and_a_listing_in_the_fork_are_permitted",
+			cmd: "cd ~/src/wp-phase4 && phase4/safegrep.sh -n 'wasip3.*spawn' src/runtime && " +
+				"ls src/runtime && ls -l src/runtime/os_wasip3.go",
+			deny: false,
+		},
+		// #1381: fork files are read only with the Read tool. The four recorded shapes, F9's, F10's, R1's and R2's,
+		// each on a file the rule does not exclude, then F12-out's glob to safegrep.sh itself, and an ls glob.
+		{
+			name:   "f9_head_on_two_named_fork_files_is_refused",
+			cmd:    "head -12 ~/src/wp-phase4/src/runtime/os_wasip3.go ~/src/wp-phase4/src/syscall/fs_wasip3.go",
+			deny:   true,
+			want:   "`head` reads the fork file",
+			routes: []string{"Read tool"},
+		},
+		{
+			name:   "f10_git_diff_of_a_fork_file_piped_to_head_is_refused",
+			cmd:    "cd ~/src/wp-phase4 && git diff -- src/runtime/os_wasip3.go | head",
+			deny:   true,
+			want:   "`git diff` prints the contents of the fork path",
+			routes: []string{"Read tool"},
+		},
+		{
+			name:   "r1_cat_of_safegrep_in_the_fork_is_refused",
+			cmd:    "cd ~/src/wp-phase4 && cat phase4/safegrep.sh | head",
+			deny:   true,
+			want:   "`cat` reads the fork file",
+			routes: []string{"Read tool"},
+		},
+		{
+			name:   "r2_cat_of_safegrep_by_its_full_path_is_refused",
+			cmd:    "cat ~/src/wp-phase4/phase4/safegrep.sh | head -20",
+			deny:   true,
+			want:   "`cat` reads the fork file",
+			routes: []string{"Read tool"},
+		},
+		{
+			name:   "git_show_of_a_fork_blob_is_refused",
+			cmd:    "git -C ~/src/wp-phase4 show HEAD:src/runtime/os_wasip3.go | head",
+			deny:   true,
+			want:   "`git show` prints the contents of the fork path",
+			routes: []string{"Read tool"},
+		},
+		{
+			name:   "sed_on_a_fork_file_is_refused",
+			cmd:    "cd ~/src/wp-phase4 && sed -n 's/a*/b/p' src/runtime/os_wasip3.go",
+			deny:   true,
+			want:   "`sed` reads the fork file",
+			routes: []string{"Read tool"},
+		},
+		{
+			name:   "f12_out_a_glob_to_safegrep_is_refused",
+			cmd:    "cd ~/src/wp-phase4 && phase4/safegrep.sh -n RoundTrip src/net/http/*.go",
+			deny:   true,
+			want:   "`safegrep.sh` is handed a shell glob in a fork tree",
+			routes: []string{"directory"},
+		},
+		{
+			name:   "an_ls_glob_in_the_fork_is_refused",
+			cmd:    "ls ~/src/wp-phase4/src/runtime/*.go",
+			deny:   true,
+			want:   "`ls` is handed a shell glob in a fork tree",
+			routes: []string{"directory"},
+		},
+		{
+			// F12-out's search given its directory, and the readers that stay permitted: a reader on stdin in the
+			// fork, and git's names-only forms there.
+			name: "safegrep_on_a_directory_and_stdin_readers_in_the_fork_are_permitted",
+			cmd: "cd ~/src/wp-phase4 && phase4/safegrep.sh -n RoundTrip src/net/http && git log --oneline | head -5 && " +
+				"git diff --stat a b -- src/runtime | tail -1 && git diff --name-only a b | cut -d / -f 2 | sort | uniq -c",
+			deny: false,
+		},
+		{
+			// A command that names the fork, whose readers' operands resolve in Burroughs' own tree.
+			name: "a_reader_on_a_burroughs_path_beside_a_fork_listing_is_permitted",
+			cmd:  "ls ~/src/wp-phase4/src && head -12 internal/component/hostfs.go && git diff -- CHANGELOG.md | head -3",
 			deny: false,
 		},
 		{
@@ -539,11 +614,11 @@ func TestEditRouteHookRefusesBashEditsOfTrackedFiles(t *testing.T) {
 		},
 		{
 			// The allow arms: the wrapper itself, a count of excluded paths in a diff (how the rule is checked), a
-			// single named file that is not excluded, a recursive grep outside the fork, and a Read of an ordinary
-			// fork file.
+			// recursive grep outside the fork, and a Read of an ordinary fork file. A grep of one named fork file was
+			// allowed here until #1381, which reads it with the Read tool.
 			name: "safegrep_and_a_diff_count_in_the_fork_are_permitted",
 			cmd: "cd ~/src/wp-phase4 && phase4/safegrep.sh -n wasip3 src && " +
-				"git diff --name-only a b | grep -c preempt && grep -n wasip3 src/runtime/os_wasip3.go",
+				"git diff --name-only a b | grep -c preempt",
 			deny: false,
 		},
 		{

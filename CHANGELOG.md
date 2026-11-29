@@ -49,6 +49,22 @@ says what it now requires and what it gives up.
   map's source. `TestCIWatchTakesEachJobClassFromItsOwnRun` copies the script into a temporary repository and judges
   its commit against a working-tree map that differs in each direction. Reading the working tree again fails both arms,
   and the arm for a SHA the repository lacks.
+- **`scripts/editroute.py`'s route 11 enforces "fork files are read only with the Read tool"**
+  ([#1381](https://github.com/scttfrdmn/burroughs/issues/1381)). The rule was restated in every brief and broken in
+  four slices in two days, each on a file it does not exclude: F9's `head -12` on two named fork files, F10's `git
+  diff -- <file> | head`, and R1's and R2's `cat phase4/safegrep.sh | head`.
+  - A content reader whose file operand resolves inside a fork tree is refused, glob or not, and so is `git show` or
+    `git diff` with a pathspec. The refusal names the Read tool. `--name-only` and `--stat` stay permitted, and so does
+    a reader on stdin.
+  - An unquoted shell glob in any operand that resolves inside a fork tree is refused for every program,
+    `safegrep.sh` and `ls` included (F12-out's `phase4/safegrep.sh <pattern> src/net/http/*.go`). A quoted pattern is
+    told apart by reading the command's raw tokens.
+  - `ls` and `safegrep.sh` with directory or named-file operands stay permitted, and a relative operand resolves
+    through `cd_base`.
+  - `TestEditRouteHookRefusesBashEditsOfTrackedFiles` gains eight deny arms and two allow arms. Two earlier allow
+    arms read a named fork file or listed a glob, and are rewritten. Each check's neuter is recorded at its site.
+  - No hook text about `python3` changed. The issue's option (a) was taken: the briefs' Python rule narrows to the
+    fleet's reason, a pinned interpreter, which `python3` resolving to the uv-managed one already meets.
 
 ### Fixed
 
