@@ -140,6 +140,9 @@ func startBindListen(t *testing.T, row, port int) (*Instantiated, <-chan []canon
 // on darwin times out after about 7.8 s (the reading's 0x00840000; other kernels unmeasured). ADR 0125 records the
 // divergence; this row asserts Burroughs' value rather than wasmtime's.
 //
+// **connect-status reads connect's lower status** (#1416): STARTED for both of its connects, as wasmtime's are every
+// time. A dial that resolved inside the impl's host window would read RETURNED (2) in byte 0 or 2.
+//
 // Neutered, each run: bind's state check dropped, and bind-refusals reads its second bind ok (0x85820000).
 func TestTcpBindListenMatchesWasmtime(t *testing.T) {
 	t.Setenv(asyncGateEnv, "1")
@@ -147,8 +150,11 @@ func TestTcpBindListenMatchesWasmtime(t *testing.T) {
 	for i, row := range []string{
 		"local-between", "backlog-zero", "listen-twice", "listen-connected", "listen-unbound", "bind-refusals",
 		"connect-bound", "listening-getters", "backlog-connected", "connect-listening", "connect-before-listen",
-		"accept-one",
+		"accept-one", "", "connect-status",
 	} {
+		if row == "" {
+			continue // row 12, accept-park, is the harness's (TestCloseEndsAGuestParkedInAccept), with no reading
+		}
 		t.Run(row, func(t *testing.T) {
 			want := tcpBindListenReading(t, row)
 			if row == "connect-before-listen" {

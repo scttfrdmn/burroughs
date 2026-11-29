@@ -19,6 +19,11 @@ connect-listening: 25493504
 connect-before-listen: 8650752
 accept-one: 4096
 #
+# connect-status (row 13) was added for #1416 and read on 2026-11-29, 40 of 40, its peer an in-process echo listener
+# with p3tcp/echo's behaviour. Every earlier row was read again from the reassembled fixture then, 10 of 10, and none
+# changed (connect4 now also records its lower's status).
+connect-status: 65537
+#
 # Meaning: four bytes, byte 0 the low one. An operation's byte is 0 for ok and 0x80 | its error-code case for an
 # error (0x82 invalid-argument, 0x85 invalid-state); a property's is 0 or 1.
 #   local-between      0x01010000: bind ok; get-local-address between bind and listen ok; its port nonzero; its
@@ -45,5 +50,8 @@ accept-one: 4096
 #   accept-one         0x00001000: a second socket's connect to the listener ok; one stream.read of the listen
 #                      stream COMPLETED with progress 1 (0x10); the accepted handle not listening; its
 #                      get-remote-address ok.
+#   connect-status     0x00010001: a fresh socket's connect to the peer returns STARTED (1) from its async lower, and
+#                      is ok once waited for; a socket bound to 127.0.0.1:0 first does the same. wasmtime never resolves
+#                      a connect inline, even to a listening loopback peer.
 # Row 12 (accept-park) is the harness's: it parks in waitable-set.wait for a connect nobody makes, so wasmtime's run
 # never returns (still parked after 3 s, measured) and no reading of it is taken.

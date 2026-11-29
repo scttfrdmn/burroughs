@@ -50,6 +50,24 @@ run-async(3) off: 132
 run-async(5) off: 132
 run-async(8) off: 132
 #
+# The run-status rows were added for #1416 and read on 2026-11-29, 10 of 10 each (run-status(0) granted 50 of 50).
+# Every earlier row was read again from the reassembled fixture then, 10 of 10, and none changed (run-async now calls
+# the lookup through a helper that run-status shares).
+run-status(0) granted: 16842753
+run-status(1) granted: 16842754
+run-status(2) granted: 16842754
+run-status(3) granted: 33026
+run-status(4) granted: 33026
+run-status(5) granted: 16842754
+run-status(6) granted: 16842754
+run-status(7) granted: 16842754
+run-status(8) granted: 33026
+run-status(0) off: 33794
+run-status(1) off: 33794
+run-status(3) off: 33794
+run-status(5) off: 33794
+run-status(8) off: 33794
+#
 # Meaning: four bytes, byte 0 the low one (name-lookup.wat's header lists the rows).
 #   16843008 = 0x01010100: ok; the list is not empty; it holds the row's address; every address is loopback.
 #   65792    = 0x00010100: ok, not empty, holds ::ffff:127.0.0.1 as that IPv6 address; not "loopback" by the
@@ -61,3 +79,10 @@ run-async(8) off: 132
 #            task may not block. Every other row resolves inline, so it returns as `run`'s does.
 # `run-async` lowers the lookup with the async option and reads every row as `run` does: the result is the same
 # through both lowers.
+# `run-status` is `run-async` with the async lower's status in byte 0, and the bytes above read as `run`'s bytes 0 to 2:
+#   16842753 = 0x01010101: STARTED (1), then localhost's result: ok, not empty, holds 127.0.0.1. wasmtime never
+#              resolves a lookup that reaches its resolver inline.
+#   16842754 = 0x01010102: RETURNED (2) inline, ok, not empty, holds the row's address: every literal row. Row 7
+#              reads the same, since its "not loopback" byte is the one shifted out.
+#   33026    = 0x8102: RETURNED inline, err(invalid-argument).
+#   33794    = 0x8402: RETURNED inline, err(permanent-resolver-failure), with no lookup grant.
