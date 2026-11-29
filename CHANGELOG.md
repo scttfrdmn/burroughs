@@ -25,6 +25,21 @@ says what it now requires and what it gives up.
 
 ### Added
 
+- **Benchmarks of `burroughs serve`'s cost**, instruments for R1
+  ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423), on the plan
+  [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). They are the baseline that E1
+  ([#1425](https://github.com/scttfrdmn/burroughs/issues/1425), load once, instantiate many) and E2
+  ([#1426](https://github.com/scttfrdmn/burroughs/issues/1426)) A/B against. They are in
+  `componentservebench_test.go`, over ADR 0137's `p3serve` and C4's `p3svc`:
+  - `BenchmarkServeInstanceCreate`: one pool instance from the component's bytes, through the Component's own spawn;
+  - `BenchmarkServeFirstRequest`: a request on a pool with no instance yet, so it includes the spawn and the guest's
+    first entry;
+  - `BenchmarkServeHelloRequest`, `BenchmarkServeBigBody` (1 MiB and 4 MiB) and `BenchmarkServeP3svcRoute`: one
+    request on a warm instance, over loopback through `Component.Handler()`.
+
+  Every iteration checks its status and body length. A warm row reports `spawns/op`, which is 0 when every request
+  ran on a warm instance. No workflow passes `-bench`, so `make check` does not run them. No engine code changes.
+
 - **A witness of a UDP receive in a free instance, taken before any repair**
   ([#1417](https://github.com/scttfrdmn/burroughs/issues/1417), behind `gate:cm-shared-memory`).
   `TestAUDPReceiveInAFreeInstanceIsRefusedAtItsStore` runs udp.wat's queued-status sequence in two new components,
