@@ -241,6 +241,13 @@ func TestP3HTTPMatchesWasmtime(t *testing.T) {
 				t.Setenv(cmThreadsGateEnv, gate)
 				peer := startHTTPPeer(t, nil)
 				got, code, err := runP3HTTP(t, true, name, peer.port, peer.closed)
+				// The refused row sends to the peer's closed port, which another process can take (#1410).
+				if name == "refused" && (err != nil || code != want.exit || !equalLines(got, want.stdout)) {
+					port, _ := strconv.Atoi(peer.closed) // the peer formatted it from an int
+					if why, ok := inconclusiveClosedPort(port, "p3http's refused row"); ok {
+						t.Skip(why)
+					}
+				}
 				if want.cause != "" {
 					var trap *interp.Trap
 					if !errors.As(err, &trap) {

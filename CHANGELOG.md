@@ -23,6 +23,20 @@ says what it now requires and what it gives up.
 
 ## [Unreleased]
 
+### Changed
+
+- **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is inconclusive rather
+  than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
+  `gotEOF` once per connection, so a second connection panicked the package with *"close of closed channel"*, as E3's
+  `-race` run did. It now closes it through a `sync.Once` and logs any further connection
+  (`TestADrainPeerLogsASecondConnection`; without the `Once`, the package panics). A row that connects to a peer's
+  closed port and reads otherwise now asks whether a socket holds that port, by listening on it, and skips as
+  inconclusive when one does. That covers `tcp-connect-park`'s `closed` row, p3tcp's closed-port line and p3http's
+  `refused` row (`TestATakenClosedPortIsInconclusive`; with the verdict neutered, it fails). No port source makes the
+  probe unnecessary: a bound socket that never listens is refused on Linux, but darwin does not answer a SYN to one.
+  **Not covered:** UDP's `refused` row and p3udp's closed-port line, whose closed port the guest picks, so the host
+  cannot probe it; and the root package's and `cmd/burroughs`' own closed ports.
+
 ### Fixed
 
 - **`open-at` and `stat-at` answer `no-entry` for an empty path, as wasmtime 49.0.3 does**
