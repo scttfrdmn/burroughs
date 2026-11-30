@@ -55,6 +55,42 @@ says what it now requires and what it gives up.
 
 ### Changed
 
+- **A `Component` decodes and validates its component once, and every instance it makes is walked from that loaded
+  form** ([#1425](https://github.com/scttfrdmn/burroughs/issues/1425), ADR 0141), E1 of the v0.17.0 plan.
+  `Handler()`'s pool made each instance by loading the component's bytes again, so every pool instance decoded every
+  core module into ADR 0002's internal form and validated it. R1 measured a `p3svc` pool instance at 754.2 ms on janus,
+  about 88% of it decode and validation ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)). Now
+  `ComponentConfig.LoadComponent` and `LoadComponent` load once, from a clone of the bytes that the `Component` owns,
+  and make their own instance and every pool instance from the loaded form (`internal/component`'s
+  `Component.Instantiate`). No public API changes, and `ComponentConfig.Run` is untouched.
+  - **Shared by every instance:** the component's structure and type information, its decoded and validated core
+    modules with the internal form inside them, its nested components' loaded forms, and the image. Nested components
+    are now loaded once, at load. A nested component's load error is still reported at its step in the walk.
+  - **Each instance's own:** everything the walk creates. That is its core instances' memories, tables, globals and
+    segments, its pairing tables, its agents, its handle tables, its run slot, its Thread table, its store lock, its
+    spawn doors and its host.
+  - **Nothing writes the loaded form after load.** That is shown by search at every write site, and held by four
+    witnesses:
+    - `TestInstancesOfOneLoadedFormShareItAndOwnTheirState`: by place, every core instance runs the loaded
+      `*binary.Module`, and every per-instance part is distinct;
+    - `TestAComponentsInstancesShareItsLoadedFormAndNotItsState`: through both doors' own `spawn`, and with the caller's
+      slice cleared after the load;
+    - `TestTheLoadedFormIsUnchangedByItsInstances`: a used loaded form is deep-equal to a fresh load, with
+      component-model Threads under `gate:cm-threads` and a free instance's agents under `gate:cm-shared-memory`;
+    - `TestConcurrentSpawnsAndRequestsOnOneComponentRaceOnNothing`, under `-race`.
+
+    Their fixture is the new `testdata/instance-state.wat`, which reads 42, 7, 1 and 41 on wasmtime 49.0.3. Four neuters
+    fail them: a load per spawn, a load per walk of a nested component, a load from the caller's slice, and a core
+    instance kept on the loaded form.
+  - **Read at a different time:** the bare `LoadComponent`'s pool instances read the default feature set at each
+    spawn. They now decode under the set its load read, as its own instance did. The `Component`'s own instance decoded
+    from the caller's slice, and now decodes from the clone.
+  - **Not measured here.** The instance-creation A/B on janus and orion runs once R1's benchmarks are on main.
+  - **Left:** the first load still decodes and validates. The Go guest's first entry, about 174 ms per pool instance,
+    is guest execution. `validate.signature` is E4 ([#1435](https://github.com/scttfrdmn/burroughs/issues/1435)).
+    The default lane's pairing tables are still built per instance. A nested component's core modules still decode
+    with the default feature set rather than the configuration's.
+
 - **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
   than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
   `gotEOF` once per connection, so a second connection panicked the package with *"close of closed channel"*, as E3's

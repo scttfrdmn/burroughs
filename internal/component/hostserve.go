@@ -66,7 +66,8 @@ func writeServePage(w http.ResponseWriter) {
 var errServeClosed = errors.New("component: the HTTP server is closed")
 
 // HTTPServer serves a component's `wasi:http/handler@0.3` `handle` export as an http.Handler (ADR 0137). Its
-// instances are made by spawn, each from the component's bytes and configuration with a host of its own.
+// instances are made by spawn, each from the component's configuration with a host of its own. The root package's
+// spawn walks one loaded form for every instance (ADR 0141), so an instance costs a walk and not a decode.
 type HTTPServer struct {
 	spawn  func() (*Instantiated, error)
 	export string // "" when the component has no handle export: every request is the page

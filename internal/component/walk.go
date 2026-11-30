@@ -540,6 +540,12 @@ func (w *walker) coreInstanceStep(ci CoreInstance) error {
 		return fmt.Errorf("%w: core instance names core module %d, an import or alias of a core module this engine "+
 			"does not resolve", ErrUnsupportedForm, ci.ModuleIdx)
 	}
+	// **A core instance is the walk's, never the loaded form's** (ADR 0141): m is shared by every instance of the
+	// component, and the memories, tables and globals made here are this one's.
+	//
+	// NEUTER, run: keep the first instance made for m on the loaded form and hand it to the next walk, and
+	// TestInstancesOfOneLoadedFormShareItAndOwnTheirState and TestAComponentsInstancesShareItsLoadedFormAndNotItsState
+	// read one instance's write in another.
 	in, trap, err := interp.InstantiateLinked(m, w.resolverFor(m, ci.Args))
 	if derr := w.doorErr; derr != nil && err != nil {
 		w.doorErr, w.pendingDoors = nil, nil
