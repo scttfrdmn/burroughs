@@ -88,7 +88,14 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 	// for a caller to get wrong. A base parameter would be a fact stated twice in two places, which
 	// is the drift shape this package files tripwires against; captured, the only way to pass a wrong
 	// base is to push onto the stack before reading it, which no code path between the two lines can.
-	base := frameBase{num: len(st.num), ref: len(st.refs)}
+	//
+	// `ctrl` is the label stack's height, for the same reason (ADR 0143): `enterFrame` gave back every
+	// label of whatever ran before at this height, so the frame's own labels start here.
+	//
+	// NEUTER, run (2026-11-29, darwin/arm64): ctrl: 0, so a callee reads its caller's labels as its own, and the board
+	// reads 63505 pass, 264 fail, and TestAWarmCallAllocatesNoLabelsOrLocals and
+	// TestReentryOnOneStackKeepsEveryFramesLabels both read "function body ended without END".
+	base := frameBase{num: len(st.num), ref: len(st.refs), ctrl: len(st.ctrl)}
 	body := fn.Body
 	// ends is #136's gate seam, and it is nil in the lane this engine ships (`ends_scan.go`):
 	// `endOf` below is `matchEnd` verbatim there, and an index into the decoder's pairing table
@@ -107,10 +114,13 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 	// documentation, since a directive that suppresses nothing is a suppression wearing a
 	// disguise; the prose above is where the reason belongs.
 	//
-	// ctrl is the control stack: one entry per *active* block, loop, or if. Nil until the
-	// first structural instruction, so a straight-line body allocates nothing — which is
-	// most bodies, and the reason this is not sized from the body the way the value stack is.
-	var ctrl []label
+	// The control stack — one label per *active* block, loop, or if — is `st.ctrl` above
+	// `base.ctrl`, shared with every frame on this stack (ADR 0143). It was a local here, nil until
+	// the first structural instruction, on the ground that a straight-line body then allocates
+	// nothing. True, and the wrong population: a body that does open a block grew it from nothing on
+	// every call, and a Go function's entry is a nest of blocks, so R1 (#1423) found that append to
+	// be 92% of a warm Go request's bytes. `frameLabels`, `labelDepth` and `cutLabels` are this
+	// frame's view of it; a push or a pop is on `st.ctrl` itself.
 	for pc := 0; pc < len(body); pc++ {
 		ins := body[pc]
 		// **A prefixed instruction is dispatched separately, never by falling into the switch
@@ -146,7 +156,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			if ins.Prefix == 0xfb {
 				// **The region's two branching arms are intercepted here, and only their
 				// branch is here.** `execFB` returns an `error` and cannot express a
-				// control transfer, while `ctrl` and `pc` are this loop's locals — so
+				// control transfer, while `pc` is this loop's local and `base` its frame's — so
 				// `brOnCastTaken` does the type test, the stack discipline and the
 				// side-table read in `castop.go` with the rest of the cast family, and
 				// what is left is the same four lines the other five `br_on_*` arms end
@@ -168,14 +178,14 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 						continue
 					}
 					label := brOnCastLabel(ins)
-					if label == uint64(len(ctrl)) {
+					if label == uint64(st.labelDepth(base)) {
 						return returnFrom(st, base, results, refResults)
 					}
-					target, level, err := in.branch(st, ctrl, label)
+					target, level, err := in.branch(st, st.frameLabels(base), label)
 					if err != nil {
 						return err
 					}
-					ctrl = ctrl[:level]
+					st.cutLabels(base, level)
 					pc = st.t.jumpTo(target-1, pc)
 					continue
 				}
@@ -228,15 +238,15 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			}
 			l.height = len(st.num) - params
 			l.refHeight = len(st.refs) - refParams
-			ctrl = append(ctrl, l)
+			st.ctrl = append(st.ctrl, l)
 
 		case opTryTable:
 			// **A block that also carries a handler** — `TryTable (bt, cs, es)` validates
 			// exactly like a block over its own blocktype (`valid.ml:581-586`), and its label
 			// behaves identically for `br`'s purposes: branching to it exits with its
 			// results, same as `opBlock`'s non-loop case. What is new is that this label can
-			// also be *matched by a thrown exception* — see tryCatch, which scans `ctrl` for
-			// exactly the label this arm pushes.
+			// also be *matched by a thrown exception* — see tryCatch, which scans the frame's labels
+			// for exactly the label this arm pushes.
 			end, err := endOf(body, ends, pc)
 			if err != nil {
 				return err
@@ -253,14 +263,14 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				return fmt.Errorf("%w: try_table takes %d reference parameters with %d references on the stack",
 					ErrEngineInvariant, refParams, len(st.refs))
 			}
-			// **The catch vector is retrieved by `pc`, before `ctrl` grows** — `CatchVector`
+			// **The catch vector is retrieved by `pc`, before the label is pushed** — `CatchVector`
 			// mirrors `LabelVector`'s own present/absent distinction, and a `try_table` always
 			// has one retained (rung 1, #199/#200), so `ok` is true on every module the
 			// decoder accepted; a false here is #9's layering debt; treated as zero clauses
 			// rather than refused, matching `matchEnd`'s own not-found-is-the-layering-debt
 			// posture without a second error channel for the identical fact.
 			catches, _ := fn.CatchVector(pc)
-			ctrl = append(ctrl, label{
+			st.ctrl = append(st.ctrl, label{
 				cont: end + 1, arity: blockResults, refArity: blockRefResults,
 				height: len(st.num) - params, refHeight: len(st.refs) - refParams,
 				isHandler: true, catches: catches,
@@ -290,7 +300,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// The label is pushed for **both** arms and for the no-else case, because `br 0`
 			// inside either arm exits the whole `if`. Its continuation is past the END, like
 			// a block's: an `if` is not re-enterable.
-			ctrl = append(ctrl, label{
+			st.ctrl = append(st.ctrl, label{
 				cont: end + 1, arity: blockResults, refArity: blockRefResults,
 				height: len(st.num) - params, refHeight: len(st.refs) - refParams,
 			})
@@ -305,7 +315,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			}
 			// No else-arm: an `if` without one yields nothing, so the whole construct is
 			// skipped and its label popped — the END that would pop it is never reached.
-			ctrl = ctrl[:len(ctrl)-1]
+			st.ctrl = st.ctrl[:len(st.ctrl)-1]
 			pc = st.t.jumpTo(end, pc)
 
 		case opElse:
@@ -328,29 +338,29 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// taken then-arm and an else-arm present. Which is the falsifiability law's own
 			// blind spot — a green that survives the bug it names — cleared by the artifact
 			// the control was waiting on rather than by more control.
-			if len(ctrl) == 0 {
+			if st.labelDepth(base) == 0 {
 				return fmt.Errorf("%w: ELSE outside any if", ErrEngineInvariant)
 			}
-			pc = st.t.jumpTo(ctrl[len(ctrl)-1].cont-1, pc) // cont is past the END; pc++ restores it
-			ctrl = ctrl[:len(ctrl)-1]
+			pc = st.t.jumpTo(st.ctrl[len(st.ctrl)-1].cont-1, pc) // cont is past the END; pc++ restores it
+			st.ctrl = st.ctrl[:len(st.ctrl)-1]
 
 		case opBr:
-			// **Label `len(ctrl)` is the function body itself, and it is a return.** The
+			// **Label `labelDepth` is the function body itself, and it is a return.** The
 			// spec makes a function body an implicit block with the function's result type,
 			// so `br 0` in a body with no enclosing block is legal and means return — a
-			// reading that has to be here rather than in `branch`, because `ctrl` holds only
-			// the *explicit* labels and the implicit one has no entry to look up. An earlier
+			// reading that has to be here rather than in `branch`, because the label stack holds
+			// only the *explicit* labels and the implicit one has no entry to look up. An earlier
 			// draft of this arm invented a helper to answer the same question from the
 			// wrong end (was the level zero?), which is a different question and gets `br 0`
 			// inside one enclosing block wrong.
-			if ins.Imm0 == uint64(len(ctrl)) {
+			if ins.Imm0 == uint64(st.labelDepth(base)) {
 				return returnFrom(st, base, results, refResults)
 			}
-			target, level, err := in.branch(st, ctrl, ins.Imm0)
+			target, level, err := in.branch(st, st.frameLabels(base), ins.Imm0)
 			if err != nil {
 				return err
 			}
-			ctrl = ctrl[:level]
+			st.cutLabels(base, level)
 			pc = st.t.jumpTo(target-1, pc) // the loop's pc++ lands on the target
 
 		case opBrIf:
@@ -360,14 +370,14 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			if st.popI32() == 0 {
 				break // not taken: fall through, and the operand is already consumed
 			}
-			if ins.Imm0 == uint64(len(ctrl)) {
+			if ins.Imm0 == uint64(st.labelDepth(base)) {
 				return returnFrom(st, base, results, refResults) // taken, and the target is the function body — see opBr
 			}
-			target, level, err := in.branch(st, ctrl, ins.Imm0)
+			target, level, err := in.branch(st, st.frameLabels(base), ins.Imm0)
 			if err != nil {
 				return err
 			}
-			ctrl = ctrl[:level]
+			st.cutLabels(base, level)
 			pc = st.t.jumpTo(target-1, pc)
 
 		case opBrTable:
@@ -388,14 +398,14 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// index is consumed, so the label's arity counts what is left below it. Popping
 			// after would let the index survive as one of the block's results on any label
 			// whose arity is non-zero.
-			if depth == uint64(len(ctrl)) {
+			if depth == uint64(st.labelDepth(base)) {
 				return returnFrom(st, base, results, refResults) // the function body, as in opBr
 			}
-			target, level, err := in.branch(st, ctrl, depth)
+			target, level, err := in.branch(st, st.frameLabels(base), depth)
 			if err != nil {
 				return err
 			}
-			ctrl = ctrl[:level]
+			st.cutLabels(base, level)
 			pc = st.t.jumpTo(target-1, pc)
 
 		case opReturn:
@@ -446,7 +456,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// than four copies of the same scan — `opReturnCallIndirect` is deliberately the
 			// fifth call/throw-adjacent site that does *not* call it, see that arm's own
 			// comment for why a tail call must not catch.
-			c, cerr := in.raiseOrCatch(st, ctrl, &Uncaught{exc: exc})
+			c, cerr := in.raiseOrCatch(st, st.frameLabels(base), &Uncaught{exc: exc})
 			if cerr != nil {
 				return cerr
 			}
@@ -456,7 +466,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			if c.IsReturn {
 				return returnFrom(st, base, results, refResults)
 			}
-			ctrl = ctrl[:c.Level]
+			st.cutLabels(base, c.Level)
 			pc = st.t.jumpTo(c.PC-1, pc)
 
 		case opThrowRef:
@@ -472,7 +482,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			if r.Null {
 				return trapNullExceptionRef
 			}
-			c, cerr := in.raiseOrCatch(st, ctrl, &Uncaught{exc: r.Exc})
+			c, cerr := in.raiseOrCatch(st, st.frameLabels(base), &Uncaught{exc: r.Exc})
 			if cerr != nil {
 				return cerr
 			}
@@ -482,7 +492,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			if c.IsReturn {
 				return returnFrom(st, base, results, refResults)
 			}
-			ctrl = ctrl[:c.Level]
+			st.cutLabels(base, c.Level)
 			pc = st.t.jumpTo(c.PC-1, pc)
 
 		// ---- calls ---------------------------------------------------------------
@@ -493,13 +503,17 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		case opCall:
 			if err := in.call(uint32(ins.Imm0), st, depth); err != nil {
 				// **The one place a *callee's* thrown exception meets this frame's own
-				// ctrl** — `call`'s own body recurses into `runFrame` and either returns nil,
+				// labels** — `call`'s own body recurses into `runFrame` and either returns nil,
 				// a trap/layering-debt error, or a `*thrown` that escaped every handler
 				// *inside the callee*. Only the last kind is worth scanning for here; a
 				// plain error or trap is never caught by a try_table, so raiseOrCatch's own
 				// type-check (see its doc comment) makes every other error a same-line
 				// pass-through with no extra cost.
-				c, cerr := in.raiseOrCatch(st, ctrl, err)
+				//
+				// **The callee's labels are already gone** (ADR 0143): `enterFrame` gave them
+				// back when the callee's `runFrame` returned, so `frameLabels` is this frame's
+				// own, and a level a match reports counts only this frame's labels.
+				c, cerr := in.raiseOrCatch(st, st.frameLabels(base), err)
 				if cerr != nil {
 					return cerr
 				}
@@ -509,7 +523,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				if c.IsReturn {
 					return returnFrom(st, base, results, refResults)
 				}
-				ctrl = ctrl[:c.Level]
+				st.cutLabels(base, c.Level)
 				pc = st.t.jumpTo(c.PC-1, pc)
 				continue
 			}
@@ -544,9 +558,11 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// this frame is finished before the callee runs, so an exception the callee throws
 			// must escape any `try_table` the tail call sat inside — `try_table.wast:334`'s
 			// `return-call-in-try-catch` asserts precisely that, and it is the corpus rather
-			// than a reading of the reduction that makes the omission checkable. `tailFrom`
-			// discards this frame's `ctrl` by construction: it is a local of this function, and
-			// this function is returning.
+			// than a reading of the reduction that makes the omission checkable. This frame's
+			// labels are discarded before the callee runs: `tailFrom` returns the sentinel, and
+			// `enterFrame` truncates the label stack to this frame's base before it re-enters
+			// (ADR 0143). They were a local of this function until then, discarded by its
+			// returning; the truncation is the same discard at the one place every frame ends.
 			c, err := in.resolveCall(uint32(ins.Imm0))
 			if err != nil {
 				return err
@@ -580,9 +596,9 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		case opCallIndirect:
 			if err := in.callIndirect(ins, st, depth); err != nil {
 				// opCall's own reasoning: the callee's runFrame may have returned a
-				// *thrown that escaped every handler inside it, and this frame's own ctrl
-				// gets the first chance to catch it.
-				c, cerr := in.raiseOrCatch(st, ctrl, err)
+				// *thrown that escaped every handler inside it, and this frame's own labels
+				// get the first chance to catch it.
+				c, cerr := in.raiseOrCatch(st, st.frameLabels(base), err)
 				if cerr != nil {
 					return cerr
 				}
@@ -592,7 +608,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				if c.IsReturn {
 					return returnFrom(st, base, results, refResults)
 				}
-				ctrl = ctrl[:c.Level]
+				st.cutLabels(base, c.Level)
 				pc = st.t.jumpTo(c.PC-1, pc)
 				continue
 			}
@@ -619,8 +635,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// its authority rather than a reading of the reduction: `try_table.wast`'s
 			// `return-call-in-try-catch`/`return-call-indirect-in-try-catch` assert
 			// `assert_exception`, i.e. *not* caught by the handler the tail call sits inside.
-			// `tailFrom` gets that by construction, this frame's `ctrl` being a local of a
-			// function that is returning.
+			// `enterFrame` gets that by truncating the label stack to this frame's base before it
+			// re-enters (ADR 0143), as for opReturnCall above.
 			t, calleeType, err := in.resolveCallIndirect(ins, st)
 			if err != nil {
 				return err
@@ -638,11 +654,11 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				// opCall's own reasoning, and it applies here for the same reason it applies
 				// to opCallIndirect: this is a *non*-tail call, so the callee's runFrame may
 				// have returned a *thrown that escaped every handler inside it, and this
-				// frame's own ctrl gets the first chance to catch it. `call_ref.wast` has no
+				// frame's own labels get the first chance to catch it. `call_ref.wast` has no
 				// try_table vector, so the corpus does not distinguish the readings — the
 				// authority is the reduction, where `Invoke` (as opposed to `ReturningInvoke`)
 				// leaves this frame and its Handlers on the stack.
-				c, cerr := in.raiseOrCatch(st, ctrl, err)
+				c, cerr := in.raiseOrCatch(st, st.frameLabels(base), err)
 				if cerr != nil {
 					return cerr
 				}
@@ -652,7 +668,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				if c.IsReturn {
 					return returnFrom(st, base, results, refResults)
 				}
-				ctrl = ctrl[:c.Level]
+				st.cutLabels(base, c.Level)
 				pc = st.t.jumpTo(c.PC-1, pc)
 				continue
 			}
@@ -711,12 +727,12 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// why the arm that used to say "in this opcode set END can only be the
 			// function's terminator" is gone: that was true only while nothing structural
 			// existed, and it said so.
-			if len(ctrl) == 0 {
+			if st.labelDepth(base) == 0 {
 				return nil // the function's own terminating END
 			}
 			// A block's END, reached by falling out of its body rather than by branching.
 			// The block's results are already on the stack; nothing to move.
-			ctrl = ctrl[:len(ctrl)-1]
+			st.ctrl = st.ctrl[:len(st.ctrl)-1]
 
 		case 0x00: // unreachable
 			return trapUnreachable
@@ -1020,14 +1036,14 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				st.pushRef(r)
 				break
 			}
-			if ins.Imm0 == uint64(len(ctrl)) {
+			if ins.Imm0 == uint64(st.labelDepth(base)) {
 				return returnFrom(st, base, results, refResults)
 			}
-			target, level, err := in.branch(st, ctrl, ins.Imm0)
+			target, level, err := in.branch(st, st.frameLabels(base), ins.Imm0)
 			if err != nil {
 				return err
 			}
-			ctrl = ctrl[:level]
+			st.cutLabels(base, level)
 			pc = st.t.jumpTo(target-1, pc)
 
 		case opBrOnNonNull: // 0xd6 — `eval.ml:240-244` (`gate:gc`, #172 rung 1)
@@ -1045,14 +1061,14 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				break
 			}
 			st.pushRef(r)
-			if ins.Imm0 == uint64(len(ctrl)) {
+			if ins.Imm0 == uint64(st.labelDepth(base)) {
 				return returnFrom(st, base, results, refResults)
 			}
-			target, level, err := in.branch(st, ctrl, ins.Imm0)
+			target, level, err := in.branch(st, st.frameLabels(base), ins.Imm0)
 			if err != nil {
 				return err
 			}
-			ctrl = ctrl[:level]
+			st.cutLabels(base, level)
 			pc = st.t.jumpTo(target-1, pc)
 
 		// ---- constants -----------------------------------------------------------

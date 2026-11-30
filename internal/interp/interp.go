@@ -952,7 +952,7 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 		return nil, fmt.Errorf("%w: %q declares %d locals, and this engine's frame ceiling is %d",
 			ErrUnsupported, name, total, maxFrameLocals)
 	}
-	locals := newFrame(total, ft.Params, fn.EachLocal)
+	locals := newFrame(total, ft.Params, fn)
 	for i, p := range ft.Params {
 		if p.IsRef() {
 			// **A reference argument is checked by *subtyping*, not by type identity, and that is a

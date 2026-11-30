@@ -21,7 +21,8 @@ import (
 // already gets for free by *returning*. Returning a value is how this package already leaves a frame
 // from arbitrary depth, three times over: `ErrNotValidated` for the layering debt, `*Trap`, and
 // 0022's `*thrown`/`*Uncaught`. This is the fourth, and it is deliberately shaped like the third —
-// an `error` that a specific `errors.As` recognizes and everything else propagates untouched.
+// an `error` that a specific `errors.As` recognizes and everything else propagates untouched. Since
+// ADR 0143 it is asked only of a non-nil return, for the allocation `enterFrame` explains.
 //
 // # It must never escape, and the message says so rather than apologising
 //
@@ -81,12 +82,14 @@ func (t *tailCall) Error() string {
 //     `returnFrom` for `pushRef`'s reason: `refSeq` is maintained unconditionally, `numSeq` only
 //     once something multi-slot has activated tracking (0023, grave #215).
 //
-// The dying frame's `ctrl` is discarded by construction — it is a local of the `runFrame` that is
-// returning — so a `try_table` the tail call sat *inside* is gone before the callee runs, which is
-// what `try_table.wast:334` asserts: an exception thrown by the tail callee must reach the
-// **caller's** handler, never the handler the tail call was written inside. That is a property of
-// returning rather than something this function arranges, and it is the reason the three
-// `return_call*` arms deliberately do **not** route through `raiseOrCatch`.
+// The dying frame's labels are discarded before the callee runs — `enterFrame` truncates the
+// stack's label stack to the frame's base when this sentinel reaches it (ADR 0143) — so a
+// `try_table` the tail call sat *inside* is gone before the callee runs, which is what
+// `try_table.wast:334` asserts: an exception thrown by the tail callee must reach the **caller's**
+// handler, never the handler the tail call was written inside. That is a property of the frame
+// owner rather than something this function arranges, and it is the reason the three
+// `return_call*` arms deliberately do **not** route through `raiseOrCatch`. It was a property of
+// returning while the labels were a `runFrame` local; the owner's truncation is the same discard.
 func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack, base frameBase) error {
 	locals, err := buildFrame(fn, ft, st)
 	if err != nil {
@@ -164,12 +167,47 @@ func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack,
 // boundary that observes the stop rather than a poll, and it is stated as absent rather than implied
 // by this one's presence.
 //
+// # The labels every frame leaves are given back here ([ADR 0143])
+//
+// A frame's control labels are `st.ctrl` above the height it entered at, shared with every frame on
+// the stack, and **this loop truncates back to that height after every `runFrame` return**: its END, a
+// `return`, a trap, an uncaught exception and a tail-call sentinel alike, which is every way a frame
+// ends but a panic (and a panic ends the run, see `stack.ctrl`). `runFrame` has no other caller, so no
+// arm of it needs a truncation of its own, and a caller that catches a callee's exception scans only
+// its own labels. Before a tail callee re-enters, the dying frame's labels are gone — ADR 0026's
+// *discarded with it, for free*, which a `runFrame` local got by going out of scope — and a tail chain
+// of any length holds one frame's labels.
+//
+// # The sentinel is looked for only on a non-nil return
+//
+// `errors.As(err, &t)` takes `&t` as an `any`, so escape analysis moves `t` to the heap where it is
+// declared. Declared before the nil test, as it was until ADR 0143, that was **one allocation on every
+// frame entry**, not only on the error return 0026's cost paragraph priced (0143 counted it as one of a
+// warm call's nine). Declared after it, a frame that returns nil pays nothing, and a trap, an exception
+// or a tail call pays it beside what it already allocates. A type assertion would not allocate either,
+// and `errorlint` refuses one on an error, rightly: it would stop matching the day a path wrapped the
+// sentinel.
+//
 // [ADR 0059]: ../../docs/decisions/0059-the-safepoint-poll-is-guarded-at-the-pc-assignment-because-a-back-edge-is-a-runtime-comparison-and-straight-line-code-pays-nothing.md
+// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
 func (in *Instance) enterFrame(fn *binary.Func, locals *frame, st *stack, results, refResults, depth int) error {
 	owner := in
+	ctrlBase := len(st.ctrl)
 	for {
 		st.t.poll()
 		err := owner.runFrame(fn, locals, st, results, refResults, depth)
+		// NEUTER, run (2026-11-29, darwin/arm64): truncate only when err is nil, and
+		// TestReentryOnOneStackKeepsEveryFramesLabels reads run(1) as "stack has 0 values, an instruction wanted 2"
+		// (a trapped realloc's labels are read as its caller's), TestATailChainHoldsOneFramesLabels leaves cap 357944,
+		// and the board and every gate lane stay green: a trap is never caught, and a caught exception's cutLabels
+		// drops the stale labels, so no vector can see it. Clip the capacity here instead ([:ctrlBase:ctrlBase]), and
+		// TestAWarmCallAllocatesNoLabelsOrLocals reads 2.00 allocations a call.
+		st.ctrl = st.ctrl[:ctrlBase]
+		// NEUTER, run (2026-11-29, darwin/arm64): `var t *tailCall` and errors.As ahead of this test, as before ADR
+		// 0143, and TestAWarmCallAllocatesNoLabelsOrLocals reads 1.00 allocations a call.
+		if err == nil {
+			return nil
+		}
 		var t *tailCall
 		if !errors.As(err, &t) {
 			return err

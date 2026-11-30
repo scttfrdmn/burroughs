@@ -111,6 +111,28 @@ says what it now requires and what it gives up.
     and a function-import count one too many misresolves `resolveCall`'s callees and fails 1969 board rows.
   - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
 
+- **A warm call allocates nothing for its control labels, its numeric locals or its frame** (ADR 0143, E2a of
+  [#1426](https://github.com/scttfrdmn/burroughs/issues/1426)). R1 ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423))
+  found `runFrame`'s label append to be 92% of a warm Go request's bytes: the label stack was a local, nil at entry,
+  so every call grew it from nothing. On a probe guest whose callee opens four blocks and a loop, a call allocated 9
+  objects on main and allocates none now (`testing.AllocsPerRun`, unmeasured).
+  - The labels of every frame on a stack are one slice on the stack, `stack.ctrl`, and a frame's own are the part above
+    its `frameBase`. `enterFrame`, the one place every frame ends, truncates to that height after every `runFrame`
+    return: an END, a return, a trap, an uncaught exception and a tail call alike.
+  - A non-tail callee's numeric locals are a window of the stack's region, `stack.locals`, taken by `invoke` and given
+    back when the callee ends, and its `frame` is `invoke`'s local. Growing the region copies nothing, since every live
+    frame holds its own window.
+  - `enterFrame` looks for the tail-call sentinel only on a non-nil return: `errors.As(err, &t)`, ahead of any test,
+    sent `t` to the heap on every frame entry. `newFrame`'s census reads the local groups directly, without a closure.
+  - **Not changed:** a function with a reference or v128 local still allocates those side arrays per call; a tail
+    callee's frame is still on the heap; and the per-`Invoke` costs (the stack, the boundary frame) are unchanged.
+  - Witnessed by `TestAWarmCallAllocatesNoLabelsOrLocals`, `TestReentryOnOneStackKeepsEveryFramesLabels` (host → guest
+    → host → guest through `CanonCaller.Realloc`, with a trapping re-entry survived at every depth) and
+    `TestATailChainHoldsOneFramesLabels`. Each neuter is recorded at its site. One of them, truncating only on a nil
+    return, leaves the board and every gate lane green, and only the reentrancy witness sees it. ADRs 0022 and 0026
+    gain postscripts, the second recording that its sentinel check's cost was paid on every frame entry, not only on
+    the error return.
+
 - **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
   than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
   `gotEOF` once per connection, so a second connection panicked the package with *"close of closed channel"*, as E3's

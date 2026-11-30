@@ -386,10 +386,30 @@ func (in *Instance) branch(st *stack, ctrl []label, depth uint64) (pc, level int
 // compiles, passes every numeric-only row, and is wrong exactly on the mixed-kind cases that are
 // hardest to notice — the shape `popV128`'s named destinations were argued for in `invoke`. Named
 // fields make the transposition unspellable.
+//
+// **`ctrl` joined the two value-stack heights with ADR 0143**: the height of the stack's label
+// stack at the frame's entry, so the frame's own labels are `st.ctrl[base.ctrl:]`. Captured where
+// the other two are and for their reason — the entry height already *is* the base — and given back
+// by `enterFrame`, which truncates `st.ctrl` to it after every `runFrame` return.
 type frameBase struct {
-	num int
-	ref int
+	num  int
+	ref  int
+	ctrl int
 }
+
+// frameLabels is the running frame's own labels, innermost last: the stack's label stack above the
+// frame's base (ADR 0143). What `branch`, `raiseOrCatch` and `catchThrown` are handed, so none of
+// them can see a caller's labels — ADR 0022's *each `runFrame` owns exactly the labels lexically
+// inside its own body*.
+func (s *stack) frameLabels(base frameBase) []label { return s.ctrl[base.ctrl:] }
+
+// labelDepth is how many labels the running frame has open, which is also the depth that names its
+// implicit function-body label (see opBr).
+func (s *stack) labelDepth(base frameBase) int { return len(s.ctrl) - base.ctrl }
+
+// cutLabels closes the running frame's labels down to `level` of them, the level `branch` and a
+// matched catch report.
+func (s *stack) cutLabels(base frameBase, level int) { s.ctrl = s.ctrl[:base.ctrl+level] }
 
 // returnFrom is the stack surgery a return performs: keep the function's results, drop
 // everything else *this frame* left behind.

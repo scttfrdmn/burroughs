@@ -272,3 +272,10 @@ Two things the stamp also settled, both recorded at their own sites: the schedul
 prerequisite and defects-first being the same answer twice. On #251, Scott's reading of the pair:
 #135 was return-*without-truncating*, #251 is truncate-*without-base*, so both failure modes of
 frame-relative-arithmetic-without-frames are now filed and **one frame base retires the class**.
+
+## Postscript, 2026-11-29 — the discarded handlers are discarded by the trampoline, and the check's cost was paid on every entry
+
+Two facts about this record's mechanism changed with [ADR 0143](0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md), which moved a frame's control labels onto its stack. Neither changes what this record decided, so this is a postscript and the text above is left as written.
+
+- **The dying frame's labels are gone before the callee runs, by `enterFrame`'s truncation.** *And the discarded frame's handlers are discarded with it, for free* says the sentinel returning out of `runFrame` discards the dying frame's `ctrl`. That was true while `ctrl` was a `runFrame` local. The labels are now on the stack, shared by every frame on it, and the trampoline truncates them to the frame's base after every `runFrame` return, before it re-enters. The property `try_table.wast`'s `return-call-in-try-catch` asserts holds as before, and a tail chain of any length holds one frame's labels (`TestATailChainHoldsOneFramesLabels`).
+- **Option B's cost paragraph was false as built.** It priced the sentinel check as *one failed type assertion … on the error return only, never on an ordinary instruction*. The check was `errors.As(err, &t)` with `t` declared before any test, and `&t` as an `any` sent `t` to the heap: one allocation on every frame entry, tail call or not. ADR 0143 measured it as one of a warm call's nine allocations and moved the declaration and the `errors.As` after an `err == nil` test, so the check costs nothing on an ordinary return, as the paragraph says.
