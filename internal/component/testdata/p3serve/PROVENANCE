@@ -10,16 +10,18 @@ Toolchain:    rustc 1.100.0-nightly (0fc141305 2026-09-11), target wasm32-wasip3
 Bindings:     wit-bindgen 0.61.1 (features macros, realloc, async, async-spawn), resolved offline from the local
               registry; async-spawn adds futures 0.3.34, which Cargo.lock pins
 Validated:    wasm-tools 1.258.0, validate --features all
-Built on:     darwin/arm64, 2026-11-25
+Built on:     darwin/arm64, 2026-11-25; rebuilt 2026-11-29 with the sent-* rows (#1434), after a rebuild of the
+              unchanged source had reproduced the earlier sha256 (875c683d…) byte for byte
 
   p3serve.wasm
     build.sh   (cargo build --offline --locked --release --target wasm32-wasip3, in a scratch copy)
-    sha256: 875c683d01efc23cc0274acebb17ef5b3e2b35c8a0c4b945bfc24e67562027f5
-    bytes:  309518
+    sha256: ab66efc96bca77d369e0b60382732e2a148500bbcac975c55921a920e81106d7
+    bytes:  316968
     A cdylib: its one export is wasi:http/handler@0.3.0, whose handle is async-lifted with a callback, and it has no
     wasi:cli/run. It imports wasi:http/client@0.3.0 for the send row, whose client.send is async-lowered. Each row is a path; most return their response first and write its body from a spawned future,
-    the vendored wasip3 crate's examples/http-proxy.rs shape. What only the guest can see, a reader gone or a
-    handler entered, it writes to stderr as one line beginning with the row's name.
+    the vendored wasip3 crate's examples/http-proxy.rs shape. What only the guest can see, a reader gone, a
+    handler entered, or what a response's transmission future resolved to (the sent-* paths, #1434), it writes to
+    stderr as one line beginning with the row's name.
 
 THE ORACLE: wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, never the wasmtime on PATH.
 build.sh writes its reading to ../p3serve.reading through p3serve_test.go's driver (-update-p3serve): `wasmtime serve

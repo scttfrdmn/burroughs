@@ -6,8 +6,9 @@
 # Runs:        10 of 10 drives identical, each against a fresh server.
 #
 # Each block is one row: what its response's status, guest-set headers, framing, body and trailers were, and
-# for a client that went away, the line the guest wrote on stderr. The error page's server name is SERVER, and
-# framing is chunked or length, without the count: compared are status, body bytes and selected headers.
+# for a client that went away or a transmission future the guest awaited, the line the guest wrote on stderr.
+# The error page's server name is SERVER, and framing is chunked or length, without the count: compared are
+# status, body bytes and selected headers.
 row: hello
 status: 200 OK
 header content-type: ["text/plain"]
@@ -71,6 +72,30 @@ status: 200 OK
 header x-guest: ["fixed"]
 framing: length
 body: "fixed"
+row: sent-fixed
+status: 200 OK
+header x-guest: ["sent-fixed"]
+framing: length
+body: "fixed"
+guest: sent-fixed: the body was written whole true, its trailers taken true, and the transmission future resolved ok
+row: sent-fixed-held
+status: 200 OK
+header x-guest: ["sent-fixed"]
+framing: length
+body: "fixed"
+guest: sent-fixed: the body was written whole true, its trailers taken true, and the transmission future resolved ok
+row: sent-empty
+status: 200 OK
+header x-guest: ["sent-empty"]
+framing: length
+body: ""
+guest: sent-empty: the body was written whole true, its trailers taken true, and the transmission future resolved ok
+row: sent-chunked
+status: 200 OK
+header x-guest: ["sent-chunked"]
+framing: chunked
+body: "chunked"
+guest: sent-chunked: the body was written whole true, its trailers taken true, and the transmission future resolved ok
 row: err
 status: 500 Internal Server Error
 header content-type: ["text/html; charset=UTF-8"]
