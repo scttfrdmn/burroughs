@@ -31,7 +31,8 @@ var callerSurface = map[string]map[string]bool{ // type -> method -> enters gues
 // TestAHostFunctionHasNoPathBackIntoTheGuest pins both types' exported methods and exported fields. A new method
 // fails until it is classified here, and one that enters guest code, other than `Realloc`, is a contract question.
 // An exported field would hand the host something with methods of its own, so the only one allowed is
-// CanonCaller's embedded `*Caller`, whose methods are pinned above.
+// CanonCaller's embedded `Caller`, whose methods are pinned above. It is embedded by value since ADR 0144, which leaves
+// the `*CanonCaller` method set this pins as it was.
 //
 // NEUTER, run (2026-10-29, darwin/arm64): with `Thread` removed from `*interp.Caller`'s row, the method is reported
 // as unclassified.

@@ -62,8 +62,59 @@ func fieldsOwnT() canon.Type {
 }
 func ptrTo(t canon.Type) *canon.Type { return &t }
 
-// httpErrorCodeType is `error-code`, its 39 cases in the WIT's order, which is its discriminant.
-func httpErrorCodeType() canon.Type {
+// httpWITTypes are the WIT's composite types a call of this host builds a value or reads a layout from, with the two
+// payloads' element descriptors and the trailers value's layout. They are built once a process (httpTypes, ADR 0144).
+//
+// # Why one value serves every call, instance and agent
+//
+// They were built on every call: error-code is 39 cases, three records and six options, and a request's response.new,
+// its trailers and its transmission each built it again and laid it out, despecializing every option at each layout
+// rule. On main a wit-bindgen guest's hello request spent 96 objects in httpErrorCodeType and 534 in the codec's
+// despecialize, almost all of them here, and a Go guest's about the same.
+//
+// **Every input is a constant of this package**: the codec's constructors, and a host resource type whose RT
+// newHostResource takes at init (httpFieldsResource). **And nothing writes a canon.Type after it is built**: no store
+// into its Cases, Fields or Labels, none through its Elem, and no append to one, in this package or the codec. An
+// elemType is written only by the function that makes it, as byteElem and u32Elem already rely on. So the value
+// built first is the value every later call would build, and sharing it changes nothing a call can observe.
+type httpWITTypes struct {
+	errorCode, headerError, requestOptionsError, method, scheme canon.Type
+
+	// trailersPayload is the trailers future's payload, `result<option<trailers>, error-code>`, and transmitPayload a
+	// transmission future's and `res`'s, `result<_, error-code>`.
+	trailersPayload, transmitPayload canon.Type
+	trailersElem, transmitElem       *elemType
+
+	// trailersSize is trailersPayload's size, and trailersOff the offset of its ok and error payloads past the result's
+	// discriminant: liftTrailersValue's layout.
+	trailersSize, trailersOff int
+}
+
+// httpTypes is the one httpWITTypes, built at its first use.
+//
+// NEUTERS, run (2026-11-30, darwin/arm64): have httpErrorCodeType build its type on each call, and
+// TestAWarmHostCallBuildsNoCanonType reads 17 allocations a read of it, where it wants 0. Make httpTypes a plain
+// function, so that every read builds the whole set, and every row of that witness but the signature facts' fails, at
+// 524 allocations a read, and the trailers lift's at 525.
+var httpTypes = sync.OnceValue(func() *httpWITTypes {
+	t := &httpWITTypes{
+		errorCode: buildHTTPErrorCodeType(), headerError: buildHeaderErrorType(),
+		requestOptionsError: buildRequestOptionsErrorType(), method: buildHTTPMethodType(), scheme: buildHTTPSchemeType(),
+	}
+	opt := canon.OptionType(fieldsOwnT())
+	t.trailersPayload = canon.ResultType(&opt, &t.errorCode)
+	t.transmitPayload = canon.ResultType(nil, &t.errorCode)
+	t.trailersElem, t.transmitElem = elemOfCanon(t.trailersPayload), elemOfCanon(t.transmitPayload)
+	t.trailersSize = canon.ElemSize(t.trailersPayload)
+	t.trailersOff = alignUp(1, max(canon.Alignment(opt), canon.Alignment(t.errorCode)))
+	return t
+})
+
+// httpErrorCodeType is `error-code`, built once (httpTypes).
+func httpErrorCodeType() canon.Type { return httpTypes().errorCode }
+
+// buildHTTPErrorCodeType is `error-code`, its 39 cases in the WIT's order, which is its discriminant.
+func buildHTTPErrorCodeType() canon.Type {
 	optStr, optU64, optU32 := optStrT(), canon.OptionType(u64T()), canon.OptionType(u32T())
 	dns := canon.RecordType(canon.Field{Name: "rcode", Type: optStr}, canon.Field{Name: "info-code", Type: canon.OptionType(u16T())})
 	alert := canon.RecordType(canon.Field{Name: "alert-id", Type: canon.OptionType(u8T())}, canon.Field{Name: "alert-message", Type: optStr})
@@ -88,14 +139,17 @@ func httpErrorCodeType() canon.Type {
 	)
 }
 
-// headerErrorType is `header-error`, and requestOptionsErrorType `request-options-error`.
-func headerErrorType() canon.Type {
+// headerErrorType is `header-error`, and requestOptionsErrorType `request-options-error`, each built once (httpTypes).
+func headerErrorType() canon.Type         { return httpTypes().headerError }
+func requestOptionsErrorType() canon.Type { return httpTypes().requestOptionsError }
+
+func buildHeaderErrorType() canon.Type {
 	o := optStrT()
 	return canon.VariantType(canon.Case{Name: "invalid-syntax"}, canon.Case{Name: "forbidden"}, canon.Case{Name: "immutable"},
 		canon.Case{Name: "size-exceeded"}, canon.Case{Name: "other", Type: &o})
 }
 
-func requestOptionsErrorType() canon.Type {
+func buildRequestOptionsErrorType() canon.Type {
 	o := optStrT()
 	return canon.VariantType(canon.Case{Name: "not-supported"}, canon.Case{Name: "immutable"}, canon.Case{Name: "other", Type: &o})
 }
@@ -113,7 +167,11 @@ var httpStandardMethods = func() map[string]string {
 	return m
 }()
 
-func httpMethodType() canon.Type {
+// httpMethodType is `method`, and httpSchemeType `scheme`, each built once (httpTypes).
+func httpMethodType() canon.Type { return httpTypes().method }
+func httpSchemeType() canon.Type { return httpTypes().scheme }
+
+func buildHTTPMethodType() canon.Type {
 	cases := make([]canon.Case, 0, len(httpMethodLabels)+1)
 	for _, l := range httpMethodLabels {
 		cases = append(cases, canon.Case{Name: l})
@@ -122,22 +180,19 @@ func httpMethodType() canon.Type {
 	return canon.VariantType(append(cases, canon.Case{Name: "other", Type: &s})...)
 }
 
-func httpSchemeType() canon.Type {
+func buildHTTPSchemeType() canon.Type {
 	s := strT()
 	return canon.VariantType(canon.Case{Name: "HTTP"}, canon.Case{Name: "HTTPS"}, canon.Case{Name: "other", Type: &s})
 }
 
 // trailersPayloadType is the trailers future's payload, `result<option<trailers>, error-code>`, and transmitPayloadType
-// a transmission future's and `res`'s, `result<_, error-code>`.
-func trailersPayloadType() canon.Type {
-	o, ec := canon.OptionType(fieldsOwnT()), httpErrorCodeType()
-	return canon.ResultType(&o, &ec)
-}
-
-func transmitPayloadType() canon.Type {
-	ec := httpErrorCodeType()
-	return canon.ResultType(nil, &ec)
-}
+// a transmission future's and `res`'s, `result<_, error-code>`, each built once (httpTypes), as are their element
+// descriptors, trailersPayloadElem and transmitPayloadElem.
+func trailersPayloadType() canon.Type      { return httpTypes().trailersPayload }
+func transmitPayloadType() canon.Type      { return httpTypes().transmitPayload }
+func trailersPayloadElem() *elemType       { return httpTypes().trailersElem }
+func transmitPayloadElem() *elemType       { return httpTypes().transmitElem }
+func httpErrorCodeTypeShared() *canon.Type { return &httpTypes().errorCode }
 
 // emptyOf is t with every option none, for the payload of an error-code case the host answers: no case it builds
 // carries a string, so no realloc runs in the store that lowers it (ADR 0135).
@@ -184,11 +239,11 @@ func httpErrorCode(label string) canon.Value {
 	panic("component: http: error-code has no case " + label)
 }
 
-// httpResultErr is `result::err(code)` at `result<ok, error-code>`, and httpResultOK `result::ok(v)`.
+// httpResultErr is `result::err(code)` at `result<ok, error-code>`, and httpResultOK `result::ok(v)`. The error case's
+// payload type is the one error-code (httpErrorCodeTypeShared), which nothing writes.
 func httpResultErr(ok *canon.Type, label string) canon.Value {
-	ec := httpErrorCodeType()
 	code := httpErrorCode(label)
-	v, err := canon.Variant(canon.ResultType(ok, &ec), "error", &code)
+	v, err := canon.Variant(canon.ResultType(ok, httpErrorCodeTypeShared()), "error", &code)
 	if err != nil {
 		panic(err)
 	}
@@ -196,8 +251,7 @@ func httpResultErr(ok *canon.Type, label string) canon.Value {
 }
 
 func httpResultOK(ok *canon.Type, payload *canon.Value) canon.Value {
-	ec := httpErrorCodeType()
-	v, err := canon.Variant(canon.ResultType(ok, &ec), "ok", payload)
+	v, err := canon.Variant(canon.ResultType(ok, httpErrorCodeTypeShared()), "ok", payload)
 	if err != nil {
 		panic(err)
 	}
@@ -207,7 +261,7 @@ func httpResultOK(ok *canon.Type, payload *canon.Value) canon.Value {
 // headerResult is `result<ok, header-error>`: label "" is ok(payload), anything else that error's case.
 func headerResult(ok *canon.Type, label string, payload *canon.Value) (canon.Value, error) {
 	he := headerErrorType()
-	t := canon.ResultType(ok, &he)
+	t := canon.ResultType(ok, &httpTypes().headerError)
 	if label == "" {
 		return canon.Variant(t, "ok", payload)
 	}

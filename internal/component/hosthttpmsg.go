@@ -106,7 +106,7 @@ func resolveTransmitLocked(fe *readableFutureEnd, v canon.Value) {
 // mintTransmitLocked mints new's transmission future, typed by its payload (#1282 item 1). The caller holds
 // asyncHandles.mu.
 func mintTransmitLocked(h *asyncHandles) *readableFutureEnd {
-	fe := &readableFutureEnd{elem: elemOfCanon(transmitPayloadType())}
+	fe := &readableFutureEnd{elem: transmitPayloadElem()}
 	fe.index = h.addLocked(fe)
 	return fe
 }
@@ -132,7 +132,7 @@ func liftGuestBody(h *asyncHandles, reg *hostHTTP, op string, disc, stream, trai
 	default:
 		return b, &interp.Trap{Reason: fmt.Sprintf("%s: option case %d out of range", op, d)}
 	}
-	fe, err := liftFutureArgLocked(h, op, uint32(trailers.Bits), elemOfCanon(trailersPayloadType()))
+	fe, err := liftFutureArgLocked(h, op, uint32(trailers.Bits), trailersPayloadElem())
 	if err != nil {
 		if b.contents != nil {
 			reg.unhold(b.contents)
@@ -286,7 +286,7 @@ func (h *Host) requestConsumeBody(async *asyncHandles, res *hostResources) inter
 			return nil, err
 		}
 		async.mu.Lock()
-		resEnd, err := liftFutureArgLocked(async, "request.consume-body", uint32(args[1].Bits), elemOfCanon(transmitPayloadType()))
+		resEnd, err := liftFutureArgLocked(async, "request.consume-body", uint32(args[1].Bits), transmitPayloadElem())
 		if err != nil {
 			r.body.releaseLocked(res.http)
 			async.mu.Unlock()
@@ -322,7 +322,7 @@ func (h *Host) responseConsumeBody(async *asyncHandles, res *hostResources) inte
 		}
 		async.mu.Lock()
 		defer async.mu.Unlock()
-		resEnd, err := liftFutureArgLocked(async, "response.consume-body", uint32(args[1].Bits), elemOfCanon(transmitPayloadType()))
+		resEnd, err := liftFutureArgLocked(async, "response.consume-body", uint32(args[1].Bits), transmitPayloadElem())
 		if err != nil {
 			if r.host != nil {
 				r.host.dropBody()
@@ -387,16 +387,15 @@ func alignUp(n, a int) int { return (n + a - 1) / a * a }
 
 // liftTrailersValue lifts a `result<option<trailers>, error-code>` the guest wrote at ptr: an ok's own is taken from
 // the guest's table (def:lift_own) and frozen, since trailers are immutable once sent, and an error is its case's
-// label. An error's payload is not kept.
+// label. An error's payload is not kept. Its layout is the payload type's, laid out once (httpTypes, ADR 0144).
 func liftTrailersValue(c *interp.CanonCaller, res *hostResources, ptr uint32) (label string, f *httpFields, err error) {
-	t := trailersPayloadType()
+	types := httpTypes()
 	heap := guestHeap{c}
-	b, err := heap.ReadBytes(int(ptr), canon.ElemSize(t))
+	b, err := heap.ReadBytes(int(ptr), types.trailersSize)
 	if err != nil {
 		return "", nil, &interp.Trap{Reason: fmt.Sprintf("trailers future: reading the value at %d: %v", ptr, err)}
 	}
-	opt, ec := canon.OptionType(fieldsOwnT()), httpErrorCodeType()
-	off := alignUp(1, max(canon.Alignment(opt), canon.Alignment(ec)))
+	ec, off := types.errorCode, types.trailersOff
 	switch b[0] {
 	case 0:
 		switch b[off] {

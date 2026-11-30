@@ -658,6 +658,17 @@ func closeServedBody(b *httpReqBody, until <-chan struct{}) {
 	}
 }
 
+// servedBodyBufs are copyBody's buffers, one taken for each response it copies and given back when it returns (ADR
+// 0144). It made one for every response: 64 KiB, about a sixth of a wit-bindgen guest's hello request's bytes and an
+// eighth of a Go guest's. **Nothing keeps a buffer past copyBody**: httpReqBody.Read copies into it, and
+// ResponseWriter.Write is an io.Writer, which keeps nothing it is given. A pool and not a buffer per pool instance,
+// because a body can still be copied after its task has exited (taskGone, ADR 0137), while its instance serves the next
+// request. The size is httpBodyBufCap's, as it was, so a body is read, written and flushed as it was.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): make the buffer for each response again, and
+// TestAServedBodysBufferIsNotMadePerResponse reads 67859 bytes a response on average, where it wants under 32768.
+var servedBodyBufs = sync.Pool{New: func() any { return new([httpBodyBufCap]byte) }}
+
 // copyBody copies the guest's body to the writer, flushing after every Read, and then writes its trailers, only for
 // a request whose TE names trailers (hyper's rule, p3serve's trailers and trailers-te rows). It reports whether the
 // body was sent whole, and the code of trailers resolved as an error. declared is the length the response's head
@@ -694,7 +705,12 @@ func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.R
 	}
 	defer stop()
 	var written int64
-	buf := make([]byte, httpBodyBufCap)
+	bp, ok := servedBodyBufs.Get().(*[httpBodyBufCap]byte)
+	if !ok {
+		bp = new([httpBodyBufCap]byte) // unreachable: the pool's New makes nothing else, and nothing else is Put
+	}
+	defer servedBodyBufs.Put(bp)
+	buf := bp[:]
 	for {
 		n, err := b.Read(buf)
 		if n > 0 {

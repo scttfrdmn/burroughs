@@ -366,6 +366,18 @@ type stack struct {
 	// `invoke`'s Go stack.
 	frames   []*frame
 	frameTop int
+
+	// The fields below are ADR 0144's, a canon call's state on its stack, and they are last for the reason ADR 0143's
+	// are.
+
+	// canonCallers is, for each call depth, the caller the last canon call at that depth on this stack built, which
+	// the next call there reuses if its inputs are the same (`canonCaller`). A caller in it is never written, so one
+	// a completion has stored stays as it was when the slot is replaced.
+	canonCallers []*CanonCaller
+
+	// argRegion is the region a scoped canon binding's arguments are lent from (`lendArgs`, `giveArgs`): its length
+	// is the top, and a window is given back when its call returns.
+	argRegion []Value
 }
 
 // frame is a call's local-variable storage: 0002's parallel-array split applied to *locals*

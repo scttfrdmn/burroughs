@@ -673,7 +673,13 @@ func (w *walker) resolverFor(m *bin.Module, args []CoreInstantiateArg) interp.Im
 				//
 				// NEUTER, run: bind no realloc, and TestFSReadDirectoryMatchesBothOracles' fifteen rows that lower an entry
 				// trap at their first name, "this canon lower declared no realloc option", as under the decoder's neuter.
-				return w.lowerExtern(ft, fn, interp.CanonOptions{Memory: d.lowerMem, Realloc: d.lowerRealloc}), true
+				//
+				// ScopedArgs is set for the built-ins whose impls keep no part of their arguments (asyncBuiltinArgsScoped),
+				// so the engine lends them from the calling stack (ADR 0144).
+				return w.lowerExtern(ft, fn, interp.CanonOptions{
+					Memory: d.lowerMem, Realloc: d.lowerRealloc,
+					ScopedArgs: asyncBuiltinArgsScoped(d.asyncBuiltinOp),
+				}), true
 			}
 			return interp.Extern{}, false
 		}

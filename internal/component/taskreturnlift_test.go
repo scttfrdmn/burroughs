@@ -13,6 +13,13 @@ import (
 	"github.com/scttfrdmn/burroughs/internal/interp"
 )
 
+// liftTaskReturnValue is `liftTaskReturnAs` with the declared result converted at the call, the form `task.return`
+// used until ADR 0144 resolved its type at bind. It is the tests', which drive the lift from a declared `ValType`.
+func liftTaskReturnValue(c *interp.CanonCaller, vt ValType, args []interp.Value, owns ownLift) (canon.Value, error) {
+	ct, err := canonTypeOf(vt)
+	return liftTaskReturnAs(c, ct, err, args, owns)
+}
+
 // TestTaskReturnLiftsItsStringResultBeforeTheGuestReusesTheBuffer is the witness for the eager lift
 // (#903).
 //
