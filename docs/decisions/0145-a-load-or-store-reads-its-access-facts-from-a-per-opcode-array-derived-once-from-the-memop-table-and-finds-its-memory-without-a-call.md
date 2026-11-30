@@ -93,6 +93,21 @@ On darwin/arm64, go1.26.11, in #1436's worktree, from main at 09170b69. Every fi
 
   Read against the forecast, and on arm64, which janus is not: forecasts 1, 2, 4 and 5 hold, and forecast 3 holds in order (`/proxy` falls by more than either BigBody row). The measured A/B on janus decides it.
 
+### The measured A/B, on janus
+
+janus.local, pueue `measured` group, **task 286**, 0 tasks running at submit, 09170b69 → 0daaf394 (this implementation), `--bench Serve[HBP] --benchtime 3s --rounds 10 --null`. The null arm read `~` on every row. Taken by the coordinator; the figures are as relayed, sec/op at p=0.000 and n=10 unless noted:
+
+- `ServeP3svcRoute/route=proxy` **−7.41%**;
+- `ServeBigBody/fixture=p3svc` −1.78%, and `fixture=p3serve` −3.67%;
+- no row rose.
+
+**Against the forecast:**
+- 1, `/proxy` down at least 2%: −7.41% ✓, near the top of the expected 3–8%;
+- 2, both BigBody rows down at least 1%: −1.78% and −3.67% ✓;
+- 3, `/proxy` down more than either BigBody row ✓;
+- 4, no Serve row up more than 2% ✓;
+- 5, bytes and allocations do not move: as they read. B/op moved on two rows that benchstat flagged, `/proxy` +0.14% and `ServeHelloRequest/fixture=p3serve` −0.01%. allocs/op moved on one, `ServeBigBody/fixture=p3svc` **+2.87%** (p=0.035), on a spread of ±3%, and every other row moved by at most 0.06%. The mechanism allocates nothing, so no line here is attributed to it; the `p3svc` allocs row is recorded as it read.
+
 ## Rollback
 
 Revert the implementation commit: `memAccess` returns to `memops[ins.Op]` and `memoryFor`. Nothing outside `internal/interp` reads the array or `memAt`.

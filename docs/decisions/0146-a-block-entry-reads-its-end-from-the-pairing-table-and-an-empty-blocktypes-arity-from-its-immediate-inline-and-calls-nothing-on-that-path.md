@@ -109,6 +109,27 @@ On darwin/arm64, go1.26.11, in #1436's worktree, on ADR 0145's implementation. E
 
   Read against the forecast, on arm64: forecast 1 holds near the top of its expected 7–15%, 2 holds, 4 holds in order, and 5 holds. **Forecast 3 does not hold here:** `p3serve`'s `/big` reads `~`, not a fall of at least 0.5%. Its structural share is its loop header alone, 3.7% of its instructions, so the expected 1–3% was within this machine's noise; whether it is within janus's is the measured A/B's to say. **The other `p3svc` rows fell as much as `/big` did, which no forecast named.** Each is a Go request whose guest time is mostly Go's own code, whose every jump re-enters a nest of untyped blocks; that is the context's reading, and nothing here counted their structural share.
 
+### The measured A/B, on janus
+
+janus.local, pueue `measured` group, **task 287**, 0 tasks running at submit, 0daaf394 (ADR 0145's implementation) → 4598f7a8 (this one), `--bench Serve[HBP] --benchtime 3s --rounds 10 --null`. The null arm read `~` on every row. Taken by the coordinator; the figures are as relayed, sec/op at p=0.000 and n=10:
+
+- `ServeBigBody/fixture=p3svc` **−12.66%**;
+- `ServeP3svcRoute/route=proxy` **−8.45%**;
+- `ServeBigBody/fixture=p3serve` **−7.42%**;
+- B/op and allocs/op moved by at most 0.5%.
+
+**Against the forecast:** 1 holds (at least 5%, inside the expected 7–15%); 2 holds and is beaten (expected 2–5%); 3 holds and is beaten (expected 1–3%), where locally it had read `~`; 4 holds, in order; 5 holds. The local reading of forecast 3 was the machine's, not the mechanism's.
+
+**What the two beats say about the attribution.** The forecast priced every entry at the same thing, two calls and their spills, and scaled each row by its share of structural entries. Janus says the saving per entry was not uniform. Dividing each row's fall by its entries, on approximate bases (R1's and E2a's janus medians carried through the earlier tasks' percentages, so arithmetic and not a measurement), gives:
+
+| row | structural entries per request | saved per entry |
+|---|---|---|
+| `/big` p3serve, all of them loop headers | 4.20 M | about 16 ns |
+| `/proxy` | 3.25 M | about 7 ns |
+| `/big` p3svc, 7% of them loops | 30.1 M | about 3 ns |
+
+So an entry did not cost two calls on janus; a loop header in `p3serve`'s tight loop cost several times what a block in Go's dispatch nest did. The arm's other changes are the candidates for the difference: on main a loop's label was built twice, the block's literal and then the loop's over it, and the label was assembled in a stack temporary that the push then copies; and without the two calls the loop's code around the arm is allocated differently. **None of these is measured here**, and the record does not choose among them. What it does establish is that a structural share is not a cost model for a block entry, which is a lesson for the next forecast of this shape: price the entry by its kind, loop or block, and by the code around it.
+
 ## Rollback
 
 Revert the implementation commit: the arms call `endOf` and `blockArity` as before. `IsEmptyBlockType` and the lanes' `endAt` have no other caller.
