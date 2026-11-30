@@ -98,9 +98,24 @@ func contextGet(h *asyncHandles, slot uint32) interp.CanonFunc {
 	}
 }
 
+// asyncBuiltinArgsScoped reports whether an async built-in's impl keeps no part of its argument slice past its return,
+// which the walk tells the engine through `interp.CanonOptions.ScopedArgs` so that the slice is lent from the calling
+// stack rather than made for each call (ADR 0144). It is `context.get`, which reads no argument, and `context.set`,
+// which reads one word: 719 of the 739 canon calls a wit-bindgen guest's hello request made on main, where every one
+// made its own slice.
+//
+// **An opcode joins only with an impl that cannot keep its arguments**: no sub-slice stored, handed to a goroutine,
+// or captured by a closure that outlives the call. A lent slice the impl kept would be the next scoped call's
+// arguments, with no error.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): answer false for both, and BenchmarkServeHelloRequest/fixture=p3serve reads
+// 1367 allocs/op where it reads 932: context.set's argument slice, about 435 a request. The lending itself is witnessed
+// in internal/interp (TestAWarmCanonCallAllocatesNoCallerOrArguments, and the reentrancy and concurrency rows beside it).
+func asyncBuiltinArgsScoped(op byte) bool { return op == 0x0a || op == 0x0b }
+
 // contextSet implements `canon context.set` (0xb, definitions.py:canon_context_set) for a static slot: write the value
 // (a runtime i32 arg) into the calling agent's context slot — the lift task's under an async lift, else the
-// caller's stack's.
+// caller's stack's. Its argument slice is lent (asyncBuiltinArgsScoped), and it reads the one word and keeps nothing.
 func contextSet(h *asyncHandles, slot uint32) interp.CanonFunc {
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		if len(args) < 1 {

@@ -638,7 +638,22 @@ func callerTask(h *asyncHandles, c *interp.CanonCaller) *liftTask {
 
 // taskReturn's `res` and `resAt` are the instance's table of host-resource handles and its walker's type
 // resolver, for an `own<R>` in the result (ADR 0136): the lift moves it out of `res` into the caller's table.
+//
+// **The result's codec type is resolved here, at bind, once per instance per built-in** (ADR 0144). It was resolved on
+// every task.return, a walk of the declared result each time: a wit-bindgen guest's handle returns a
+// `result<own<response>, error-code>`. It is a function of `resultT` alone, which the walk resolved and nothing writes
+// after, and the closure is published with the instance, so its callers read it without a lock. A result the codec
+// cannot carry still binds, and each call traps as it did, with the error kept from here.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): resolve it inside the closure again, and
+// TestTaskReturnLiftsByTheTypeItWasBoundWith lifts by the type the declaration was changed to after the bind, trapping
+// "task.return for a string value has 1 flat value(s) left, want 2".
 func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt func(uint32) *hostResource) interp.CanonFunc {
+	var resultCT canon.Type
+	var resultErr error
+	if resultT != nil {
+		resultCT, resultErr = canonTypeOf(*resultT)
+	}
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		// The CALLER's task, the reference's `current_task()` (#1013), looked up before h.mu. **Before the lift
 		// now** (ADR 0136), which is the reference's order too (def:canon_task_return:"task = current_task()"):
@@ -658,7 +673,7 @@ func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt fun
 		// guest's heap. Here it could not lift its own argument.
 		var lifted *canon.Value
 		if resultT != nil {
-			v, err := liftTaskReturnValue(c, *resultT, args, ownsInto(task.held, res, resAt))
+			v, err := liftTaskReturnAs(c, resultCT, resultErr, args, ownsInto(task.held, res, resAt))
 			if err != nil {
 				return nil, err
 			}
@@ -733,7 +748,10 @@ func ownsInto(to, from *hostResources, resAt func(uint32) *hostResource) ownLift
 	}
 }
 
-// liftTaskReturnValue lifts `task.return`'s flat arguments into a component value.
+// liftTaskReturnAs lifts `task.return`'s flat arguments into a component value of type `ct`, or traps with `err`, the
+// error converting the declared result to `ct`. Both are resolved by the caller: `taskReturn`'s, at bind (ADR 0144).
+// This was `liftTaskReturnValue(c, vt, …)`, which converted the declared result on every call; that form is now the
+// tests' (taskreturnlift_test.go), since no engine path calls it.
 //
 // # Scope: what a FLAT lift can carry without a per-element load
 //
@@ -763,8 +781,7 @@ func ownsInto(to, from *hostResources, resAt func(uint32) *hostResource) ownLift
 //
 // `owns` is the own lift (ADR 0136): an `own<R>` anywhere in the result is lifted through it, and refused by name
 // when it is nil.
-func liftTaskReturnValue(c *interp.CanonCaller, vt ValType, args []interp.Value, owns ownLift) (canon.Value, error) {
-	ct, err := canonTypeOf(vt)
+func liftTaskReturnAs(c *interp.CanonCaller, ct canon.Type, err error, args []interp.Value, owns ownLift) (canon.Value, error) {
 	if err != nil {
 		return canon.Value{}, &interp.Trap{Reason: fmt.Sprintf(
 			"task.return declares a result this engine's Canonical ABI cannot lift: %v", err)}

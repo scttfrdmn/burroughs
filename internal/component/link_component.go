@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	bin "github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
@@ -75,6 +76,44 @@ type compFunc struct {
 	// **That arm passed without `-race`** — the crossing is timing-dependent, so asserting per-caller
 	// values was necessary and not sufficient to find it. The result now travels back as a return value,
 	// which is per-call by construction rather than by locking.
+
+	// sigOnce and sigFacts are the codec's reading of `sig`, resolved on the export's first call and read by every
+	// call after (sigTypes, ADR 0144). Unlike the result above, they are a function of `sig` alone, so every caller
+	// would compute the same facts, and the Once writes them before any caller reads them.
+	sigOnce  sync.Once
+	sigFacts liftSigFacts
+}
+
+// liftSigFacts is what an export call asks the codec about its signature: whether it can carry it, and the declared
+// result's codec type. Both are functions of `sig` alone, which the walk resolved at bind and nothing writes after.
+type liftSigFacts struct {
+	unmodeledKind ValKind // canonSigUnmodeled's answer
+	unmodeled     bool
+	result        canon.Type // canonTypeOf(*sig.Result), when sig declares a result
+	resultErr     error
+}
+
+// sigTypes is f's signature facts, resolved once (ADR 0144). They were resolved on every export call: CallValues and a
+// served request each walked the signature to ask whether the codec could carry it, and walked the result again to
+// check a task.return's lifted value against it, so a wit-bindgen guest's hello request walked its handle signature
+// three times.
+//
+// **Once per compFunc, on its first call, and not at bind**, which is where `sig` is resolved: a compFunc is per
+// instance and shared by that instance's concurrent callers, so the facts are written once under the Once, before any
+// reader; and a test builds a compFunc by literal, so a fact a constructor could skip is derived where it is read.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): resolve them on every call, and TestAWarmHostCallBuildsNoCanonType reads 3
+// allocations a read of its signature's facts, a list parameter and a record result, where it wants 0.
+func (f *compFunc) sigTypes() *liftSigFacts {
+	f.sigOnce.Do(f.resolveSigFacts)
+	return &f.sigFacts
+}
+
+func (f *compFunc) resolveSigFacts() {
+	f.sigFacts.unmodeledKind, f.sigFacts.unmodeled = canonSigUnmodeled(f.sig)
+	if f.sig != nil && f.sig.Result != nil {
+		f.sigFacts.result, f.sigFacts.resultErr = canonTypeOf(*f.sig.Result)
+	}
 }
 
 // invoke runs the func and discards any resolution. Its callers are the lift-loop tests: `run()` was one until

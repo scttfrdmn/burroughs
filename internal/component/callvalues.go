@@ -103,9 +103,12 @@ func (in *Instantiated) callValues(ctx context.Context, name string, args ...can
 	// `unmodeledInSig` is deliberately NOT retired: it is consulted at **instantiate** for every
 	// implemented lower, so changing its verdict changes which components load. That is its own slice with
 	// its own witness, and `TestTheBridgeAndTheUnmodeledPredicateAgree` pins the two together until then.
-	if k, bad := canonSigUnmodeled(fn.sig); bad {
+	//
+	// The facts are the compFunc's, resolved on its first call (sigTypes, ADR 0144).
+	facts := fn.sigTypes()
+	if facts.unmodeled {
 		return nil, fmt.Errorf("%w: export %q carries %s, which this engine's Canonical ABI does not model",
-			ErrUnsupportedForm, name, valKindName(k))
+			ErrUnsupportedForm, name, valKindName(facts.unmodeledKind))
 	}
 	// **An own in an async export's result is refused before the call** (ADR 0136). Its `task.return` moves the
 	// own out of the guest's table into its caller's, and this caller has none (a host call has one, through
@@ -134,7 +137,7 @@ func (in *Instantiated) callValues(ctx context.Context, name string, args ...can
 	if err != nil {
 		return nil, err
 	}
-	return liftFlatResult(name, fn.sig, resolved)
+	return liftFlatResultAs(name, fn.sig, facts.result, facts.resultErr, resolved)
 }
 
 // liftedOrFlat is the rule `liftResult` exists to state: **an eagerly-lifted value wins.**
@@ -144,6 +147,18 @@ func (in *Instantiated) callValues(ctx context.Context, name string, args ...can
 // words remain the answer where there was nothing to lift eagerly: a sync lift, which has no
 // `task.return` at all.
 func liftFlatResult(name string, sig *FuncType, res liftResult) ([]canon.Value, error) {
+	var want canon.Type
+	var werr error
+	if res.lifted != nil && sig != nil && sig.Result != nil {
+		want, werr = canonTypeOf(*sig.Result)
+	}
+	return liftFlatResultAs(name, sig, want, werr, res)
+}
+
+// liftFlatResultAs is liftFlatResult with the declared result's codec type, and the error converting it, resolved by
+// the caller: an export call's are its compFunc's, resolved once (sigTypes, ADR 0144). They are read only for a lifted
+// value.
+func liftFlatResultAs(name string, sig *FuncType, want canon.Type, werr error, res liftResult) ([]canon.Value, error) {
 	if res.lifted != nil {
 		// The declared result still has to agree with what arrived — a lifted value of the wrong type
 		// would be the mis-typing this whole path exists to refuse, just sourced from the guest.
@@ -151,7 +166,6 @@ func liftFlatResult(name string, sig *FuncType, res liftResult) ([]canon.Value, 
 			return nil, fmt.Errorf("%w: export %q declares no result but its task.return lifted a %s",
 				ErrUnsupportedForm, name, res.lifted.Type)
 		}
-		want, werr := canonTypeOf(*sig.Result)
 		if werr != nil {
 			return nil, fmt.Errorf("%w: export %q's declared result cannot be carried: %w",
 				ErrUnsupportedForm, name, werr)

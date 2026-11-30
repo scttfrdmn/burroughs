@@ -84,9 +84,12 @@ func (in *Instantiated) callReturningBody(ctx context.Context, name string, held
 		return fmt.Errorf("%w: export %q is a sync lift; a host call answered at task.return is for an async "+
 			"(callback) lift, and CallValues carries a sync one", ErrUnsupportedForm, name)
 	}
-	if k, bad := canonSigUnmodeled(fn.sig); bad {
+	// The signature's facts are the compFunc's, resolved on its first call (sigTypes, ADR 0144): a served request
+	// walked the handle's signature here and again at its task.return, on every request.
+	facts := fn.sigTypes()
+	if facts.unmodeled {
 		return fmt.Errorf("%w: export %q carries %s, which this engine's Canonical ABI does not model",
-			ErrUnsupportedForm, name, valKindName(k))
+			ErrUnsupportedForm, name, valKindName(facts.unmodeledKind))
 	}
 	flat, pend, err := lowerFlatArgsWith(name, fn.sig, args, hostOwnArg(name, fn, held))
 	if err != nil {
@@ -99,7 +102,7 @@ func (in *Instantiated) callReturningBody(ctx context.Context, name string, held
 	// and the host is not answered.
 	var answerErr error
 	task.onReturn = func(r liftResult, _ *cmThread) {
-		vals, lerr := liftFlatResult(name, fn.sig, r)
+		vals, lerr := liftFlatResultAs(name, fn.sig, facts.result, facts.resultErr, r)
 		if lerr != nil {
 			answerErr = lerr
 			return

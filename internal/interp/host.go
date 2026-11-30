@@ -401,6 +401,10 @@ type hostFunc struct {
 	canon          CanonFunc
 	realloc        *Extern
 	stringEncoding string
+
+	// scopedArgs is `CanonOptions.ScopedArgs`: this adapter's impl keeps no part of its argument slice past its
+	// return, so `callAdapter` lends it one from the calling stack ([ADR 0144]).
+	scopedArgs bool
 }
 
 // HostExtern makes an `Extern` that satisfies a function import with an embedder's Go function.
@@ -447,10 +451,19 @@ type CanonFunc func(*CanonCaller, []Value) ([]Value, error)
 // Realloc are the memory and `cabi_realloc` the lower names; each is nil when the lower omits it (a
 // lower with no result to lower into guest memory needs neither). StringEncoding defaults to utf-8.
 // Post-return is intentionally not here: it is a `canon lift` option, not a lower's.
+//
+// ScopedArgs is not a canon option. It is the binder's statement that the impl reads its argument slice only during
+// the call and keeps no part of it, no sub-slice and nothing that captures one, so the engine may lend it a slice of
+// the calling stack and take it back when the impl returns ([ADR 0144]). A binding that does not say so gets a slice
+// of its own, as every binding did: an impl that keeps its arguments (an async lower hands `onStart`'s to a
+// goroutine) must never set it.
+//
+// [ADR 0144]: ../../docs/decisions/0144-a-canon-calls-caller-is-built-once-per-stack-depth-and-never-written-a-type-its-signature-fixes-is-resolved-once-and-a-served-bodys-buffer-is-pooled.md
 type CanonOptions struct {
 	Memory         *Extern
 	Realloc        *Extern
 	StringEncoding string
+	ScopedArgs     bool
 }
 
 // CanonLowerExtern makes the canonical-ABI adapter extern for a canon lower (ADR 0084, §5 H-2 amended).
@@ -476,6 +489,7 @@ func CanonLowerExtern(ft binary.FuncType, fn CanonFunc, opts CanonOptions) Exter
 		mem:            opts.Memory,
 		realloc:        opts.Realloc,
 		stringEncoding: opts.StringEncoding,
+		scopedArgs:     opts.ScopedArgs,
 	}}
 }
 
@@ -686,8 +700,23 @@ func (in *Instance) callAdapter(h *hostFunc, st *stack, depth int) error {
 	}
 	defer w.endHostCall()
 
-	args, err := hostArgs(st, h.ft.Params)
-	if err != nil {
+	// **A scoped binding's arguments are lent from the stack, and every other binding's are its own** ([ADR
+	// 0144]). An impl may keep its argument slice past its return: an async lower hands `onStart`'s parameters,
+	// a sub-slice of it, to a goroutine. Which impls keep theirs is not enumerated, so a lent window is only for
+	// a binding whose `CanonOptions.ScopedArgs` says its impl keeps none, and it is given back as soon as the
+	// impl returns, whatever it returns. A realloc's calls take windows above it.
+	//
+	// NEUTER, run (2026-11-30, darwin/arm64): make the slice for a scoped binding too, and
+	// TestAWarmCanonCallAllocatesNoCallerOrArguments reads 1.00 allocations a call.
+	var args []Value
+	argMark := -1
+	if h.scopedArgs {
+		args, argMark = st.lendArgs(len(h.ft.Params))
+	} else {
+		args = make([]Value, len(h.ft.Params))
+	}
+	if err := hostArgsInto(st, h.ft.Params, args); err != nil {
+		st.giveArgs(argMark)
 		return err
 	}
 
@@ -699,13 +728,104 @@ func (in *Instance) callAdapter(h *hostFunc, st *stack, depth int) error {
 			mem, memErr = nil, fmt.Errorf("%w: a canon lower's bound memory is nil", ErrEngineInvariant)
 		}
 	}
-	cc := newCanonCaller(t.context(), t.threadID(), mem, memErr, h.realloc, t, st, depth)
+	cc := st.canonCaller(t.context(), t.threadID(), mem, memErr, h.realloc, t, depth)
 
 	results, callErr := h.canon(cc, args)
+	st.giveArgs(argMark)
 	if callErr != nil {
 		return fmt.Errorf("%w: %w", ErrHostTrap, callErr)
 	}
 	return in.pushHostResults(st, h.ft.Results, results)
+}
+
+// canonCaller is the caller for a canon call at `depth` on this stack with these inputs: the one the last canon
+// call at that depth built, if its inputs are these, or a new one, which takes the depth's slot ([ADR 0144]).
+//
+// # A caller is never written after it is built, and that is what makes reusing one safe
+//
+// A `CanonCaller` outlives its call by design: a future's and a stream's ends, a host stream copy and a served
+// response store the one they were handed, and read and write guest memory through it when a completion comes,
+// often on another agent or a host goroutine. A caller reused by writing into it would hand a stored one the next
+// call's stack, depth, memory and realloc, with no error. So a slot is only ever *replaced*: the caller it held is
+// left as it was, to whoever stored it, and a reused caller is one whose every field is what a new one would have
+// had.
+//
+// **The key is every input `newCanonCaller` takes.** The slot fixes two, the stack and the depth, and the other
+// five are compared. So a field added to `CanonCaller` or `Caller` must be added to the comparison, or two calls
+// that differ in it would share a caller. A call whose memory came with an error builds its own caller and takes no
+// slot, because comparing it would compare error values. The context is compared as an interface, which is sound
+// because a thread's is `context.WithCancel`'s or `context.Background()` (`thread.context`), and both are comparable.
+//
+// **Nothing compares two callers by identity**, so a call that reuses one cannot be told from a call that built it.
+//
+// **A realloc's calls are at deeper depths**, since the realloc's frame is entered at the adapter's depth and its
+// calls are made one deeper, so a re-entry on this stack does not take the adapter's slot. It could not change the
+// adapter's caller if it did: replacing a slot writes no caller.
+//
+// NEUTERS, each run (2026-11-30, darwin/arm64) and each failing a different witness:
+//   - build a new caller on every call: TestAWarmCanonCallAllocatesNoCallerOrArguments reads 1.00 allocations a call,
+//     and TestACanonCallersKeyIsEveryInputItsConstructorTakes says the same inputs built a second caller;
+//   - compare the memory alone: the key witness's context, thread id, realloc and thread rows each reuse the slot's
+//     caller, and every other witness passes, since none varies another input at one depth;
+//   - write a new caller into the slot's old one rather than replacing the slot: TestAStoredCanonCallerKeepsItsFields
+//     reads every caller `keep` stored naming `other`'s realloc;
+//   - one slot for the whole stack, written in place: TestAReentryThroughReallocKeepsTheAdaptersCallerAndArguments
+//     reads each outer adapter's caller at its nested call's depth;
+//   - the slots shared by every stack, as a store on the thread or the binding would be:
+//     TestConcurrentCanonCallsOnOneInstanceShareNothing traps "unreachable" in most of its agents, each having read
+//     another agent's context, and under -race reports a data race in this function.
+//
+// [ADR 0144]: ../../docs/decisions/0144-a-canon-calls-caller-is-built-once-per-stack-depth-and-never-written-a-type-its-signature-fixes-is-resolved-once-and-a-served-bodys-buffer-is-pooled.md
+func (s *stack) canonCaller(ctx context.Context, tid ThreadID, mem *memory, memErr error, realloc *Extern, t *thread, depth int) *CanonCaller {
+	if memErr != nil {
+		return newCanonCaller(ctx, tid, mem, memErr, realloc, t, s, depth)
+	}
+	if depth < len(s.canonCallers) {
+		if c := s.canonCallers[depth]; c != nil && c.mem == mem && c.memErr == nil && c.realloc == realloc &&
+			c.t == t && c.tid == tid && c.ctx == ctx {
+			return c
+		}
+	}
+	for len(s.canonCallers) <= depth {
+		s.canonCallers = append(s.canonCallers, nil)
+	}
+	c := newCanonCaller(ctx, tid, mem, memErr, realloc, t, s, depth)
+	s.canonCallers[depth] = c
+	return c
+}
+
+// minArgRegion is the first array a stack's argument region gets, in values: a scoped binding takes one or two.
+const minArgRegion = 8
+
+// lendArgs reserves the next n values of the stack's argument region for a scoped binding's arguments, and returns
+// them with the mark `giveArgs` gives them back to ([ADR 0144]). It is `takeLocals`'s design over `Value`s: the
+// window is a three-index slice, so no append through it reaches the next window, and growing the region makes a new
+// array and copies nothing, since a live window stays in whichever array was current when it was taken. A `Value`
+// holds no pointer, so a window left in an old array keeps nothing alive. `hostArgsInto` writes every value in it.
+//
+// **A panic through the call skips the give-back**, as it skips `enterFrame`'s, and for ADR 0143's reason that is
+// sound: every `recover` on a non-test path ends the run whose stack it unwound, so the stack is never run again.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): lend every window from the bottom of the region, and
+// TestAReentryThroughReallocKeepsTheAdaptersCallerAndArguments reads each nesting adapter's arguments, after its
+// re-entries, as a call above it left them: lower(2) reads (1, 107) where it was entered with (2, 207).
+//
+// [ADR 0144]: ../../docs/decisions/0144-a-canon-calls-caller-is-built-once-per-stack-depth-and-never-written-a-type-its-signature-fixes-is-resolved-once-and-a-served-bodys-buffer-is-pooled.md
+func (s *stack) lendArgs(n int) (args []Value, mark int) {
+	mark = len(s.argRegion)
+	end := mark + n
+	if end > cap(s.argRegion) {
+		s.argRegion = make([]Value, mark, max(2*cap(s.argRegion), end, minArgRegion))
+	}
+	s.argRegion = s.argRegion[:end]
+	return s.argRegion[mark:end:end], mark
+}
+
+// giveArgs gives back the window `lendArgs` lent at mark. A mark below zero is a binding that was lent nothing.
+func (s *stack) giveArgs(mark int) {
+	if mark >= 0 {
+		s.argRegion = s.argRegion[:mark]
+	}
 }
 
 // CanonCaller is what a canonical-ABI adapter's impl is told about its call: everything a `Caller` is
@@ -713,21 +833,27 @@ func (in *Instance) callAdapter(h *hostFunc, st *stack, depth int) error {
 // guest execution. It is the type §5 H-2's amendment authorizes to re-enter the guest, and an embedder
 // `HostFunc` never receives one — that is how the carve-out stays confined to the engine's own ABI
 // machinery.
+//
+// **Nothing writes a `CanonCaller` after `newCanonCaller` returns it**, and `stack.canonCaller` depends on it: a
+// caller is reused by every canon call at its depth on its stack whose inputs are its own ([ADR 0144]). The `Caller`
+// is embedded by value, so a caller is one object; it was a pointer, and so two.
+//
+// [ADR 0144]: ../../docs/decisions/0144-a-canon-calls-caller-is-built-once-per-stack-depth-and-never-written-a-type-its-signature-fixes-is-resolved-once-and-a-served-bodys-buffer-is-pooled.md
 type CanonCaller struct {
-	*Caller
+	Caller
 	realloc *Extern
 	t       *thread
 	st      *stack
 	depth   int
 }
 
-// newCanonCaller builds the canonical-ABI adapter's caller. `callAdapter` and the test harness
-// (NewCanonCallerForTest) both go through it, so a test drives the *same* caller shape production does —
+// newCanonCaller builds the canonical-ABI adapter's caller. `callAdapter` (through `stack.canonCaller`) and the test
+// harness (NewCanonCallerForTest) both go through it, so a test drives the *same* caller shape production does —
 // same options bundle, same memory binding — rather than a parallel convenience constructor that could
 // pass tests against a caller no guest produces.
 func newCanonCaller(ctx context.Context, tid ThreadID, mem *memory, memErr error, realloc *Extern, t *thread, st *stack, depth int) *CanonCaller {
 	return &CanonCaller{
-		Caller:  &Caller{ctx: ctx, tid: tid, mem: mem, memErr: memErr},
+		Caller:  Caller{ctx: ctx, tid: tid, mem: mem, memErr: memErr},
 		realloc: realloc,
 		t:       t,
 		st:      st,
@@ -937,28 +1063,39 @@ func (c *CanonCaller) Blocking(fn func() error) error {
 // one-argument function and for any function whose parameters are all the same value.
 func hostArgs(st *stack, params []binary.ValType) ([]Value, error) {
 	args := make([]Value, len(params))
+	if err := hostArgsInto(st, params, args); err != nil {
+		return nil, err
+	}
+	return args, nil
+}
+
+// hostArgsInto is `hostArgs` into a slice the caller supplies, which is `len(params)` long: the embedder's fresh one,
+// or a scoped canon binding's window lent from the stack ([ADR 0144], `callAdapter`).
+//
+// [ADR 0144]: ../../docs/decisions/0144-a-canon-calls-caller-is-built-once-per-stack-depth-and-never-written-a-type-its-signature-fixes-is-resolved-once-and-a-served-bodys-buffer-is-pooled.md
+func hostArgsInto(st *stack, params []binary.ValType, args []Value) error {
 	for i := len(params) - 1; i >= 0; i-- {
 		p := params[i]
 		switch {
 		case p.IsRef():
 			if err := st.needRef(1); err != nil {
-				return nil, err
+				return err
 			}
 			args[i] = fromRef(st.popRef(), p)
 		case p == binary.V128:
 			if err := st.needNum(1); err != nil {
-				return nil, err
+				return err
 			}
 			hi, lo := st.popV128()
 			args[i] = Value{Type: p, Bits: lo, Hi: hi}
 		default:
 			if err := st.needNum(1); err != nil {
-				return nil, err
+				return err
 			}
 			args[i] = Value{Type: p, Bits: st.popNum()}
 		}
 	}
-	return args, nil
+	return nil
 }
 
 // pushHostResults puts the host's results on the shared stack in declaration order, having first
@@ -990,7 +1127,15 @@ func (in *Instance) pushHostResults(st *stack, want []binary.ValType, got []Valu
 		return fmt.Errorf("%w: declares %d result(s) and returned %d",
 			ErrHostSignature, len(want), len(got))
 	}
-	refs := make([]ref, len(want))
+	// refs carries a converted reference result from this loop to the push loop, so it is made at the first
+	// reference result and not before ([ADR 0144]): a canon adapter's results are never references, and every call
+	// made it.
+	//
+	// NEUTER, run (2026-11-30, darwin/arm64): make it before the loop again, and
+	// TestAWarmCanonCallAllocatesNoCallerOrArguments reads 1.00 allocations a call.
+	//
+	// [ADR 0144]: ../../docs/decisions/0144-a-canon-calls-caller-is-built-once-per-stack-depth-and-never-written-a-type-its-signature-fixes-is-resolved-once-and-a-served-bodys-buffer-is-pooled.md
+	var refs []ref
 	for i, w := range want {
 		if w.IsRef() {
 			if !got[i].Type.IsRef() {
@@ -1018,6 +1163,9 @@ func (in *Instance) pushHostResults(st *stack, want []binary.ValType, got []Valu
 			if !matchRefType(dyn, castTarget(w, in.mod)) {
 				return fmt.Errorf("%w: result %d is %s and returned %s",
 					ErrHostSignature, i, w, dyn)
+			}
+			if refs == nil {
+				refs = make([]ref, len(want))
 			}
 			refs[i] = r
 			continue

@@ -26,7 +26,7 @@ Two probes, both darwin/arm64, go1.26.11, unmeasured, and neither committed:
 | `pushHostResults`'s `refs` | 286 | 13.4 kB | — |
 | `context.get`'s result slice | 280 | 13.1 kB | — |
 
-The benchmark reads 3808 allocs/op and about 372 kB/op for p3serve hello on the same machine, client and server together. So these sites are about four objects in five, and about three bytes in five, of a Rust hello request.
+The benchmark reads 3808 allocs/op and about 372 kB/op for p3serve hello on the same machine, client and server together. So these sites are about four objects in five, and about three bytes in five, of a Rust hello request. *(Corrected in the implementation commit: the table sums to 3269 objects and 241.6 kB, which is about six in seven and two in three.)*
 
 **Why each is per call:**
 
@@ -38,7 +38,7 @@ The benchmark reads 3808 allocs/op and about 372 kB/op for p3serve hello on the 
 
 ### What may own a cached thing, and what must not
 
-Six candidates. Three are ruled out for what shares them:
+Six candidates, and what each may hold follows from what shares it:
 
 - **The loaded form** (ADR 0141): shared by every instance a component makes, and written by nothing after load. Nothing here goes on it.
 - **`hostFunc`, a `compFunc`, and a bound `CanonFunc`'s closure**: per instance, built by that instance's walk, and shared by every concurrent caller of the import or export. A `compFunc` once held a per-call result and two callers read each other's (#869, `compFunc`'s comment). So they may hold only values that are never written after they are first made.
@@ -104,7 +104,7 @@ Six candidates. Three are ruled out for what shares them:
 
 ### The arguments
 
-- `CanonOptions.ScopedArgs` reaches `hostFunc.scopedArgs`. `callAdapter` takes a scoped binding's arguments from `stack.hostArgs`, a region of `Value`s, as a three-index window at its top, and gives the window back when the call returns, whatever it returns. A realloc's calls take windows above it. Growing the region makes a new array and copies nothing into it, for `takeLocals`'s reason: a live window is in whichever array was current when it was taken.
+- `CanonOptions.ScopedArgs` reaches `hostFunc.scopedArgs`. `callAdapter` takes a scoped binding's arguments from `stack.argRegion` (named `stack.hostArgs` here until the implementation commit, which is a function's name), a region of `Value`s, as a three-index window at its top, and gives the window back when the call returns, whatever it returns. A realloc's calls take windows above it. Growing the region makes a new array and copies nothing into it, for `takeLocals`'s reason: a live window is in whichever array was current when it was taken.
 - **`callHost`, the embedder's path, is unchanged:** an embedder's `HostFunc` keeps a fresh `[]Value`, which ADR 0069 chose.
 
 ### Where each is, and why it is safe under E1 and under threads
@@ -158,6 +158,41 @@ The measured A/B is taken on janus outside this slice, on R1's rows in pueue's `
 4. **No Serve row's sec/op rises by more than 2%** at p < 0.05. Every canon call pays the caller comparison, and the BigBody rows make the most calls.
 
 A forecast beaten by more than its margin is still a finding about the attribution, and is said so.
+
+## As built
+
+*Written in the implementation commit, after the forecast above was committed alone. The forecast is not touched.*
+
+### The witnesses
+
+*Consequences* names four. The slice built eight, because the caller's safety rests on three separate claims and each needs a witness that fails on its own neuter:
+
+| witness | package | fails under |
+|---|---|---|
+| `TestAWarmCanonCallAllocatesNoCallerOrArguments` | interp | a caller built per call; a scoped binding's slice made; `refs` made before the loop (each 1.00 allocations a call) |
+| `TestAStoredCanonCallerKeepsItsFields` | interp | a new caller written into the slot's old one |
+| `TestACanonCallersKeyIsEveryInputItsConstructorTakes` | interp | the key reduced to the memory; a field added to `CanonCaller` or `Caller` |
+| `TestAReentryThroughReallocKeepsTheAdaptersCallerAndArguments` | interp | windows lent from the bottom of the region; one caller per stack written in place |
+| `TestConcurrentCanonCallsOnOneInstanceShareNothing`, `-race` | interp | the slots shared by every stack (races, and agents reading each other's context) |
+| `TestAWarmHostCallBuildsNoCanonType` | component | error-code built per read (17 allocations); the whole host set per read (524); a `compFunc`'s facts per read (3) |
+| `TestTaskReturnLiftsByTheTypeItWasBoundWith` | component | the result type resolved in the closure |
+| `TestAServedBodysBufferIsNotMadePerResponse` | component | the buffer made per response (67859 bytes a response) |
+
+The component's choice of `context.get` and `context.set` as scoped is read on the benchmark: with both unscoped, `BenchmarkServeHelloRequest/fixture=p3serve` reads 1367 allocs/op where this build reads 932. Every neuter is recorded at its site, darwin/arm64, 2026-11-30.
+
+### The forecast's basis, read again
+
+Forecast 1's basis reads the table as *"about 3100 of its 3808 objects and about 225 kB of its 372 kB"*. The table sums to 3269 objects and 241.6 kB. So the basis understated what the sites hold, and the forecast's margins were set against the smaller figure. The forecast stands as registered.
+
+### Local, unmeasured
+
+The same allocation profile as the context's, diffed across 100 warm p3serve hello requests on this build: `newCanonCaller` reads 58 objects a request, from about 739 calls, and the slots' own growth 21. The 58 are a depth's first call on each of a request's four stacks and a change of binding at a depth. So a slot holds one caller, and a second per slot was not needed. `context.get`'s result slice (280) and the `task.return` variant lift's flattening and despecializing (about 135) are now the largest canon costs left. The benchmark's allocs/op and B/op are in the CHANGELOG entry; this machine's sec/op is not a result.
+
+### Found, and not changed here
+
+- **`resolveCallIndirect` formats an error context on every `call_indirect`**: `funcRefTarget(r, fmt.Sprintf("table slot %d", i))`. It is about 47 objects a p3serve hello request and about 166 a p3svc one, by the same profile. It is the interpreter's call path, not a canon one, and E5 is working the dispatch loop beside it.
+- **`return_call` to a canon adapter calls `callHost`**, whose `h.fn` is nil for an adapter (`exec.go`'s `opReturnCall` host arm; `return_call_indirect` and `return_call_ref` refuse a host callee by name). Nothing in the suites this slice ran reaches it, and it is in E5's file.
+- **ADR 0143's per-`Invoke` label array** (`roomForLabels`) is now the largest allocation of a p3serve hello request, at about 64 kB of its 146 kB, and about 185 kB of a p3svc one. It is E2a's named per-`Invoke` cost, and not this row's.
 
 ## Rollback
 

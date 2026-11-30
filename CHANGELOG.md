@@ -147,6 +147,39 @@ says what it now requires and what it gives up.
     postscripts, the second recording that its sentinel check's cost was paid on every frame entry, not only on the
     error return.
 
+- **A warm canon call allocates no caller, a scoped built-in's arguments are lent from its stack, a type a host's WIT
+  or a signature fixes is built once, and a served body's buffer is pooled** (ADR 0144, E2b of
+  [#1426](https://github.com/scttfrdmn/burroughs/issues/1426)). R1 ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423))
+  put canon crossings at 19.3% of a wit-bindgen guest's hello request. On main that request made about 739 canon calls,
+  719 of them `context.get` and `context.set`. Locally, and unmeasured, `BenchmarkServeHelloRequest/fixture=p3serve`
+  reads 932 allocs/op and about 146 kB/op where main reads 3808 and 372 kB, and `fixture=p3svc` about 409 kB/op where
+  main reads 539 kB (medians of three alternated rounds).
+  - **A canon call's caller is built once per stack and call depth, and never written.** `stack.canonCaller` reuses the
+    caller the depth's last call built when every input `newCanonCaller` takes is the same, and otherwise puts a new one
+    in the slot. A future's and a stream's ends, a host stream copy and a served response store their caller for a
+    later completion, so a caller is replaced and never rewritten. `CanonCaller` embeds `Caller` by value, so a caller is
+    one object, where it was two.
+  - **A binding whose impl keeps no part of its arguments is lent them from the stack** (`interp.CanonOptions.ScopedArgs`),
+    and is given them back when it returns. `context.get` and `context.set` set it. Every other binding gets its own
+    slice as before, since an async lower hands its arguments to a goroutine, and an embedder's `HostFunc` is unchanged.
+    `pushHostResults` makes its reference slice only for a reference result.
+  - **Built once:** the HTTP host's error-code, header-error, request-options-error, method and scheme types, the
+    trailers and transmission payloads, their element descriptors and the trailers value's layout, per process; an
+    export signature's codec facts, per `compFunc` on its first call; `task.return`'s result type, at bind. A
+    `canon.Type` is never written after it is built.
+  - **`copyBody`'s 64 KiB buffer comes from a pool**, with the same size, so a body is read, written and flushed as it
+    was.
+  - **Not changed:** the codec's `despecialize` still allocates a variant for each option and enum it lays out, which a
+    `task.return` of a variant result reaches on every request; `context.get` still makes its one-value result slice;
+    and a lowered import's arguments are still its own.
+  - Witnessed in `internal/interp` by `TestAWarmCanonCallAllocatesNoCallerOrArguments`,
+    `TestAStoredCanonCallerKeepsItsFields`, `TestACanonCallersKeyIsEveryInputItsConstructorTakes`,
+    `TestAReentryThroughReallocKeepsTheAdaptersCallerAndArguments` and, under `-race`,
+    `TestConcurrentCanonCallsOnOneInstanceShareNothing`; and in `internal/component` by
+    `TestAWarmHostCallBuildsNoCanonType`, `TestTaskReturnLiftsByTheTypeItWasBoundWith` and
+    `TestAServedBodysBufferIsNotMadePerResponse`. Each neuter is recorded at its site. The board is unchanged in both
+    lanes. The measured A/B on janus, against the forecast ADR 0144 registers, is owed.
+
 - **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
   than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
   `gotEOF` once per connection, so a second connection panicked the package with *"close of closed channel"*, as E3's
