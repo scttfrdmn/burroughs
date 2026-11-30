@@ -1279,6 +1279,12 @@ const (
 	ExternTag    ExternKind = 0x04
 )
 
+// externKinds is how many extern kinds there are, and the length of the per-kind import counts a
+// decoded module carries (`importCounts`, ADR 0142). ExternTag is the last kind. A kind added after it
+// has to move this, and TestImportCountsCoverEveryExternKind fails until it does, so the omission is a
+// failing test rather than an out-of-range index at decode.
+const externKinds = int(ExternTag) + 1
+
 func (k ExternKind) String() string {
 	switch k {
 	case ExternFunc:

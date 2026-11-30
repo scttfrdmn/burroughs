@@ -360,9 +360,10 @@ func TestAtomicModeMatchesTheThreadsReference(t *testing.T) {
 	}
 
 	// **Both spellings of every row.** The reference writes `i32_atomic_load` and this test fed
-	// exactly that, which is the spelling every one of `checkMemop`'s call sites happens to pass for
-	// an atomic row; `signature` passes the dotted form for its own two arms, and the predicate
-	// answered those two spellings differently (`atomicAccess`' doc section has the printed pair).
+	// exactly that, which is the spelling every one of `checkMemop`'s call sites happened to pass for
+	// an atomic row; `signature` passed the dotted form for its own two arms (until ADR 0142, after
+	// which no call site passes a name and `deriveFacts` asks once, on the table's spelling), and the
+	// predicate answered those two spellings differently (`atomicAccess`' doc section has the printed pair).
 	// One spelling was therefore enough to check today's paths and not enough to check the
 	// *predicate*, whose claim is about a name rather than about a separator. Asking both is a
 	// predicate over rows already parsed rather than a second instrument.
