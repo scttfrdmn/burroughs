@@ -270,28 +270,6 @@ type stack struct {
 	nextSeq  uint64
 	tracking bool
 
-	// ctrl is the control-label stack of every frame running on this stack, in call order ([ADR 0143]). A
-	// frame's own labels are `ctrl[base.ctrl:]`, where its `frameBase` records the height it entered at, as
-	// `num` and `refs` hold every frame's operands above each frame's base.
-	//
-	// **It was a local of `runFrame`, nil at entry**, so every call grew it from nothing by append, and a Go
-	// function's entry is a nest of blocks: R1 (#1423) measured that append as 92% of a warm Go request's
-	// bytes. Shared, a run grows it on its first descent and reuses it on every call after.
-	//
-	// **`enterFrame` gives a frame's labels back after every `runFrame` return**, whatever the return carries,
-	// so no arm of `runFrame` truncates on its way out. A frame unwound by a panic skips that, and the stack
-	// is then never run again: every `recover` on a non-test path ends the run whose stack it unwound. A
-	// `recover` that resumed guest code on this stack, or a pool that reused stacks, would have to restore
-	// the height first.
-	//
-	// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
-	ctrl []label
-
-	// locals is the region every non-tail callee's numeric locals are taken from ([ADR 0143]). `invoke`
-	// takes the callee's window from the top with `takeLocals` and truncates back when the callee has
-	// ended, so a warm call allocates no locals. See `takeLocals` for why growing the region copies nothing.
-	locals []uint64
-
 	// t is the thread this stack is executing on — decision 0050's chosen representation for
 	// contract §2's T-4 slot, and the object §§3–5's per-thread state will hang off (see
 	// `thread`, thread.go).
@@ -355,6 +333,39 @@ type stack struct {
 	// realloc runs on its caller's own stack, so it marks exactly that agent's calls, and another agent's
 	// built-ins are inside no realloc. The reference's instance-wide flag has no parallel agents to scope.
 	mayNotLeave int
+
+	// The fields below are ADR 0143's, a frame's storage on its stack, and they are last so that every field
+	// above keeps the offset it had.
+
+	// ctrl and ctrlTop are the label array every frame on this stack takes its control labels from, and
+	// the top of the labels below the frame about to enter ([ADR 0143]). `runFrame` works on its labels
+	// through a local view into the array from its top (the section above `roomForLabels` in control.go
+	// says why a view needs nothing else). Only the capacity of `ctrl` is used; its length stays zero.
+	//
+	// **The labels were a local of `runFrame`, nil at entry**, so every call grew them from nothing by
+	// append, and a Go function's entry is a nest of blocks: R1 (#1423) measured that append as 92% of a
+	// warm Go request's bytes. From the array, a run grows it on its first descent and reuses it after.
+	//
+	// **ctrlTop is set by a caller before each call and put back by `enterFrame` after every `runFrame`
+	// return.** A frame unwound by a panic skips the put-back, and the stack is then never run again: every
+	// `recover` on a non-test path ends the run whose stack it unwound. A `recover` that resumed guest code
+	// on this stack, or a pool that reused stacks, would have to restore it first.
+	//
+	// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
+	ctrl    []label
+	ctrlTop int
+
+	// locals is the region every non-tail callee's numeric locals are taken from ([ADR 0143]). `invoke`
+	// takes the callee's window from the top with `takeLocals` and truncates back when the callee has
+	// ended, so a warm call allocates no locals. See `takeLocals` for why growing the region copies nothing.
+	locals []uint64
+
+	// frames and frameTop are the frame structs of this stack's non-tail calls, one per call depth,
+	// allocated the first time a run reaches that depth and reused by every call at it after
+	// ([ADR 0143], `takeFrame`). On the heap, as `newFrame`'s were: see `takeFrame` for why not on
+	// `invoke`'s Go stack.
+	frames   []*frame
+	frameTop int
 }
 
 // frame is a call's local-variable storage: 0002's parallel-array split applied to *locals*
@@ -557,6 +568,44 @@ func (s *stack) takeLocals(total uint64) (num []uint64, mark int) {
 	// The zero default `make` gave a heap frame, which a reused window does not have.
 	clear(num)
 	return num, mark
+}
+
+// takeFrame is the frame struct for the next non-tail call on this stack: the one this depth used
+// last, or a new one the first time a run reaches the depth ([ADR 0143]). `giveFrame` hands it back.
+//
+// **On the heap, and not a local of `invoke`, which is what the first build of ADR 0143 made it.** A
+// local stays on the Go stack, since neither `enterFrame` nor `runFrame` leaks the pointer, so it costs
+// nothing to allocate, and it was the first suspect when the janus A/B (task 283) read BigBody p3serve
+// 6.39% slower: a darwin CPU profile of that row put more of `getLocal`'s time on the loads through the
+// frame pointer. **That reading did not survive a controlled one.** On a local replica of the row's
+// loop, interleaved ten rounds, a frame on `invoke`'s stack and a frame from here read the same, so
+// darwin/arm64 does not price where the frame is, and the profile's difference was the machine's load.
+//
+// It stays here for amd64's sake, and that reason is an expectation, not a measurement. With the struct
+// on it, the first build's `invoke` had a 0x170-byte amd64 frame against main's 0xd0; from here it is
+// 0x108. So each wasm call moves the Go stack under the frames above it by less than it would, and #1036
+// found janus's hot loop priced by where those frames land. From the heap, the frame is where `newFrame` put it, and a run
+// allocates one per depth it reaches.
+//
+// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
+func (s *stack) takeFrame() *frame {
+	// NEUTER, run (2026-11-29, darwin/arm64): a new(frame) on every call, and TestAWarmCallAllocatesNoLabelsOrLocals
+	// reads 1.00 allocations a call.
+	if s.frameTop == len(s.frames) {
+		s.frames = append(s.frames, new(frame))
+	}
+	f := s.frames[s.frameTop]
+	s.frameTop++
+	return f
+}
+
+// giveFrame hands back the frame `takeFrame` gave out last. A frame with reference locals lets them go
+// here, so a reference a dead frame held is not kept alive until a later call reuses the struct.
+func (s *stack) giveFrame(f *frame) {
+	s.frameTop--
+	if f.refs != nil {
+		f.refs, f.isRef = nil, nil
+	}
 }
 
 // getLocal, setLocal, and teeLocal read/write local index idx, dispatching on the frame's own

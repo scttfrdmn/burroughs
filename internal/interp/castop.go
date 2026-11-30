@@ -584,14 +584,12 @@ func (in *Instance) execRefCast(fn *binary.Func, pc int, st *stack) error {
 // **And the push has to precede `branch()`**, for the reason `br_on_non_null`'s arm states: `branch`
 // does the label's stack surgery, keeping `refArity` references from the top, so an operand pushed
 // after it would sit *above* the surgery rather than inside it — the branch target would receive
-// whatever was underneath. Since this arm cannot branch (it has no frame base), the ordering is
+// whatever was underneath. Since this arm cannot branch (it has no `ctrl`), the ordering is
 // structural rather than remembered: the push is done here and the caller can only branch after.
 //
 // # Why the branch itself is the caller's
 //
-// `execFB` returns an `error`, and branching needs `pc` and the frame's label base, which are
-// `runFrame`'s locals (the labels themselves are the stack's since ADR 0143; the base names this
-// frame's share of them).
+// `execFB` returns an `error`, and branching needs `ctrl` and `pc`, which are `runFrame`'s locals.
 // Splitting at the predicate keeps the semantics — the type test, the stack discipline, the
 // side-table read — in this file with the rest of the family, and leaves `runFrame` doing exactly
 // what its other five branching arms do. The alternative, widening `execFB` to return a branch

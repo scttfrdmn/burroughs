@@ -387,29 +387,63 @@ func (in *Instance) branch(st *stack, ctrl []label, depth uint64) (pc, level int
 // hardest to notice — the shape `popV128`'s named destinations were argued for in `invoke`. Named
 // fields make the transposition unspellable.
 //
-// **`ctrl` joined the two value-stack heights with ADR 0143**: the height of the stack's label
-// stack at the frame's entry, so the frame's own labels are `st.ctrl[base.ctrl:]`. Captured where
-// the other two are and for their reason — the entry height already *is* the base — and given back
-// by `enterFrame`, which truncates `st.ctrl` to it after every `runFrame` return.
+// **`ctrl` joined the two value-stack heights with ADR 0143**: the stack's label top at the frame's
+// entry, `st.ctrlTop`, which is where the frame's own labels start in the label array. Captured where
+// the other two are and for their reason — the entry height already *is* the base — and put back by
+// `enterFrame` after every `runFrame` return.
 type frameBase struct {
 	num  int
 	ref  int
 	ctrl int
 }
 
-// frameLabels is the running frame's own labels, innermost last: the stack's label stack above the
-// frame's base (ADR 0143). What `branch`, `raiseOrCatch` and `catchThrown` are handed, so none of
-// them can see a caller's labels — ADR 0022's *each `runFrame` owns exactly the labels lexically
-// inside its own body*.
-func (s *stack) frameLabels(base frameBase) []label { return s.ctrl[base.ctrl:] }
+// # A frame's labels: a local view into the stack's label region (ADR 0143)
+//
+// `runFrame`'s `ctrl` is a local slice, as it always was, and every block entry, branch, END and
+// catch works on it exactly as it did on main: a push is a plain `append`. What changed is where its
+// array starts: **`ctrl` begins empty at `st.ctrlTop` in the stack's label array, `st.ctrl`**, with
+// the array's capacity above it, so a push writes into storage the stack already owns, and a warm call
+// allocates nothing. It is the locals region's design (`takeLocals`) with a top instead of a length:
+//
+//   - **Nothing reads a frame's labels but the frame**, through its own view. So a view only has to be
+//     its own: no copy is ever made back into the array, and nothing re-reads the array after a call.
+//   - **Before a call that can run guest code on this stack, `st.ctrlTop` is set to the top of the
+//     frame's labels.** The callee's view starts there, so the callee writes only above the caller's
+//     labels, at positions the caller has not filled yet and overwrites only after the call. **This is
+//     the one obligation a call site has**: missing it is a callee writing over its caller's labels.
+//     `enterFrame` puts the top back after every `runFrame` return, so a tail callee starts where the
+//     dying frame did.
+//   - **A view's capacity is the array's, so a push past it moves the view to an array of its own**, by
+//     `append`'s own growth, and a frame entered with less than minLabels of room above its top gets a
+//     new, larger array (`roomForLabels`, which `enterFrame` asks before the frame runs). Neither copies
+//     anything: every live frame keeps the view it has, in whichever array was current when it took
+//     it, exactly as a locals window does.
+//
+// **It was the array itself, read and written through `st` at every label operation, in the first
+// build of ADR 0143**, and the measured A/B (janus, task 283) read BigBody p3serve 6.39% slower. On
+// amd64 that build's push and branch load `st` from its spill slot and load and store the array's
+// header through it, where main's work on `ctrl`'s own spill slots; this form's push, `br_if` and
+// dispatch head are main's code instruction for instruction, spill offsets aside. Two forms between
+// them kept the view on the array (a capacity test on every push; a copy back and a re-take around
+// every call) and read 6–8% and 4–5% slower than main on a local darwin/arm64 replica of that row's
+// loop. This one reads 3–4% slower there, unmeasured, and the part of that left after removing every
+// call arm's store is the view itself: the first build, with no local view, read main's figure on the
+// same replica. ADR 0143's record of the build says what is known and what is not.
 
-// labelDepth is how many labels the running frame has open, which is also the depth that names its
-// implicit function-body label (see opBr).
-func (s *stack) labelDepth(base frameBase) int { return len(s.ctrl) - base.ctrl }
+// minLabels is the room a frame is guaranteed above its top when it enters: enough for an entry nest of
+// blocks without moving its view on most calls. A frame entered with less gets a new label array.
+const minLabels = 16
 
-// cutLabels closes the running frame's labels down to `level` of them, the level `branch` and a
-// matched catch report.
-func (s *stack) cutLabels(base frameBase, level int) { s.ctrl = s.ctrl[:base.ctrl+level] }
+// roomForLabels makes sure the label array has minLabels of room above top, for a frame about to enter
+// there. When it has less it is replaced by a larger one, and nothing is copied: the frames below hold
+// their own views of the old array.
+func (s *stack) roomForLabels(top int) {
+	// NEUTER, run (2026-11-29, darwin/arm64): a new array at every entry, and TestAWarmCallAllocatesNoLabelsOrLocals
+	// reads 1.00 allocations a call.
+	if cap(s.ctrl)-top < minLabels {
+		s.ctrl = make([]label, 0, max(2*cap(s.ctrl), top+minLabels))
+	}
+}
 
 // returnFrom is the stack surgery a return performs: keep the function's results, drop
 // everything else *this frame* left behind.

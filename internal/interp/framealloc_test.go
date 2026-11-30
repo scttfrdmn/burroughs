@@ -10,9 +10,9 @@ import (
 )
 
 // ADR 0143's witnesses: a frame's control labels and numeric locals live on its stack, shared by every frame on it, and
-// the frame owner gives them back when the frame ends. One witness for what that buys (a warm call allocates nothing)
-// and two for what it must not cost (a frame's labels survive a re-entry on its own stack, and a tail chain holds one
-// frame's labels).
+// the frame owner gives back what a frame took when it ends. One witness for what that buys (a warm call allocates
+// nothing) and three for what it must not cost (a frame's labels survive a re-entry on its own stack, a caller's labels
+// survive a callee whose view is in the same array, and a tail chain holds one frame's labels).
 
 // blockCallerSrc is a guest whose `run(n)` makes n calls to `$f`, and `$f` has one parameter and one local and opens
 // four nested blocks and a loop before it returns: the shape of a Go function's entry, whose resume-point dispatch is
@@ -51,7 +51,8 @@ const blockCallerSrc = `(module
 // this witness's subject, and is the same at both counts.
 //
 // The slack of 10 is for allocations the runtime makes on another goroutine during the measurement, which
-// `AllocsPerRun` counts process-wide. Each of the three neuters recorded at its site adds at least 990.
+// `AllocsPerRun` counts process-wide. Each allocation neuter recorded at its site (`roomForLabels`, `takeLocals`,
+// `takeFrame`, `enterFrame`'s sentinel check) adds at least 990.
 func TestAWarmCallAllocatesNoLabelsOrLocals(t *testing.T) {
 	in := hostLink(t, blockCallerSrc, binary.Features{}, nil)
 	allocs := func(n int32) float64 {
@@ -114,10 +115,10 @@ const reentrySrc = `(module
 // shared label stack and locals region could be corrupted by a frame above. Every depth survives a realloc that traps
 // with five labels open, and every frame's branches then read its own labels.
 //
-// **It is the only instrument that sees a trapped frame's labels left behind.** With `enterFrame`'s truncation made
-// conditional on a nil return (the neuter recorded there), the board and every gate lane stay green, because a trap is
-// never caught and a caught exception's `cutLabels` drops whatever its callee left. Only a host that survives a guest's
-// trap and returns to guest code on the same stack reads them, and `CanonCaller.Realloc` is that host.
+// **The board does not see the one obligation it guards.** With the label top left unset before a call (the neuter
+// recorded at `opCall`), the default board stays green, and only the EH lane and the all-gates-on lane fail, one vector
+// each. A host that survives a guest's trap and returns to guest code on the same stack is the shape the corpus cannot
+// have, and `CanonCaller.Realloc` is that host.
 func TestReentryOnOneStackKeepsEveryFramesLabels(t *testing.T) {
 	realloc := &Extern{}
 	traps := 0
@@ -167,40 +168,89 @@ func TestReentryOnOneStackKeepsEveryFramesLabels(t *testing.T) {
 	}
 }
 
-// tailChainSrc is a guest whose `count(n)` tail-calls itself n times from inside three labels, and answers 0.
+// tailChainSrc is a guest whose `count(n)` tail-calls itself n times from inside three labels, and answers 0. Each
+// frame makes an ordinary call inside two of the labels first, so each raises the stack's label top above its own
+// before it tail-calls.
 const tailChainSrc = `(module
+	(func $id (param i32) (result i32) (local.get 0))
 	(func $count (param $n i32) (result i32)
 		(block $a (result i32)
 			(block $b (result i32)
-				(if (result i32) (local.get $n)
+				(if (result i32) (call $id (local.get $n))
 					(then (return_call $count (i32.sub (local.get $n) (i32.const 1))))
 					(else (i32.const 0)))))))`
 
-// TestATailChainHoldsOneFramesLabels is the tail-call half of ADR 0143: `enterFrame` gives the dying frame's labels back
-// before the tail callee enters, so a chain of any length holds one frame's labels. A chain that kept them would still
-// answer correctly, because each frame's labels start at its own base, and would hold a label stack as long as the
-// chain: the suite's million-deep `return_call` vectors would each leave millions of labels, and no vector can see it.
+// TestATailChainHoldsOneFramesLabels is the tail-call half of ADR 0143: `enterFrame` puts the label top back before the
+// tail callee enters, so a chain of any length holds one frame's labels. A chain that kept the dying frame's raised top
+// would still answer correctly, because each frame's labels start at its own top, and would grow a label array as long
+// as the chain: the suite's million-deep `return_call` vectors would each leave millions of labels, and no vector can
+// see it. So the witness compares a long chain's label array with a one-call chain's.
 func TestATailChainHoldsOneFramesLabels(t *testing.T) {
 	in := hostLink(t, tailChainSrc, binary.Features{TailCall: true}, nil)
-	fn, ok := in.mod.DefinedFunc(0)
+	fn, ok := in.mod.DefinedFunc(1)
 	if !ok {
-		t.Fatal("no function 0")
+		t.Fatal("no function 1")
 	}
 	ftype, err := in.funcType(fn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := &stack{t: &in.host}
-	locals := newFrame(fn.TotalLocals()+uint64(len(ftype.Params)), ftype.Params, fn)
-	locals.num[0] = 100_000
-	if err := in.run(fn, locals, st, 1, 0); err != nil {
-		t.Fatalf("count(100000): %v", err)
+	chain := func(n uint64) *stack {
+		st := &stack{t: &in.host}
+		locals := newFrame(fn.TotalLocals()+uint64(len(ftype.Params)), ftype.Params, fn)
+		locals.num[0] = n
+		if err := in.run(fn, locals, st, 1, 0); err != nil {
+			t.Fatalf("count(%d): %v", n, err)
+		}
+		if len(st.num) != 1 || st.num[0] != 0 {
+			t.Fatalf("count(%d) left %v, want [0]", n, st.num)
+		}
+		return st
 	}
-	if len(st.num) != 1 || st.num[0] != 0 {
-		t.Fatalf("count(100000) left %v, want [0]", st.num)
+	one, long := chain(1), chain(100_000)
+	if long.ctrlTop != 0 || cap(long.ctrl) != cap(one.ctrl) {
+		t.Fatalf("a 100000-call tail chain left the label top at %d and the label array at cap %d, and a one-call "+
+			"chain at cap %d: a tail call kept the dying frame's top", long.ctrlTop, cap(long.ctrl), cap(one.ctrl))
 	}
-	if len(st.ctrl) != 0 || cap(st.ctrl) > 8 {
-		t.Fatalf("a 100000-call tail chain left the label stack at len %d cap %d, want len 0 and one frame's capacity",
-			len(st.ctrl), cap(st.ctrl))
+}
+
+// sharedArraySrc is a guest whose `run` calls `$caller` three times, and `$caller` opens three labels, calls `$callee`,
+// which opens three labels of a different shape, and then branches out of its middle label, which adds 1000 on the way
+// out. The first call grows the stack's label array when `$callee` enters; from the second on, `$caller` and `$callee`
+// take their views from the same array, one above the other. So `run` is 3 × 1005 only if each frame's labels start at
+// its own top. The callee's body is padded so that none of its labels' continuations is an index in `$caller` that
+// would return the right value by luck, which an unpadded first draft of this row did.
+const sharedArraySrc = `(module
+	(func $callee (result i32)
+		(block $p (result i32)
+			(block $q (result i32)
+				(block $r (result i32)
+					(nop) (nop) (nop) (nop) (nop) (nop)
+					(br $p (i32.const 5))))))
+	(func $caller (result i32) (local $v i32)
+		(block $a (result i32)
+			(block $b (result i32)
+				(block $c (result i32)
+					(local.set $v (call $callee))
+					(br $b (local.get $v)))
+				(i32.const 10000)
+				(i32.add))
+			(i32.const 1000)
+			(i32.add)))
+	(func (export "run") (result i32) (local $s i32)
+		(local.set $s (call $caller))
+		(local.set $s (i32.add (local.get $s) (call $caller)))
+		(local.set $s (i32.add (local.get $s) (call $caller)))
+		(local.get $s)))`
+
+// TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels is the row that sees a frame's labels start at the wrong top:
+// a caller and its callee whose views are in the same label array. Neither the reentrancy row nor the corpus reaches
+// it, because a callee there either enters a newer array than its caller's or, in the reentrancy row, writes labels
+// identical to the ones it overwrites.
+func TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels(t *testing.T) {
+	in := hostLink(t, sharedArraySrc, binary.Features{}, nil)
+	r, err := in.Invoke("run")
+	if err != nil || len(r) != 1 || r[0].Int32() != 3*1005 {
+		t.Fatalf("run() = %v, %v; want %d", r, err, 3*1005)
 	}
 }

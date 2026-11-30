@@ -116,22 +116,29 @@ says what it now requires and what it gives up.
   found `runFrame`'s label append to be 92% of a warm Go request's bytes: the label stack was a local, nil at entry,
   so every call grew it from nothing. On a probe guest whose callee opens four blocks and a loop, a call allocated 9
   objects on main and allocates none now (`testing.AllocsPerRun`, unmeasured).
-  - The labels of every frame on a stack are one slice on the stack, `stack.ctrl`, and a frame's own are the part above
-    its `frameBase`. `enterFrame`, the one place every frame ends, truncates to that height after every `runFrame`
-    return: an END, a return, a trap, an uncaught exception and a tail call alike.
+  - `runFrame`'s labels are a local view into the stack's label array, `stack.ctrl`, starting at `stack.ctrlTop`. Each
+    call arm that can run guest code sets the top to the frame's own first, and `enterFrame` puts it back after every
+    `runFrame` return and makes room in the array. Nothing is copied back and nothing is read back: a frame's labels are
+    only ever read through its own view, so a view that fills moves to an array of its own.
   - A non-tail callee's numeric locals are a window of the stack's region, `stack.locals`, taken by `invoke` and given
-    back when the callee ends, and its `frame` is `invoke`'s local. Growing the region copies nothing, since every live
-    frame holds its own window.
+    back when the callee ends, and its frame struct comes from a per-stack pool, one per call depth. Growing the region
+    or the label array copies nothing, since every live frame holds its own window or view.
   - `enterFrame` looks for the tail-call sentinel only on a non-nil return: `errors.As(err, &t)`, ahead of any test,
     sent `t` to the heap on every frame entry. `newFrame`'s census reads the local groups directly, without a closure.
   - **Not changed:** a function with a reference or v128 local still allocates those side arrays per call; a tail
     callee's frame is still on the heap; and the per-`Invoke` costs (the stack, the boundary frame) are unchanged.
+  - **The first build's measured A/B broke forecast 3** (janus, task 283): ServeBigBody p3serve 969.5 → 1031.4 ms,
+    +6.39%, against "no Serve row's sec/op rises by more than 2%". On amd64 that build's label push and branch worked
+    through `st` in the guest's loop. This build's push, `br_if` arm and dispatch head are main's amd64 code. Locally
+    on darwin/arm64 (unmeasured) the row still reads +2.6%, a residual the ADR records with what is and is not known.
+    The forecast stands as registered.
   - Witnessed by `TestAWarmCallAllocatesNoLabelsOrLocals`, `TestReentryOnOneStackKeepsEveryFramesLabels` (host → guest
-    → host → guest through `CanonCaller.Realloc`, with a trapping re-entry survived at every depth) and
-    `TestATailChainHoldsOneFramesLabels`. Each neuter is recorded at its site. One of them, truncating only on a nil
-    return, leaves the board and every gate lane green, and only the reentrancy witness sees it. ADRs 0022 and 0026
-    gain postscripts, the second recording that its sentinel check's cost was paid on every frame entry, not only on
-    the error return.
+    → host → guest through `CanonCaller.Realloc`, with a trapping re-entry survived at every depth),
+    `TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels` and `TestATailChainHoldsOneFramesLabels`. Each neuter is
+    recorded at its site. Two leave the default board green: leaving the label top unset before a call (the EH and
+    all-gates-on lanes fail one vector each) and capturing every frame's top as zero. ADRs 0022 and 0026 gain
+    postscripts, the second recording that its sentinel check's cost was paid on every frame entry, not only on the
+    error return.
 
 - **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
   than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed

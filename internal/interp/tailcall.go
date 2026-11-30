@@ -82,14 +82,14 @@ func (t *tailCall) Error() string {
 //     `returnFrom` for `pushRef`'s reason: `refSeq` is maintained unconditionally, `numSeq` only
 //     once something multi-slot has activated tracking (0023, grave #215).
 //
-// The dying frame's labels are discarded before the callee runs — `enterFrame` truncates the
-// stack's label stack to the frame's base when this sentinel reaches it (ADR 0143) — so a
-// `try_table` the tail call sat *inside* is gone before the callee runs, which is what
-// `try_table.wast:334` asserts: an exception thrown by the tail callee must reach the **caller's**
-// handler, never the handler the tail call was written inside. That is a property of the frame
-// owner rather than something this function arranges, and it is the reason the three
-// `return_call*` arms deliberately do **not** route through `raiseOrCatch`. It was a property of
-// returning while the labels were a `runFrame` local; the owner's truncation is the same discard.
+// The dying frame's `ctrl` is discarded by construction — it is a local of the `runFrame` that is
+// returning — so a `try_table` the tail call sat *inside* is gone before the callee runs, which is
+// what `try_table.wast:334` asserts: an exception thrown by the tail callee must reach the
+// **caller's** handler, never the handler the tail call was written inside. That is a property of
+// returning rather than something this function arranges, and it is the reason the three
+// `return_call*` arms deliberately do **not** route through `raiseOrCatch`. Since ADR 0143 `ctrl`
+// is a view into the stack's label array, and `enterFrame` puts the label top back before the
+// callee enters, so the callee's view starts where the dying frame's did.
 func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack, base frameBase) error {
 	locals, err := buildFrame(fn, ft, st)
 	if err != nil {
@@ -167,16 +167,16 @@ func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack,
 // boundary that observes the stop rather than a poll, and it is stated as absent rather than implied
 // by this one's presence.
 //
-// # The labels every frame leaves are given back here ([ADR 0143])
+// # The label top every frame leaves is put back here ([ADR 0143])
 //
-// A frame's control labels are `st.ctrl` above the height it entered at, shared with every frame on
-// the stack, and **this loop truncates back to that height after every `runFrame` return**: its END, a
-// `return`, a trap, an uncaught exception and a tail-call sentinel alike, which is every way a frame
-// ends but a panic (and a panic ends the run, see `stack.ctrl`). `runFrame` has no other caller, so no
-// arm of it needs a truncation of its own, and a caller that catches a callee's exception scans only
-// its own labels. Before a tail callee re-enters, the dying frame's labels are gone — ADR 0026's
-// *discarded with it, for free*, which a `runFrame` local got by going out of scope — and a tail chain
-// of any length holds one frame's labels.
+// A frame's control labels are a view into the stack's label array from `st.ctrlTop` at its entry,
+// and it raises the top before each call it makes. **This loop puts the top back after every
+// `runFrame` return**: its END, a `return`, a trap, an uncaught exception and a tail-call sentinel
+// alike, which is every way a frame ends but a panic (and a panic ends the run, see `stack.ctrl`).
+// `runFrame` has no other caller, so no arm of it needs to restore the top. The dying frame's labels
+// themselves are discarded as they always were — ADR 0026's *discarded with it, for free*, its `ctrl`
+// being a local of a `runFrame` that has returned — and the put-back starts a tail callee where the
+// dying frame started, so a tail chain of any length holds one frame's labels.
 //
 // # The sentinel is looked for only on a non-nil return
 //
@@ -192,17 +192,15 @@ func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack,
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
 func (in *Instance) enterFrame(fn *binary.Func, locals *frame, st *stack, results, refResults, depth int) error {
 	owner := in
-	ctrlBase := len(st.ctrl)
+	ctrlTop := st.ctrlTop
+	st.roomForLabels(ctrlTop)
 	for {
 		st.t.poll()
 		err := owner.runFrame(fn, locals, st, results, refResults, depth)
-		// NEUTER, run (2026-11-29, darwin/arm64): truncate only when err is nil, and
-		// TestReentryOnOneStackKeepsEveryFramesLabels reads run(1) as "stack has 0 values, an instruction wanted 2"
-		// (a trapped realloc's labels are read as its caller's), TestATailChainHoldsOneFramesLabels leaves cap 357944,
-		// and the board and every gate lane stay green: a trap is never caught, and a caught exception's cutLabels
-		// drops the stale labels, so no vector can see it. Clip the capacity here instead ([:ctrlBase:ctrlBase]), and
-		// TestAWarmCallAllocatesNoLabelsOrLocals reads 2.00 allocations a call.
-		st.ctrl = st.ctrl[:ctrlBase]
+		// NEUTER, run (2026-11-29, darwin/arm64): put the top back only when err is nil, and
+		// TestATailChainHoldsOneFramesLabels reads the label array at cap 262144 against a one-call chain's 32, while
+		// the board and every gate lane stay green.
+		st.ctrlTop = ctrlTop
 		// NEUTER, run (2026-11-29, darwin/arm64): `var t *tailCall` and errors.As ahead of this test, as before ADR
 		// 0143, and TestAWarmCallAllocatesNoLabelsOrLocals reads 1.00 allocations a call.
 		if err == nil {

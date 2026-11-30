@@ -286,12 +286,11 @@ func (in *Instance) importedFunc(idx uint32) (*Extern, error) {
 // the results this call's `ft` declares, which is property 4's whole content (the declared results
 // stay the original frame's).
 //
-// **The callee's frame is this function's local and its numeric locals are a window of the stack's
-// region** ([ADR 0143]), so a call allocates neither: `newFrame`'s heap frame cost a warm call four
-// allocations. The frame stays on the Go stack because neither `enterFrame` nor `runFrame` leaks the
-// pointer, only its content. The window is given back after `enterFrame` returns, whatever it returned,
-// which is every way the callee can end but a panic, and a panic ends the run (see `stack.ctrl`). A tail
-// callee keeps its heap frame: `tailFrom` builds it while the dying frame's window is the region's top.
+// **The callee's frame struct is the stack's for this depth and its numeric locals are a window of the
+// stack's region** ([ADR 0143]), so a warm call allocates neither: `newFrame`'s heap frame cost it four
+// allocations. Both are given back after `enterFrame` returns, whatever it returned, which is every way
+// the callee can end but a panic, and a panic ends the run (see `stack.ctrl`). A tail callee keeps its
+// heap frame: `tailFrom` builds it while the dying frame's window is the region's top.
 //
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
 func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, depth int) error {
@@ -299,10 +298,10 @@ func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, dept
 	if err != nil {
 		return err
 	}
-	var locals frame
+	locals := st.takeFrame()
 	num, mark := st.takeLocals(total)
-	initFrame(&locals, num, ft.Params, fn)
-	popArgs(&locals, ft, st)
+	initFrame(locals, num, ft.Params, fn)
+	popArgs(locals, ft, st)
 	// **The callee's results must be exactly its arity, and the check is here rather than at the
 	// boundary**, because a call's results become the caller's operands: a callee leaving scratch
 	// behind would silently corrupt the caller's stack, where at the boundary `Invoke` merely
@@ -322,8 +321,9 @@ func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, dept
 	// wrong, and a shared counter cannot tell the two apart.
 	numBase, refBase := len(st.num), len(st.refs)
 	wantNum, wantRef := countByArray(ft.Results)
-	err = in.enterFrame(fn, &locals, st, wantNum, wantRef, depth+1)
+	err = in.enterFrame(fn, locals, st, wantNum, wantRef, depth+1)
 	st.locals = st.locals[:mark]
+	st.giveFrame(locals)
 	if err != nil {
 		return err
 	}

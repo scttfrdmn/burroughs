@@ -51,6 +51,8 @@ And every way guest code runs again on a stack that already has live frames, whi
 
 **Option 1.**
 
+*Two mechanisms below were replaced after the first measured A/B broke forecast 3: the labels are a local view into a label array at a top the caller sets, and the frame struct comes from a per-stack pool. The text below is the first build's and is left as written; [The build, as measured](#the-build-as-measured) says what changed and why.*
+
 ### The labels
 
 - `stack.ctrl` is the label stack of every frame on the stack, in call order. A frame's own labels are `st.ctrl[base.ctrl:]`, and **`base.ctrl` joins `frameBase`**, captured at `runFrame`'s entry beside the two value-stack heights, for `frameBase`'s own reason: the entry height already *is* the base, so nothing is passed and nothing can be passed wrongly. Label depth `len(ctrl)` becomes `len(st.ctrl) - base.ctrl`, and a branch's truncation to level `l` becomes `st.ctrl[:base.ctrl+l]`. `branch`, `raiseOrCatch` and `catchThrown` are unchanged: they are handed the frame's own labels.
@@ -120,6 +122,61 @@ The measured A/B is taken on janus outside this slice, on R1's rows in pueue's `
 
 A forecast beaten by more than its margin is still a finding about the attribution, and is said so.
 
+## The build, as measured
+
+### The first A/B: forecast 3 broken by one row
+
+janus.local, pueue `measured` group, task 283, 0 tasks running at submit, 10 rounds at `-benchtime 3s` with a null arm; base 02ac9e35, head a6c3624f, the first build. The null arm read `~` on every time row, so what moved is the change's.
+
+| row | base | head | |
+|---|---|---|---|
+| ServeHelloRequest p3svc, sec/op | 10.140 ms | 8.722 ms | −13.99%, p=0.000 |
+| ServeHelloRequest p3svc, B/op | 7282.1 Ki | 384.3 Ki | −94.72%, p=0.000 |
+| ServeHelloRequest p3svc, allocs/op | 17.070 k | 1.897 k | −88.89%, p=0.000 |
+| ServeHelloRequest p3serve, sec/op | 1078.8 µs | 921.0 µs | −14.62%, p=0.000 |
+| ServeBigBody p3svc, sec/op | 769.5 ms | 777.9 ms | +1.09%, p=0.035 |
+| **ServeBigBody p3serve, sec/op** | **969.5 ms** | **1031.4 ms** | **+6.39%, p=0.000** |
+| ServeBigBody p3serve, B/s | 4.129 Mi | 3.881 Mi | −6.00%, p=0.000 |
+
+**Forecasts 1 and 2 held. Forecast 3 is broken by ServeBigBody p3serve**, the Rust row whose time is the guest's own code. The forecast stands as registered: amending it is a decision recorded by the coordinator with the measured cost named, not by this record.
+
+### What costs the guest's loop, and what was found by measuring rather than reading
+
+- **The row's hot code is one loop.** p3serve's `/big` builds each 64 KiB chunk with `pattern` (`lib.rs`), `b'a' + i % 26` a byte, so the time is a tight loop inside a called frame: `local.get`s, a store, a `br_if` back-edge and the loop's label pushed again on every turn.
+- **On amd64 the first build put work in that loop.** Its label push and its branch reload `st` from its spill slot and load and store the label array's header through it (`st.ctrl = append(st.ctrl, l)`, `st.frameLabels(base)`, `st.cutLabels`). Main's do the same on `ctrl`'s own spill slots. That is in `go build -gcflags=-S` output for `GOOS=linux GOARCH=amd64`, compared arm by arm.
+- **darwin/arm64 does not reproduce it, so it could not be profiled here.** On a local replica of the loop (a store8 of `97 + i % 26` in 64 KiB chunks inside a called frame), interleaved ten rounds and read with benchstat, the first build read **−1.13%** against main (p=0.007). No lab host was used.
+- **A first darwin CPU profile pointed at the frame struct, and it did not survive.** It put `getLocal` at 0.95 s against main's 0.58 s, on the loads through the frame pointer, which now pointed into `invoke`'s Go stack. Under a controlled A/B on the replica, a frame on `invoke`'s stack and a frame from a heap pool read the same. A second set of serve profiles on the same machine put main's `getLocal` highest of the three builds profiled, and the machine's load average was 5 to 15 throughout, from Spotlight indexing. So no figure from those profiles is used here.
+
+### What changed
+
+- **The labels are a local again.** `runFrame`'s `ctrl` is a local slice that starts empty in the stack's label array at `st.ctrlTop`. Each call arm that can run guest code sets `st.ctrlTop` to the frame's top first, which is one store. `enterFrame` puts the top back after every `runFrame` return, and gives a frame entered with fewer than 16 labels of room above its top a new, larger array. **Nothing is copied and nothing is read back**: a frame's labels are only ever read through its own view, so a view that fills moves to an array of its own by `append`'s growth. It is the locals region's design with a top for a length.
+- **On amd64, this build's label push, its `br_if` arm and the dispatch head are main's code**, instruction for instruction apart from spill offsets and jump targets. `runFrame`'s frame is 0x950 bytes against main's 0x948 and the first build's 0x8d8.
+- **The frame struct comes from a per-stack pool on the heap** (`takeFrame`), one per call depth, instead of `invoke`'s Go stack. The reason is an expectation, not a measurement: `invoke`'s amd64 frame is 0x108 with the pool, 0x170 in the first build and 0xd0 on main, so each wasm call moves the frames above it by less, and #1036 found janus's hot loop priced by where its frames land.
+- **Two forms between were measured and rejected** on the replica (darwin/arm64, unmeasured, against main, pattern and loop-in-callee rows):
+  - a view kept on the array by a capacity test on every push: +6.0% to +6.9% and +7.9% to +8.5%, two runs;
+  - a copy back and a re-take around every call: +3.65% and +4.55%, one run.
+- **This form reads +2.6% to +3.3% on the pattern row and +3.4% to +4.6% on loop-in-callee, across six interleaved runs.** Removing every call arm's store, as a probe and not a candidate, left loop-in-callee at +4.22%, so on arm64 the residual is the local view itself. The darwin loop head spills the view's header where main zeroes registers. The amd64 code does not have that difference, and this record does not claim more about arm64 than the replica's figure.
+- **The witnesses changed with the design.**
+  - A fourth row, `TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels`, was added because, in this design, capturing every frame's base as zero passes the board and the three earlier rows. A callee overwrites its caller only when both views are in one array.
+  - The tail-chain row compares its label array with a one-call chain's.
+  - A row written for the copy-back form was dropped: no neuter of this design fails it.
+
+### Local, unmeasured, before and after
+
+darwin/arm64, three runs of each arm alternated, `-benchtime 3s`, medians, no p-value worth quoting at n=3, on a machine whose load average was 4 to 7:
+
+| row | main | this build |
+|---|---|---|
+| ServeHelloRequest p3svc, sec/op | 5.881 ms | 4.991 ms (−15.1%) |
+| ServeHelloRequest p3svc, B/op | 7365.3 Ki | 526.5 Ki (−92.9%) |
+| ServeHelloRequest p3svc, allocs/op | 17.22 k | 1.953 k |
+| ServeBigBody p3serve, sec/op | 547.8 ms | 562.2 ms (+2.6%) |
+| ServeBigBody p3serve, B/op | 13.20 Mi | 10.59 Mi |
+
+**BigBody p3serve's +2.6% here is the replica's arm64 residual**, and it is past forecast 3's margin on this machine. On amd64 this build's hot arms are main's code, so janus can read it differently, and the next measured A/B decides it there. An arm64 A/B (orion) is where this figure would be measured.
+
+**Hello's bytes are above the first build's.** Locally the first build read 384.3 Ki/op on the same row. The difference is per `Invoke`, not per call: the frame pool allocates one struct for each depth a run reaches, and the label array starts at 16 labels.
+
 ## Rollback
 
-Revert the implementation commit: `runFrame`'s `ctrl` returns to a local, `invoke` to `buildFrame`, and `enterFrame`'s `errors.As` ahead of its nil test. Nothing outside `internal/interp` reads either store.
+Revert the implementation commits: `runFrame`'s `ctrl` returns to a local grown from nil, `invoke` to `buildFrame`, and `enterFrame`'s `errors.As` ahead of its nil test. Nothing outside `internal/interp` reads the label array, the locals region or the frame pool.

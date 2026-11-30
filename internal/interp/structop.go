@@ -60,8 +60,8 @@ const (
 //
 // **Two of the region's arms are not in this switch, and so this function is no longer the region's
 // whole index.** `fb 18`/`fb 19` (`br_on_cast`, `br_on_cast_fail`) are answered by `runFrame`
-// itself, before it delegates here, because they branch: a control transfer needs `pc` and the
-// frame's label base, which are that loop's locals, and this signature returns an `error`. Their semantics still live
+// itself, before it delegates here, because they branch: a control transfer needs `ctrl` and `pc`,
+// which are that loop's locals, and this signature returns an `error`. Their semantics still live
 // with the family in `castop.go` (`brOnCastTaken`); only the transfer is up there. The sentence this
 // paragraph replaces said the switch was "the single authority for which sub-opcode has an arm",
 // and leaving it would have made the count above read as 27-of-29-implemented while two arms
