@@ -661,3 +661,115 @@ The neuters, each a temporary edit, made and reverted with the editor, never com
   task.return, wasmtime's count):            GET /hello answered with the 500 page, as ADR 0137 records.
   C given the grant (the test's own):        C: at line 1, "GET /: status 200 ...", at the eight directory
                                              responses, and at its digest.
+
+E3's witness service (#1429, ADR 0148), v0.17.0's: p3hold, F15's witness (#1428), an ordinary Go net/http service built as
+GOOS=wasip3's reactor, which since F15 serves N tasks on one instance (a lane per task, one poller, a wake at every pause
+point, and the exiting poller's handoff). Handed over as C4's p3svc was. Same recipe and same pins as p3svc's, except:
+
+Fork SHA:     1b803994eda83b36665ef2dffb62a190708510d7 (branch wasip3/e3fx, made from wasip3/f15 at that commit, its head:
+              F15's design note, phase4/wasip3-f15.md, after its code commit 58a0b7ae53). The handover changes nothing in the
+              fork: wasip3/e3fx has no commit of its own, and the tree was clean throughout
+Toolchain:    go version go1.28-devel_c2c179140a Thu Nov 26 13:25:33 2026 -0800 darwin/arm64
+              (p3svc's: F14 and F15 changed no cmd file, so the toolchain is not rebuilt, and every build compiles F15's
+              runtime and net/http/wasihttp from source; bootstrapped by go1.26.9)
+Built on:     darwin/arm64 (Apple M4 Pro, macOS 27.2.1), 2026-11-30
+Guest source: three files of one module, each committed as .go.txt under its own name and built under the name in
+              parentheses: p3hold.go.txt (main.go, the handlers, which every build compiles), p3hold_serve_native.go.txt
+              (serve_native.go, //go:build !wasip3: http.Serve on a net.Listen of argv[1], the state directory argv[2]) and
+              p3hold_serve_reactor.go.txt (serve_reactor.go, //go:build wasip3: wasihttp.Handle from init, the state
+              directory the preopen /state). They are F15's witness as its note quotes it, each file at the sha256 the note
+              records. go.mod is F15's too, "module f15witness" and "go 1.26" (sha256 293d0a3c...3520): the module path and
+              the file names are in the bytes, so keeping F15's makes this build F15's f15.wasm, the bytes F15's readings
+              and neuters were taken on. The handlers import bufio, crypto/sha256, errors, fmt, io, net/http, os,
+              path/filepath, sort, strings, sync/atomic and time; serve_native.go fmt, net, net/http and os;
+              serve_reactor.go net/http/wasihttp. No linkname.
+Recipe:       p3svc's, BUILDP3_REACTOR=1 phase4/buildp3.sh <dir> <out>/p3hold.wasm, with <dir> outside any VCS checkout.
+Order:        NOT reading-first. The wasm was built, and passed buildp3.sh, before this step's readings were taken, all on
+              2026-11-30 in one session. F15 read the same bytes first (#1428), and both readings here equal F15's.
+
+  p3hold.wasm
+    sha256: a622aa644864f6d257334bbfe3a3d3dfde4582ce6bb8daf037a9da9bc8722ac9
+    bytes:   5958173
+    core:    5931324 bytes, sha256 6487aa2aa05a48f100694894050a38969f92194df10b7d37c5c7f81757cc01f5
+
+Built twice, from two scratch directories into two output directories: identical bytes, component and core (cmp), each
+F15's f15.wasm and f15.core.wasm at the sha256s its note records. Its core module imports 104 names: 31 wasi:http, 27
+wasi:filesystem, 26 wasi:cli, 4 wasi:clocks, 2 wasi:random, none of wasi:sockets, 13 $root (waitable-set-new,
+waitable-join, waitable-set-wait and waitable-set-drop twice each, waitable-set-poll, subtask-cancel, subtask-drop,
+[context-get-0] and [context-set-0]), and handle's task.return. Among wasi:cli's is stdout's
+[async-lower][stream-read-0]write-via-stream, a lane's wake read (F15's item 1). Its exports are p3svc's four, and the
+memory is (memory (;0;) 61), unshared.
+
+  p3hold.go.txt                 sha256 e63ffb291dcfed104c553465f8a776a697f3bcfe1883d09744f35ff14f5027b2
+  p3hold_serve_native.go.txt    sha256 74fb663e835134878307c4b3b58c5ae1df7c48842509ab41735f198c8b8dd0bc
+  p3hold_serve_reactor.go.txt   sha256 bc54182a3269ad250062f31c440889272894fb967eb073f21f808b5fdecd01d8
+  p3holdclient.go.txt           sha256 5d1621b61b0f0b310d4b663252191728e75c46900785443bb57b719e31594adb
+  p3hold.reading                sha256 1c01391c9ac9e37c54023429ef63ec1dc01164590f84ea81698e1beab5bef374, 199 lines, 8161 bytes
+  p3hold-wasmtime.reading       sha256 dee37ddec248203e39507f8f241f49c5a97fdfe584eeee1d43af1243312eb95e, 199 lines, 8093 bytes
+
+TWO ARMS, one client: p3holdclient.go.txt, F15's client as its note quotes it, a stock-Go program whose go.mod is "module
+f15client" and "go 1.26", run as `p3holdclient <base URL> <state directory>`, its stdout compared. It sends GET /hello; then
+eight POST /hold?k=K, each with a body it holds open, each sent only once the one before has written its record to the
+state directory; then it waits for all eight records and prints their counts sorted. That is the place: a count of 8 says
+eight handlers waited in one instance at once. While they are parked it sends /hello and /stream. It lets the last hold to
+park go (its request's context cancelled) and reads /holdstatus. It releases the first hold to park alone, then the other
+six, each by a line of its request body, and reads every response. It then sends eight more at once (K 9 to 16), writing
+their counts to the state directory as burst-markers rather than to stdout, releases them, and requests F14's routes. A
+record is found by a poll every 20 ms, bounded at 10 s: the place is the record, and the bound ends only a failure path.
+
+Darwin/arm64 (Apple M4 Pro, macOS 27.2.1), 2026-11-30, local and unmeasured, through F15's scratch harness (f15run, sha256
+f2c471558341ef1c86285c7534d43adcb55c8478e18f50eb3793d1ec8bb7b3a2, as F15's note quotes it; not committed): each server
+under `timeout -k 5 240` in a process group of its own with a fresh state directory, readiness its "Serving HTTP on
+http://ADDR/" line, the client under `timeout -k 5 150`, and the group ended with SIGINT, then SIGKILL after 10 s. Every
+run: client exit 0, client stderr empty, the server alive when the harness stopped it.
+
+  N:  the three sources built by stock go1.26.9 darwin/arm64 (GOTOOLCHAIN=local, -trimpath, CGO_ENABLED=0), run as
+          p3hold-native 127.0.0.1:0 <state>
+      which serves the mux with http.Serve on a net.Listen listener (serve_native.go, F14's and F15's).
+      10 of 10, p3hold.reading byte for byte: F15's native reading.
+  O:  wasmtime 49.0.3 (f96eabaa1 2026-10-14), offline, not in CI, at its default instance reuse:
+          wasmtime serve -S cli --dir <state>::/state --addr 127.0.0.1:0 p3hold.wasm
+      10 of 10, p3hold-wasmtime.reading byte for byte: F15's wasmtime reading.
+
+The arms differ in F15's rows 2 to 6, which are F14's five, and in no other line. Lines 1 to 152 are identical, line 8
+among them, "POST /hold x8, one at a time: parked, markers [1 2 3 4 5 6 7 8]". The first differing line is 153:
+  153           /trailers-out with TE: N [X-Count=3 X-Late=undeclared X-Sum=...], O [X-Count=3 X-Sum=...]. wasmtime's
+                hyper sends only the trailer names the head declares.
+  161           /trailers-out without TE: O [X-Count= X-Sum=]. Trailers only for TE: trailers, hyper's rule, both engines.
+  177, 179-180  /status: O content-length 28, "cancel: no record within 5s\n". On wasmtime no channel reaches /cancel's
+                handler, which writes nothing (F14's Findings).
+  183           /continue: O informational [100], N [103 100]. The WIT has no interim response.
+  194, 196-197  /remote: O content-length 30, "remote address present: false". The WIT has no peer address.
+F15's Burroughs cd16af69 reading of these bytes (9da80998..., one task per instance) differs from N in line 8, markers
+[1 1 1 1 1 1 1 1], and at lines 161, 183 and 194 as O does. A Burroughs arm at ceiling 8 is expected to read line 8 as N
+and O do (ADR 0148, row 1).
+
+What the client cannot see, per run:
+  - where the eight sequential holds ran: O, all eight in wasmtime's instance "0" with counts 1 to 8, 10 of 10 (each
+    handler's stderr line names INSTANCE_ID). N is one process.
+  - the burst: O's burst-markers were [1 1 1 1 2 3 4 5] in 3 runs, and [1 1 1 1 1 1 2 3], [1 1 1 1 1 1 2 2],
+    [1 1 1 1 1 2 2 3], [1 1 1 1 1 2 3 4], [1 1 1 2 2 3 4 5], [1 1 1 2 3 4 5 6] and [1 2 3 4 5 6 7 8] in one each, since
+    wasmtime places a burst by arrival (F15's dispatch probe). N, [1 2 3 4 5 6 7 8] 10 of 10.
+  - the gone hold, k 8 in every run of both arms: N, body EOF after 1 write, 10 of 10. O, EOF in 8 (after 1 write in 7
+    and 2 in 1) and unexpected-EOF, error-code case 35, in 2 (after 2 and 3 writes), each of those 2 with hyper's
+    BodyWrite BrokenPipe logged. Its context ended in every run, and the record is native's.
+  - server output: N, its address line and the handlers' stderr lines only. O logged hyper's IncompleteMessage twice in 8
+    runs and once in the 2 with BodyWrite; at the harness's SIGINT, "Waiting for child tasks to exit" 10 of 10
+    (/cancel's task), and "worker failed: worker panicked" in 4 (twice in 3, once in 1). "resource not present" in none.
+  - wall per run: N client 0.21 to 0.36 s; O ready 0.04 to 0.06 s, client 5.71 to 5.95 s, 5 s of it /status's bound.
+
+What the service gives ADR 0148's witness rows, and what it does not:
+  - /hold parks in its request body's read and is released by a line of that body, the client's, through the route
+    itself. Its record, hold-K in the state directory, is "hold: waiting N", N the count of handlers waiting in that
+    instance as it recorded, and its stderr line carries k and INSTANCE_ID. The record is written before the handler
+    parks, so a record seen is not yet a park.
+  - /hello, /stream (chunk 1, the client's signal through the body, chunk 2) and /holdstatus (the hold-gone record, waited
+    for) are F15's.
+  - no per-task cancel cause. A gone hold prints and records ctx.Err(), "context canceled", never context.Cause, and every
+    gone hold writes the one record, hold-gone. F14's named causes are printed by F14's probe, not by this service. A
+    cancelled context does not end a parked hold's body read, so a parked hold sees TASK_CANCELLED only once its body ends.
+  - the state directory is a writable preopen at /state: on Burroughs, `--scratch <state>:/state`, as F14 and F15 ran it.
+
+F15's neuter builds 1 to 6 are NOT handed over with this entry: none was built in this step, because the session's
+permission classifier refused the neuter edits. Their sha256s and wasmtime readings are still owed. F15's own neuter table
+(its note, The neuters) was read on builds whose reverts rebuilt these bytes exactly, with neuter 5's build at 161a434f...
