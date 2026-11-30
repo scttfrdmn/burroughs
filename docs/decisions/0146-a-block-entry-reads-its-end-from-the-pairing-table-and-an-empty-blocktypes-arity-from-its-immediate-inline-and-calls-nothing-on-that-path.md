@@ -84,6 +84,31 @@ The measured A/B is taken on janus outside this slice, on R1's rows in pueue's `
 
 A forecast beaten by more than its margin is still a finding about the attribution, and is said so.
 
+## The build, as measured
+
+On darwin/arm64, go1.26.11, in #1436's worktree, on ADR 0145's implementation. Every figure here is local; the benchmark readings are unmeasured, since they ran in no pueue `measured` group, and they are not results.
+
+- **The amd64 code** of `runFrame`'s `opBlock, opLoop` arm, against main:
+  - main set up seven argument registers, four of them from stack slots (`body`, `ends`, `pc`), to call `endOf`, stored `end` back, loaded three more words to call `blockArity`, and tested each call's error. `endOf`'s fast path was 19 instructions behind its call, with a stack-bound check and a frame, and `blockArity`'s empty answer about 25, in a 0x98-byte frame;
+  - now the arm loads `ends.len` and `pc`, compares, loads the slot and tests its sign, then compares `Imm0` against 1<<33 and clears three registers. Both calls are on branches the empty, tabled case does not take;
+  - the loop's label was zeroed and filled once, and zeroed and filled again for a loop. It is zeroed once, and the loop's three fields are chosen by `CMOVQEQ`;
+  - `runFrame` is 51759 bytes against main's 52013, and its frame 0x960 against 0x950.
+- **`-gcflags=-m=2`:** `endAt` inlines at cost 25 and `binary.IsEmptyBlockType` trivially, at all three arms.
+- **The witnesses:** `TestEveryHeaderTheTableAnswersIsPairedWithItsEND` read 4798 modules and 10648 functions, 1342 with a table, and paired 2203 headers as `matchEnd` does while declining 53488 blank slots. `TestAnEmptyBlocktypeIsExactlyTheZeroArityBlockArityAnswers` agreed on the corpus's 966 empty and 1237 typed blocktypes, and on the every-form module's 4 and 11.
+- **The neuters**, each run and reverted, and recorded at their sites:
+  - `endAt` answering one past the END: the first witness fails on `align.wast`'s first header, and the board reads 62557 pass and 1212 fail;
+  - `IsEmptyBlockType` true for the single-value form: the second witness fails on 1112 blocktypes, and the board reads 63498 pass and 271 fail, while `internal/binary`'s own tests stay green.
+- **Every lane's tests pass:** `internal/interp` under each of `burroughs_scanlane`, `burroughs_endtable` and `burroughs_sitememo`, and `internal/binary` and `internal/spec` under `burroughs_endtable`.
+- **The board and every gate lane are identical to main's**, the whole `internal/spec` output compared line for line apart from timings and order.
+- **The local benchmark, unmeasured,** in ADR 0145's protocol (four prebuilt binaries interleaved, three rounds forward and three reversed, `-benchtime 3s`, benchstat at n=6), this implementation against ADR 0145's:
+  - `ServeBigBody/fixture=p3svc` 404.0 → 350.8 ms, **−13.17%** (p=0.002);
+  - `ServeP3svcRoute/route=proxy` −2.39% (p=0.015);
+  - `ServeBigBody/fixture=p3serve` **`~`** (530.3 → 533.5 ms, p=0.240);
+  - every other `p3svc` row −14.1% to −15.0% (p=0.002), the hello row −14.28%, and `ServeHelloRequest/fixture=p3serve` `~`;
+  - B/op and allocs/op inside their run-to-run spread.
+
+  Read against the forecast, on arm64: forecast 1 holds near the top of its expected 7–15%, 2 holds, 4 holds in order, and 5 holds. **Forecast 3 does not hold here:** `p3serve`'s `/big` reads `~`, not a fall of at least 0.5%. Its structural share is its loop header alone, 3.7% of its instructions, so the expected 1–3% was within this machine's noise; whether it is within janus's is the measured A/B's to say. **The other `p3svc` rows fell as much as `/big` did, which no forecast named.** Each is a Go request whose guest time is mostly Go's own code, whose every jump re-enters a nest of untyped blocks; that is the context's reading, and nothing here counted their structural share.
+
 ## Rollback
 
 Revert the implementation commit: the arms call `endOf` and `blockArity` as before. `IsEmptyBlockType` and the lanes' `endAt` have no other caller.

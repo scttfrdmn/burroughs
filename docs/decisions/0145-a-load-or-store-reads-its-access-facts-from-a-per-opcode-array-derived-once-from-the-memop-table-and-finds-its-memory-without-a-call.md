@@ -75,6 +75,24 @@ The measured A/B is taken on janus outside this slice, on R1's rows in pueue's `
 
 A forecast beaten by more than its margin is still a finding about the attribution, and is said so.
 
+## The build, as measured
+
+On darwin/arm64, go1.26.11, in #1436's worktree, from main at 09170b69. Every figure here is local; the benchmark readings are unmeasured, since they ran in no pueue `measured` group, and they are not results.
+
+- **The amd64 code** (`GOOS=linux GOARCH=amd64 go build -gcflags=-S`), `memAccess`'s entry. On main it spilled its six argument registers, called `runtime.mapaccess2_fast32` on `memops`, reloaded, and called `memoryFor`. Now it subtracts 0x28, compares against 23, and loads the row from `memopByOp`, and it reads the memory slot with one compare against `len(in.mems)` and two loads, so `memoryFor`'s call is on a branch a filled slot does not take. Its frame is 0x80 bytes against main's 0x88. `runFrame` is unchanged.
+- **The witnesses:** `TestTheMemopArrayAgreesWithTheMapItWasDerivedFrom` agrees over 516 opcodes, exactly 23 of them present, and `TestMemAtAnswersWhatMemoryForAnswers` over 12 rows, 3 filled and 9 refused.
+- **The neuters**, each run and reverted, and recorded at their sites as `NEUTER, run:` comments:
+  - 0x2c's row stored unsigned: the equivalence test fails on opcode 2c alone, and the board reads 63765 pass and 4 fail, in `memory.wast` and `memory64.wast`;
+  - `memAt` answering `in.mems[0]` whatever the index: the second witness fails on 10 of its 12 rows, and the board reads 63426 pass and 343 fail over 22 files.
+- **The board is unchanged:** 256 files, 63769 pass, 0 fail, 0 unsupported, 1368 gated, 0 unimplemented, and `go test -v ./internal/spec/`'s whole output is identical to main's line for line, apart from timings and the order of the threads lane's three gate-sensitive lines. So are the gate lanes: the default lane's 50 bound; ExceptionHandling alone, 63910 pass and 1221 gated; GC alone, 64927 pass and 189 gated; all gates on, 65109 pass, 0 fail and 0 gated; the threads lane, 576 pass and 41 fail over 4 files.
+- **The local benchmark, unmeasured.** Main and this implementation as two of four prebuilt test binaries (main, then each ADR of the slice in turn), run interleaved, three rounds in that order and three in the reverse order so the machine's falling load (a load average from 14 down to 4) biases neither end, at `-benchtime 3s`, read with benchstat at n=6 against main:
+  - `ServeP3svcRoute/route=proxy` 166.6 → 157.4 ms, **−5.49%** (p=0.002);
+  - `ServeBigBody/fixture=p3svc` −3.16% (p=0.004), and `fixture=p3serve` −2.97% (p=0.002);
+  - every other `p3svc` row −3.3% to −4.3%, and `ServeHelloRequest/fixture=p3serve` `~`;
+  - B/op and allocs/op inside their run-to-run spread on every row.
+
+  Read against the forecast, and on arm64, which janus is not: forecasts 1, 2, 4 and 5 hold, and forecast 3 holds in order (`/proxy` falls by more than either BigBody row). The measured A/B on janus decides it.
+
 ## Rollback
 
 Revert the implementation commit: `memAccess` returns to `memops[ins.Op]` and `memoryFor`. Nothing outside `internal/interp` reads the array or `memAt`.
