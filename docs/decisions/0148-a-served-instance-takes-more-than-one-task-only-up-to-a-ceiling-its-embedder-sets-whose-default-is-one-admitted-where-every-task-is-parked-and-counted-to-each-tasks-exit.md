@@ -190,6 +190,16 @@ No row asserts an order among yielded tasks (pin rule 4). Pin rule 3 is row 1's 
   - a burst's placement is unspecified.
 - **ADR 0137's premise is corrected, not its choice.** Its reading that wasmtime is the engine that fails wit-bindgen's assertion is falsified above: the guest fails it on any engine that admits a second task. Its choice, one task per instance counted to exit, is what keeps that guest safe, and it stands as the default. A pointer postscript on ADR 0137 is owed. It is a premise correction, which carries no stamp, and it lands with E3's implementation, so this commit carries this record alone.
 
+## Forecast, written before the numbers exist
+
+The measured A/B is taken on janus outside this slice, on R1's rows (`componentservebench_test.go`) in pueue's `measured` group, against the commit before E3's code. Every R1 row serves at the default ceiling, so the A/B reads what E3 costs a component served today. This slice's own runs are local and unmeasured, and decide nothing here. Registered here, in this commit alone, before any engine code:
+
+1. **No Serve row's sec/op rises by more than 2%**, by benchstat at p < 0.05. At ceiling one the admission's search of instances in service is not made, so a request takes an idle instance or a new one as it does now. What every request pays instead is bookkeeping: its instance's task count at admission and at its second finish, and a signal from its task's loop at the start and the end of each WAIT park, which is an atomic add each. The BigBody rows park the most per request, and they are where it would show.
+2. **allocs/op is unchanged on every warm row** (HelloRequest, BigBody and P3svcRoute, every fixture and route), and **B/op is unchanged** there, benchstat's `~`. No per-request allocation is added: the signal's receiver is the request's own record, held in an interface, which allocates nothing, and the request's record and its task's record are to keep their size classes (they are 136 and 432 bytes on 384f3d75, in classes of 144 and 448). A rise of 16 or 32 bytes a request on these rows means a record crossed a class, and is reported as that.
+3. **FirstRequest's allocs/op rises by at most 2 and its B/op by at most 1 KiB**: each instance the pool makes gains a record of its own (its task count, its count of tasks not parked, its retired mark), made once per instance, and the pool's map of live instances holds a pointer where it held nothing. **InstanceCreate is unchanged**, since it times the Component's spawn and not the pool.
+
+A forecast beaten by more than its margin is still a finding about the attribution, and is said so.
+
 ## Rollback
 
 Remove the field and the flag. At ceiling one the pool is ADR 0137's, so the per-instance counts, the turn predicate, the retire mark and the waker term have no effect and can be deleted with no other change.
