@@ -220,7 +220,8 @@ func (h *asyncHandles) leaveHost(a *cmThread) {
 // resolution must not land inside its own window: one that did was queued, and leaveHost applied it before the async
 // lower read whether the subtask had resolved, so the lower returned RETURNED for a callee meant to return STARTED.
 // After the window closes, such a resolution waits for the run slot its caller holds (`onResolve`), so it lands after
-// the lower has returned. The caller holds no engine lock.
+// the lower has returned. The caller holds no engine lock. Its users are UDP's reader (#1414), and TCP's dial and the
+// name lookup (#1416).
 //
 // **The agent's own window in a free instance** (ADR 0130) is closed the same way, but there a resolution takes no
 // slot, so one can still land between leaveHost and the lower's read.

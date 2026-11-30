@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -30,7 +31,13 @@ type tcpPeer struct {
 	closed int
 	mu     sync.Mutex
 	conns  []net.Conn
-	gotEOF chan struct{} // closed when a drain peer has read its connection to the end
+	// accepted counts the connections accepted, and down is set by shut, under mu: an accept after it is closed
+	// unlogged, so nothing is logged once the test can have ended.
+	accepted int
+	down     bool
+	gotEOF   chan struct{} // closed when a drain peer has read a connection to the end, once (eofOnce)
+	eofOnce  sync.Once
+	drains   sync.WaitGroup // a drain peer's readers
 	// received carries a paced peer's count of the bytes it read, once its read has ended.
 	received chan int64
 }
@@ -74,8 +81,27 @@ func startPeer(t *testing.T, mode int) *tcpPeer {
 			if err != nil {
 				return
 			}
+			if mode == peerDrain {
+				p.drains.Add(1) // before accepted moves, so a witness that has read the count may Wait
+			}
 			p.mu.Lock()
+			if p.down {
+				p.mu.Unlock()
+				if mode == peerDrain {
+					p.drains.Done()
+				}
+				_ = c.Close() // accepted as shut closed the listener; nobody reads it
+				return
+			}
 			p.conns = append(p.conns, c)
+			p.accepted++
+			// **A drain peer expects one connection, and logs any other** (#1410). A second one is a stray: another
+			// process's connect to a port it had freed as its own closed port, which this listener has since taken.
+			// Logged under mu, which shut takes, so never after the test.
+			if mode == peerDrain && p.accepted > 1 {
+				t.Logf("startPeer: the drain peer on port %d accepted connection %d, from %v; only the first EOF closes gotEOF (#1410)",
+					p.port, p.accepted, c.RemoteAddr())
+			}
 			p.mu.Unlock()
 			switch mode {
 			case peerEcho:
@@ -85,8 +111,12 @@ func startPeer(t *testing.T, mode int) *tcpPeer {
 				}()
 			case peerDrain:
 				go func() {
+					defer p.drains.Done()
 					_, _ = io.Copy(io.Discard, c)
-					close(p.gotEOF)
+					// NEUTER, run: close(p.gotEOF) here without the Once, and TestADrainPeerLogsASecondConnection panics
+					// the package with "close of closed channel" at its second connection's EOF, as E3's -race run did
+					// (#1410).
+					p.eofOnce.Do(func() { close(p.gotEOF) })
 				}()
 			case peerPaced:
 				go func() {
@@ -150,9 +180,65 @@ func (p *tcpPeer) shut() {
 	_ = p.ln.Close()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.down = true
 	for _, c := range p.conns {
 		_ = c.Close()
 	}
+}
+
+// closedPortTaken reports whether a peer's closed port is held by a socket now, by listening on it: a listen that
+// fails means another process took the port after the peer gave it back (#1410), so a connect there no longer reads
+// refused and the row cannot tell the engine's answer from that process's. It connects to nothing, so the probe
+// cannot be the next stray connection to someone else's peer. The error is the listen's, or nil when it was free.
+//
+// **No port source avoids the probe.** A socket bound and never listening holds a port no other process can take,
+// and Linux refuses a SYN to it, but darwin does not answer one (tcp-bind-listen.reading's connect-before-listen
+// waits out a 7.8 s timeout), so the bind-and-close trick stays, with this as its verdict when a row reads otherwise.
+func closedPortTaken(port int) (bool, error) {
+	ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return true, err
+	}
+	_ = ln.Close() // the probe's own listener; nobody reads the close's error
+	return false, nil
+}
+
+// inconclusiveClosedPort is the verdict on a row that did not read its reading: inconclusive, with the reason, when
+// the peer's closed port is held by a socket now (closedPortTaken). Otherwise it is a failure, which the caller reports.
+//
+// NEUTER, run: answer false at once, and TestATakenClosedPortIsInconclusive fails: with the closed port taken,
+// tcp-connect-park's closed row reads 66048, its `listening` value, and the verdict is not inconclusive.
+func inconclusiveClosedPort(port int, row string) (string, bool) {
+	if taken, err := closedPortTaken(port); taken {
+		return fmt.Sprintf("inconclusive: %s did not read its reading, and its closed port %d is held by a socket now "+
+			"(listen: %v), so another process took it after the peer gave it back (#1410)", row, port, err), true
+	}
+	return "", false
+}
+
+// closedPortAttempts bounds how often a closed-port row is asked. **An inconclusive attempt is never a pass and never a
+// skip** (a skip is not a verdict, and CI runs under BURROUGHS_NO_SKIP=1): it is asked again on a fresh closed port,
+// battery_bmm1mp's inconclusive-round shape, and a row whose every attempt is inconclusive fails.
+const closedPortAttempts = 3
+
+// askClosedPortAgain reports whether attempt (from 1) of a closed-port row that did not read its reading is to be
+// asked again: its port is held by a socket now, and attempts remain. Either way it logs why; a false answer leaves
+// the failure to its caller.
+//
+// NEUTER, run: answer false for a taken port, and TestATakenClosedPortIsInconclusive fails: "the first attempt on a
+// taken port is not asked again".
+func askClosedPortAgain(t *testing.T, attempt, port int, row string) bool {
+	t.Helper()
+	why, inconclusive := inconclusiveClosedPort(port, row)
+	switch {
+	case !inconclusive:
+		return false
+	case attempt >= closedPortAttempts:
+		t.Logf("attempt %d of %d: %s; no attempt was conclusive, so the row fails", attempt, closedPortAttempts, why)
+		return false
+	}
+	t.Logf("attempt %d of %d: %s; asking again on a fresh closed port", attempt, closedPortAttempts, why)
+	return true
 }
 
 // socketGoroutines lists the goroutines still running at a socket site (ADR 0123): a dial, a send writer, a
@@ -267,19 +353,33 @@ func TestP3TcpMatchesWasmtime(t *testing.T) {
 			t.Run(c.name+"/cm-threads="+gate, func(t *testing.T) {
 				t.Setenv(asyncGateEnv, "1")
 				t.Setenv(cmThreadsGateEnv, gate)
-				peer := startPeer(t, peerEcho)
 				var out, errb bytes.Buffer
-				in, err := InstantiateWithHost(b, p3tcpHost(&out, &errb, c.grant, strconv.Itoa(peer.port), strconv.Itoa(peer.closed)))
-				if err != nil {
-					t.Fatalf("p3tcp did not instantiate: %v", err)
-				}
-				code, rerr := runP3Tcp(t, in)
-				in.Close()
-				if rerr != nil {
-					t.Fatalf("p3tcp did not run to its exit: %v\nstdout so far: %q\nstderr: %q", rerr, out.String(), errb.String())
-				}
-				if got := out.String(); got != want {
+				var code int
+				for attempt := 1; ; attempt++ {
+					peer := startPeer(t, peerEcho)
+					out.Reset()
+					errb.Reset()
+					in, err := InstantiateWithHost(b, p3tcpHost(&out, &errb, c.grant, strconv.Itoa(peer.port), strconv.Itoa(peer.closed)))
+					if err != nil {
+						t.Fatalf("p3tcp did not instantiate: %v", err)
+					}
+					var rerr error
+					code, rerr = runP3Tcp(t, in)
+					in.Close()
+					if rerr != nil {
+						t.Fatalf("p3tcp did not run to its exit: %v\nstdout so far: %q\nstderr: %q", rerr, out.String(), errb.String())
+					}
+					got := out.String()
+					if got == want {
+						break
+					}
+					// The closed port's connect succeeding, and nothing else differing, is a taken port's shape (#1410).
+					if c.grant && strings.Replace(got, "closed port: connected", "closed port: ConnectionRefused", 1) == want &&
+						askClosedPortAgain(t, attempt, peer.closed, "p3tcp's closed-port line") {
+						continue
+					}
 					t.Errorf("stdout differs from wasmtime 49.0.3's reading.\n got: %q\nwant: %q", got, want)
+					break
 				}
 				if errb.Len() != 0 {
 					t.Errorf("stderr = %q, want nothing, as wasmtime writes", errb.String())
@@ -992,22 +1092,110 @@ func runConnectPark(t *testing.T, h *Host, port int) string {
 // TestTcpConnectParkMatchesWasmtime is connect at the ABI, below std (ADR 0123): tcp-connect-park.wasm's
 // callback-lifted task connects through the async lower, with its parameters spilled, and waits for the subtask.
 // Against a listening port its event is RETURNED with `ok`, and against a closed one RETURNED with an error, as
-// wasmtime 49.0.3 reads them under `-S inherit-network`.
+// wasmtime 49.0.3 reads them under `-S inherit-network`. **The closed row is asked again on a fresh port** when it
+// reads otherwise and its port is held by a socket now: another process took it (#1410, askClosedPortAgain).
 func TestTcpConnectParkMatchesWasmtime(t *testing.T) {
 	t.Setenv(asyncGateEnv, "1")
-	peer := startPeer(t, peerSilent)
-	for _, c := range []struct {
-		row  string
-		port int
-	}{{"listening", peer.port}, {"closed", peer.closed}, {"port-zero", 0}} {
-		// port-zero resolves before connect's lower returns, so it is the fixture's inline-RETURNED arm, every run.
-		// NEUTER: the fixture as first committed (join the packed result's index unconditionally), and this row
-		// traps "waitable.join: handle 0 is not a waitable", as PR #1280's second CI run did by chance on Linux.
-		h := NewHost(io.Discard, io.Discard, nil)
-		h.InheritNetwork = true
-		if got := runConnectPark(t, h, c.port); got != tcpConnectParkReading(t, c.row) {
-			t.Errorf("run(%s port) = %s, want wasmtime's %s", c.row, got, tcpConnectParkReading(t, c.row))
+	for _, row := range []string{"listening", "closed", "port-zero"} {
+		t.Run(row, func(t *testing.T) {
+			for attempt := 1; ; attempt++ {
+				peer := startPeer(t, peerSilent)
+				port := map[string]int{"listening": peer.port, "closed": peer.closed, "port-zero": 0}[row]
+				// port-zero resolves before connect's lower returns, so it is the fixture's inline-RETURNED arm, every
+				// run. NEUTER: the fixture as first committed (join the packed result's index unconditionally), and
+				// this row traps "waitable.join: handle 0 is not a waitable", as PR #1280's second CI run did by
+				// chance on Linux.
+				h := NewHost(io.Discard, io.Discard, nil)
+				h.InheritNetwork = true
+				got, want := runConnectPark(t, h, port), tcpConnectParkReading(t, row)
+				if got == want {
+					return
+				}
+				if row == "closed" && askClosedPortAgain(t, attempt, port, "tcp-connect-park's closed row") {
+					continue
+				}
+				t.Errorf("run(%s port) = %s, want wasmtime's %s", row, got, want)
+				return
+			}
+		})
+	}
+}
+
+// TestATakenClosedPortIsInconclusive is #1410's verdict at the closed-port trick. A peer's closed port taken by another
+// socket, simulated by listening on it here, makes tcp-connect-park's closed row read its listening value, and
+// inconclusiveClosedPort calls that inconclusive; with the port free, before it is taken, the verdict is a failure.
+// askClosedPortAgain asks a taken port's row again while attempts remain, and not at the last.
+func TestATakenClosedPortIsInconclusive(t *testing.T) {
+	t.Setenv(asyncGateEnv, "1")
+	// The witness's own premise is a free closed port, so it takes a fresh peer until it has one, within the bound.
+	var peer *tcpPeer
+	for attempt := 1; peer == nil; attempt++ {
+		p := startPeer(t, peerSilent)
+		if _, taken := inconclusiveClosedPort(p.closed, "the witness's closed port"); !taken {
+			peer = p
+		} else if attempt >= closedPortAttempts {
+			t.Fatalf("every one of %d peers' closed ports was taken before the witness took one", closedPortAttempts)
 		}
+	}
+	thief, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(peer.closed)))
+	if err != nil {
+		t.Fatalf("the closed port %d, free a moment ago, could not be taken here: %v", peer.closed, err)
+	}
+	defer thief.Close()
+	h := NewHost(io.Discard, io.Discard, nil)
+	h.InheritNetwork = true
+	got, want := runConnectPark(t, h, peer.closed), tcpConnectParkReading(t, "closed")
+	if got == want {
+		t.Fatalf("with its closed port taken the closed row read %s, its reading: the witness's premise does not hold", got)
+	}
+	if _, ok := inconclusiveClosedPort(peer.closed, "closed"); !ok {
+		t.Errorf("with its closed port taken the closed row read %s (want %s), and the verdict is a failure, not "+
+			"inconclusive", got, want)
+	}
+	if !askClosedPortAgain(t, 1, peer.closed, "closed") {
+		t.Errorf("the first attempt on a taken port is not asked again")
+	}
+	if askClosedPortAgain(t, closedPortAttempts, peer.closed, "closed") {
+		t.Errorf("the last of %d attempts on a taken port is asked again, past the bound", closedPortAttempts)
+	}
+}
+
+// TestADrainPeerLogsASecondConnection is #1410's startPeer repair: a drain peer that accepts a second connection, as a
+// stray from another process's closed-port connect is, logs it and reads it to its end, and gotEOF is closed once.
+// Before the repair the second EOF closed gotEOF again, and the package panicked with "close of closed channel".
+func TestADrainPeerLogsASecondConnection(t *testing.T) {
+	peer := startPeer(t, peerDrain)
+	for range 2 {
+		c, err := net.Dial("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(peer.port)))
+		if err != nil {
+			t.Fatalf("dial the drain peer: %v", err)
+		}
+		_ = c.Close() // the peer reads to this EOF; nobody reads the close's error
+	}
+	deadline := time.Now().Add(10 * time.Second) // a harness hang guard, not a measurement
+	for {
+		peer.mu.Lock()
+		n := peer.accepted
+		peer.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the drain peer accepted %d connections within the 10s hang guard, want 2", n)
+		}
+		runtime.Gosched()
+	}
+	drained := make(chan struct{})
+	go func() { peer.drains.Wait(); close(drained) }()
+	select {
+	case <-drained:
+	case <-time.After(10 * time.Second): // a harness hang guard, not a measurement
+		t.Fatal("the drain peer's two readers did not reach their EOFs within the 10s hang guard")
+	}
+	select {
+	case <-peer.gotEOF:
+	default:
+		t.Error("both connections were read to their end, and gotEOF is not closed")
 	}
 }
 

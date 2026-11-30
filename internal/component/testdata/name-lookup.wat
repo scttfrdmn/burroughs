@@ -10,6 +10,8 @@
 ;; `run-sync(row)` is the same core function lifted sync-typed, so a lookup that does not resolve inline traps it.
 ;; `run-async(row)` is async-typed too, and lowers the lookup WITH the async option, the other lower the host serves
 ;; it through: it waits for the subtask in waitable-set.wait when the lower does not return RETURNED.
+;; `run-status(row)` is run-async's lookup, reporting the async lower's status (#1416): byte 0 is the status, STARTED
+;; (1) or RETURNED (2), and bytes 1 to 3 are the bytes 0 to 2 below.
 ;; Each row resolves one name and returns four bytes packed into a u32, byte 0 the low one:
 ;;   byte 0: 0 for ok, 0x80 | the error-code case for an error (0x81 invalid-argument, 0x84 permanent-resolver-failure);
 ;;   byte 1: 1 if the list is not empty;
@@ -109,9 +111,10 @@
       (call $resolve (i32.add (i32.const 16) (i32.shl (local.get $row) (i32.const 5)))
         (i32.load (i32.add (i32.const 512) (i32.shl (local.get $row) (i32.const 4)))) (i32.const 256))
       (call $read (local.get $row)))
-    ;; run-async lowers the same lookup WITH the async option, and waits for its subtask in waitable-set.wait when the
-    ;; lower does not return RETURNED (2), then reads the result the subtask's resolution stored at 256.
-    (func (export "run-async") (param $row i32) (result i32)
+    ;; lookup-async lowers the same lookup WITH the async option, and waits for its subtask in waitable-set.wait when
+    ;; the lower does not return RETURNED (2), so the result the subtask's resolution stored is at 256. It returns the
+    ;; lower's status, packed & 0xf.
+    (func $lookup-async (param $row i32) (result i32)
       (local $packed i32) (local $set i32)
       (local.set $packed (call $resolve-async (i32.add (i32.const 16) (i32.shl (local.get $row) (i32.const 5)))
         (i32.load (i32.add (i32.const 512) (i32.shl (local.get $row) (i32.const 4)))) (i32.const 256)))
@@ -121,7 +124,15 @@
           (call $wsjoin (i32.shr_u (local.get $packed) (i32.const 4)) (local.get $set))
           (drop (call $wswait (local.get $set) (i32.const 300)))
           (call $stdrop (i32.shr_u (local.get $packed) (i32.const 4)))))
+      (i32.and (local.get $packed) (i32.const 0xf)))
+    ;; run-async reads lookup-async's result.
+    (func (export "run-async") (param $row i32) (result i32)
+      (drop (call $lookup-async (local.get $row)))
       (call $read (local.get $row)))
+    ;; run-status is run-async with the lower's status in byte 0 and read's bytes 0 to 2 above it (#1416).
+    (func (export "run-status") (param $row i32) (result i32) (local $st i32)
+      (local.set $st (call $lookup-async (local.get $row)))
+      (i32.or (local.get $st) (i32.shl (call $read (local.get $row)) (i32.const 8))))
     ;; read packs the result at 256 into the four bytes the header lists.
     (func $read (param $row i32) (result i32)
       (local $want i32) (local $ptr i32) (local $len i32) (local $i i32) (local $e i32) (local $has i32)
@@ -153,4 +164,5 @@
   (type $st (func (param "row" u32) (result u32)))
   (func (export "run") (type $at) (canon lift (core func $gi "run")))
   (func (export "run-sync") (type $st) (canon lift (core func $gi "run")))
-  (func (export "run-async") (type $at) (canon lift (core func $gi "run-async"))))
+  (func (export "run-async") (type $at) (canon lift (core func $gi "run-async")))
+  (func (export "run-status") (type $at) (canon lift (core func $gi "run-status"))))

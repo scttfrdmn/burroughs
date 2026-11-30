@@ -995,8 +995,24 @@ def memory_command_runs_git(tokens: list[str]) -> str | None:
 #   - the Read tool on an excluded file, and the Grep tool anywhere in a fork tree, are refused the same way.
 # A bare pattern such as `preempt` in `git diff --name-only | grep -c preempt` names no file and is not refused,
 # because counting excluded paths in a diff is how the rule is checked.
+#
+# **#1381 widened it to the rule's own form: fork files are read only with the Read tool.** Briefs carried that
+# sentence and four slices in two days broke it, each on a file the rule does not exclude: F9's `head -12` on two
+# named fork files, F10's `git diff -- <file> | head`, and R1's and R2's `cat phase4/safegrep.sh | head`. A content
+# reader is one argument away from an excluded file, so:
+#   - **a content reader whose file operand resolves inside a fork tree is refused**, glob or not, and so is
+#     `git show` or `git diff` with a pathspec, which prints a file's contents to whatever it is piped into;
+#   - **an unquoted shell glob in any operand that resolves inside a fork tree is refused, whatever the program**,
+#     `safegrep.sh` and `ls` included (F12-out's `phase4/safegrep.sh <pattern> src/net/http/*.go`). The shell expands
+#     it before safegrep's exclusions run, and an `ls` prints the names it matched. A quoted pattern is not a glob
+#     the shell expands, so `safegrep.sh -n 'a.*b' src` stays permitted;
+#   - `ls` and `safegrep.sh` with directory or named-file operands stay permitted, and so does a reader whose
+#     operands resolve outside the fork.
+# A relative operand resolves against every directory `cd_base` says the command may be in, so a `cd` into the fork
+# counts, and an uncertain one never narrows.
 FORK_TREES = ("wp-phase4", "wp-poll", "wp-mt", "wp-liveness", "wp-docs", "wasmpreempt")
-FORK_TREE_PATH = re.compile(r"(^|[/~])(" + "|".join(FORK_TREES) + r")(/|$)")
+# Either separator, since `resolves_in_fork` normalises a joined path, and Windows' normpath writes backslashes.
+FORK_TREE_PATH = re.compile(r"(^|[/\\~])(" + "|".join(FORK_TREES) + r")([/\\]|$)")
 EXCLUDED_FILE = re.compile(
     r"(?i)(preempt[^/\s'\"]*\.(go|s)$|/[^/\s'\"]*preempt[^/\s'\"]*/|"
     r"(^|/)(wasmsafepoint_wasm|wasmstw_wasm|wasmpoll_wasm)\.go$)"
@@ -1013,9 +1029,55 @@ CONTENT_READERS = SEARCHERS + (
 )
 
 
+# The programs whose first operand is a pattern or a script rather than a file.
+PATTERN_FIRST = SEARCHERS + ("sed", "awk", "gawk", "perl", "python", "python3", "safegrep.sh")
+
+# git's two content printers, and the flags that make them print names or counts only.
+GIT_READERS = ("show", "diff")
+GIT_NAMES_ONLY = (
+    "--name-only", "--name-status", "--stat", "--numstat", "--shortstat", "--dirstat", "--summary", "--no-patch",
+    "-s", "--quiet",
+)
+# A git operand that names a file by its extension, so `git diff src/x.go` is a pathspec without `--`. A revision
+# rarely ends in one (`v0.16.0` ends in a digit, `origin/main` in none).
+PATHSPEC_FILE = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,4}$")
+
+
 def has_glob(arg: str) -> bool:
     """True when the argument, as the shell sees it, carries an unquoted-looking glob character."""
     return any(c in arg for c in "*?[")
+
+
+def bare_glob(raw: str) -> bool:
+    """True when a raw (unquoted-mode) token carries a glob character the shell would expand: outside quotes, and
+    not escaped by a backslash."""
+    quote: str | None = None
+    i = 0
+    while i < len(raw):
+        c = raw[i]
+        if quote is not None:
+            if c == quote:
+                quote = None
+            elif quote == '"' and c == "\\":
+                i += 1
+        elif c in ("'", '"'):
+            quote = c
+        elif c == "\\":
+            i += 1
+        elif c in "*?[":
+            return True
+        i += 1
+    return False
+
+
+def tokenize_raw(text: str) -> list[str] | None:
+    """`tokenize` with its quotes kept, so a glob character's quoting can be read (`bare_glob`)."""
+    lex = shlex.shlex(text, posix=False, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        return list(lex)
+    except ValueError:
+        return None
 
 
 def in_fork_tree(path: str) -> bool:
@@ -1023,11 +1085,52 @@ def in_fork_tree(path: str) -> bool:
     return bool(path) and bool(FORK_TREE_PATH.search(os.path.expanduser(path)))
 
 
-def fork_search_refusal(tokens: list[str], cwd: str) -> str | None:
-    """The refusal for a command that searches a fork tree around safegrep.sh or names an excluded file."""
-    aimed = in_fork_tree(cwd) or any(in_fork_tree(t) for t in tokens)
+def resolves_in_fork(arg: str, bases: list[str]) -> bool:
+    """Whether an operand names a path inside a fork tree: an absolute or `~` one by itself, and a relative one
+    against any directory the command may be in."""
+    p = os.path.expanduser(arg)
+    if os.path.isabs(p):
+        return in_fork_tree(os.path.normpath(p))
+    return any(in_fork_tree(os.path.normpath(os.path.join(b, p))) for b in bases if b)
+
+
+def pathlike(arg: str) -> bool:
+    """Whether an operand could be a path: not a count or a range (`12`, `+5`, `1-80`), and not bare punctuation
+    such as a field separator (`:`) or a redirection."""
+    a = arg.strip()
+    return bool(a) and not re.fullmatch(r"[+-]?\d[\d,.-]*[A-Za-z]?", a) and bool(re.search(r"[A-Za-z0-9_.~/]", a))
+
+
+def git_pathspec(sub: str, args: list[str]) -> str | None:
+    """The first pathspec a `git show` or `git diff` names, or None: anything after `--`, a `rev:path` for show,
+    or an operand with a file's extension."""
+    if "--" in args:
+        rest = args[args.index("--") + 1 :]
+        return rest[0] if rest else None
+    for a in args:
+        if a.startswith("-"):
+            continue
+        if sub == "show" and re.match(r"^[^:]*:.+", a):
+            return a
+        if PATHSPEC_FILE.search(a) and ".." not in a:
+            return a
+    return None
+
+
+def fork_search_refusal(
+    tokens: list[str], cwd: str, raw: list[str] | None = None, bases: list[str] | None = None
+) -> str | None:
+    """The refusal for a command that searches a fork tree around safegrep.sh, names an excluded file, reads a
+    fork file with anything but the Read tool, or hands the shell a glob over a fork path (#1381)."""
+    if bases is None:
+        bases = [cwd]
+    aimed = in_fork_tree(cwd) or any(in_fork_tree(t) for t in tokens) or any(in_fork_tree(b) for b in bases)
     if not aimed:
         return None
+    # The raw tokens are trusted only when they align with the posix ones; otherwise every glob character counts as
+    # bare but a pattern's, the narrower reading route 11 had before #1381.
+    if raw is not None and len(raw) != len(tokens):
+        raw = None
     for t in tokens:
         if EXCLUDED_FILE.search(t.strip("'\"")):
             return (
@@ -1035,7 +1138,15 @@ def fork_search_refusal(tokens: list[str], cwd: str) -> str | None:
                 "preemption work, or one of wasmsafepoint_wasm.go, wasmstw_wasm.go, wasmpoll_wasm.go). Name "
                 "the path only in a count or a listing, never as something to open"
             )
-    for cmdv in simple_commands(tokens):
+    # Each simple command as token indices, split where simple_commands splits, so a token's raw form is at hand.
+    commands: list[list[int]] = [[]]
+    for i, t in enumerate(tokens):
+        if t in SEPARATORS:
+            commands.append([])
+        else:
+            commands[-1].append(i)
+    for idx in (c for c in commands if c):
+        cmdv = [tokens[i] for i in idx]
         head = 0
         while head < len(cmdv) and (cmdv[head] in SHELL_KEYWORDS or ENV_ASSIGNMENT.match(cmdv[head])):
             head += 1
@@ -1043,6 +1154,35 @@ def fork_search_refusal(tokens: list[str], cwd: str) -> str | None:
             continue
         prog = basename(cmdv[head])
         args = cmdv[head + 1 :]
+        argi = idx[head + 1 :]
+        # An output redirection's target is written, not read, so it is no operand; `<`'s is read, and stays one.
+        #
+        # NEUTER, run: keep the target, and TestEditRouteHookRefusesBashEditsOfTrackedFiles' stdin-readers allow arm is
+        # refused, `cut` reading its `> status.txt`. (pathlike's range, neutered to counts only, refuses the same arm
+        # for `cut -c 1-80`.)
+        operands = [
+            (a, i) for k, (a, i) in enumerate(zip(args, argi))
+            if not a.startswith("-") and a not in REDIRECTS and not (k > 0 and args[k - 1] in REDIRECTS)
+        ]
+        # **An unquoted glob over a fork path is refused for every program** (#1381), safegrep.sh and ls included:
+        # the shell expands it over the fork before any program, or any exclusion, sees the names.
+        #
+        # NEUTER, run: skip this check, and four of TestEditRouteHookRefusesBashEditsOfTrackedFiles' glob deny arms
+        # fail: the ls and safegrep.sh arms are admitted, and the grep and cat arms are refused by the content-reader
+        # check instead, whose reason they do not name. With has_glob in place of bare_glob, the quoted-pattern allow
+        # arm is refused, and the sed arm is refused for its quoted script's `*` rather than as a reader.
+        for n, (a, i) in enumerate(operands):
+            if raw is not None:
+                glob = bare_glob(raw[i])
+            else:
+                glob = has_glob(a) and not (n == 0 and prog in PATTERN_FIRST)
+            if glob and resolves_in_fork(a, bases):
+                return (
+                    f"`{prog}` is handed a shell glob in a fork tree ({a!r}), and the shell expands it over the "
+                    "files the standing rule excludes before any exclusion can apply, safegrep.sh's own included. "
+                    "Give `phase4/safegrep.sh` or `ls` a directory, quote a pattern, or name each file and read "
+                    "it with the Read tool"
+                )
         if prog == "safegrep.sh":
             continue
         recursive = (
@@ -1061,20 +1201,50 @@ def fork_search_refusal(tokens: list[str], cwd: str) -> str | None:
                 f"`{prog}` searches a fork tree recursively without the standing rule's exclusions. Use the "
                 "fork's `phase4/safegrep.sh`, which builds them in, instead of grep, rg, git grep or find -exec"
             )
-        # A glob is refused for a content reader even when it is not recursive: the shell expands it before the
-        # program runs, so no exclusion flag can reach the files it names (#1340's slice). A pattern argument to
-        # grep can carry `*` too, so only arguments after the pattern, the file operands, are judged for grep;
-        # for the others every argument is a file operand or an option.
+        # **git's content printers, with a pathspec, read a fork file** (#1381, F10's `git diff -- <file> | head`).
+        # The names-only forms print no content, and `git diff --name-only a b | grep -c preempt` is how the rule
+        # is checked. `-C <dir>` aims the command too.
+        #
+        # NEUTER, run: skip this check, and TestEditRouteHookRefusesBashEditsOfTrackedFiles' F10 git diff arm and git
+        # show arm are admitted, and nothing else changes.
+        if prog == "git":
+            j, gitdir = 0, None
+            while j < len(args) and args[j].startswith("-"):
+                if args[j] in ("-C", "-c", "--git-dir", "--work-tree") and j + 1 < len(args):
+                    if args[j] == "-C":
+                        gitdir = args[j + 1]
+                    j += 1
+                j += 1
+            sub = args[j] if j < len(args) else ""
+            subargs = args[j + 1 :]
+            gitbases = bases if gitdir is None else [os.path.join(b, os.path.expanduser(gitdir)) for b in bases]
+            spec = git_pathspec(sub, subargs) if sub in GIT_READERS else None
+            if spec is not None and not any(a in GIT_NAMES_ONLY for a in subargs):
+                target = spec.split(":", 1)[1] if sub == "show" and ":" in spec and "--" not in subargs else spec
+                if any(in_fork_tree(os.path.normpath(b)) for b in gitbases) or resolves_in_fork(target, gitbases):
+                    return (
+                        f"`git {sub}` prints the contents of the fork path {spec!r}, and fork files are read only "
+                        "with the Read tool (#1381): whatever it is piped into is a content reader one argument "
+                        "away from a file the standing rule excludes. Read the file with the Read tool, or ask git "
+                        "for --name-only or --stat"
+                    )
+        # **A content reader on a fork file is refused, glob or not** (#1381): F9's `head -12` on two named files and
+        # R1's `cat phase4/safegrep.sh | head` read files the rule does not exclude, one argument away from ones it
+        # does. A pattern or a script is not a file, a count or a separator is not a path, and stdin is not named.
+        #
+        # NEUTER, run: skip this check, and TestEditRouteHookRefusesBashEditsOfTrackedFiles' F9 head arm, R1's and R2's
+        # cat arms and the sed arm are admitted, and nothing else changes.
         if prog in CONTENT_READERS:
-            operands = [a for a in args if not a.startswith("-")]
-            if prog in SEARCHERS + ("sed", "awk", "gawk", "perl", "python", "python3") and operands:
-                operands = operands[1:]  # a pattern or a script, not a file
-            if any(has_glob(a) for a in operands):
-                return (
-                    f"`{prog}` is handed a shell glob in a fork tree, and the shell expands it over the files the "
-                    "standing rule excludes before any exclusion can apply. Use the fork's `phase4/safegrep.sh` "
-                    "for a search, or name each file you mean to read"
-                )
+            files = [a for a, _ in operands]
+            if prog in PATTERN_FIRST and files:
+                files = files[1:]  # a pattern or a script, not a file
+            for a in files:
+                if pathlike(a) and resolves_in_fork(a, bases):
+                    return (
+                        f"`{prog}` reads the fork file {a!r}, and fork files are read only with the Read tool "
+                        "(#1381): a content reader is one argument away from a file the standing rule excludes. Read "
+                        "it with the Read tool, search with `phase4/safegrep.sh`, and list with `ls`"
+                    )
     return None
 
 
@@ -1245,7 +1415,7 @@ def findings(cmd: str, root: str, cwd: str) -> list[str]:
     #
     # NEUTER: return None from fork_search_refusal, and TestEditRouteHookRefusesBashEditsOfTrackedFiles' four
     # fork deny rows pass a raw recursive grep and an excluded-file read.
-    fork_search = fork_search_refusal(tokens, cwd)
+    fork_search = fork_search_refusal(tokens, cwd, tokenize_raw(text), bases)
     if fork_search:
         reasons.append(fork_search)
 

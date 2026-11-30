@@ -44,8 +44,11 @@ func (d *fsDescriptor) checkBase(mutation bool, paths ...string) string {
 // os.Root answers an empty path with an unexported error of its own (*"empty path"*), which would map to `other`, and
 // its Chtimes takes one as the root itself.
 //
+// **E1a's open-at and stat-at ask it too** (#1403): until then they took an empty path to os.Root, and read `other`.
+//
 // NEUTER, run: drop the empty arm, and TestFSMutationsMatchWasmtime's mkdir-errors row reads 0xa4869793, `other` for
-// create-directory-at "" where wasmtime reads no-entry.
+// create-directory-at "" where wasmtime reads no-entry; TestFSDescriptorMatchesWasmtime's open-at-empty and
+// stat-at-empty rows each read 0xa4a4a4a4, `other` for all four of their calls where wasmtime reads no-entry (#1403).
 func pathRefusal(p string) string {
 	switch {
 	case fsAbsolute(p):

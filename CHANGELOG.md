@@ -23,6 +23,85 @@ says what it now requires and what it gives up.
 
 ## [Unreleased]
 
+### Added
+
+- **A witness of a UDP receive in a free instance, taken before any repair**
+  ([#1417](https://github.com/scttfrdmn/burroughs/issues/1417), behind `gate:cm-shared-memory`).
+  `TestAUDPReceiveInAFreeInstanceIsRefusedAtItsStore` runs udp.wat's queued-status sequence in two new components,
+  `udp-free.wat` and `udp-free-unshared.wat`, that differ only in whether their canonical memory is shared.
+  - **The unshared control** reads wasmtime 49.0.3's majority value: STARTED, ok, and the datagram stored.
+  - **The free instance traps at the receive's result store, by ADR 0130's §3 refusal.** The reader resolves on its
+    own goroutine after the impl's window has closed, so the store goes through `offAgentHeap`, which refuses the
+    `cabi_realloc` the datagram's `list<u8>` needs. That is #1417's limit, now measured. It is pinned as the limit,
+    and its repair is not designed here.
+  - With `offAgentHeap.Realloc` answering a pointer, the free arm stores and reads the control's value.
+  - Found on the oracle: wasmtime read the control's receive RETURNED inline in 2 of 150 runs, so its STARTED for an
+    arrived datagram is a timing outcome. udp.wasm's own queued-status row read STARTED in 190 of 190 the same day.
+
+### Changed
+
+- **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
+  than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
+  `gotEOF` once per connection, so a second connection panicked the package with *"close of closed channel"*, as E3's
+  `-race` run did. It now closes it through a `sync.Once` and logs any further connection
+  (`TestADrainPeerLogsASecondConnection`; without the `Once`, the package panics).
+  - A row that connects to a peer's closed port and reads otherwise now checks whether a socket holds that port, by
+    listening on it. If one does, the attempt is **inconclusive**: it is logged and asked again on a fresh closed port,
+    up to three attempts, and a row with no conclusive attempt fails. It is never skipped, since a skip is not a
+    verdict and CI runs under `BURROUGHS_NO_SKIP=1`.
+  - That covers `tcp-connect-park`'s `closed` row, p3tcp's closed-port line and p3http's `refused` row.
+    `TestATakenClosedPortIsInconclusive` takes the port itself, and with the verdict or the re-ask neutered it fails.
+  - No port source makes the probe unnecessary: Linux refuses a SYN to a bound socket that never listens, but darwin
+    does not answer one.
+  - **Not covered:** UDP's `refused` row and p3udp's closed-port line, where the guest picks the closed port, so the
+    host cannot probe it; and the root package's and `cmd/burroughs`' own closed ports.
+- **`scripts/ciwatch.sh` reads the Windows triage map at the SHA it judges**, `git show
+  <sha>:.github/windows-triage.tsv`, not from its checkout's working tree
+  ([#1419](https://github.com/scttfrdmn/burroughs/issues/1419)). On C4's PR #1412 the watch ended FAIL because the
+  checkout had moved back to main, whose map lacked the head's new row. The other direction could forge a green, a
+  local row excusing a failure the SHA's map does not. `CIWATCH_TRIAGE` still names a file instead. A map that cannot be
+  read fails the verdict only when a failing name needs it, and says so. The verdict's `windows.triage` names the
+  map's source. `TestCIWatchTakesEachJobClassFromItsOwnRun` copies the script into a temporary repository and judges
+  its commit against a working-tree map that differs in each direction. Reading the working tree again fails both arms,
+  and the arm for a SHA the repository lacks.
+- **`scripts/editroute.py`'s route 11 enforces "fork files are read only with the Read tool"**
+  ([#1381](https://github.com/scttfrdmn/burroughs/issues/1381)). The rule was restated in every brief and broken in
+  four slices in two days, each on a file it does not exclude: F9's `head -12` on two named fork files, F10's `git
+  diff -- <file> | head`, and R1's and R2's `cat phase4/safegrep.sh | head`.
+  - A content reader whose file operand resolves inside a fork tree is refused, glob or not, and so is `git show` or
+    `git diff` with a pathspec. The refusal names the Read tool. `--name-only` and `--stat` stay permitted, and so does
+    a reader on stdin.
+  - An unquoted shell glob in any operand that resolves inside a fork tree is refused for every program,
+    `safegrep.sh` and `ls` included (F12-out's `phase4/safegrep.sh <pattern> src/net/http/*.go`). A quoted pattern is
+    told apart by reading the command's raw tokens.
+  - `ls` and `safegrep.sh` with directory or named-file operands stay permitted, and a relative operand resolves
+    through `cd_base`.
+  - `TestEditRouteHookRefusesBashEditsOfTrackedFiles` gains eight deny arms and two allow arms. Two earlier allow
+    arms read a named fork file or listed a glob, and are rewritten. Each check's neuter is recorded at its site.
+  - No hook text about `python3` changed. The issue's option (a) was taken: the briefs' Python rule narrows to the
+    fleet's reason, a pinned interpreter, which `python3` resolving to the uv-managed one already meets.
+
+### Fixed
+
+- **`open-at` and `stat-at` answer `no-entry` for an empty path, as wasmtime 49.0.3 does**
+  ([#1403](https://github.com/scttfrdmn/burroughs/issues/1403), ADR 0138). They handed it to `os.Root`, whose
+  unexported *"empty path"* error mapped to `other`. Both now ask ADR 0138's `pathRefusal` first, as every other
+  descriptor method does. `fs-descriptor.wat` has two new rows, `open-at-empty` (four opens: followed, unfollowed,
+  `directory`, and `create|truncate`) and `stat-at-empty` (followed and unfollowed, on the grant and on a child), each
+  read `no-entry` on all four calls, 10 of 10 on wasmtime. Every earlier row was read again, unchanged. Without the
+  refusal, each row reads `other` for all four.
+- **A TCP `connect` and a name lookup return STARTED from their async lower every time, as wasmtime 49.0.3's do**
+  ([#1416](https://github.com/scttfrdmn/burroughs/issues/1416), #1414's shape). Each started its goroutine inside the
+  impl's host window, so a dial or a hosts-file answer that resolved first was applied before the lower read the
+  subtask's state, and the lower returned RETURNED. Both now start as the window closes (`asyncHandles.afterHost`).
+  The witnesses are new rows that read the lower's status, each STARTED on wasmtime: `tcp-bind-listen`'s
+  `connect-status` (40 of 40) and `name-lookup`'s `run-status` (localhost 50 of 50, the inline rows RETURNED).
+  - In a Linux container under `-race`, `run-status(0)` read RETURNED in 3 of 400 runs before the change, and in 32 of
+    2000 with the old start restored. After it, 0 of 2400 under `-race` and 0 of 2400 plain.
+  - `connect-status` never read RETURNED in the container, in 1200 runs under `-race` and 1200 plain, so its repair is
+    taken by construction. With the window widened by a bounded wait, both rows read RETURNED in every run on darwin
+    with the old start, and STARTED in every run with the new one.
+
 ## [0.16.0] - 2026-11-28
 *Implements contract v0.1.*
 

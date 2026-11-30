@@ -511,8 +511,9 @@ func liftPath(c *interp.CanonCaller, op string, ptr, n interp.Value) (string, er
 	return s, nil
 }
 
-// openAt is `open-at` on d (ADR 0133): the read-only rule on d's flags, the absolute-path refusal, the unfollowed
-// symlink's `loop`, and then os.Root. It returns the new descriptor, or the error-code case.
+// openAt is `open-at` on d (ADR 0133): the read-only rule on d's flags, pathRefusal's absolute and empty paths (ADR
+// 0138, #1403), the unfollowed symlink's `loop`, and then os.Root. It returns the new descriptor, or the error-code
+// case.
 func (d *fsDescriptor) openAt(pathFlags uint32, p string, oflags uint32, flags uint8) (opened *fsDescriptor, label string) {
 	if d.dir == nil {
 		return nil, "not-directory" // openat on a file descriptor is ENOTDIR
@@ -525,8 +526,13 @@ func (d *fsDescriptor) openAt(pathFlags uint32, p string, oflags uint32, flags u
 		d.flags&fsFlagMutateDir == 0 {
 		return nil, "read-only"
 	}
-	if fsAbsolute(p) {
-		return nil, "not-permitted"
+	// The paths the host refuses itself, ADR 0138's rule for every descriptor method: absolute is `not-permitted`, and
+	// empty is `no-entry` (#1403), wasmtime's reading in open-at-empty.
+	//
+	// NEUTER, run: let an empty path through here (`&& p != ""`), and TestFSDescriptorMatchesWasmtime's open-at-empty
+	// row reads 0xa4a4a4a4, `other` for each of its four opens, os.Root's "empty path"; every other row passes.
+	if l := pathRefusal(p); l != "" {
+		return nil, l
 	}
 	if pathFlags&pathFollow == 0 {
 		// os.Root follows a final symlink always, so whether to follow is asked first. Confinement is still os.Root's:
@@ -613,8 +619,12 @@ func (d *fsDescriptor) statAt(pathFlags uint32, p string) (fi os.FileInfo, label
 	if d.dir == nil {
 		return nil, "not-directory"
 	}
-	if fsAbsolute(p) {
-		return nil, "not-permitted"
+	// ADR 0138's pathRefusal, as open-at's (#1403).
+	//
+	// NEUTER, run: let an empty path through here (`&& p != ""`), and TestFSDescriptorMatchesWasmtime's stat-at-empty
+	// row reads 0xa4a4a4a4, `other` for each of its four stats; every other row passes.
+	if l := pathRefusal(p); l != "" {
+		return nil, l
 	}
 	var err error
 	if pathFlags&pathFollow != 0 {

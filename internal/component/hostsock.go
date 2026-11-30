@@ -689,11 +689,11 @@ func (h *Host) tcpCreate(res *hostResources) interp.CanonFunc {
 // it.
 //
 // The dial runs on a goroutine of its own, the one dial site, authorised by ADR 0123 in the census
-// (TestEveryEngineGoroutineIsAtASiteADecisionAuthorises). It runs no guest code, and its result reaches the
-// guest through onResolve, ADR 0101's discipline. It ends when DialContext returns, which a cancel or Close
-// makes prompt.
+// (TestEveryEngineGoroutineIsAtASiteADecisionAuthorises), started as the impl's host window closes
+// (`asyncHandles.afterHost`, #1416). It runs no guest code, and its result reaches the guest through onResolve,
+// ADR 0101's discipline. It ends when DialContext returns, which a cancel or Close makes prompt.
 func (h *Host) tcpConnect(async *asyncHandles, res *hostResources) asyncLowerImpl {
-	return func(_ *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
+	return func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
 		args := onStart()
 		if len(args) != 13 {
 			return nil, fmt.Errorf("component: tcp-socket.connect: got %d flat parameters, want 13 (self, remote-address)", len(args))
@@ -769,11 +769,28 @@ func (h *Host) tcpConnect(async *asyncHandles, res *hostResources) asyncLowerImp
 			}
 			dial = dialer.DialContext
 		}
-		go func() {
-			defer ended()
-			c, derr := dial(ctx, network, addr.String())
-			d.finish(res.net.claim(d), c, derr)
-		}()
+		// **The dial starts as the impl's host window closes, never inside it** (#1416, #1414's shape). A resolution that
+		// arrives while the window is open is queued, and leaveHost applies it before the lower reads whether the
+		// subtask has resolved, so a loopback dial that won the race made the lower return RETURNED, where wasmtime
+		// 49.0.3 returns STARTED every time (tcp-bind-listen.reading's connect-status). Started from the window's queue
+		// instead, the dial's resolution finds the window closed and waits for the run slot, which the caller holds until
+		// the lower has returned STARTED. Outside any window (a test's direct call), it starts at once.
+		//
+		// NEUTER, run: start the dial here at once, as before #1416, with the window widened by a bounded wait for the
+		// dial's finish (up to 100 ms, not committed), and TestTcpBindListenMatchesWasmtime's connect-status reads
+		// 0x00020002 (RETURNED for both connects) in 40 of 40 runs on darwin; with the dial started from the window's
+		// queue and the same widening, 0x00010001 in 40 of 40. **Unwidened, the old start never read RETURNED in this
+		// row**: 0 of 1200 runs under -race and 0 of 1200 plain in a Linux container (debian bookworm, linux/arm64; two
+		// connects a run), and the repaired start the same. The repair is taken by construction, as the lookup's is
+		// measured: the shape is #1414's, and PR #1280's CI met the inline path on both Linux runners, through
+		// tcp-connect-park, whose reading masks it.
+		async.afterHost(c, func() {
+			go func() {
+				defer ended()
+				conn, derr := dial(ctx, network, addr.String())
+				d.finish(res.net.claim(d), conn, derr)
+			}()
+		})
 		return d.cancelSubtask(res.net), nil
 	}
 }

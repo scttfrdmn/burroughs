@@ -112,6 +112,8 @@
       (call $bind (local.get $s) (i32.const 0) (local.get $port) (local.get $a) (local.get $b) (local.get $c) (local.get $d)
         (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 16))
       (call $res (i32.const 16)))
+    ;; cst: the last connect's lower status, st & 0xf (STARTED 1, RETURNED 2), for connect-status (#1416).
+    (global $cst (mut i32) (i32.const 0))
     ;; connect4: connect to 127.0.0.1:port and wait, the result at 128.
     (func $connect4 (param $s i32) (param $port i32) (result i32) (local $st i32) (local $set i32)
       (i32.store (i32.const 64) (local.get $s))
@@ -122,6 +124,7 @@
       (i32.store8 (i32.const 76) (i32.const 0))
       (i32.store8 (i32.const 77) (i32.const 1))
       (local.set $st (call $connect (i32.const 64) (i32.const 128)))
+      (global.set $cst (i32.and (local.get $st) (i32.const 0xf)))
       ;; RETURNED (2) inline needs no wait; otherwise the subtask's index is st >> 4.
       (if (i32.ne (i32.and (local.get $st) (i32.const 0xf)) (i32.const 2))
         (then
@@ -235,6 +238,16 @@
         (drop (call $bind4 (local.get $s) (i32.const 127) (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 0)))
         (drop (call $listen1 (local.get $s)))
         (return (call $accept (i32.load (i32.const 36))))))
+      ;; 13 connect-status (#1416): a fresh socket's connect to the peer, its lower's status and its result once
+      ;; waited for; then a second socket bound to 127.0.0.1:0 first, its connect's status and result.
+      (if (i32.eq (local.get $row) (i32.const 13)) (then
+        (local.set $t (call $connect4 (local.get $s) (local.get $port)))
+        (local.set $p (global.get $cst))
+        (local.set $s (call $sock))
+        (drop (call $bind4 (local.get $s) (i32.const 127) (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 0)))
+        (return (call $pack (local.get $p) (local.get $t)
+          (block (result i32) (local.set $t (call $connect4 (local.get $s) (local.get $port))) (global.get $cst))
+          (local.get $t)))))
       (unreachable)))
   (core instance $gi (instantiate $gm (with "" (instance (export "m" (memory $m)) (export "create" (func $create-low))
     (export "bind" (func $bind-low)) (export "connect" (func $connect-low)) (export "listen" (func $listen-low))

@@ -121,7 +121,9 @@ func heldLookup(entered chan<- struct{}, returned chan<- error) func(ctx context
 // server; every row is read granted and with the grant off, through the async-typed `run`, through the sync-typed
 // `run-sync`, which traps where a lookup does not resolve inline, and through `run-async`, which lowers the lookup
 // with the async option and waits for its subtask, so localhost's `list<ip-address>` is stored by the async lower's
-// result store, from the lookup's goroutine, through the guest's realloc.
+// result store, from the lookup's goroutine, through the guest's realloc. `run-status` is `run-async` with the async
+// lower's status in byte 0 (#1416): localhost's lookup, which runs on a goroutine, returns STARTED as wasmtime's does
+// every time, and every row resolved before any lookup returns RETURNED.
 //
 // **localhost's `run-sync` row is read with its lookup held.** wasmtime traps it, its lookup not resolving inline.
 // Here localhost is answered on a goroutine too, but the hosts file can answer before the sync tail judges the wait,
@@ -144,7 +146,7 @@ func TestNameLookupMatchesWasmtime(t *testing.T) {
 		grant  bool
 	}
 	var rows []row
-	for _, export := range []string{"run", "run-sync", "run-async"} {
+	for _, export := range []string{"run", "run-sync", "run-async", "run-status"} {
 		for n := range 9 {
 			rows = append(rows, row{export, n, true})
 		}

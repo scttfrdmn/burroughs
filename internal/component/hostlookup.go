@@ -148,8 +148,9 @@ type nameLookup struct {
 
 // resolveAddresses is `resolve-addresses: async func(name: string) -> result<list<ip-address>, error-code>`, its
 // name's (ptr, len) the two flat parameters. The lookup runs on a goroutine of its own, the one lookup site,
-// authorised by ADR 0126 in the census (TestEveryEngineGoroutineIsAtASiteADecisionAuthorises). It runs no guest
-// code, and ends when LookupNetIP returns, which a cancel or Close makes prompt by cancelling its context.
+// authorised by ADR 0126 in the census (TestEveryEngineGoroutineIsAtASiteADecisionAuthorises), started as the impl's
+// host window closes (`asyncHandles.afterHost`, #1416). It runs no guest code, and ends when LookupNetIP returns,
+// which a cancel or Close makes prompt by cancelling its context.
 //
 // NEUTER: drop the grant check, and TestP3LookupMatchesWasmtime's lookup-denied rows resolve, and every one of
 // TestNameLookupMatchesWasmtime's `off` rows fails.
@@ -198,11 +199,25 @@ func (h *Host) resolveAddresses(async *asyncHandles, res *hostResources) asyncLo
 		if lookup == nil {
 			lookup = net.DefaultResolver.LookupNetIP
 		}
-		go func() {
-			defer ended()
-			addrs, lerr := lookup(ctx, "ip", name)
-			l.finish(res.net.claimLookup(l), addrs, lerr)
-		}()
+		// **The lookup starts as the impl's host window closes, never inside it** (#1416, #1414's shape). A hosts-file
+		// answer that resolved inside the window was queued and applied by leaveHost before the lower read whether the
+		// subtask had resolved, so the lower returned RETURNED, where wasmtime 49.0.3 returns STARTED for every lookup
+		// that reaches its resolver (name-lookup.reading's run-status(0)). Started from the window's queue instead, the
+		// lookup's resolution waits for the run slot the caller holds until the lower has returned STARTED.
+		//
+		// NEUTER, run: start the lookup here at once, as before #1416, and in a Linux container (debian bookworm,
+		// linux/arm64) TestNameLookupMatchesWasmtime's run-status(0) granted reads 0x01010002 (RETURNED) under -race in
+		// 32 of 2000 runs (21 with cm-threads off, 11 on), and in none of 2400 plain; main before the change had read it
+		// in 3 of 400 under -race. With the window widened by a bounded wait for the lookup's finish (up to 100 ms, not
+		// committed), it reads RETURNED in 40 of 40 on darwin. With the lookup started from the window's queue: 0 of 2400
+		// under -race and 0 of 2400 plain in the container, and 0 of 40 widened on darwin.
+		async.afterHost(c, func() {
+			go func() {
+				defer ended()
+				addrs, lerr := lookup(ctx, "ip", name)
+				l.finish(res.net.claimLookup(l), addrs, lerr)
+			}()
+		})
 		return l.cancelSubtask(res.net), nil
 	}
 }

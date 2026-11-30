@@ -652,6 +652,143 @@ func TestCIWatchTakesEachJobClassFromItsOwnRun(t *testing.T) {
 		}
 	})
 
+	// #1419: with no CIWATCH_TRIAGE, the map is the judged SHA's, `git show <sha>:.github/windows-triage.tsv` in the
+	// repository the script lives in, and never its checkout's working tree. The arms copy the script into a temporary
+	// repository whose one commit holds a map, change the working tree's map against it, and judge that commit.
+	wfAbs, werr := filepath.Abs(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if werr != nil {
+		t.Fatal(werr)
+	}
+	scriptBody, serr := os.ReadFile(script)
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	// git runs git in a temporary repository with no ambient config, and an identity of its own to commit with.
+	git := func(t *testing.T, dir string, args ...string) string {
+		t.Helper()
+		empty := filepath.Join(t.TempDir(), "empty.gitconfig")
+		if err := os.WriteFile(empty, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid",
+			"GIT_CONFIG_GLOBAL="+empty, "GIT_CONFIG_SYSTEM="+empty)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return string(out)
+	}
+	// atTheSHA judges `judged` (the commit itself when empty) with the windows job failing on the recorded log's seven
+	// names plus `failing`, the commit's map `committed` and the working tree's `checkout`.
+	atTheSHA := func(t *testing.T, committed, checkout, failing, judged, winJSON string, extraEnv ...string) (int, string, string) {
+		t.Helper()
+		repo := t.TempDir()
+		for _, d := range []string{"scripts", ".github"} {
+			if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mapPath := filepath.Join(repo, ".github", "windows-triage.tsv")
+		for p, b := range map[string]string{filepath.Join(repo, "scripts", "ciwatch.sh"): string(scriptBody), mapPath: committed} {
+			if err := os.WriteFile(p, []byte(b), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git(t, repo, "init", "-q")
+		git(t, repo, "add", "-A")
+		git(t, repo, "commit", "-q", "-m", "the map at the judged SHA")
+		head := strings.TrimSpace(git(t, repo, "rev-parse", "HEAD"))
+		if err := os.WriteFile(mapPath, []byte(checkout), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if judged == "" {
+			judged = head
+		}
+		dir := t.TempDir()
+		for name, body := range map[string]string{
+			"runs.json": `[{"databaseId": 3}, {"databaseId": 1}]`,
+			"1.json":    strings.ReplaceAll(pushRun, `"conclusion":"failure"}]}`, `"conclusion":"success"}]}`),
+			"3.json":    winJSON,
+			"3.log": string(recorded) + "windows (measured, not a gate)\tgo test -race\t2026-10-20T17:00:00.0000000Z" +
+				" --- FAIL: " + failing + " (0.01s)\n",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.ReplaceAll(body, "SHA", judged)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("bash", "ciwatch.sh", judged, filepath.Join(dir, "out"))
+		cmd.Dir = filepath.Join(repo, "scripts")
+		cmd.Env = append(os.Environ(), "CIWATCH_FIXTURE="+dir, "CIWATCH_WORKFLOW="+wfAbs)
+		cmd.Env = append(cmd.Env, extraEnv...)
+		out, err := cmd.CombinedOutput()
+		code := 0
+		if err != nil {
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) {
+				t.Fatalf("running ciwatch: %v\n%s", err, out)
+			}
+			code = ee.ExitCode()
+		}
+		raw, rerr := os.ReadFile(filepath.Join(dir, "out.verdict"))
+		if rerr != nil {
+			t.Fatalf("no verdict file: %v\n%s", rerr, out)
+		}
+		var v map[string]any
+		if jerr := json.Unmarshal(raw, &v); jerr != nil {
+			t.Fatalf("verdict is not JSON: %v\n%s", jerr, raw)
+		}
+		verdict, _ := v["ciwatch_verdict"].(string)
+		return code, string(out), verdict
+	}
+	// Neither name holds "SHA", which the fixture's bodies have replaced by the judged SHA.
+	const atSHA, inCheckout = "TestOnlyMappedAtTheCommit", "TestOnlyMappedInTheCheckout"
+	row := func(name string) string { return name + "\t1419\tnote\n" }
+	// C4's PR #1412 shape: the head's map has the row and the checkout, back on main, does not.
+	t.Run("a_failure_mapped_at_the_sha_and_not_in_the_checkout_is_green", func(t *testing.T) {
+		code, out, verdict := atTheSHA(t, triage+row(atSHA), triage, atSHA, "", winFailed)
+		if code != 0 || verdict != "green" {
+			t.Fatalf("exit %d, verdict %s: %s is mapped at the judged SHA, so this is green:\n%s", code, verdict, atSHA, out)
+		}
+		if !strings.Contains(out, "8 failing test(s), all in the triage map at ") {
+			t.Errorf("the verdict does not say it read eight failures against the SHA's map:\n%s", out)
+		}
+	})
+	// The forged green: a row in the working tree excuses a failure the SHA's own map does not.
+	t.Run("a_failure_mapped_in_the_checkout_and_not_at_the_sha_is_red", func(t *testing.T) {
+		code, out, verdict := atTheSHA(t, triage, triage+row(inCheckout), inCheckout, "", winFailed)
+		if code == 0 || verdict != "fail" || !strings.Contains(out, inCheckout) {
+			t.Fatalf("exit %d, verdict %s: %s is mapped only in the checkout, so the SHA's map leaves it unmapped and "+
+				"this is red, naming it:\n%s", code, verdict, inCheckout, out)
+		}
+	})
+	t.Run("CIWATCH_TRIAGE_still_names_the_map", func(t *testing.T) {
+		override := filepath.Join(t.TempDir(), "triage.tsv")
+		if err := os.WriteFile(override, []byte(triage+row(inCheckout)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, verdict := atTheSHA(t, triage, triage, inCheckout, "", winFailed, "CIWATCH_TRIAGE="+override)
+		if code != 0 || verdict != "green" {
+			t.Fatalf("exit %d, verdict %s: the override maps %s, so this is green:\n%s", code, verdict, inCheckout, out)
+		}
+	})
+	unknown := strings.Repeat("b", 40)
+	t.Run("a_sha_whose_map_cannot_be_read_is_red_when_a_failure_needs_it", func(t *testing.T) {
+		code, out, verdict := atTheSHA(t, triage+row(atSHA), triage+row(atSHA), atSHA, unknown, winFailed)
+		if code == 0 || verdict != "fail" || !strings.Contains(out, "could not be read") {
+			t.Fatalf("exit %d, verdict %s: the repository has no commit %s, so its map cannot be read and the failure "+
+				"cannot be classified, though the checkout's map has the row:\n%s", code, verdict, unknown, out)
+		}
+	})
+	t.Run("a_passing_windows_job_needs_no_map", func(t *testing.T) {
+		code, out, verdict := atTheSHA(t, triage, triage, atSHA, unknown, winPassed)
+		if code != 0 || verdict != "green" || !strings.Contains(out, "windows job passed") {
+			t.Fatalf("exit %d, verdict %s: the windows job passed, so no map is read:\n%s", code, verdict, out)
+		}
+	})
+
 	t.Run("a_passing_windows_run_is_green", func(t *testing.T) {
 		code, out, v := winRun(t, winPassed, "")
 		if code != 0 || v["ciwatch_verdict"] != "green" {

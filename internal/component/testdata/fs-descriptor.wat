@@ -403,6 +403,23 @@
         (drop (call $openr (local.get $d) (i32.const 512) (i32.const 9)))
         (local.set $b (call $slurp (global.get $h) (i64.const 0)))
         (return (call $pack (local.get $a) (local.get $b) (global.get $h) (i32.const 0)))))
+      ;; 22 open-at-empty (#1403): open-at "" on the grant, followed with read; unfollowed with read; with open-flags
+      ;; directory; with open-flags create|truncate and read|write.
+      (if (i32.eq (local.get $row) (i32.const 22)) (then
+        (return (call $pack (call $openr (local.get $d) (i32.const 512) (i32.const 0))
+          (call $open (local.get $d) (i32.const 0) (i32.const 512) (i32.const 0) (i32.const 0) (i32.const 1))
+          (call $open (local.get $d) (i32.const 1) (i32.const 512) (i32.const 0) (i32.const 2) (i32.const 1))
+          (call $open (local.get $d) (i32.const 1) (i32.const 512) (i32.const 0) (i32.const 9) (i32.const 3))))))
+      ;; 23 stat-at-empty (#1403): stat-at "" on the grant, followed and unfollowed; then on sub, opened with
+      ;; open-flags directory, followed and unfollowed.
+      (if (i32.eq (local.get $row) (i32.const 23)) (then
+        (local.set $a (call $statat (local.get $d) (i32.const 1) (i32.const 512) (i32.const 0)))
+        (local.set $b (call $statat (local.get $d) (i32.const 0) (i32.const 512) (i32.const 0)))
+        (drop (call $open (local.get $d) (i32.const 1) (i32.const 648) (i32.const 3) (i32.const 2) (i32.const 1)))
+        (local.set $f (global.get $h))
+        (return (call $pack (local.get $a) (local.get $b)
+          (call $statat (local.get $f) (i32.const 1) (i32.const 512) (i32.const 0))
+          (call $statat (local.get $f) (i32.const 0) (i32.const 512) (i32.const 0))))))
       (unreachable)))
   (core instance $gi (instantiate $gm (with "" (instance (export "m" (memory $m)) (export "getdirs" (func $getdirs-low))
     (export "rvs" (func $rvs-low)) (export "wvs" (func $wvs-low)) (export "getflags" (func $getflags-low))
