@@ -183,6 +183,26 @@ says what it now requires and what it gives up.
     vectors, and the single-value form read as empty fails 271. The four lanes' tests pass.
   - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
 
+- **An instruction's operand-count guard is a compare, not a call**
+  ([#1436](https://github.com/scttfrdmn/burroughs/issues/1436), ADR 0147; E5 of
+  [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). Every popping instruction called `stack.needNum`, which
+  did not inline (cost 101), all of it in the `fmt.Errorf` of an underflow a validated module cannot reach. That was
+  34–54% of the guest-heavy rows' instructions, 15–55 million calls per request.
+  - `needNum` and `needRef` keep their check and their message, and the message is built by `numUnderflow` and
+    `refUnderflow`, so both inline (cost 69). On amd64 a guarded arm's call, with its stack-bound check and frame, is a
+    compare and a branch, and `runFrame` grows from 51759 to 58267 bytes of code.
+  - **Not changed:** the pops' own bounds checks; `local.get`, `local.set` and `local.tee`, and integer arithmetic,
+    which still call `frame.getLocal`, `setLocal`, `teeLocal` and `binI32`/`binI64`.
+  - **Plain stores to an unshared memory are not taken.** ADR 0054 (stamped) keeps every aligned access atomic because
+    a scoped gate is unavailable, and an unshared memory has four ways to a second agent: two `Invoke`s on one
+    instance, a spawned thread of an instance that also reaches a shared memory, an exported memory imported
+    elsewhere, and the embedder's accessors. A plain store racing any of them would be the host's data race.
+  - **Witness:** `TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined` asks both guards below, at and above each
+    count, and drives an underflow of each through `runFrame` on an unvalidated body, comparing main's message as
+    text. Neuters recorded at the site: a guard one too strict fails 55268 board vectors, and a message with its
+    counts swapped fails only the witness, which is why it compares the text.
+  - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
+
 - **A warm canon call allocates no caller, a scoped built-in's arguments are lent from its stack, a type a host's WIT
   or a signature fixes is built once, and a served body's buffer is pooled** (ADR 0144, E2b of
   [#1426](https://github.com/scttfrdmn/burroughs/issues/1426)). R1 ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423))

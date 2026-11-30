@@ -891,12 +891,19 @@ func (s *stack) topIsV128() bool {
 // stack with *independent* depths (see the stack type): a single helper reading one array would
 // answer the other's question wrongly, and the invariant a validated module gives is per-array.
 // The message names references so that a shortfall is not read as a missing numeric operand.
+//
+// Its message is built out of line, for needNum's reason, so it inlines (ADR 0147).
 func (s *stack) needRef(n int) error {
 	if len(s.refs) < n {
-		return fmt.Errorf("%w: stack has %d references, an instruction wanted %d",
-			ErrEngineInvariant, len(s.refs), n)
+		return s.refUnderflow(n)
 	}
 	return nil
+}
+
+// refUnderflow is needRef's error, built out of line so needRef inlines (ADR 0147).
+func (s *stack) refUnderflow(n int) error {
+	return fmt.Errorf("%w: stack has %d references, an instruction wanted %d",
+		ErrEngineInvariant, len(s.refs), n)
 }
 
 // pushI32 pushes an i32, zero-extended into its slot.

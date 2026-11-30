@@ -1580,12 +1580,30 @@ func badLocal(idx uint64, n int) error {
 // is worse in the way that matters: a `recover` converts an engine bug into an
 // indistinguishable module verdict, so a genuine defect in an arm's arity would be reported
 // as an unvalidated module and land in the same bucket.
+//
+// **The deliberate cost is a compare, and it used to be a call** ([ADR 0147][0147]). With the message built here,
+// the function cost 101 against the inliner's 80, so every popping instruction called it: 15–55 million times per
+// guest-heavy serve request. The message is built by numUnderflow, which only an underflow reaches, so this inlines
+// and the arms pay a compare and a branch. **Keep it under the budget:** `go build -gcflags=-m=2` must say `can
+// inline (*stack).needNum`, and nothing asserts that it does.
+//
+// [0147]: ../../docs/decisions/0147-an-instructions-operand-count-guard-is-inlined-and-its-error-is-built-out-of-line-and-plain-stores-to-an-unshared-memory-are-not-taken.md
+//
+// NEUTER, run (2026-11-30, darwin/arm64): `<=` for `<`. TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined fails
+// on the four rows whose depth equals the count, and the board reads 8503 pass and 55268 fail. And numUnderflow's
+// two counts swapped: the test fails on its six underflow rows and its runFrame row, while the board stays green,
+// since a validated module never underflows. That second neuter is why the witness compares the text.
 func (s *stack) needNum(n int) error {
 	if len(s.num) < n {
-		return fmt.Errorf("%w: stack has %d values, an instruction wanted %d",
-			ErrEngineInvariant, len(s.num), n)
+		return s.numUnderflow(n)
 	}
 	return nil
+}
+
+// numUnderflow is needNum's error, built out of line so needNum inlines (ADR 0147).
+func (s *stack) numUnderflow(n int) error {
+	return fmt.Errorf("%w: stack has %d values, an instruction wanted %d",
+		ErrEngineInvariant, len(s.num), n)
 }
 
 // pushBool pushes a comparison's i32 result.
