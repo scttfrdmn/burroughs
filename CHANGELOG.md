@@ -25,6 +25,33 @@ says what it now requires and what it gives up.
 
 ### Added
 
+- **A served instance can take more than one request, up to a ceiling its embedder sets**: `ComponentConfig.MaxInstanceTasks`
+  and `burroughs serve --max-instance-tasks N` (E3, [#1429](https://github.com/scttfrdmn/burroughs/issues/1429),
+  [ADR 0148](docs/decisions/0148-a-served-instance-takes-more-than-one-task-only-up-to-a-ceiling-its-embedder-sets-whose-default-is-one-admitted-where-every-task-is-parked-and-counted-to-each-tasks-exit.md),
+  on Scott's ruling, option (b)). **The default is one, and nothing served today is served differently**: at one,
+  every rule of the pool is ADR 0137's.
+  - **Above one**, a request joins an instance already serving only when every task in it is parked: none holds or
+    awaits the run slot, every task has parked since its admission, and the entry slot is free, so a callback blocked
+    in a wait inside itself takes no new task. Otherwise the request takes an idle instance or a new one, as before.
+    Each task holds its place until it exits, ADR 0137's count. Tasks of one instance never run in parallel, so a
+    burst that computes is still spread across instances, while requests that wait share one.
+  - **A task that ends uncleanly retires its instance** rather than closing it: the instance takes no new request,
+    and is closed once the requests already in it have ended. A trap still fails every task sharing the instance.
+  - **A park in an instance that can take another request does not expire at the park's bound** before Close, since
+    the next request may be what it waits for. Close's cancel reaches every task of a shared instance, each in its own
+    callback.
+  - **Setting the ceiling above one asserts the guest supports concurrent tasks.** A Rust guest on wit-bindgen
+    0.61.1's no-std `wasm32-wasip3` runtime panics on a second task, on any engine, and the fork's Go reactor before
+    F15 traps one by name. An unknown guest's failure may be silent. The field's and the flag's documentation say so.
+  - The flag is not wasmtime's `--max-instance-concurrent-reuse-count`, whose count ends at the response.
+  - A negative `MaxInstanceTasks` is refused at load, naming the field; `--max-instance-tasks` below 1 is a usage
+    error.
+
+  The witnesses are ADR 0148's rows, except row 7, deferred with F15's neuter builds
+  ([#1453](https://github.com/scttfrdmn/burroughs/issues/1453)). They use F15's service `p3hold` and its two committed
+  readings, and a hand-written WAT reactor, `internal/component/testdata/servepark`, read on wasmtime 49.0.3. At
+  ceiling 8, F15's client reads eight holds parked in one instance, `[1 2 3 4 5 6 7 8]`, as wasmtime does.
+
 - **Benchmarks of `burroughs serve`'s cost**, instruments for R1
   ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423), on the plan
   [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). They are the baseline that E1
