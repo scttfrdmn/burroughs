@@ -177,6 +177,26 @@ darwin/arm64, three runs of each arm alternated, `-benchtime 3s`, medians, no p-
 
 **Hello's bytes are above the first build's.** Locally the first build read 384.3 Ki/op on the same row. The difference is per `Invoke`, not per call: the frame pool allocates one struct for each depth a run reaches, and the label array starts at 16 labels.
 
+### The second A/B: the forecast holds on every row, on x86-64
+
+janus.local, pueue `measured` group, task 284, 0 tasks running at submit, 10 rounds at `-benchtime 3s` with a null arm. The base is task 283's, 02ac9e35; the head is a901bd60, this build before its rebase onto main. The null arm read `~` on every time row.
+
+| row | sec/op | B/op |
+|---|---|---|
+| ServeHelloRequest p3serve | 1077.4µ → 932.9µ, −13.42% | −43.20% |
+| ServeHelloRequest p3svc | 10.135m → 8.554m, **−15.60%** | **−92.78%** |
+| ServeBigBody p3svc | 771.4m → 758.3m, −1.71% | −86.93% |
+| ServeBigBody p3serve | 966.9m → 934.4m, **−3.36%** | −19.57% |
+
+Every p-value is 0.000, at n=10.
+
+**Forecast:**
+- 1, p3svc hello B/op down at least 80%: −92.78% ✓;
+- 2, its sec/op down: −15.60% ✓;
+- 3, no Serve row up more than 2%: every row falls ✓.
+
+**Task 283's failed row, +6.39%, now reads −3.36%.** The forecast stands as registered and is met on x86-64. **arm64 is unmeasured:** orion does not resolve, and the local +2.6% above is a replica's reading, not a measurement. The full output is on #1426.
+
 ## Rollback
 
 Revert the implementation commits: `runFrame`'s `ctrl` returns to a local grown from nil, `invoke` to `buildFrame`, and `enterFrame`'s `errors.As` ahead of its nil test. Nothing outside `internal/interp` reads the label array, the locals region or the frame pool.

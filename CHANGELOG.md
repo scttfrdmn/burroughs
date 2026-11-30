@@ -132,6 +132,13 @@ says what it now requires and what it gives up.
     through `st` in the guest's loop. This build's push, `br_if` arm and dispatch head are main's amd64 code. Locally
     on darwin/arm64 (unmeasured) the row still reads +2.6%, a residual the ADR records with what is and is not known.
     The forecast stands as registered.
+  - **This build's measured A/B holds the forecast on every row** (janus, task 284, same base, null arm `~`):
+    - p3svc hello: 10.135 → 8.554 ms (−15.60%), and its B/op −92.78%;
+    - p3serve hello: −13.42%;
+    - BigBody p3svc: −1.71%;
+    - BigBody p3serve: 966.9 → 934.4 ms, **−3.36%**, the row that read +6.39% on the first build.
+
+    arm64 is unmeasured, because orion does not resolve.
   - Witnessed by `TestAWarmCallAllocatesNoLabelsOrLocals`, `TestReentryOnOneStackKeepsEveryFramesLabels` (host → guest
     → host → guest through `CanonCaller.Realloc`, with a trapping re-entry survived at every depth),
     `TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels` and `TestATailChainHoldsOneFramesLabels`. Each neuter is
