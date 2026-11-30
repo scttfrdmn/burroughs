@@ -1,0 +1,15 @@
+//go:build wasip3
+
+package main
+
+import "net/http/wasihttp"
+
+// The fork's reactor: the mux is the handler of every request the host hands this component, and
+// the state directory is the one preopened at /state. A reactor never runs main, so it is
+// registered from init.
+func init() {
+	stateDir = "/state"
+	wasihttp.Handle(mux())
+}
+
+func main() {}

@@ -1,0 +1,31 @@
+//go:build !wasip3
+
+package main
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+)
+
+// main serves the mux with stock Go's server on the address argv[1] names (127.0.0.1:0 for an
+// ephemeral port), with argv[2] the state directory, and says where on stderr in wasmtime serve's
+// words, once it listens.
+func main() {
+	addr := "127.0.0.1:0"
+	if len(os.Args) > 1 {
+		addr = os.Args[1]
+	}
+	if len(os.Args) > 2 {
+		stateDir = os.Args[2]
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "Serving HTTP on http://%s/\n", ln.Addr())
+	fmt.Fprintln(os.Stderr, http.Serve(ln, mux()))
+	os.Exit(1)
+}
