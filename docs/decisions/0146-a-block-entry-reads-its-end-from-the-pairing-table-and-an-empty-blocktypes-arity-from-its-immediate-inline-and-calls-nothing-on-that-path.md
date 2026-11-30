@@ -1,0 +1,89 @@
+# 0146 — A block entry reads its end from the pairing table and an empty blocktype's arity from its immediate, inline, and calls nothing on that path
+
+Date: 2026-11-29 · Status: **accepted**, 2026-11-29, in the slice. Everything here is an engine mechanism inside `internal/interp`, plus one predicate exported from `internal/binary`, which no embedder can import. No contract text changes, no public surface is added, and no stamped ADR is reversed (argued under *What this does not reverse*), so by the #647 review (*"Report decisions taken, not rulings requested. Escalate only for: contract (§) text, public API surface, reversing a stamped ADR"*) it is decided here and reported as a decision taken. The record is the actor's, so commits resting on it are `Ratio-Class: carried`. Filed against [#1436](https://github.com/scttfrdmn/burroughs/issues/1436), E5 of the v0.17.0 plan ([#1422](https://github.com/scttfrdmn/burroughs/issues/1422)), scoped by R1's ranking on [#1423](https://github.com/scttfrdmn/burroughs/issues/1423). It follows [ADR 0145](0145-a-load-or-store-reads-its-access-facts-from-a-per-opcode-array-derived-once-from-the-memop-table-and-finds-its-memory-without-a-call.md), the slice's first mechanism.
+
+**Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
+
+## Context
+
+R1's second named cost inside the dispatch loop is that **every block entry pays `blockArity` and `endOf`, about 7% of `/big`'s samples on janus** ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)).
+
+**A Go guest enters blocks more than it does anything else.** Go's wasm backend compiles a function as an outer `loop` around a nest of `block`s with a `br_table` at its centre, which dispatches on the function's resume point, so every jump in the Go program is a `br` to the outer loop, which re-enters the loop and every block of the nest. The throwaway counter of [ADR 0145](0145-a-load-or-store-reads-its-access-facts-from-a-per-opcode-array-derived-once-from-the-memop-table-and-finds-its-memory-without-a-call.md)'s context counted this per request (darwin/arm64; a count, so the platform does not enter it):
+
+| row | instructions | `block` | `loop` | `if` | structural share | empty blocktype |
+|---|---|---|---|---|---|---|
+| `ServeBigBody/fixture=p3svc` | 82.1 M | 24.9 M | 2.08 M | 3.12 M | **36.6%** | all but 1 |
+| `ServeP3svcRoute/route=proxy` | 28.4 M | 2.81 M | 0.20 M | 0.24 M | 11.4% | all but 1 |
+| `ServeBigBody/fixture=p3serve` | 113.5 M | 0 | 4.20 M | 0 | 3.7% | all |
+
+The last column is the point the design turns on: **every one of those entries but two has an empty blocktype.** The Go backend keeps its values in locals and declares no block results, and `p3serve`'s Rust loop declares none either. `p3serve`'s loop is re-entered on every iteration, since a branch to a loop lands on its header (`label.cont` is the header's own `pc`).
+
+**What an entry pays, read from the amd64 code** (`GOOS=linux GOARCH=amd64 go build -gcflags=-S`, `runFrame`'s `opBlock, opLoop` arm on main at 09170b69):
+
+- **a call to `endOf`.** The default lane's `endOf` (`internal/interp/ends_lazy.go`) is an index into the body's pairing table, and is not inlinable (cost 91, over the budget of 80, for its fallback call to `matchEnd`);
+- **a call to `blockArity`** (`internal/interp/control.go`), which is not inlinable (cost 533), whose frame is 0xa0 bytes for its error arms, and whose empty-blocktype answer is one comparison;
+- **around each call, the spills and reloads** a call costs in Go's ABI, which has no callee-saved registers: the arm reloads `body`, `ends` and `pc` from their slots to pass them and stores `end` back;
+- and then the label's construction and push, which is the work the entry exists to do.
+
+So **the resolution is already done before the entry runs**: the end is in the lane's table, built once per body ([ADR 0048](0048-the-pairing-table-lives-in-a-per-module-arena-reached-by-one-int32-on-func-because-the-per-function-field-dominates-a-measured-bill.md)'s 2026-09-30 flip), and an empty blocktype's arity is its immediate, which the decoder wrote. What the entry pays is two calls to read them.
+
+## Options
+
+### Where the end comes from
+
+1. **The default lane's table, read inline at the arm.** Each lane supplies an inlinable `endAt(ends, pc)` that answers from its table or declines, and `endOf` is called only when it declines. In the table lanes (C, the default, and B) it is `endOf`'s own index; in the scan lane (A) and the memo lane (D) it always declines, so those lanes run exactly what they ran. *For:* one bounds check and one load where there was a call; `exec.go` stays byte-identical across the four lanes; no lane's table, publication or memory changes. *Costs:* the index rule is written twice per table lane (`endAt`, and `endOf`'s fallback), unless `endOf` reads it through `endAt`, which is the choice below.
+2. **The end in the internal form, at decode.** *Costs:* this replaces the default pairing mechanism, which Scott stamped as a per-body table built on first entry (ADR 0048, 2026-09-30, after #136's decode-time table was declined on its +11.82% decode and +13.2% memory). Replacing it is a flip, and a flip is its own stamp-tier event (behaviour 4), not this slice's mechanism. And the internal form has no free word for it: `binary.Instr`'s three bytes of padding cannot hold an index, and a structural instruction's `Imm1` is its blocktype's second word, which `TestBlockTypeImm1IsFreeForStructuralOpcodes` asserts nothing else is staged into, so a third tenant there would be a new packing for every reader of the decoded form to agree on.
+3. **Make `endOf` inlinable.** *Costs:* it cannot be, while it contains its fallback call; that call alone is 57 of the budget's 80.
+
+### Where the arity comes from
+
+- **(a) The empty blocktype answered from the immediate, inline, and every other form through `blockArity` as now.** A predicate in `internal/binary`, `IsEmptyBlockType(imm0)`, says whether `Imm0` is the empty form, so the packing rule stays in the package that writes it, as `blockArity`'s own comment requires. *For:* every structural entry in the three rows takes the inline path; the other forms are unchanged.
+- **(b) Every form inline.** *Costs:* measured with `-gcflags=-m=2`, a fast path covering the empty, single-value and v128 forms through `binary.BlockType` costs 142, and one covering only the empty and four numeric forms costs 108; neither inlines, so either would be the call it replaces.
+- **(c) Arity precomputed at decode into the internal form,** or per type at instantiation. *Costs:* the slot counts are the interpreter's representation (a v128 is two `st.num` slots, decision 0024), so the decoder would carry interp's rule; a per-instance table rebuilds a module fact per instance. Both buy the typed forms, which the rows above do not execute, so both are cost with no row to show for it.
+
+### The label
+
+- **Built once.** The arm builds a `label` for a block and, for a loop, builds a second one over it, which on amd64 zeroes the 72-byte label twice before the push copies it. Choosing the loop's three differing fields first and building one label is the same push.
+
+## Choice
+
+**Option 1, arity (a), and the label built once.**
+
+- **`endAt`** is in each lane's file beside `endOf`. In lanes B and C, `endOf` answers from `endAt` and falls back to `matchEnd`, so the index rule is written once per lane. The arm calls `endOf` only when `endAt` declines, which in lanes B and C means a hand-built body or a header with no END, the two populations `endOf`'s comment already names, and in lanes A and D means always.
+- **`binary.IsEmptyBlockType`** is `imm0 == blockTypeEmpty`. The `block`, `loop`, `if` and `try_table` arms leave all four counts zero when it holds and ask `blockArity` otherwise.
+- **The `block`/`loop` label** takes its continuation and arities from the construct first and is pushed as one composite. `try_table` and `if` already build one.
+- **Not changed:** the `if` arm's `elseOf`, which scans a false `if`'s then-arm to find its ELSE (about 3 instructions per false `if` in `p3svc`'s `/big`, so about 6.4 M scanned per request). It is not R1's named cost, and the table it would need is a change to the lanes' content.
+
+### Why this direction
+
+**Contract §0's partisanship, on §1's workload, and the shape is Go's own.** Go's backend re-enters a loop and a nest of untyped blocks on every jump, so a Go guest's block entry is its most frequent instruction, and its blocktype is the empty one. The direction is the one ADR 0002 set: what was resolved before the program ran is read, not derived again, on the per-occurrence path.
+
+## What this does not reverse
+
+- **ADR 0048's 2026-09-30 flip** chose the default lane's mechanism, a per-body table built on first entry, published once. Its table, its publication, its retention and its fallback are unchanged; what changes is that `runFrame` reads the table without a call. Lanes A, B and D keep their mechanisms, and lane B's `TestDecodedPairingTableAgreesWithTheScan` still checks the table `endAt` reads.
+- **ADR 0002's amendment** declined the decode-time table; nothing here builds one.
+- **Decision 0024's slot rule** stays in `countByArray`, reached through `blockArity` for every form that has a result.
+
+## Consequences
+
+- **An entry of an empty-typed block, loop, `if` or `try_table` calls nothing** to find its end or its arity, in the default lane. A typed blocktype calls `blockArity` as before.
+- **Two witnesses, each with its neuter run:**
+  - over every function of every module the spec corpus decodes, in the default lane: `endAt` on the table `frameEnds` builds answers exactly at the structural headers, and there with `matchEnd`'s END;
+  - over every structural instruction of the same corpus, and over a synthetic row of every blocktype form: `IsEmptyBlockType` holds exactly where `binary.BlockType` reports the empty form, and there `blockArity` answers four zeros.
+- **Named limits:** typed blocktypes still pay the call; a false `if` still scans its then-arm; and no control asserts that `endAt` stays inlinable, so a future edit that grows it past the budget would bring the call back with every test green. The amd64 assembly is where that is read.
+
+## Forecast, written before the numbers exist
+
+The measured A/B is taken on janus outside this slice, on R1's rows in pueue's `measured` group. Registered here, for this ADR's implementation against the commit before it (ADR 0145's implementation):
+
+1. **`ServeBigBody/fixture=p3svc`'s sec/op falls by at least 5%**, p < 0.05. The expectation is 7–15%: R1's 7% is the two callees' own samples, and the calls' spills in `runFrame` are on top of it.
+2. **`ServeP3svcRoute/route=proxy`'s falls by at least 1%**, p < 0.05, expected 2–5%, a third of `/big`'s structural share.
+3. **`ServeBigBody/fixture=p3serve`'s falls by at least 0.5%**, p < 0.05, expected 1–3%, from its loop header alone.
+4. **`/big` p3svc falls by more than either of the other two**, in the order of their structural shares. If it does not, the attribution above is wrong, and the report says so.
+5. **No Serve row's sec/op rises by more than 2%**, p < 0.05, and **B/op and allocs/op do not move**.
+
+A forecast beaten by more than its margin is still a finding about the attribution, and is said so.
+
+## Rollback
+
+Revert the implementation commit: the arms call `endOf` and `blockArity` as before. `IsEmptyBlockType` and the lanes' `endAt` have no other caller.
