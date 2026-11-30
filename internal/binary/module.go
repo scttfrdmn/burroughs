@@ -1095,6 +1095,20 @@ func BlockType(imm0, imm1 uint64) (typeIdx uint32, valType ValType, empty bool) 
 	}
 }
 
+// IsEmptyBlockType reports whether a structural instruction's `Imm0` is the empty blocktype, `BlockType`'s
+// third result, without decoding the other two forms.
+//
+// **For the interpreter's block entry, which is the most frequent instruction a Go guest runs** (ADR 0146): Go's
+// wasm backend re-enters a nest of untyped blocks on every jump, and `BlockType` inlined is most of an inlining
+// budget, so a caller that only needs to know whether the arity is zero asks this instead. A predicate rather than
+// the constant, for `BlockType`'s reason: the packing stays this package's fact.
+//
+// NEUTER, run (2026-11-29, darwin/arm64): true for the single-value form as well. The interpreter's
+// TestAnEmptyBlocktypeIsExactlyTheZeroArityBlockArityAnswers fails on 1112 blocktypes, and the board reads 63498 pass
+// and 271 fail, from blocks with one result run as if they had none. This package's own tests stay green: nothing
+// here calls it.
+func IsEmptyBlockType(imm0 uint64) bool { return imm0 == blockTypeEmpty }
+
 // Imm1's three tenants for a memory access, and the reason they are packed rather than
 // spread: `Instr` is fixed-width by 0002, a memarg already spends Imm0 on the u64 offset,
 // and the eight `v128.loadN_lane` rows carry a third value on top of that.

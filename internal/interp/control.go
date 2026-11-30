@@ -147,7 +147,9 @@ func (in *Instance) blockArity(imm0, imm1 uint64) (params, refParams, results, r
 		// V128 case bolted on: `countByArray` is where the slot/value distinction is
 		// *defined*, and a second site that agrees with it today is a second site that can
 		// disagree with it tomorrow. The array is a one-element local rather than a slice
-		// literal so the delegation costs no allocation — this runs on every block entry.
+		// literal so the delegation costs no allocation — this runs on every entry of a block
+		// with one result. (It read "every block entry" until ADR 0146, since which an empty
+		// blocktype's entry does not call blockArity at all.)
 		vts := [1]binary.ValType{vt}
 		n, r := countByArray(vts[:])
 		return 0, 0, n, r, nil

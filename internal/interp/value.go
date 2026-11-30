@@ -638,21 +638,21 @@ func (f *frame) getLocal(idx uint64, st *stack) {
 
 func (f *frame) setLocal(idx uint64, st *stack) error {
 	if len(f.isRef) > 0 && f.isRef[idx] {
-		if err := st.needRef(1); err != nil {
-			return err
+		if st.lacksRef(1) {
+			return st.refUnderflow(1)
 		}
 		f.refs[idx] = st.popRef()
 		return nil
 	}
 	if len(f.isV128) > 0 && f.isV128[idx] {
-		if err := st.needNum(2); err != nil {
-			return err
+		if st.lacksNum(2) {
+			return st.numUnderflow(2)
 		}
 		f.numHi[idx], f.num[idx] = st.popV128()
 		return nil
 	}
-	if err := st.needNum(1); err != nil {
-		return err
+	if st.lacksNum(1) {
+		return st.numUnderflow(1)
 	}
 	f.num[idx] = st.popNum()
 	return nil
@@ -662,15 +662,15 @@ func (f *frame) setLocal(idx uint64, st *stack) error {
 // rather than popping so the value survives for the next instruction.
 func (f *frame) teeLocal(idx uint64, st *stack) error {
 	if len(f.isRef) > 0 && f.isRef[idx] {
-		if err := st.needRef(1); err != nil {
-			return err
+		if st.lacksRef(1) {
+			return st.refUnderflow(1)
 		}
 		f.refs[idx] = st.refs[len(st.refs)-1]
 		return nil
 	}
 	if len(f.isV128) > 0 && f.isV128[idx] {
-		if err := st.needNum(2); err != nil {
-			return err
+		if st.lacksNum(2) {
+			return st.numUnderflow(2)
 		}
 		// Peek the top two slots without popping: pushV128's own order is hi then lo, so lo is
 		// the stack's true top and hi sits one slot below it.
@@ -678,8 +678,8 @@ func (f *frame) teeLocal(idx uint64, st *stack) error {
 		f.num[idx] = st.num[len(st.num)-1]
 		return nil
 	}
-	if err := st.needNum(1); err != nil {
-		return err
+	if st.lacksNum(1) {
+		return st.numUnderflow(1)
 	}
 	f.num[idx] = st.num[len(st.num)-1]
 	return nil
@@ -891,12 +891,24 @@ func (s *stack) topIsV128() bool {
 // stack with *independent* depths (see the stack type): a single helper reading one array would
 // answer the other's question wrongly, and the invariant a validated module gives is per-array.
 // The message names references so that a shortfall is not read as a missing numeric operand.
+//
+// Its message is built out of line, for needNum's reason, so it inlines (ADR 0147), and `runFrame` and the locals
+// accessors use lacksRef and refUnderflow at the site instead, for needNum's measured reason.
 func (s *stack) needRef(n int) error {
-	if len(s.refs) < n {
-		return fmt.Errorf("%w: stack has %d references, an instruction wanted %d",
-			ErrEngineInvariant, len(s.refs), n)
+	if s.lacksRef(n) {
+		return s.refUnderflow(n)
 	}
 	return nil
+}
+
+// lacksRef reports whether the reference stack holds fewer than n references: needRef's check without its error
+// (ADR 0147).
+func (s *stack) lacksRef(n int) bool { return len(s.refs) < n }
+
+// refUnderflow is needRef's error, built out of line so needRef inlines (ADR 0147).
+func (s *stack) refUnderflow(n int) error {
+	return fmt.Errorf("%w: stack has %d references, an instruction wanted %d",
+		ErrEngineInvariant, len(s.refs), n)
 }
 
 // pushI32 pushes an i32, zero-extended into its slot.

@@ -50,10 +50,19 @@ func (in *Instance) frameEnds(fn *binary.Func) endTable {
 // for that is the one `matchEnd` already writes, so it is delegated rather than restated and the two
 // lanes cannot diverge in what they report.
 func endOf(body []binary.Instr, ends endTable, pc int) (int, error) {
-	if pc < len(ends) {
-		if e := ends[pc]; e >= 0 {
-			return int(e), nil
-		}
+	if e, ok := endAt(ends, pc); ok {
+		return e, nil
 	}
 	return matchEnd(body, pc)
+}
+
+// endAt is endOf's table half alone, which `runFrame` reads inline before it calls endOf (ADR 0146). Byte-identical
+// to the default lane's, where its comment is.
+func endAt(ends endTable, pc int) (int, bool) {
+	if uint(pc) < uint(len(ends)) {
+		if e := ends[pc]; e >= 0 {
+			return int(e), true
+		}
+	}
+	return 0, false
 }

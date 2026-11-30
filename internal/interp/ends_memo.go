@@ -75,6 +75,10 @@ func endOf(body []binary.Instr, m endTable, pc int) (int, error) {
 	return end, nil
 }
 
+// endAt is the inline table read `runFrame` tries before endOf (ADR 0146). This lane's answer is a map lookup, which is
+// not an inline read, so it always declines and every entry asks the memo through endOf, as this lane always has.
+func endAt(endTable, int) (int, bool) { return 0, false }
+
 // bodyID is the body slice's data pointer, used as half the memo key.
 //
 // `unsafe.SliceData` rather than `reflect.ValueOf(...).Pointer()`: the reflect route allocates and this runs

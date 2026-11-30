@@ -206,9 +206,17 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// and why target resolution happens at block entry rather than at build time.
 
 		case opBlock, opLoop:
-			end, err := endOf(body, ends, pc)
-			if err != nil {
-				return err
+			// **The entry calls nothing on its common path** (ADR 0146). The END is read inline from
+			// the lane's pairing table, and `endOf` is asked only when that read declines; an empty
+			// blocktype's arity is its immediate, all zeros, and `blockArity` is asked only for the
+			// typed forms. Neither callee inlines, and a Go guest re-enters a nest of untyped blocks
+			// on every jump, so the two calls were paid on its most frequent instruction.
+			end, ok := endAt(ends, pc)
+			if !ok {
+				var err error
+				if end, err = endOf(body, ends, pc); err != nil {
+					return err
+				}
 			}
 			// `blockResults`/`blockRefResults`, not `results`/`refResults`: this block's
 			// result counts and the *function's* (this method's parameters) are different
@@ -216,17 +224,21 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// come to truncate to a block's arity. Caught by `govet`'s shadow check, which
 			// is the linter doing the job the spirit clause reserves the suppression for —
 			// here the finding is a real ambiguity, not a design fight.
-			params, refParams, blockResults, blockRefResults, err := in.blockArity(ins.Imm0, ins.Imm1)
-			if err != nil {
-				return err
+			var params, refParams, blockResults, blockRefResults int
+			if !binary.IsEmptyBlockType(ins.Imm0) {
+				var err error
+				if params, refParams, blockResults, blockRefResults, err = in.blockArity(ins.Imm0, ins.Imm1); err != nil {
+					return err
+				}
 			}
 			// **A loop's continuation is its own header's successor and a block's is past
 			// its END** — the one asymmetry in this construct. And the arity a *branch*
 			// sees differs with it: branching to a loop re-enters it and so supplies its
 			// parameters, while branching to a block leaves it and so yields its results.
-			l := label{cont: end + 1, arity: blockResults, refArity: blockRefResults}
+			// Chosen before the label is built, so it is built once (ADR 0146).
+			cont, arity, refArity := end+1, blockResults, blockRefResults
 			if ins.Op == opLoop {
-				l = label{cont: pc, arity: params, refArity: refParams}
+				cont, arity, refArity = pc, params, refParams
 			}
 			// The height excludes the operands the block itself consumes, so a branch
 			// truncating to height+arity cannot eat its enclosing frame's values. Both
@@ -239,9 +251,10 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				return fmt.Errorf("%w: block takes %d reference parameters with %d references on the stack",
 					ErrEngineInvariant, refParams, len(st.refs))
 			}
-			l.height = len(st.num) - params
-			l.refHeight = len(st.refs) - refParams
-			ctrl = append(ctrl, l)
+			ctrl = append(ctrl, label{
+				cont: cont, arity: arity, refArity: refArity,
+				height: len(st.num) - params, refHeight: len(st.refs) - refParams,
+			})
 
 		case opTryTable:
 			// **A block that also carries a handler** — `TryTable (bt, cs, es)` validates
@@ -250,13 +263,21 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// results, same as `opBlock`'s non-loop case. What is new is that this label can
 			// also be *matched by a thrown exception* — see tryCatch, which scans the frame's labels
 			// for exactly the label this arm pushes.
-			end, err := endOf(body, ends, pc)
-			if err != nil {
-				return err
+			//
+			// Its END and arity are read as `opBlock`'s are (ADR 0146).
+			end, ok := endAt(ends, pc)
+			if !ok {
+				var err error
+				if end, err = endOf(body, ends, pc); err != nil {
+					return err
+				}
 			}
-			params, refParams, blockResults, blockRefResults, err := in.blockArity(ins.Imm0, ins.Imm1)
-			if err != nil {
-				return err
+			var params, refParams, blockResults, blockRefResults int
+			if !binary.IsEmptyBlockType(ins.Imm0) {
+				var err error
+				if params, refParams, blockResults, blockRefResults, err = in.blockArity(ins.Imm0, ins.Imm1); err != nil {
+					return err
+				}
 			}
 			if len(st.num) < params {
 				return fmt.Errorf("%w: try_table takes %d parameters with %d values on the stack",
@@ -280,16 +301,23 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			})
 
 		case opIf:
-			end, err := endOf(body, ends, pc)
-			if err != nil {
-				return err
+			// Its END and arity are read as `opBlock`'s are (ADR 0146).
+			end, ok := endAt(ends, pc)
+			if !ok {
+				var err error
+				if end, err = endOf(body, ends, pc); err != nil {
+					return err
+				}
 			}
-			params, refParams, blockResults, blockRefResults, err := in.blockArity(ins.Imm0, ins.Imm1)
-			if err != nil {
-				return err
+			var params, refParams, blockResults, blockRefResults int
+			if !binary.IsEmptyBlockType(ins.Imm0) {
+				var err error
+				if params, refParams, blockResults, blockRefResults, err = in.blockArity(ins.Imm0, ins.Imm1); err != nil {
+					return err
+				}
 			}
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			cond := st.popI32()
 			if len(st.num) < params {
@@ -367,8 +395,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			pc = st.t.jumpTo(target-1, pc) // the loop's pc++ lands on the target
 
 		case opBrIf:
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			if st.popI32() == 0 {
 				break // not taken: fall through, and the operand is already consumed
@@ -388,8 +416,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// the default rather than a trap: `eval.ml:298-301` is
 			// `if I32.ge_u i (Lib.List32.length xs) then … x else … (Lib.List32.nth xs i)`.
 			// Reading it as signed would send a negative index into the vector's tail.
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			i := uint32(st.popNum())
 			depth := ins.Imm0 // the default target, which br_table stages first (0016)
@@ -435,11 +463,11 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				return err
 			}
 			numN, refN := countByArray(tg.typ.Params)
-			if err := st.needNum(numN); err != nil {
-				return err
+			if st.lacksNum(numN) {
+				return st.numUnderflow(numN)
 			}
-			if err := st.needRef(refN); err != nil {
-				return err
+			if st.lacksRef(refN) {
+				return st.refUnderflow(refN)
 			}
 			exc := &excObj{tag: tg, num: make([]uint64, numN), refs: make([]ref, refN)}
 			// **Popped in reverse, filled forward** — `invoke`'s own reasoning at the
@@ -478,8 +506,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// (`eval.ml:316-320`): the exnref itself carries the tag and payload already
 			// packaged, so there is nothing to re-derive — pop the ref, trap on null,
 			// re-throw its own excObj otherwise, caught in this runFrame exactly as opThrow.
-			if err := st.needRef(1); err != nil {
-				return err
+			if st.lacksRef(1) {
+				return st.refUnderflow(1)
 			}
 			r := st.popRef()
 			if r.Null {
@@ -800,11 +828,11 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// sentence exists so the next reader does not "fix" the duplication by reaching for the
 			// map.
 			if ins.Imm0 != 0 {
-				if err := st.needRef(2); err != nil {
-					return err
+				if st.lacksRef(2) {
+					return st.refUnderflow(2)
 				}
-				if err := st.needNum(1); err != nil {
-					return err
+				if st.lacksNum(1) {
+					return st.numUnderflow(1)
 				}
 				cond := st.popI32()
 				b := st.popRef()
@@ -816,8 +844,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				}
 				break
 			}
-			if err := st.needNum(3); err != nil {
-				return err
+			if st.lacksNum(3) {
+				return st.numUnderflow(3)
 			}
 			cond := st.popI32()
 			// **A v128 select moves two slots per operand, not one — grave #242.** `select`
@@ -840,8 +868,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				// Four more slots for the two v128 operands, the condition having already
 				// been consumed. A validated module cannot fail this; an unvalidated one
 				// gets #9's arity verdict as the layering debt, like every other `needNum`.
-				if err := st.needNum(4); err != nil {
-					return err
+				if st.lacksNum(4) {
+					return st.numUnderflow(4)
 				}
 				bHi, bLo := st.popV128()
 				aHi, aLo := st.popV128()
@@ -939,8 +967,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			if terr != nil {
 				return terr
 			}
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			r, err := tab.get(tableAddr(tab, st.popNum()))
 			if err != nil {
@@ -953,12 +981,12 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			if err != nil {
 				return err
 			}
-			if err := st.needRef(1); err != nil {
-				return err
+			if st.lacksRef(1) {
+				return st.refUnderflow(1)
 			}
 			r := st.popRef()
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			if err := tab.store(tableAddr(tab, st.popNum()), r); err != nil {
 				return err
@@ -990,8 +1018,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			st.pushRef(ref{Null: true})
 
 		case opRefIsNull: // 0xd1 — `eval.ml:636-640`
-			if err := st.needRef(1); err != nil {
-				return err
+			if st.lacksRef(1) {
+				return st.refUnderflow(1)
 			}
 			st.pushBool(st.popRef().Null)
 
@@ -1001,8 +1029,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			st.pushRef(ref{Addr: uint32(ins.Imm0), Inst: in})
 
 		case opRefEq: // 0xd3 — `eval.ml:661-662` (`gate:gc`, #172 rung 1)
-			if err := st.needRef(2); err != nil {
-				return err
+			if st.lacksRef(2) {
+				return st.refUnderflow(2)
 			}
 			// **Pop order is not observable and is stated anyway.** The reference binds `Ref r1
 			// :: Ref r2`, so r1 is the top; `eq_ref` is symmetric in every one of its five cases,
@@ -1019,8 +1047,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			st.pushBool(eq)
 
 		case opRefAsNonNull: // 0xd4 — `eval.ml:642-646` (`gate:gc`, #172 rung 1)
-			if err := st.needRef(1); err != nil {
-				return err
+			if st.lacksRef(1) {
+				return st.refUnderflow(1)
 			}
 			// The non-null case pushes the *same* reference back rather than a copy with Null
 			// cleared: `eval.ml:645-646` is `Ref r :: vs'`, the identical value, and that is
@@ -1035,8 +1063,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			st.pushRef(r)
 
 		case opBrOnNull: // 0xd5 — `eval.ml:234-238` (`gate:gc`, #172 rung 1)
-			if err := st.needRef(1); err != nil {
-				return err
+			if st.lacksRef(1) {
+				return st.refUnderflow(1)
 			}
 			// **The reference is consumed on the branch and preserved otherwise**, which is the
 			// reverse of br_on_non_null below and the entire content of both arms. `eval.ml:234`
@@ -1061,8 +1089,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			pc = st.t.jumpTo(target-1, pc)
 
 		case opBrOnNonNull: // 0xd6 — `eval.ml:240-244` (`gate:gc`, #172 rung 1)
-			if err := st.needRef(1); err != nil {
-				return err
+			if st.lacksRef(1) {
+				return st.refUnderflow(1)
 			}
 			// The mirror of br_on_null, and note *where* the push lands: `eval.ml:243-244` is
 			// `Ref r :: vs', [Plain (Br x)]`, so the reference goes back on the stack **and
@@ -1130,13 +1158,13 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// ---- i32 comparisons -----------------------------------------------------
 
 		case 0x45: // i32.eqz
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushBool(st.popI32() == 0)
 		case 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f:
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popI32()
 			a := st.popI32()
@@ -1145,13 +1173,13 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// ---- i64 comparisons -----------------------------------------------------
 
 		case 0x50: // i64.eqz
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushBool(st.popI64() == 0)
 		case 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a:
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popI64()
 			a := st.popI64()
@@ -1166,16 +1194,16 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// the opposite case for the opposite reason — see there.
 
 		case 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60: // f32.eq … f32.ge
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popF32()
 			a := st.popF32()
 			st.pushBool(cmpF32(ins.Op, a, b))
 
 		case 0x61, 0x62, 0x63, 0x64, 0x65, 0x66: // f64.eq … f64.ge
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popF64()
 			a := st.popF64()
@@ -1184,24 +1212,24 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// ---- i32 arithmetic ------------------------------------------------------
 
 		case 0x67: // i32.clz
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI32(int32(bits.LeadingZeros32(uint32(st.popI32()))))
 		case 0x68: // i32.ctz
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI32(int32(bits.TrailingZeros32(uint32(st.popI32()))))
 		case 0x69: // i32.popcnt
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI32(int32(bits.OnesCount32(uint32(st.popI32()))))
 		case 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x71, 0x72, 0x73,
 			0x74, 0x75, 0x76, 0x77, 0x78:
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popI32()
 			a := st.popI32()
@@ -1214,24 +1242,24 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// ---- i64 arithmetic ------------------------------------------------------
 
 		case 0x79: // i64.clz
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI64(int64(bits.LeadingZeros64(uint64(st.popI64()))))
 		case 0x7a: // i64.ctz
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI64(int64(bits.TrailingZeros64(uint64(st.popI64()))))
 		case 0x7b: // i64.popcnt
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI64(int64(bits.OnesCount64(uint64(st.popI64()))))
 		case 0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85,
 			0x86, 0x87, 0x88, 0x89, 0x8a:
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popI64()
 			a := st.popI64()
@@ -1251,30 +1279,30 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// vector that named a payload.
 
 		case 0x8b: // f32.abs
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushNum(uint64(uint32(st.popNum()) & ^signMask32))
 		case 0x8c: // f32.neg
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushNum(uint64(uint32(st.popNum()) ^ signMask32))
 		case 0x98: // f32.copysign
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := uint32(st.popNum())
 			a := uint32(st.popNum())
 			st.pushNum(uint64(a&^signMask32 | b&signMask32))
 		case 0x8d, 0x8e, 0x8f, 0x90, 0x91: // ceil, floor, trunc, nearest, sqrt
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF32(canon32(unF32(ins.Op, st.popF32())))
 		case 0x92, 0x93, 0x94, 0x95, 0x96, 0x97: // add, sub, mul, div, min, max
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popF32()
 			a := st.popF32()
@@ -1283,30 +1311,30 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// ---- f64 arithmetic ------------------------------------------------------
 
 		case 0x99: // f64.abs
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushNum(st.popNum() & ^signMask64)
 		case 0x9a: // f64.neg
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushNum(st.popNum() ^ signMask64)
 		case 0xa6: // f64.copysign
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popNum()
 			a := st.popNum()
 			st.pushNum(a&^signMask64 | b&signMask64)
 		case 0x9b, 0x9c, 0x9d, 0x9e, 0x9f: // ceil, floor, trunc, nearest, sqrt
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF64(canon64(unF64(ins.Op, st.popF64())))
 		case 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5: // add, sub, mul, div, min, max
-			if err := st.needNum(2); err != nil {
-				return err
+			if st.lacksNum(2) {
+				return st.numUnderflow(2)
 			}
 			b := st.popF64()
 			a := st.popF64()
@@ -1315,24 +1343,24 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// ---- conversions ---------------------------------------------------------
 
 		case 0xa7: // i32.wrap_i64
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI32(int32(uint32(st.popI64())))
 		case 0xac: // i64.extend_i32_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI64(int64(st.popI32()))
 		case 0xad: // i64.extend_i32_u
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI64(int64(uint32(st.popI32())))
 
 		case 0xa8, 0xa9, 0xaa, 0xab: // i32.trunc_f{32,64}_{s,u}
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			v, err := truncToI32(ins.Op, st)
 			if err != nil {
@@ -1340,8 +1368,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			}
 			st.pushI32(v)
 		case 0xae, 0xaf, 0xb0, 0xb1: // i64.trunc_f{32,64}_{s,u}
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			v, err := truncToI64(ins.Op, st)
 			if err != nil {
@@ -1350,53 +1378,53 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			st.pushI64(v)
 
 		case 0xb2: // f32.convert_i32_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF32(float32(st.popI32()))
 		case 0xb3: // f32.convert_i32_u
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF32(float32(uint32(st.popI32())))
 		case 0xb4: // f32.convert_i64_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF32(float32(st.popI64()))
 		case 0xb5: // f32.convert_i64_u
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF32(float32(uint64(st.popI64())))
 		case 0xb6: // f32.demote_f64
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF32(canon32(float32(st.popF64())))
 		case 0xb7: // f64.convert_i32_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF64(float64(st.popI32()))
 		case 0xb8: // f64.convert_i32_u
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF64(float64(uint32(st.popI32())))
 		case 0xb9: // f64.convert_i64_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF64(float64(st.popI64()))
 		case 0xba: // f64.convert_i64_u
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF64(float64(uint64(st.popI64())))
 		case 0xbb: // f64.promote_f32
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushF64(canon64(float64(st.popF32())))
 
@@ -1414,35 +1442,35 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// masked here, and the reason nothing is masked is written down instead.
 
 		case 0xbc, 0xbd, 0xbe, 0xbf:
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 
 		// ---- sign extension -----------------------------------------------------
 
 		case 0xc0: // i32.extend8_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI32(int32(int8(st.popI32())))
 		case 0xc1: // i32.extend16_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI32(int32(int16(st.popI32())))
 		case 0xc2: // i64.extend8_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI64(int64(int8(st.popI64())))
 		case 0xc3: // i64.extend16_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI64(int64(int16(st.popI64())))
 		case 0xc4: // i64.extend32_s
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			st.pushI64(int64(int32(st.popI64())))
 
@@ -1452,7 +1480,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// alignment is deliberately not retained, being a validation constraint with no
 		// execution semantics. The width, signedness and slot type come from `memops`,
 		// whose rows are cross-checked against the generated table's mnemonics rather
-		// than hand-asserted (memop.go).
+		// than hand-asserted (memop.go), read through the array derived from it (ADR 0145).
 
 		case 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
 			0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
@@ -1487,8 +1515,8 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			if err != nil {
 				return err
 			}
-			if err := st.needNum(1); err != nil {
-				return err
+			if st.lacksNum(1) {
+				return st.numUnderflow(1)
 			}
 			// **Failure is -1 in the result, not a trap.** memory.grow is total: the
 			// reference's SizeOverflow and SizeLimit become the sentinel value, so
@@ -1552,12 +1580,43 @@ func badLocal(idx uint64, n int) error {
 // is worse in the way that matters: a `recover` converts an engine bug into an
 // indistinguishable module verdict, so a genuine defect in an arm's arity would be reported
 // as an unvalidated module and land in the same bucket.
+//
+// **The deliberate cost is a compare, and it used to be a call** ([ADR 0147][0147]). With the message built here,
+// the function cost 101 against the inliner's 80, so every popping instruction called it: 15–55 million times per
+// guest-heavy serve request. The message is built by numUnderflow, which only an underflow reaches, so this inlines
+// and the arms pay a compare and a branch. **Keep it under the budget:** `go build -gcflags=-m=2` must say `can
+// inline (*stack).needNum`, and nothing asserts that it does.
+//
+// [0147]: ../../docs/decisions/0147-an-instructions-operand-count-guard-is-inlined-and-its-error-is-built-out-of-line-and-plain-stores-to-an-unshared-memory-are-not-taken.md
+//
+// NEUTER, run (2026-11-30, darwin/arm64): `<=` for `<`. TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined fails
+// on the four rows whose depth equals the count, and the board reads 8503 pass and 55268 fail. And numUnderflow's
+// two counts swapped: the test fails on its six underflow rows and its runFrame row, while the board stays green,
+// since a validated module never underflows. That second neuter is why the witness compares the text.
+//
+// **`runFrame` and the locals accessors do not call it, and that is ADR 0147's measured repair.** Inlined, it
+// returns an error, so at every `if err := st.needNum(n); err != nil` the fast path's nil and the slow path's error
+// meet before the test: on amd64 each guarded arm cleared the error, jumped over the slow block (the call and the
+// loop registers it restores) and tested the error again, and the slow blocks sat inside the hot code. Janus read
+// `ServeHelloRequest/fixture=p3serve` +2.67% on that build (task 288). Those sites now read `if st.lacksNum(n) {
+// return st.numUnderflow(n) }`: the slow block returns and joins nothing, so the compiler lays it at the function's
+// end, the fast path is a compare and a branch not taken, and the compare lets it drop the next pop's bounds check.
+// The other families keep this form, which is the same check and the same message.
 func (s *stack) needNum(n int) error {
-	if len(s.num) < n {
-		return fmt.Errorf("%w: stack has %d values, an instruction wanted %d",
-			ErrEngineInvariant, len(s.num), n)
+	if s.lacksNum(n) {
+		return s.numUnderflow(n)
 	}
 	return nil
+}
+
+// lacksNum reports whether the numeric stack holds fewer than n values: needNum's check without its error, for the
+// sites that return numUnderflow's error themselves (ADR 0147).
+func (s *stack) lacksNum(n int) bool { return len(s.num) < n }
+
+// numUnderflow is needNum's error, built out of line so needNum inlines (ADR 0147).
+func (s *stack) numUnderflow(n int) error {
+	return fmt.Errorf("%w: stack has %d values, an instruction wanted %d",
+		ErrEngineInvariant, len(s.num), n)
 }
 
 // pushBool pushes a comparison's i32 result.

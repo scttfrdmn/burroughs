@@ -1256,6 +1256,25 @@ func (in *Instance) memoryFor(what string, idx uint64) (*memory, error) {
 	return in.mems[idx], nil
 }
 
+// memAt is memoryFor's answer for a filled slot, read without a call ([ADR 0145][0145]): the memory at idx, or nil
+// when idx is past the end or its slot is empty, which are exactly the two cases memoryFor refuses.
+//
+// **A caller that gets nil asks memoryFor**, so every refusal is still memoryFor's, with its message. This exists
+// because memoryFor is not inlinable (its error arms put it over the budget), so on the per-access path it was a
+// call, and on amd64 a call in the dispatch loop spills what the loop holds. `in.mems` is filled at instantiation
+// (`build`, and `link` for imports) and not written afterwards.
+//
+// [0145]: ../../docs/decisions/0145-a-load-or-store-reads-its-access-facts-from-a-per-opcode-array-derived-once-from-the-memop-table-and-finds-its-memory-without-a-call.md
+func (in *Instance) memAt(idx uint64) *memory {
+	// NEUTER, run (2026-11-29, darwin/arm64): in.mems[0] whatever the index. TestMemAtAnswersWhatMemoryForAnswers fails
+	// on 10 of its 12 rows, and the board reads 63426 pass and 343 fail over 22 files, every one a multi-memory
+	// module's load or store reaching memory 0.
+	if idx < uint64(len(in.mems)) {
+		return in.mems[idx]
+	}
+	return nil
+}
+
 // memAccess executes one load or store from the 0x28-0x3e family.
 //
 // **Operand order is the stack's, and it is the half of this that a plausible-looking arm gets
@@ -1264,7 +1283,9 @@ func (in *Instance) memoryFor(what string, idx uint64) (*memory, error) {
 // produces a store to the value's address with the address's value — which for the many vectors
 // whose address and value are both small integers writes plausible bytes to the wrong place.
 func (in *Instance) memAccess(ins binary.Instr, st *stack) error {
-	m, ok := memops[ins.Op]
+	// From the array, not the map: the facts are the opcode's, so a hash probe per access bought nothing (ADR
+	// 0145).
+	m, ok := memopFor(ins.Op)
 	if !ok {
 		// Not reachable from run's case list, which is derived from the same table's
 		// domain; stated rather than assumed, since a divergence here would silently make
@@ -1283,9 +1304,13 @@ func (in *Instance) memAccess(ins binary.Instr, st *stack) error {
 	// answer but every aligned load in every module failing to find its memory. The accessor
 	// is the fix for the class rather than for this line (module.go's memarg comment).
 	offset, memIdx, _ := binary.Memarg(ins.Imm0, ins.Imm1)
-	mem, resolveErr := in.memoryFor("instruction", uint64(memIdx))
-	if resolveErr != nil {
-		return resolveErr
+	// A filled slot is read without a call, and `memoryFor` is asked only about a slot it refuses (ADR 0145).
+	mem := in.memAt(uint64(memIdx))
+	if mem == nil {
+		var resolveErr error
+		if mem, resolveErr = in.memoryFor("instruction", uint64(memIdx)); resolveErr != nil {
+			return resolveErr
+		}
 	}
 	if isStore(ins.Op) {
 		if err := st.needNum(2); err != nil {

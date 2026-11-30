@@ -67,6 +67,39 @@ var memops = map[uint32]memop{
 	0x3e: {width: 4, is64: true},                // i64.store32
 }
 
+// memopFirst is the family's first opcode, and so the index origin of memopByOp.
+const memopFirst = 0x28
+
+// memopByOp is `memops` as an array indexed by `op - memopFirst`, and `memAccess` reads it instead of the map
+// ([ADR 0145][0145], #1436). R1 put the map lookup at 3–7% of the guest-heavy rows' samples on janus, and a
+// row's facts are the opcode's: nothing a module, an instance or a memory does can change them.
+//
+// **Derived from the map at package init, not transcribed beside it**, so `memops` stays the one authority
+// and `TestMemopTableAgreesWithMnemonics` still checks what this array holds. An opcode in the span with no
+// row reads as the zero row, whose width is 0, which no access in the family has; `memopFor` answers it as
+// the map answered a missing key. A row added to `memops` outside the span fails at init, by its index.
+//
+// [0145]: ../../docs/decisions/0145-a-load-or-store-reads-its-access-facts-from-a-per-opcode-array-derived-once-from-the-memop-table-and-finds-its-memory-without-a-call.md
+var memopByOp = func() (t [0x3f - memopFirst]memop) {
+	// NEUTER, run (2026-11-29, darwin/arm64): 0x2c's row stored with signed cleared.
+	// TestTheMemopArrayAgreesWithTheMapItWasDerivedFrom fails on opcode 2c alone, and the board reads 63765 pass and
+	// 4 fail, in memory.wast and memory64.wast, each an i32.load8_s value read as unsigned.
+	for op, m := range memops {
+		t[op-memopFirst] = m
+	}
+	return t
+}()
+
+// memopFor is `memops[op]` read from memopByOp: an access's facts, and whether the family has the opcode.
+func memopFor(op uint32) (memop, bool) {
+	i := op - memopFirst
+	if i >= uint32(len(memopByOp)) {
+		return memop{}, false
+	}
+	m := memopByOp[i]
+	return m, m.width != 0
+}
+
 // isStore reports whether an opcode in the family stores rather than loads.
 //
 // Derived from the range boundary the reference itself uses rather than listed, so an opcode

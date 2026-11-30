@@ -109,7 +109,8 @@ says what it now requires and what it gives up.
     and 54 immediates each. `TestImportCountsAreTakenOnceAtDecodeForEveryKind` decodes a module importing every kind.
     Neuters are recorded at their sites: one corrupted table entry fails the equivalence test and five board rows,
     and a function-import count one too many misresolves `resolveCall`'s callees and fails 1969 board rows.
-  - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
+  - Every board figure is unchanged, in the default lane and every gate lane. **Measured on janus** at E4's own base
+    (task 282): a p3svc load falls from 753.9 ms to 387.9 ms (−48.6%), with 75.7% fewer allocations.
 
 - **A warm call allocates nothing for its control labels, its numeric locals or its frame** (ADR 0143, E2a of
   [#1426](https://github.com/scttfrdmn/burroughs/issues/1426)). R1 ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423))
@@ -147,6 +148,79 @@ says what it now requires and what it gives up.
     postscripts, the second recording that its sentinel check's cost was paid on every frame entry, not only on the
     error return.
 
+- **A load or store reads its width, signedness and slot type from an array, and finds its memory without a call**
+  ([#1436](https://github.com/scttfrdmn/burroughs/issues/1436), ADR 0145; E5 of
+  [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). R1 put `memAccess`'s `memops[ins.Op]` map lookup at 3–7%
+  of the guest-heavy rows' samples on janus ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)), and its
+  memory came from `memoryFor`, which is not inlinable.
+  - **`memopByOp`** is `memops` as an array indexed by opcode, filled at package init from the map, which stays the
+    authority `TestMemopTableAgreesWithMnemonics` checks. On amd64, `memAccess`'s entry indexes it where it spilled its
+    arguments and called `mapaccess2_fast32`.
+  - **`memAt`** reads a filled memory slot inline, and `memoryFor` is asked only about a slot it refuses, so every
+    refusal and its message are unchanged. The bulk, SIMD and atomic families still call `memoryFor`.
+  - **Witnesses:** `TestTheMemopArrayAgreesWithTheMapItWasDerivedFrom`, over the 9-bit opcode space and `uint32`'s
+    extremes, and `TestMemAtAnswersWhatMemoryForAnswers`. Their neuters are recorded at the sites: one row stored
+    unsigned fails 4 board vectors, and a slot read that ignores the index fails 343.
+  - Every board figure is unchanged, in the default lane and every gate lane.
+  - **Measured on janus** (task 286, against main): `/proxy` −7.41%, BigBody `p3svc` −1.78% and `p3serve` −3.67%, no row
+    up. The forecast holds.
+
+- **A block, loop, `if` or `try_table` entry calls nothing to find its END or an empty blocktype's arity**
+  ([#1436](https://github.com/scttfrdmn/burroughs/issues/1436), ADR 0146; E5 of
+  [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). R1 put `blockArity` and `endOf` at about 7% of `/big`'s
+  samples on janus ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)). A Go guest re-enters an outer loop
+  and a nest of untyped blocks on every jump, so `block`, `loop` and `if` are 36.6% of `p3svc`'s `/big` instructions,
+  and every entry in the three guest-heavy rows but two has an empty blocktype. Neither callee inlines.
+  - **`endAt`**, one per lane, reads the pairing table inline: the default lane and the arena lane index it, and the
+    scan and memo lanes decline, so `exec.go` is identical across lanes and each lane's mechanism is unchanged.
+    `endOf` is called only when `endAt` declines.
+  - **`binary.IsEmptyBlockType`** says whether a structural instruction's immediate is the empty form, which leaves
+    the four counts zero. `blockArity` is asked only for the typed forms, as before.
+  - **The `block`/`loop` label is built once**, its continuation and arities chosen first. On amd64 the arm's two
+    calls and their argument loads are gone, and a loop's label is zeroed once rather than twice.
+  - **Not changed:** a false `if` still scans its then-arm for its ELSE.
+  - **Witnesses:** `TestEveryHeaderTheTableAnswersIsPairedWithItsEND` (every decoded corpus function, default lane:
+    2203 headers paired as `matchEnd` pairs them, 53488 blank slots declined) and
+    `TestAnEmptyBlocktypeIsExactlyTheZeroArityBlockArityAnswers` (the corpus's 966 empty and 1237 typed blocktypes,
+    and a module with one block of every form). Neuters recorded at their sites: an END one past fails 1212 board
+    vectors, and the single-value form read as empty fails 271. The four lanes' tests pass.
+  - Every board figure is unchanged, in the default lane and every gate lane.
+  - **Measured on janus** (task 287, against ADR 0145's build): BigBody `p3svc` −12.66%, `/proxy` −8.45% and BigBody
+    `p3serve` −7.42%, the last two well past their expected 2–5% and 1–3%. The ADR records what that says: a loop header
+    saved several times what a block in Go's dispatch nest did, so a structural share is not a cost model for an entry.
+
+- **An instruction's operand-count guard is a compare, not a call**
+  ([#1436](https://github.com/scttfrdmn/burroughs/issues/1436), ADR 0147; E5 of
+  [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). Every popping instruction called `stack.needNum`, which
+  did not inline (cost 101), all of it in the `fmt.Errorf` of an underflow a validated module cannot reach. That was
+  34–54% of the guest-heavy rows' instructions, 15–55 million calls per request.
+  - In `runFrame` and the locals accessors each guard is `if st.lacksNum(n) { return st.numUnderflow(n) }` (and
+    `lacksRef`/`refUnderflow`), with the message `needNum` built. On amd64 the fast path is a compare and a branch not
+    taken, the slow blocks are laid at the function's end, and the compare lets the compiler drop the next pop's bounds
+    check (378 → 262 bounds-check sites in `runFrame`). `runFrame` is 52470 bytes against 51759, its frame unchanged. The
+    other families keep `needNum` and `needRef`, which now inline (cost 73) and read the same predicates.
+  - **The first build broke one forecast row on janus** (task 288): it inlined `needNum` as it was, so at every site the
+    fast path cleared an error, jumped over an inline slow block and tested the error again, and `runFrame` grew to 58267
+    bytes. Its hot rows fell (BigBody `p3serve` −5.11%, `/proxy` −6.60%, BigBody `p3svc` −4.15%), and
+    `ServeHelloRequest/fixture=p3serve`, cold interpretation, rose **+2.67%** against a forecast of at most +2%. A stack
+    hypothesis was tested and refuted under amd64 emulation (both builds grow the request goroutine to 128 KiB). The
+    repair above is this build. **Re-measured on janus** (task 290, against ADR 0146's build): every forecast line
+    holds. `ServeHelloRequest/fixture=p3serve` −2.06%, BigBody `p3serve` −14.02%, `/proxy` −7.66%, BigBody `p3svc`
+    −5.39%, no row up. **The slice against main** (task 291): `/big` p3svc −19.12%, `/proxy` −21.81%, `/big` p3serve
+    −23.11%, geomean −17.68%, no row up.
+  - **Not changed:** `local.get`, and integer arithmetic, which still call `frame.getLocal` and `binI32`/`binI64`; and
+    the second pop's bounds check.
+  - **Plain stores to an unshared memory are not taken.** ADR 0054 (stamped) keeps every aligned access atomic because
+    a scoped gate is unavailable, and an unshared memory has four ways to a second agent: two `Invoke`s on one
+    instance, a spawned thread of an instance that also reaches a shared memory, an exported memory imported
+    elsewhere, and the embedder's accessors. A plain store racing any of them would be the host's data race.
+  - **Witness:** `TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined` asks both guards below, at and above each
+    count, and drives underflows through `runFrame` on unvalidated bodies (`i32.add`, `ref.is_null`, `local.set`,
+    `local.tee`), comparing main's message as text. Neuters recorded at the sites: a guard one too strict fails 55268
+    board vectors; a message with its counts swapped, or a site returning the wrong count, fails only the witness,
+    which is why it compares the text.
+  - Every board figure is unchanged, in the default lane and every gate lane.
+
 - **A warm canon call allocates no caller, a scoped built-in's arguments are lent from its stack, a type a host's WIT
   or a signature fixes is built once, and a served body's buffer is pooled** (ADR 0144, E2b of
   [#1426](https://github.com/scttfrdmn/burroughs/issues/1426)). R1 ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423))
@@ -178,7 +252,9 @@ says what it now requires and what it gives up.
     `TestConcurrentCanonCallsOnOneInstanceShareNothing`; and in `internal/component` by
     `TestAWarmHostCallBuildsNoCanonType`, `TestTaskReturnLiftsByTheTypeItWasBoundWith` and
     `TestAServedBodysBufferIsNotMadePerResponse`. Each neuter is recorded at its site. The board is unchanged in both
-    lanes. The measured A/B on janus, against the forecast ADR 0144 registers, is owed.
+    lanes. **Measured on janus** (task 285, against main at 09170b69), every forecast line ADR 0144 registers holds:
+    `ServeHelloRequest/fixture=p3serve` −14.11% sec/op, −75.53% allocs/op and −60.59% B/op; `fixture=p3svc` −23.93%
+    B/op; the largest time rise +0.93%.
 
 - **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
   than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
