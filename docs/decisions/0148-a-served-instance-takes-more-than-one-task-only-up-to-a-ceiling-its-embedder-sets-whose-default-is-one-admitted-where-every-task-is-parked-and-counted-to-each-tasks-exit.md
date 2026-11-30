@@ -1,0 +1,193 @@
+# 0148 — A served instance takes more than one task only up to a ceiling its embedder sets, whose default is one, admitted where every task is parked and counted to each task's exit
+
+Date: 2026-11-30 · Status: **proposed, pending Scott's ruling on the admission rule (public API)**. No stamp exists to cite, and none is claimed. What needs the ruling is a capability and its constraint: whether a served instance may hold more than one task at once, and **who says so** (an embedder's setting, option (b), or a declaration the component carries, option (c), or both). Each is public surface, which the #647 review keeps as an escalation subject (*"Escalate only for: contract (§) text, public API surface, reversing a stamped ADR"*), and the v0.17.0 plan names this one ahead of code (#1422, row 7: *"If that needs a public knob … it escalates to Scott as public API before code"*). The mechanisms beneath the surface are the actor's, and are written here as the decisions the implementation will take once a ruling picks the surface. No contract text changes. ADR 0137's count to the task's exit is kept, and its one task per instance holds at the default, so no stamped ADR is reversed. **Nothing here is implemented**: this is E3's design step, ordered in session, so its commit is `Ratio-Class: carried`. Filed against [#1429](https://github.com/scttfrdmn/burroughs/issues/1429), E3 of the v0.17.0 plan ([#1422](https://github.com/scttfrdmn/burroughs/issues/1422)), after F15 ([#1428](https://github.com/scttfrdmn/burroughs/issues/1428)).
+
+**Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
+
+## Context
+
+[ADR 0137](0137-a-request-is-a-host-call-of-handle-on-an-instance-that-serves-one-task-at-a-time-reused-only-after-its-task-exits-and-a-failure-before-the-answer-is-a-fixed-500.md)'s pool (`internal/component/hostserve.go`: `HTTPServer.take`, `HTTPServer.release`, `serveRequest.answered`, `serveRequest.finish`, `HTTPServer.instances`) gives each instance one task at a time. An instance returns to the pool only once that task has exited and its response has finished, both cleanly. At most 16 are kept idle (`serveIdleMax`), and anything unclean closes the instance. It chose that because a wit-bindgen guest panicked under wasmtime's concurrent reuse: p3serve failed 4 of 32 `/hello` and 15 of 32 `/big` in a burst. F15 has since made the fork's Go reactor serve N tasks on one instance (#1428). On wasmtime 49.0.3 `serve -S cli` at default reuse, all eight of F15's sequential `/hold`s sit in one instance, with markers `[1 2 3 4 5 6 7 8]`, where Burroughs reads `[1 1 1 1 1 1 1 1]`. E3 decides how a served instance comes to take a second task without breaking the guests ADR 0137 protects.
+
+**The direction** (contract §0, performance-partisan). A Go service's held requests (long polls, streams, a handler waiting on a peer) are parked tasks. On the thesis workload, a parked task costs a goroutine and some heap inside an instance that already exists, while a fresh instance costs a walk and the Go guest's first entry, which is the cost ADR 0141 left per instance as a named limit (R1's ranked cost 3, [#1423](https://github.com/scttfrdmn/burroughs/issues/1423)). Correctness-neutrality is not at stake in the choice of default: the pin admits a second task whenever the first is suspended (below), so admitting it and declining to are both conformant. The default is a safety posture towards guests that do not protect themselves.
+
+### What makes the wit-bindgen guest fail, read this step: the guest, on any engine
+
+**ADR 0137 placed the failure in wasmtime, and the guest's own code puts it in the guest.** ADR 0137 reads wit-bindgen 0.61.1's `start_task` assertion as a check of `context.get 0`, which the pin starts empty for every Thread and Burroughs keeps per task (`callerStorage`). From that it concludes *"wasmtime 49.0.3 is the one that fails it."* For p3serve's build, that reading is wrong. p3serve is built for `wasm32-wasip3` with `default-features = false`, so wit-bindgen's `task_state` module is the `target_env = "p3"`, no-`std` arm (`src/rt/async_support.rs`, `mod task_state`). That arm calls `wit_bindgen_0_61_1_get_task_context` and `_set_task_context`, from the prebuilt C shim `src/rt/wit_bindgen_cabi_wasip3.c`, which declares `static _Thread_local void *task_context`. In the prebuilt object `libwit_bindgen_cabi_wasip3.a` that variable is in `.bss.task_context`, not `.tbss`, and the object's `target_features` are `-shared-mem`. So the `_Thread_local` was compiled as an ordinary static. In p3serve's core module, `wit_bindgen_0_61_1_get_task_context` loads one fixed address (`__memory_base` + 1071116). The rest of the guest is per task: context slot 0 is its stack pointer (`__wasm_get_stack_pointer` is `context.get 0`), and wit-component's wrappers call `__wasm_task_hook` around every entry (an event code before the export and the callback, and another after), whose `__wasilibc_task_hook` allocates a block at a task's start and sets the TLS base into it. **The task word alone is one per instance.**
+
+`start_task` asserts the word is null and stores the new task's state in it. `callback` reads the word, nulls it while it runs, and stores the state back when it returns `WAIT` or `YIELD`. So whenever one task of an instance is suspended, the word holds that task's state, and **a second task's entry panics at the assertion, on every engine that admits it**. That includes the pin, which admits it (below). It needs no burst: one suspended task is enough. It also explains the neuter ADR 0137 recorded without a cause: released at its answer, *"the held echo's instance takes the next request, which is answered with the page … though Burroughs keeps context slots per task."* That page is this panic. That Burroughs reading is the guest's code read here, and it is not driven again in this step. Witness row 2's calibration drives it.
+
+**Read on wasmtime 49.0.3 this step**, by a scratch client (not committed), darwin/arm64, local and unmeasured, against `serve --addr 127.0.0.1:0 --no-logging-prefix p3serve.wasm`, 10 runs per cell. The client parks a first task, then sends `GET /hello` on a second connection. *Held echo*: a chunked `POST /echo` whose first chunk is sent and whose body is held open, with its response head read first, so the task has answered and is parked reading. *Sleep*: `GET /sleep` once its `sleep: the handler entered` line is read, so the task is unanswered and parked on a 100 ms timer.
+
+| arm | held echo: `/hello` | sleep: `/hello` |
+|---|---|---|
+| default reuse | **500 in 10 of 10**, each with `panicked at …/wit-bindgen-0.61.1/src/rt/async_support.rs:614:9: assertion failed: task_state::get().is_null()` and *"worker trapped or panicked"* | 500 with the same panic in 7 of 10; 200 in 3 |
+| `--max-instance-concurrent-reuse-count 1` | **500 with the same panic, 10 of 10** | 200 in 10 of 10 |
+| `--max-instance-reuse-count 1` | 200 in 10 of 10 | 200 in 10 of 10 |
+
+The held-echo column is the sequential shape F15's `/hold` phase uses, and it fails every time. The sleep column's 3 passes are runs where `/hello` arrived before the first task's turn had ended, so wasmtime sent it to a second instance: placement, not guest safety. The middle row is ADR 0137's reading that wasmtime's count ends at `task.return`.
+
+### The committed Go guest cannot take a second task either
+
+`internal/component/testdata/forkp3/p3svc.wasm` is C4's v0.16.0 service, built from F12-in's reactor, which serves one task in flight and **traps a second by name** (ADR 0137's option 2, from #1387). Read the same way, by a second scratch client: a `/proxy` task parked on a peer that has the guest's request and has not answered, then `GET /` on a second connection, under `serve -S cli --dir <cfg>::/config`. At default reuse, **6 of 6** runs closed the second connection with no response, with wasmtime logging a trap at `runtime.abort` ← `runtime.wasip3ReactorSecondTask` ← `runtime.wasip3ReactorHandle`. The held `/proxy` was answered 200 in each run. Under `--max-instance-reuse-count 1`, 6 of 6 answered both 200. So **"a Go guest" is not a property an admission rule can rest on**: two builds from one fork's toolchain, slice 1's and F15's, differ in exactly this.
+
+### What the pin says about entry, and how a guest is meant to refuse
+
+A new task of an async export waits only for backpressure, or for a callback-lifted task that holds the instance exclusively (def:Task.enter_implicit_thread:"if has_backpressure() or self.inst.num_waiting_to_enter > 0:", def:Task.needs_exclusive:"return not self.opts.async_ or self.opts.callback"). A callback task gives up exclusivity at every callback return (def:canon_lift:"inst.exclusive_thread = None"). So **the pin admits a second task whenever every other task is suspended**, and which instance a host calls is the embedder's choice. The spec's mechanism for a guest that cannot take one is `backpressure.inc`/`.dec` (def:canon_backpressure_inc). Neither guest above calls it, and Burroughs refuses both built-ins at load by name (`isBuiltAsyncBuiltin` does not list 0x24 or 0x25). A guest that protects itself that way is therefore refused, never mis-served.
+
+### wasmtime's rule, read
+
+In `wasmtime-wasi-http` 49.0.3, `handler.rs` `Worker::run_` makes an instance available for another request only when three things hold. Its CLI caps allow it (`should_accept_request`): `--max-instance-concurrent-reuse-count`, default 16 for p3, counted over requests that have not yet produced a response, and `--max-instance-reuse-count`, default 128 for p3, counted over every request. The pin's entry would not wait (`poll_ready_for_concurrent_call`, which reads backpressure and exclusivity). And either the instance has no request in flight, or `accept_concurrent` is set. That flag is cleared when a request is accepted (*"conservatively assuming that the new task will be CPU-bound"*), and is set again only once `run_concurrent` returns `Pending`, when no task can make progress without an event. This is F15's reading: sequential holds share an instance, and a burst of 8 lands on 8. Both knobs are the embedder's, as CLI flags. Nothing in the component is read for them except whether it is a p2 or a p3 component, which picks their defaults.
+
+### What E3 must keep: F15's pin rules, each an engine obligation
+
+1. **A same-instance `stream<u8>` write into a read in flight completes at once.** F15's per-task wake is a guest-owned stream, one task writing into another task's pending read.
+2. **`TASK_CANCELLED` goes to the task its context slot names.** The engine delivers it in the cancelled task's own callback, with that task's context slots (`callerStorage`, per task). With one task per instance, which task received a cancel was never observable.
+3. **Several callback tasks wait on different sets.** Each task's `WAIT` names its own set, and its event comes from that set (`awaitEvent`, one park per task).
+4. **`YIELD` returns `EVENT_NONE` in any order.** No order among yielded tasks is promised, and no witness may assert one.
+5. **A task may exit while reads it issued are pending, and their later lowerings name no thread.** The pin runs a lowering's realloc as a call of its own (def:LiftLowerContext.reallocate:"self.inst.store.invoke(realloc, on_start, on_resolve)"). Burroughs' realloc under `MayLeave` false takes the stack's slots (`callerStorage` returns nil), never the issuing task's record (read from the code, not driven). wasmtime 49.0.3 runs `set_thread(caller_thread)` in `futures_and_streams.rs` `lower` and fails the instance with `resource not present` (#1428). **E3 must not copy it.**
+
+### A gap the code shows: the park bound cannot see the next request
+
+A stackless park that reaches `liftParkBound` with no waker in its instance ends with `ErrLiftParkExpired` (`awaitEvent`). The wakers are host work (`hostWaitPendingLocked`: timers, producer reads, sockets, file writes, HTTP, sync lowers; [ADR 0121](0121-wait-for-and-wait-until-are-async-host-imports-on-the-hosts-monotonic-clock-cancelled-inline-and-stopped-by-close-and-a-sync-lifted-function-blocks-or-traps-by-its-type.md)'s rule). With one task per instance, a task parked on something only another request delivers can never be satisfied, so this is correct. With more than one, it is an ordinary shape: a Go handler blocked on a channel that a later request closes, which is a long poll, or a WAT reactor whose first task awaits a future its second writes. That park expires at the bound, though the next request would satisfy it. This is read from the code, not driven.
+
+## Options
+
+**(a) wasmtime's rule for every component.** Admit to an instance that is idle, or whose tasks are all parked after a turn, up to a fixed cap such as wasmtime's 16, and with no setting.
+
+- *Safe for:* guests whose per-task state is reachable only through per-task context: F15's reactor and wasmtime's own test guests. **Unsafe for both committed guest families, deterministically:** p3serve panics 10 of 10 on the held-echo shape, and p3svc traps by name 6 of 6 (above). By the diagnosis above, not driven on Burroughs: p3serve's `concurrent` row (four held echoes) would put its second echo into the first's instance and fail `TestP3ServeMatchesWasmtime`. The suite's own oracle witness breaks.
+- *Pool:* admission as (b) above one. Reuse per task. Close's cancel becomes observable per task. 16 idle, unchanged.
+- *F15's reading:* `[1 … 8]` by default.
+- *Pin rules:* all five become live by default.
+- *Surface:* none. The pool's default changes for every embedder.
+- *Escalation:* none by form, but it fails committed witnesses that rest on stamped readings (p3serve's, C4's). **It is not a candidate for the default.** It is named because its admission rule, with the count moved to the task's exit, is what (b) and (c) apply above one. "Plus the guest's own backpressure" is not a repair: neither failing guest calls it.
+
+**(b) An embedder opt-in: a ceiling on live tasks per served instance, default one.** A `ComponentConfig` field that `Handler()` reads, and a `burroughs serve` flag.
+
+- *Safe for:* every guest at the default, by construction, since the default is today's pool. Above one, safety is the embedder's assertion about the guest it deploys. An embedder who sets it for p3serve's family or for slice 1's reactor gets loud failures (the panic, the named trap). Nothing guarantees an unknown guest fails loudly: F15's neuter 2 read a guest-side defect that answers one hold's client with another's body (#1428).
+- *Pool:* the mechanisms under **Choice** below: per-instance task counts; admission where every task is parked; a task's unclean end retires its instance rather than closing it; Close's per-task cancel; 16 idle instances, unchanged; and the park bound's new waker.
+- *F15's reading:* `[1 1 1 1 1 1 1 1]` by default, and `[1 2 3 4 5 6 7 8]` with the ceiling at 8 or more, which is wasmtime's reading.
+- *Pin rules:* vacuous at the default, as today, and live above one, each with a witness row below.
+- *Surface:* one exported field and one CLI flag. It mirrors the oracle's own surface, which is two `serve` flags, and Scott's ruling 2 on E2 (#1375), under which concurrency is the embedder's.
+- *Escalation:* **public API, to Scott.**
+
+**(c) A component-declared capacity.** For example, a custom section, `burroughs:serve-tasks`, whose payload is one LEB128 `u32` N, read from the outer component at load. With no section, N is one.
+
+- *Safe for:* every guest that does not declare it, whatever the embedder does: p3serve and slice 1's reactor carry no section. Above one, safety is the producer's assertion, made by the toolchain that knows whether its reactor supports N. This is the right party in principle: an embedder deploying a binary may not know which fork build made it.
+- *Pool:* as (b), with N read from the loaded form (ADR 0141 loads once, so the section is read once).
+- *F15's reading:* `[1 1 …]` until the fork's build emits the section, and `[1 … 8]` after.
+- *Pin rules:* as (b).
+- *Surface:* a Burroughs-only binary convention: the section's name, its encoding and its meaning, which producers would rely on and which would need documenting and versioning. A custom section changes no validity, so wasmtime and every validator ignore it. The precedent for a Burroughs-only extension is [ADR 0129](0129-a-shared-canonical-memory-is-admitted-behind-gate-cm-shared-memory-as-a-burroughs-only-extension-that-departs-from-the-pins-canonopt-rule-and-with-the-gate-off-the-rule-is-enforced-as-before.md), which departs from the pin behind a gate. This one departs from nothing, because it only narrows Burroughs' own placement.
+- *Costs (b) does not have:* **no producer emits it today**, so it needs a fork row, emitting it from `buildp3.sh` or the linker, and the fork track runs one agent at a time. Whether `wasm-tools component new` preserves a core module's custom section, or the section must be appended to the outer component, is unverified. A stale or false declaration is the producer's defect, with nothing to catch it. And **an embedder cannot ask for isolation**, one task per instance, from a guest that declares more, unless (b) is added as a ceiling, which makes two surfaces.
+- *Escalation:* **public surface (a format), to Scott**, plus the fork row's ordering.
+
+**(d) Detection or adaptation, without a declaration.** No sound form exists. Each candidate fails for a reason the readings above already show:
+
+- **Producer sniffing** (the producers section, wit-bindgen's version, the Go toolchain's build ID) is a list of known names. It cannot vouch for an unknown producer. And p3svc (slice 1, unsafe) and F15's build (safe) come from one fork's toolchain, differing by commit.
+- **Static analysis** would have to show that no instance-wide state is per-task state. p3serve's offending word is one `.bss` static among thousands, and whether a static is task-specific is a whole-program property: undecidable in general, and unsound when approximated.
+- **Admitting and watching for failure** pays for the failure first. A guest trap locks the store ([ADR 0105](0105-a-trap-locks-the-component-instance-and-every-later-call-is-refused-with-the-trap-because-the-pin-locks-the-store.md)), so every co-resident task fails, including a held one mid-body. Some failures are silent: cross-wired bodies raise nothing. And zero failures over a run of overlaps proves nothing.
+- **The spec's backpressure** is not detection. It is the guest's own declaration, with the opposite default (admit unless the guest refuses), and neither failing guest makes it.
+
+**(e) Both (b) and (c).** The component declares its capacity and the embedder sets a ceiling over it. *Costs:* both surfaces, both escalations, the fork row, and a precedence rule to state (the minimum of the two, or the embedder's ceiling overriding).
+
+| | (a) | (b) | (c) | (d) | (e) |
+|---|---|---|---|---|---|
+| default safe for p3serve and slice 1's reactor | **no**, 10/10 and 6/6 | yes | yes | n/a | yes |
+| F15 `[1 … 8]` reached by | default | the embedder's setting | a fork row | n/a | either |
+| public surface | none (a default changes) | a field and a flag | a binary convention | none | both |
+| escalation | none by form; fails stamped witnesses | Scott (API) | Scott (format), plus a fork row | n/a | Scott (both) |
+
+## Recommendation
+
+**(b): an embedder-set ceiling on live tasks per served instance, whose default is one.** (a) fails both committed guest families on the very shape E3 exists to enable. (d) has no sound form. (c) puts the declaration with the party best placed to make it, but today it has no producer, needs a fork row, and takes an embedder's isolation away unless (b) comes with it. (b) is the oracle's own model, matches Scott's ruling that concurrency is the embedder's, and changes nothing for any component served today. **(c) is declined, with its trigger recorded**: it is revisited when a producer other than the embedder needs to state capacity. For example, the fork's toolchain asks for zero-configuration serving, or a second embedder reports a misconfigured ceiling whose failure was silent. (b) then stays as the ceiling, which is (e).
+
+### What Scott must decide
+
+**May Burroughs add an embedder-set ceiling on how many tasks a served instance holds at once, as a `ComponentConfig` field and a `burroughs serve` flag, with a default of one, so that every component served today is served unchanged? Above one, a request is admitted only into an instance whose every task is parked, as wasmtime admits it, and the count runs to each task's exit, as ADR 0137 counts it.** Two alternatives are on the record: the component declares its own capacity (c), or both (e). One sub-question rides with it: whether the default is one (recommended) or wasmtime's 16. Sixteen would make (b) into (a) for every embedder who does not set it.
+
+## Choice (as it will be taken, once the ruling is (b))
+
+### The surface, and the signatures (the actor's)
+
+- **`ComponentConfig.MaxInstanceTasks int`**: the most tasks one served instance holds at once, counted from admission to each task's exit. 0 is the default, one. A negative value is refused at load, naming the field. It is a field rather than an option on `Handler()`, because `Handler()` takes none (ADR 0137) and the grants it serves under are already fields. The bare `LoadComponent` serves with the default.
+- **`burroughs serve --max-instance-tasks N`**, N ≥ 1, default 1, with N < 1 a usage error. **It does not reuse wasmtime's flag name**, `--max-instance-concurrent-reuse-count`, because the counts differ: wasmtime's ends at the response, and this one at the task's exit (ADR 0137's divergence, kept). A shared name with a different count would mislead a reader who knows wasmtime.
+- Its documentation says that setting it above one asserts the guest supports concurrent tasks. It names the two families that do not: wit-bindgen 0.61.1's no-std wasip3 runtime, with its instance-wide task word, and F12-in slice 1's reactor, which traps a second task by name. And it says an unknown guest's failure may be silent.
+
+### The pool, above one (at one, every rule below reduces to ADR 0137's)
+
+- **Per-instance state.** Each instance the pool holds carries its live tasks, the tasks admitted that have not yet reached their first suspension point, and a *retired* mark. `HTTPServer.instances` grows a per-instance view for the witnesses.
+- **Admission (`take`)** chooses in this order:
+  1. an instance in service, below the ceiling and not retired, whose every task is parked, taking the one most recently given a task;
+  2. otherwise the most recently returned idle instance;
+  3. otherwise a new one.
+
+  *Parked* is Burroughs' analog of `run_concurrent` returning `Pending`. No task of the instance holds or awaits its run slot ([ADR 0101](0101-a-component-instance-executes-one-task-at-a-time-through-a-run-slot-released-only-where-the-reference-suspends.md)), and every admitted task has reached a suspension point since its admission. The second half needs a first-park signal from the task's loop to the pool. **The predicate is racy by design, because it decides only where a request goes, never whether a guest is safe.** A request placed on a busy instance waits for the run slot, as the pin's entry would. The turn rule matters for the thesis workload: tasks of one instance never run in parallel, so a burst that is computing is spread across instances and keeps today's parallelism, while parked tasks are packed.
+- **Count to exit, kept.** A request holds its place from admission until both of ADR 0137's parties have finished: its task has exited and its response has finished. It does not give the place up at its answer. So the ceiling counts live tasks, which is how F15 states its own limit (*"up to 128 tasks are live"*, #1428).
+- **Reuse (`release`, `finish`), per task.** A task that ends uncleanly (a trap, a cancellation, a client gone mid-body, an unfinished body; ADR 0137's list) **retires** its instance: it takes no new task, and is closed when its last task ends. Closing it at once would cut every healthy task beside the one that failed. A trap also locks the store (ADR 0105), so the co-resident tasks end at their next suspension point with the trap (`awaitEvent`'s `h.lock.wait()` arm), each unanswered one with the page. **This is the cost of sharing**, and wasmtime pays it too (*"worker trapped or panicked"*). An instance whose last task ends cleanly goes idle, if fewer than 16 are idle, or is closed.
+- **`serveIdleMax` is unchanged.** It counts idle instances, those with no task, which is still its subject: warm instances for the next burst, which the turn rule still spreads.
+- **Close (`HTTPServer.Close`), unchanged in order and posture**, with two obligations now visible:
+  1. **its cancel is per task**: each task's own loop requests its own cancellation (`awaitEvent`'s context arm, `requestCancelLocked`) and receives `TASK_CANCELLED` in its own callback (pin rule 2);
+  2. an instance is closed only after its last task has ended or the bound has passed. Close already waits on requests rather than instances (`waitEnded`), so the let-go (`abortBodies`) and the bound ([ADR 0139](0139-a-wait-for-the-run-slot-that-would-run-guest-code-ends-at-the-instances-stop-and-the-engines-so-close-ends-a-cross-instance-deadlock-and-closes-let-go-waits-only-until-its-deadline.md)) apply to each request as they do now.
+- **The park bound sees the next request.** An instance in service, below its ceiling and not retired counts as a waker for every park in it, through a term in `hostWaitPendingLocked` that the pool sets and clears. The consequence, named: a stuck task in an open instance does not expire until Close.
+- **Untouched:** `copyBody`, whose buffer E2b is changing in parallel under an ADR of its own; the request's minting; the response's writing; the host table per request; and the goroutine census (one task driver per request).
+
+### What it does not do
+
+- **`backpressure.inc`/`.dec` stay refused at load.** Building them, and reading them in admission as `poll_ready_for_concurrent_call` does, is conformance work whose trigger is a guest that uses them.
+- **No total-reuse cap** (wasmtime's 128). An instance in steady traffic may never go idle, as it may already under sequential reuse.
+- **A burst's placement is not specified** beyond the ceiling.
+
+## The witness, designed (not written)
+
+**Fixtures:**
+
+- **F15's witness service, built from the fork's `wasip3/f15`** (code `58a0b7ae53`), handed over with its `PROVENANCE` per [ADR 0114](0114-the-forks-wasi-0-3-work-targets-goos-wasip3-on-goarch-wasm-and-the-wasi-pin-is-0-3-0-semantics-admitting-0-3-x-by-semver.md), as C4's `p3svc` was. Its native and wasmtime 49.0.3 readings are committed before the engine code.
+- **F15's neuter builds 1 to 6**, handed over by sha256 and not committed (each is a full Go component). Each is read by a scratch harness, 5 of 5, with the readings recorded in `PROVENANCE`, as C4's neuter readings are.
+- **A hand-written WAT reactor** (F12-in slice 0's shape). Its first task awaits a future whose writable end it leaves in a global, and its second task writes it. On wasmtime 49.0.3 at default reuse both are answered. Under `--max-instance-reuse-count 1` the first is never answered.
+- **p3serve and p3svc, as committed.**
+
+Every row runs with `gate:cm-threads` off and on, plain and under `-race`. Every wait is on a place, under a hang guard, and never a sleep.
+
+1. **Eight holds parked in one instance, as a place** (F15's service, ceiling 8). Hold k+1 is sent only once the pool reports one instance in service holding k tasks, all parked. After the eighth: one instance live, none idle, 8 tasks, all parked, and the guest's markers `[1 2 3 4 5 6 7 8]`, which is wasmtime's reading. The holds are then released by the service's own means. Each is answered, and the instance goes idle with no task.
+   - At the default ceiling, the same client reads `[1 1 1 1 1 1 1 1]` on 8 instances.
+   - *Neuter:* the ceiling ignored, so one task per instance. The place fails at hold 2, with two instances.
+2. **p3serve stays safe at the default.** `TestP3ServeMatchesWasmtime` and `TestAServedInstanceIsReusedOnlyAfterItsTaskExits` are unchanged. The held-echo-then-`/hello` row (this step's probe shape) puts `/hello` on a second instance, which answers 200.
+   - *Calibration, ceiling 2:* the row asserts the unsafe outcome, so the default arm is not vacuous. `/hello` enters the echo's instance and is answered with the page, and the guest's stderr carries `assertion failed: task_state::get().is_null()`. This is the Burroughs reading of the diagnosis above, which this step read only on wasmtime. What the held echo's own response reads under the trap is recorded.
+   - *Calibration, p3svc at ceiling 2:* the second task traps in `runtime.wasip3ReactorSecondTask`, recorded.
+3. **The turn rule, as a place.** An instance with one task, whose run slot a test door holds (`underRunSlot`, the shape of `TestCloseIsBoundedByItsDeadlineWhileAGuestHoldsTheSlot`), takes no new task: the next request lands on a second instance.
+   - *Neuter:* the parked predicate dropped. The request is placed on the held instance, read from the per-instance view.
+4. **Retire, not close.** Two tasks share one instance at ceiling 2, and the first's client goes away mid-body. The second's response arrives whole, a third request lands on a new instance, and the shared instance is closed once the second exits.
+   - *Neuter:* close at the unclean finish. The second's response is cut.
+5. **The park bound sees the next request** (the WAT reactor, ceiling 2, `liftParkBound` shortened). The first task outlives the bound and is answered once the second request arrives.
+   - *Neuter:* the waker term dropped. The first task ends with `ErrLiftParkExpired` and is answered with the page.
+6. **Close in a shared instance: neuter 5 becomes live.** Eight unanswered holds share one instance. Close ends every task within its bound, each by its own `TASK_CANCELLED`, read in the guest's per-task cancel cause where the service prints one (F14 gave each cancel a named cause, #1427), and leaves no serving goroutine.
+   - *Engine neuter:* cancel only an instance's first task. Close reaches its bound with seven parked, and reports `ErrCloseIncomplete`.
+   - *F15's neuter 5:* read on Burroughs and recorded, whatever it reads.
+7. **F15's neuters 1–4 and 6 become Burroughs readings** (ceiling 8), each at its named place:
+   - **1, context slot from a global** (wasmtime hangs at `/stream`'s chunk 2): the client holds chunk 1, and the pool shows the task parked when the guard fires.
+   - **2, `task.return` off the pause point** (wasmtime traps *"task.return called more than once"*): the pin's trap for a second `task.return`, in Burroughs' message, and the first hold's client reading the gone hold's body.
+   - **3, poller handoff** (wasmtime: the six later holds never answer): six tasks parked and none answered when the guard fires.
+   - **4, per-task wake** (wasmtime: `/holdstatus` never answers): its task parked. Pin rule 1 is what the un-neutered build exercises here.
+   - **6, own-entry rule** (wasmtime fails the instance with `resource not present` in 4 of 5): **Burroughs is expected to read the un-neutered output**, because the pin's lowering of a pending copy names no thread (pin rule 5). This is a conformance reading, not a discrimination. A failure is a Burroughs defect, to be repaired in the slice.
+   - Each un-neutered rebuild `cmp`-matches the committed fixture.
+8. **Every existing serve, fork and component witness is unchanged**, C4 at its default among them.
+9. **A burst of 8 at ceiling 8:** every hold is answered and no instance exceeds its ceiling. Placement is not asserted: wasmtime lands a burst on 8, and the turn rule's placement depends on timing.
+
+No row asserts an order among yielded tasks (pin rule 4). Pin rule 3 is row 1's place itself: eight tasks parked on eight private sets.
+
+## Consequences
+
+- **A Go service can hold many requests per instance**, once its embedder asserts that the guest supports it.
+- **The default changes nothing**: every component served today is served by the same rules, and E3's mechanisms are inert at ceiling one.
+- **Named limits:**
+  - safety above one is the embedder's assertion, and an unknown guest's failure may be silent;
+  - one trap fails every co-resident task;
+  - tasks of one instance never run in parallel;
+  - a park in an open instance does not expire before Close;
+  - backpressure is refused at load;
+  - there is no total-reuse cap;
+  - a burst's placement is unspecified.
+- **ADR 0137's premise is corrected, not its choice.** Its reading that wasmtime is the engine that fails wit-bindgen's assertion is falsified above: the guest fails it on any engine that admits a second task. Its choice, one task per instance counted to exit, is what keeps that guest safe, and it stands as the default. A pointer postscript on ADR 0137 is owed. It is a premise correction, which carries no stamp, and it lands with E3's implementation, so this commit carries this record alone.
+
+## Rollback
+
+Remove the field and the flag. At ceiling one the pool is ADR 0137's, so the per-instance counts, the turn predicate, the retire mark and the waker term have no effect and can be deleted with no other change.
