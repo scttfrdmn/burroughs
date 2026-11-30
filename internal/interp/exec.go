@@ -206,9 +206,17 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// and why target resolution happens at block entry rather than at build time.
 
 		case opBlock, opLoop:
-			end, err := endOf(body, ends, pc)
-			if err != nil {
-				return err
+			// **The entry calls nothing on its common path** (ADR 0146). The END is read inline from
+			// the lane's pairing table, and `endOf` is asked only when that read declines; an empty
+			// blocktype's arity is its immediate, all zeros, and `blockArity` is asked only for the
+			// typed forms. Neither callee inlines, and a Go guest re-enters a nest of untyped blocks
+			// on every jump, so the two calls were paid on its most frequent instruction.
+			end, ok := endAt(ends, pc)
+			if !ok {
+				var err error
+				if end, err = endOf(body, ends, pc); err != nil {
+					return err
+				}
 			}
 			// `blockResults`/`blockRefResults`, not `results`/`refResults`: this block's
 			// result counts and the *function's* (this method's parameters) are different
@@ -216,17 +224,21 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// come to truncate to a block's arity. Caught by `govet`'s shadow check, which
 			// is the linter doing the job the spirit clause reserves the suppression for —
 			// here the finding is a real ambiguity, not a design fight.
-			params, refParams, blockResults, blockRefResults, err := in.blockArity(ins.Imm0, ins.Imm1)
-			if err != nil {
-				return err
+			var params, refParams, blockResults, blockRefResults int
+			if !binary.IsEmptyBlockType(ins.Imm0) {
+				var err error
+				if params, refParams, blockResults, blockRefResults, err = in.blockArity(ins.Imm0, ins.Imm1); err != nil {
+					return err
+				}
 			}
 			// **A loop's continuation is its own header's successor and a block's is past
 			// its END** — the one asymmetry in this construct. And the arity a *branch*
 			// sees differs with it: branching to a loop re-enters it and so supplies its
 			// parameters, while branching to a block leaves it and so yields its results.
-			l := label{cont: end + 1, arity: blockResults, refArity: blockRefResults}
+			// Chosen before the label is built, so it is built once (ADR 0146).
+			cont, arity, refArity := end+1, blockResults, blockRefResults
 			if ins.Op == opLoop {
-				l = label{cont: pc, arity: params, refArity: refParams}
+				cont, arity, refArity = pc, params, refParams
 			}
 			// The height excludes the operands the block itself consumes, so a branch
 			// truncating to height+arity cannot eat its enclosing frame's values. Both
@@ -239,9 +251,10 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				return fmt.Errorf("%w: block takes %d reference parameters with %d references on the stack",
 					ErrEngineInvariant, refParams, len(st.refs))
 			}
-			l.height = len(st.num) - params
-			l.refHeight = len(st.refs) - refParams
-			ctrl = append(ctrl, l)
+			ctrl = append(ctrl, label{
+				cont: cont, arity: arity, refArity: refArity,
+				height: len(st.num) - params, refHeight: len(st.refs) - refParams,
+			})
 
 		case opTryTable:
 			// **A block that also carries a handler** — `TryTable (bt, cs, es)` validates
@@ -250,13 +263,21 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// results, same as `opBlock`'s non-loop case. What is new is that this label can
 			// also be *matched by a thrown exception* — see tryCatch, which scans the frame's labels
 			// for exactly the label this arm pushes.
-			end, err := endOf(body, ends, pc)
-			if err != nil {
-				return err
+			//
+			// Its END and arity are read as `opBlock`'s are (ADR 0146).
+			end, ok := endAt(ends, pc)
+			if !ok {
+				var err error
+				if end, err = endOf(body, ends, pc); err != nil {
+					return err
+				}
 			}
-			params, refParams, blockResults, blockRefResults, err := in.blockArity(ins.Imm0, ins.Imm1)
-			if err != nil {
-				return err
+			var params, refParams, blockResults, blockRefResults int
+			if !binary.IsEmptyBlockType(ins.Imm0) {
+				var err error
+				if params, refParams, blockResults, blockRefResults, err = in.blockArity(ins.Imm0, ins.Imm1); err != nil {
+					return err
+				}
 			}
 			if len(st.num) < params {
 				return fmt.Errorf("%w: try_table takes %d parameters with %d values on the stack",
@@ -280,13 +301,20 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			})
 
 		case opIf:
-			end, err := endOf(body, ends, pc)
-			if err != nil {
-				return err
+			// Its END and arity are read as `opBlock`'s are (ADR 0146).
+			end, ok := endAt(ends, pc)
+			if !ok {
+				var err error
+				if end, err = endOf(body, ends, pc); err != nil {
+					return err
+				}
 			}
-			params, refParams, blockResults, blockRefResults, err := in.blockArity(ins.Imm0, ins.Imm1)
-			if err != nil {
-				return err
+			var params, refParams, blockResults, blockRefResults int
+			if !binary.IsEmptyBlockType(ins.Imm0) {
+				var err error
+				if params, refParams, blockResults, blockRefResults, err = in.blockArity(ins.Imm0, ins.Imm1); err != nil {
+					return err
+				}
 			}
 			if err := st.needNum(1); err != nil {
 				return err

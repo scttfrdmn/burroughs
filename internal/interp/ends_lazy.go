@@ -197,12 +197,31 @@ func buildEnds(body []binary.Instr) []int32 {
 // for the same two populations: a hand-built `Func` whose body was never entered through `frameEnds`, and a
 // header with no END.
 func endOf(body []binary.Instr, ends endTable, pc int) (int, error) {
-	if pc < len(ends) {
-		if e := ends[pc]; e >= 0 {
-			return int(e), nil
-		}
+	if e, ok := endAt(ends, pc); ok {
+		return e, nil
 	}
 	return matchEnd(body, pc)
+}
+
+// endAt is endOf's table half alone: the END the table pairs with the header at pc, or false when it has no
+// answer. Byte-identical to lane B's.
+//
+// **It exists so `runFrame` reads the table without a call** ([ADR 0146][0146]). endOf is not inlinable, its
+// fallback call alone being most of the budget, so a block entry paid a call to read one slot. The arms call
+// endAt and reach endOf only when it declines. Every lane has one, so `exec.go` stays byte-identical across them,
+// and the scan and memo lanes' always decline.
+//
+// NEUTER, run (2026-11-29, darwin/arm64): int(e)+1. TestEveryHeaderTheTableAnswersIsPairedWithItsEND fails on
+// align.wast's first header, and the board reads 62557 pass and 1212 fail.
+//
+// [0146]: ../../docs/decisions/0146-a-block-entry-reads-its-end-from-the-pairing-table-and-an-empty-blocktypes-arity-from-its-immediate-inline-and-calls-nothing-on-that-path.md
+func endAt(ends endTable, pc int) (int, bool) {
+	if uint(pc) < uint(len(ends)) {
+		if e := ends[pc]; e >= 0 {
+			return int(e), true
+		}
+	}
+	return 0, false
 }
 
 // RetainedEndsBytes reports what this instance's lazy tables actually hold.

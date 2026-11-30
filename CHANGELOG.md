@@ -162,6 +162,27 @@ says what it now requires and what it gives up.
     unsigned fails 4 board vectors, and a slot read that ignores the index fails 343.
   - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
 
+- **A block, loop, `if` or `try_table` entry calls nothing to find its END or an empty blocktype's arity**
+  ([#1436](https://github.com/scttfrdmn/burroughs/issues/1436), ADR 0146; E5 of
+  [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). R1 put `blockArity` and `endOf` at about 7% of `/big`'s
+  samples on janus ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)). A Go guest re-enters an outer loop
+  and a nest of untyped blocks on every jump, so `block`, `loop` and `if` are 36.6% of `p3svc`'s `/big` instructions,
+  and every entry in the three guest-heavy rows but two has an empty blocktype. Neither callee inlines.
+  - **`endAt`**, one per lane, reads the pairing table inline: the default lane and the arena lane index it, and the
+    scan and memo lanes decline, so `exec.go` is identical across lanes and each lane's mechanism is unchanged.
+    `endOf` is called only when `endAt` declines.
+  - **`binary.IsEmptyBlockType`** says whether a structural instruction's immediate is the empty form, which leaves
+    the four counts zero. `blockArity` is asked only for the typed forms, as before.
+  - **The `block`/`loop` label is built once**, its continuation and arities chosen first. On amd64 the arm's two
+    calls and their argument loads are gone, and a loop's label is zeroed once rather than twice.
+  - **Not changed:** a false `if` still scans its then-arm for its ELSE.
+  - **Witnesses:** `TestEveryHeaderTheTableAnswersIsPairedWithItsEND` (every decoded corpus function, default lane:
+    2203 headers paired as `matchEnd` pairs them, 53488 blank slots declined) and
+    `TestAnEmptyBlocktypeIsExactlyTheZeroArityBlockArityAnswers` (the corpus's 966 empty and 1237 typed blocktypes,
+    and a module with one block of every form). Neuters recorded at their sites: an END one past fails 1212 board
+    vectors, and the single-value form read as empty fails 271. The four lanes' tests pass.
+  - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
+
 - **A warm canon call allocates no caller, a scoped built-in's arguments are lent from its stack, a type a host's WIT
   or a signature fixes is built once, and a served body's buffer is pooled** (ADR 0144, E2b of
   [#1426](https://github.com/scttfrdmn/burroughs/issues/1426)). R1 ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423))

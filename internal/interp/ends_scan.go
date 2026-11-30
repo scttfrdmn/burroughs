@@ -48,3 +48,7 @@ func (*Instance) frameEnds(*binary.Func) endTable { return nil }
 // endOf pairs the structural header at `pc` with its END. In this lane it is `matchEnd` verbatim:
 // the table argument is ignored because no table was built.
 func endOf(body []binary.Instr, _ endTable, pc int) (int, error) { return matchEnd(body, pc) }
+
+// endAt is the inline table read `runFrame` tries before endOf (ADR 0146), and in this lane there is no table, so it
+// always declines and every entry scans, as this lane always has.
+func endAt(endTable, int) (int, bool) { return 0, false }
