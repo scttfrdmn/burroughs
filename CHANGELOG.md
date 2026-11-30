@@ -98,6 +98,24 @@ says what it now requires and what it gives up.
 
 ### Fixed
 
+- **A served fixed-length response that its client reads whole resolves its transmission future `ok`, and its
+  instance is reused, as on wasmtime 49.0.3** ([#1434](https://github.com/scttfrdmn/burroughs/issues/1434), ADR
+  0137's postscript of 2026-11-29). A client that has read a `Content-Length` response may close at once. Go's server
+  then cancels the request's context, and `copyBody`'s abort cut the body's read before the guest had ended it. So a
+  response whose every byte had been written resolved `err(connection-terminated)`, and the pool closed its instance,
+  and the next request paid a fresh one. A chunked response was immune, since its client cannot finish before the
+  final chunk, which comes at the handler's return.
+  - The abort is now stopped before the Write of the last declared byte, and the body is read on to the guest's end,
+    its trailers taken, as for a client that stays. An empty `Content-Length: 0` body arms no abort.
+  - A client gone before that Write still cuts the body, and so does a failed flush of the last bytes, ADR 0137's rule
+    for a client gone mid-body.
+  - p3serve's new `sent-fixed`, `sent-fixed-held`, `sent-empty` and `sent-chunked` rows read the future from the guest,
+    `ok` 10 of 10 on wasmtime. Before the change, `sent-fixed` read `err(connection-terminated)` in 19 of 20 runs.
+  - `TestAFixedLengthResponseReadWholeIsDeliveredAndItsInstanceReused` sends both fixed-length responses ten times
+    each on one instance, and it fails at the first request with either half of the repair undone.
+  - **Read on wasmtime for the first time, and kept as divergences:** wasmtime resolves the future `ok` for a body
+    its client cuts and for trailers resolved as an error as well. Burroughs keeps `connection-terminated` and the
+    trailers' own code (`TestAFixedLengthResponseItsClientCutsIsNotDelivered`).
 - **`open-at` and `stat-at` answer `no-entry` for an empty path, as wasmtime 49.0.3 does**
   ([#1403](https://github.com/scttfrdmn/burroughs/issues/1403), ADR 0138). They handed it to `os.Root`, whose
   unexported *"empty path"* error mapped to `other`. Both now ask ADR 0138's `pathRefusal` first, as every other

@@ -66,6 +66,31 @@ fn fixed(status: u16, hs: &[(&str, &str)], b: Vec<u8>) -> Result<Response, Error
     })
 }
 
+// transmitted is a response whose whole body is `b`, written from a spawned future that then ends the body, writes
+// its trailers as none, and awaits the response's transmission future, `response.new`'s second result (#1434). What
+// that resolved to is what only the guest can see of whether the host delivered the response, so it says it on
+// stderr, with whether its body and its trailers were taken, as `<name>: the body was written whole <bool>, its
+// trailers taken <bool>, and the transmission future resolved <ok | err code>`.
+fn transmitted(name: &'static str, hs: &[(&str, &str)], b: Vec<u8>) -> Result<Response, ErrorCode> {
+    let (mut body_tx, body_rx) = wit_stream::new::<u8>();
+    let (tr_tx, tr_rx) = wit_future::new::<Trailers>(|| Ok(None));
+    let (resp, sent) = Response::new(fields(hs), Some(body_rx), tr_rx);
+    wit_bindgen::spawn_local(async move {
+        let left = body_tx.write_all(b).await;
+        drop(body_tx);
+        let taken = tr_tx.write(Ok(None)).await.is_ok();
+        let how = match sent.await {
+            Ok(()) => "ok".to_string(),
+            Err(e) => format!("err {}", ec(&e)),
+        };
+        eprintln!(
+            "{name}: the body was written whole {}, its trailers taken {taken}, and the transmission future resolved {how}",
+            left.is_empty()
+        );
+    });
+    Ok(resp)
+}
+
 // copy reads `from` to its end into `to`, and reports the bytes copied and whether `to`'s reader went away first.
 async fn copy(from: &mut StreamReader<u8>, to: &mut StreamWriter<u8>) -> (usize, bool) {
     let mut n = 0;
@@ -205,6 +230,16 @@ impl Guest for P3Serve {
             }),
             "/status" => fixed(418, &[("x-guest", "teapot")], b"short and stout".to_vec()),
             "/fixed" => fixed(200, &[("x-guest", "fixed"), ("content-length", "5")], b"fixed".to_vec()),
+            // The transmission future of a response (#1434): fixed-length, empty fixed-length and chunked bodies read
+            // whole, and a fixed-length body its client stops reading part way.
+            "/sent-fixed" => {
+                transmitted("sent-fixed", &[("x-guest", "sent-fixed"), ("content-length", "5")], b"fixed".to_vec())
+            }
+            "/sent-empty" => transmitted("sent-empty", &[("x-guest", "sent-empty"), ("content-length", "0")], Vec::new()),
+            "/sent-chunked" => transmitted("sent-chunked", &[("x-guest", "sent-chunked")], b"chunked".to_vec()),
+            "/sent-cut" => {
+                transmitted("sent-cut", &[("x-guest", "sent-cut"), ("content-length", "4194304")], pattern(0, 4 << 20))
+            }
             "/err" => Err(ErrorCode::HttpRequestDenied),
             "/err-internal" => Err(ErrorCode::InternalError(Some("p3serve: an internal error".to_string()))),
             "/trap" => panic!("p3serve: a trap before the return"),

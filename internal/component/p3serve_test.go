@@ -165,6 +165,22 @@ func serveRows() []p3serveRow {
 			"X-Req-Trailer: tail\r\n"))},
 		{"status", one(get("/status"))},
 		{"fixed", one(get("/fixed"))},
+		// The transmission future of a response read whole (#1434): a fixed-length one whose client closes at its last
+		// byte, the same whose client holds the connection open, as a keep-alive client waiting to send its next
+		// request does, an empty fixed-length one, whole at its head, whose client closes, and a chunked one whose
+		// client closes.
+		{"sent-fixed", func(a *serveArm) ([]string, error) {
+			return a.transmission(get("/sent-fixed", "Connection: close\r\n"), false, "sent-fixed: ")
+		}},
+		{"sent-fixed-held", func(a *serveArm) ([]string, error) {
+			return a.transmission(get("/sent-fixed"), true, "sent-fixed: ")
+		}},
+		{"sent-empty", func(a *serveArm) ([]string, error) {
+			return a.transmission(get("/sent-empty", "Connection: close\r\n"), false, "sent-empty: ")
+		}},
+		{"sent-chunked", func(a *serveArm) ([]string, error) {
+			return a.transmission(get("/sent-chunked", "Connection: close\r\n"), false, "sent-chunked: ")
+		}},
 		{"err", one(get("/err"))},
 		{"err-internal", one(get("/err-internal"))},
 		{"trap", one(get("/trap"))},
@@ -230,6 +246,40 @@ func (a *serveArm) exchange(req string) ([]string, error) {
 	defer resp.Body.Close()
 	body, berr := io.ReadAll(resp.Body)
 	return a.capture(resp, body, berr), nil
+}
+
+// transmission is a client of a response whose guest says on stderr what its transmission future resolved to (#1434):
+// it reads the response whole and then either goes away at once, closing the connection at its last byte, or, with
+// hold, keeps the connection open until the guest has said it. The response is recorded, and then the guest's line.
+func (a *serveArm) transmission(req string, hold bool, prefix string) ([]string, error) {
+	from := a.stderr.len()
+	c, err := a.dial()
+	if err != nil {
+		return nil, err
+	}
+	if _, werr := io.WriteString(c, req); werr != nil {
+		c.Close()
+		return nil, fmt.Errorf("writing the request: %w", werr)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		c.Close()
+		return nil, fmt.Errorf("reading the response's head: %w", err)
+	}
+	body, berr := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	out := a.capture(resp, body, berr)
+	if !hold {
+		c.Close()
+	}
+	line, _, err := a.stderr.waitPrefix(from, prefix)
+	if hold {
+		c.Close()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return append(out, "guest: "+line), nil
 }
 
 // aborted is a row whose response must not end well, recorded only as that: whether the exchange ended, or the
@@ -511,8 +561,9 @@ func takeP3ServeReading(t *testing.T) {
 		fmt.Sprintf("# Runs:        %d of %d drives identical, each against a fresh server.", p3serveRuns, p3serveRuns),
 		"#",
 		"# Each block is one row: what its response's status, guest-set headers, framing, body and trailers were, and",
-		"# for a client that went away, the line the guest wrote on stderr. The error page's server name is SERVER, and",
-		"# framing is chunked or length, without the count: compared are status, body bytes and selected headers.",
+		"# for a client that went away or a transmission future the guest awaited, the line the guest wrote on stderr.",
+		"# The error page's server name is SERVER, and framing is chunked or length, without the count: compared are",
+		"# status, body bytes and selected headers.",
 		"",
 	}
 	body := strings.Join(header, "\n") + strings.Join(first, "\n") + "\n"

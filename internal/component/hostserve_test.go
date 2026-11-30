@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
@@ -131,6 +132,128 @@ func TestAServedInstanceIsReusedOnlyAfterItsTaskExits(t *testing.T) {
 	if live, idle := a.srv.instances(); live != serveIdleMax || idle != serveIdleMax {
 		t.Fatalf("after %d requests finished the server holds %d instances, %d idle; want %d of each", len(hs), live,
 			idle, serveIdleMax)
+	}
+}
+
+// waitNoneServing waits, up to the guard, for the place where no instance is serving: every instance the server holds
+// is idle, the last request's having been given back or closed. **Not its task's end**: a response's two parties
+// finish in either order, and a client reads a fixed-length body whole before ServeHTTP has returned, so its task can
+// end while ServeHTTP has yet to finish and release the instance.
+func waitNoneServing(t *testing.T, srv *HTTPServer) {
+	t.Helper()
+	guard := time.Now().Add(p3serveGuard) // a harness hang guard, not a measurement
+	for live, idle := srv.instances(); live != idle; live, idle = srv.instances() {
+		if time.Now().After(guard) {
+			t.Fatalf("an instance was still serving after %s: %d live, %d idle", p3serveGuard, live, idle)
+		}
+		runtime.Gosched()
+	}
+}
+
+// sentRuns is how many times TestAFixedLengthResponseReadWholeIsDeliveredAndItsInstanceReused sends each of its
+// fixed-length responses, one after another on one instance.
+const sentRuns = 10
+
+// TestAFixedLengthResponseReadWholeIsDeliveredAndItsInstanceReused is #1434's witness: a fixed-length response whose
+// client reads it whole and closes the connection at its last byte resolves its transmission future ok, as wasmtime
+// 49.0.3's serve does (p3serve's sent-fixed and sent-empty rows), and its instance is given back and serves the next
+// request. sent-empty's body is whole at its head, before any of it is copied.
+//
+// **The client's departure races the guest's end of its body**, and on fee9f2b5 the departure won 19 of 20 drives of
+// the sent-fixed row. With the repair the outcome does not turn on the race, so every one of sentRuns requests of each
+// must be delivered, and leave the one instance idle for the next, which is what makes the neuter decisive rather than
+// one drive's luck. The future's value is the guest's own line, and the reuse is read from the pool's live and idle
+// counts at the place where nothing is serving.
+func TestAFixedLengthResponseReadWholeIsDeliveredAndItsInstanceReused(t *testing.T) {
+	for _, gate := range []string{"0", "1"} {
+		t.Run("cm-threads="+gate, func(t *testing.T) {
+			a := startBurroughsServe(t, gate)
+			for i := range sentRuns {
+				// sent-fixed's 5 bytes, and sent-empty's none, whole at its head.
+				for _, row := range []string{"sent-fixed", "sent-empty"} {
+					ls, err := a.transmission("GET /"+row+" HTTP/1.1\r\nHost: p3serve.test\r\nConnection: close\r\n\r\n",
+						false, row+": ")
+					if err != nil {
+						t.Fatalf("%s, request %d: %v", row, i, err)
+					}
+					waitNoneServing(t, a.srv)
+					live, idle := a.srv.instances()
+					want := "guest: " + row + ": the body was written whole true, its trailers taken true, and the " +
+						"transmission future resolved ok"
+					if got := ls[len(ls)-1]; got != want || live != 1 || idle != 1 {
+						t.Fatalf("%s, request %d, a fixed-length response read whole by a client that closed at its last "+
+							"byte:\n  %s\n  and the server holds %d instances, %d idle\nwant:\n  %s\n  and 1 instance, idle",
+							row, i, got, live, idle, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// flushFailWriter is a ResponseWriter whose every flush fails, as a connection's does once its client has gone.
+type flushFailWriter struct {
+	header http.Header
+	body   []byte
+}
+
+func (f *flushFailWriter) Header() http.Header { return f.header }
+
+func (f *flushFailWriter) Write(p []byte) (int, error) {
+	f.body = append(f.body, p...)
+	return len(p), nil
+}
+
+func (f *flushFailWriter) WriteHeader(int) {}
+
+func (f *flushFailWriter) FlushError() error { return errors.New("the client has gone") }
+
+// TestTheLastDeclaredBytesAreCutWhenTheirFlushFails keeps ADR 0137's rule for a body cut short at the one place #1434's
+// repair leaves no other signal: once the abort is stopped before the Write of the last bytes a fixed-length response
+// declares, a client gone before they left is told only by that Write or its flush, since no write follows them. Here
+// the guest's whole body and its end are already held, so the next Read would be its end, and the flush fails: the
+// copy must report the body cut, not whole.
+//
+// NEUTER, run: drop copyBody's check of the last flush, and copyBody reports the body whole.
+func TestTheLastDeclaredBytesAreCutWhenTheirFlushFails(t *testing.T) {
+	h := newAsyncHandles()
+	h.hostIO = sync.NewCond(&h.mu)
+	w := &writableStreamEnd{}
+	re := &readableStreamEnd{conn: w}
+	w.conn = re
+	b := &httpReqBody{h: h, reg: newHostHTTP(), reader: re, buf: []byte("fixed"), closing: true, tSet: true}
+	fw := &flushFailWriter{header: http.Header{"Content-Length": {"5"}}}
+	r := httptest.NewRequest(http.MethodGet, "/sent-fixed", nil)
+	whole, label := (&HTTPServer{}).copyBody(fw, r, http.NewResponseController(fw), b, declaredLength(fw.header))
+	if whole || label != "" || string(fw.body) != "fixed" {
+		t.Fatalf("the last declared bytes written and their flush failed: whole %v, label %q, written %q; want not "+
+			"whole, no label, and the 5 bytes written", whole, label, fw.body)
+	}
+}
+
+// TestAFixedLengthResponseItsClientCutsIsNotDelivered keeps ADR 0137's rule for a body cut short, which #1434's repair
+// must not reach: a client that reads 256 KiB of a 4 MiB fixed-length body and goes away is a client gone mid-body,
+// so the guest's write is told its reader has gone, its trailers are not taken, its transmission future resolves
+// err(connection-terminated), and its instance is closed rather than reused. **wasmtime 49.0.3 resolves this future
+// ok and takes the trailers** (a scratch driver over the fixture's sent-cut path, 10 of 10; ADR 0137's postscript of
+// 2026-11-29), so this is a named divergence and no row of p3serve.reading.
+func TestAFixedLengthResponseItsClientCutsIsNotDelivered(t *testing.T) {
+	const want = "guest: sent-cut: the body was written whole false, its trailers taken false, and the transmission " +
+		"future resolved err ErrorCode::ConnectionTerminated"
+	for _, gate := range []string{"0", "1"} {
+		t.Run("cm-threads="+gate, func(t *testing.T) {
+			a := startBurroughsServe(t, gate)
+			ls, err := a.disconnect("GET /sent-cut HTTP/1.1\r\nHost: p3serve.test\r\n\r\n", "", 256<<10, "", "sent-cut: ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitNoneServing(t, a.srv)
+			live, idle := a.srv.instances()
+			if got := ls[len(ls)-1]; got != want || live != 0 || idle != 0 {
+				t.Fatalf("a fixed-length body its client cut:\n  %s\n  and the server holds %d instances, %d idle\nwant:\n"+
+					"  %s\n  and none", got, live, idle, want)
+			}
+		})
 	}
 }
 
