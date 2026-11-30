@@ -18,6 +18,17 @@ import (
 // than a second call of the code under test. The guards are asked directly, over depths below, at and above each
 // count, and then through `runFrame` on hand-built, unvalidated bodies, so the inlined copy in the dispatch loop
 // is the one that answers: `i32.add` on one operand and `ref.is_null` on none.
+//
+// **Since the repair recorded in ADR 0147's "The build, as measured", `runFrame` and the locals accessors do not
+// call the guards at all**: each site tests `lacksNum` or `lacksRef` and returns `numUnderflow`'s or
+// `refUnderflow`'s error itself, with its own count. So the `runFrame` rows are what witness those sites, and two
+// rows were added for the accessors, `local.set` and `local.tee` on an empty stack. The direct rows still ask
+// `needNum` and `needRef`, which the other families call and which read the same predicates.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): the i32 arithmetic arm returning numUnderflow(1) where it tests for 2.
+// The `i32.add` row fails alone, on its count, and the board stays green, since a validated module never takes that
+// branch. And `lacksNum` as `<=`: the four rows whose depth equals the count fail, and the board reads 8503 pass and
+// 55268 fail. No `runFrame` row sees that one, because each of them underflows.
 func TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined(t *testing.T) {
 	var asked int
 	for depth := range 4 {
@@ -49,25 +60,37 @@ func TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined(t *testing.T) {
 		t.Errorf("asked the guards %d times, want 32", asked)
 	}
 
+	oneLocal := []binary.LocalGroup{{Count: 1, Type: binary.I32}}
 	for _, row := range []struct {
-		name string
-		body []binary.Instr
-		want string
+		name   string
+		locals []binary.LocalGroup
+		body   []binary.Instr
+		want   string
 	}{
 		{
-			"i32.add on one operand",
+			"i32.add on one operand", nil,
 			[]binary.Instr{{Op: 0x41, Imm0: 1}, {Op: 0x6a}, {Op: 0x0b}},
 			"stack has 1 values, an instruction wanted 2",
 		},
 		{
-			"ref.is_null on no reference",
+			"ref.is_null on no reference", nil,
 			[]binary.Instr{{Op: opRefIsNull}, {Op: 0x0b}},
 			"stack has 0 references, an instruction wanted 1",
+		},
+		{
+			"local.set on an empty stack", oneLocal,
+			[]binary.Instr{{Op: 0x21, Imm0: 0}, {Op: 0x0b}},
+			"stack has 0 values, an instruction wanted 1",
+		},
+		{
+			"local.tee on an empty stack", oneLocal,
+			[]binary.Instr{{Op: 0x22, Imm0: 0}, {Op: 0x0b}},
+			"stack has 0 values, an instruction wanted 1",
 		},
 	} {
 		m := &binary.Module{
 			Types:   []binary.CompType{{Kind: binary.CompFunc}},
-			Funcs:   []binary.Func{{TypeIndex: 0, Body: row.body}},
+			Funcs:   []binary.Func{{TypeIndex: 0, Locals: row.locals, Body: row.body}},
 			Exports: []binary.Export{{Name: "f", Kind: binary.ExternFunc, Index: 0}},
 		}
 		in, trap := mustInst(t, m)

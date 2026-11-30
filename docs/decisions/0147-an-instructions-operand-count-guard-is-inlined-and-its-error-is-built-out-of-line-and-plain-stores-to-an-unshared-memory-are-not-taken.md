@@ -55,6 +55,8 @@ And under `gate:cm-threads` and `gate:cm-shared-memory`, a component instance's 
 
 **Option 1, and (c).**
 
+*The guard's shape below was changed after the first measured A/B broke forecast 4 on one row: in `runFrame` and the locals accessors, each site now tests a predicate and returns the error itself, so "no call site changes" is the first build's. The text below is that build's and is left as written; [The build, as measured](#the-build-as-measured) says what changed and why.*
+
 - **`needNum` and `needRef` are the compare and a call to `numUnderflow` or `refUnderflow`**, which build the message they built, byte for byte. No call site changes.
 - **Plain stores are not taken.** The CAS that R1 saw at 2.7% is `atomicCell.update`'s loop for a 1- or 2-byte aligned store, the path ADR 0054 routes narrow widths through. A cheaper atomic narrow store, one that builds its cell from the bytes `writeNum` already resolved instead of calling `memory.cell` again, and loops without a closure, keeps 0054's property and is a separate mechanism; it is named here and not taken in this slice.
 
@@ -104,6 +106,38 @@ On darwin/arm64, go1.26.11, in #1436's worktree, on ADR 0146's implementation. E
   And the slice, main against this implementation: `/big` p3svc 417.2 → 317.5 ms, **−23.89%**; `/proxy` 166.6 → 142.9 ms, **−14.23%**; `/big` p3serve 546.6 → 477.8 ms, **−12.58%**; every other `p3svc` row −21.7% to −23.4%; `ServeHelloRequest/fixture=p3serve` −2.53%; all at p=0.002, and no row rises. B/op and allocs/op stay inside their run-to-run spread on every row.
 
   Read against the forecast, on arm64: forecasts 1, 2 and 4 hold, and so do the slice's three. **Forecast 3 holds in part:** `p3svc`'s `/big` falls by at least 2% and by less than `p3serve`'s, but by more than `/proxy`'s (−9.48% against −7.02%), so the order by guarded share is not what this machine shows. The share counts calls and not what each costs, which is one reading, and it is not checked. The measured A/B on janus decides it.
+
+### The first A/B, on janus: forecast 4 broken by one row
+
+janus.local, pueue `measured` group, **task 288**, 0 tasks running at submit, 4598f7a8 (ADR 0146's implementation) → 5c435c7f (this one's first build), `--bench Serve[HBP] --benchtime 3s --rounds 10 --null`. The null arm read `~` on every row. Taken by the coordinator; as relayed, sec/op at p=0.000 and n=10 unless noted:
+
+| row | |
+|---|---|
+| **`ServeHelloRequest/fixture=p3serve`** | **757.4 µs → 777.6 µs, +2.67%** |
+| `ServeBigBody/fixture=p3serve` | −5.11% |
+| `ServeP3svcRoute/route=proxy` | −6.60% |
+| `ServeBigBody/fixture=p3svc` | −4.15% |
+| `ServeHelloRequest/fixture=p3svc` | −3.33% |
+| `ServeP3svcRoute/route=config` | −0.92% |
+
+allocs/op on `ServeBigBody/fixture=p3svc` read +1.38% (p=0.041) on a spread of ±3%.
+
+**Forecasts 1, 2 and 3 hold on janus**, 3 in its registered order, which the local reading did not show: `p3svc`'s `/big` fell by less than either of the other two. **Forecast 4 is broken by `ServeHelloRequest/fixture=p3serve`.** The forecast stands as registered.
+
+**And the slice**, task 289, 09170b69 → 5c435c7f, same protocol: `/big` p3svc −18.29%, `/proxy` −21.24%, `/big` p3serve −15.07%, `ServeHelloRequest` p3serve −3.69% and p3svc −15.83%, geomean −15.76%, no row up. The slice's three compound forecasts hold.
+
+### What costs the hello row, and what was found by measuring rather than reading
+
+- **The row is cold interpretation.** A throwaway counter on the dispatch loop, in a scratch copy (a count, so the platform does not enter it): `p3serve`'s hello request runs 21,825 wasm instructions over 63 distinct opcodes, 10,017 of them guarded, in 511 calls to a depth of 20, between the host's own work (net/http, canon, GC). A hot loop warms the branch predictor and the instruction cache on its first turns; this request never does.
+- **The first hypothesis was the request goroutine's stack, and a measurement refuted it.** Each served request runs on a goroutine of its own (`HTTPServer.ServeHTTP`'s, ADR 0137), so its stack grows from its starting size on every request, and on amd64 this build's `runFrame` frame was 0x998 against 0x960. At a depth of 20 a frame 56 bytes larger is about 1.2 KiB more, and a static sum of the chain's amd64 frames put both builds within a kilobyte of 64 KiB, on either side of it, which would have been one more doubling and one more `copystack` per request. Measured instead: both builds' `linux/amd64` test binaries, run under Docker's amd64 emulation with `debug.SetMaxStack` set before the timed loop, **overflow at 64 KiB and pass at 128 KiB**, and the overflowing goroutine is the request's. So both grow to the same stack, and the frame's growth does not explain the row. (The static sum was wrong by more than its margin, which is why it was not trusted.) On darwin/arm64 both builds' request stacks fit in 64 KiB, and this build's arm64 frame is unchanged at 0x808.
+- **What the amd64 code shows is the guard's shape.** Inlined, `needNum` returns an error, so at each `if err := st.needNum(n); err != nil` the fast path's nil and the slow path's error meet before the test. In the i32 arithmetic arm the fast path became `CMPQ 8(R8), $2; JLT slow; XORL AX, AX; XORL CX, CX; JMP join; … join: TESTQ AX, AX; JNE ret`: a taken jump over the slow block on every guarded instruction, and the slow block itself, the call and eight loads that restore the loop's registers, placed inside the hot code. `runFrame` grew from 51759 bytes to 58267. On a hot loop that costs nearly nothing and the call it replaced cost more, which is the three rows that fell. On cold code the bytes and the taken jumps are paid as instruction-cache and branch-target misses, which is the reading this record takes for the hello row. **It is a reading:** no amd64 host was used, and janus's re-measure is what tests it.
+
+### What changed
+
+- **In `runFrame` and the locals accessors, every guard is a predicate and a return:** `if st.lacksNum(n) { return st.numUnderflow(n) }`, and `lacksRef`/`refUnderflow` for references. The predicates are `needNum`'s and `needRef`'s own comparisons, which those two now read, so the rule is written once. The slow path returns and joins nothing. 65 sites in `exec.go` and 6 in `value.go`'s `setLocal` and `teeLocal` changed. The other families (`execFC`, `execFD`, `execFE`, the GC and reference operators, the call paths) keep `needNum` and `needRef`: they are not in the rows this record measures, and several of their sites return two values.
+- **On amd64 the fast path is a compare and a branch not taken:** `MOVQ 8(R8), DX; CMPQ DX, $2; JLT slow`. The compiler lays the 55 slow blocks at the function's end, the first at byte 0x9d53 of 52470. Because the compare reads the length the pop then uses, the next pop's bounds check is proved and dropped: `runFrame`'s bounds-check panic sites fall from 378 to 262. **`runFrame` is 52470 bytes and its frame 0x960**, against ADR 0146's build's 51759 bytes and 0x960, and the first build's 58267 and 0x998. It has 219 `JMP`s against 235 and 283. `setLocal` is 677 bytes and `teeLocal` 505, against 773 and 615 in ADR 0146's build.
+- **The witness changed with the design.** `TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined` gained `local.set` and `local.tee` rows on an empty stack, since those sites no longer call the guards it asks directly. Two neuters, recorded at the test: the i32 arithmetic arm returning `numUnderflow(1)` where it tests for 2 fails its row alone and leaves the board green; `lacksNum` as `<=` fails the four equal-depth rows, and the board reads 8503 pass and 55268 fail.
+- **The re-measure is the coordinator's**, on janus: ADR 0146's implementation against this build, for forecast 4's row, and main against it, for the slice.
 
 ## Rollback
 
