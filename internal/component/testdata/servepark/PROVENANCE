@@ -1,0 +1,42 @@
+E3's hand-written WAT reactor (#1429, ADR 0148's row 5 fixture, and row 3's) — provenance, per ADR 0114's rule for
+committed guest binaries. Like p3serve, it is reproducible from this repository plus a pinned tool: build.sh rebuilds it
+offline from servepark.wat and wit/world.wit.
+
+Source:       servepark.wat, a core module, and wit/world.wit, the world wasi:http/service@0.3.0 alone (this directory)
+WIT:          the rustup nightly's vendored WASI 0.3.0 WIT, library/vendor/wasip3-0.8.0+wasi-0.3.0/wit/deps, staged by
+              build.sh and not committed, as p3serve's is, F12-in slice 0's (#1387); its http.wit is
+              sha256 905f68152b4ba133db28ad1283f5ab5e67af1c64b9d306b770a607f6076b03be
+Tool:         wasm-tools 1.258.0: parse, then component embed, then component new, then validate --features all
+Built on:     darwin/arm64, 2026-11-30. Built twice, from two scratch directories: byte-identical
+
+  servepark.wasm
+    build.sh   (wasm-tools parse servepark.wat; component embed wit -w service; component new)
+    sha256: 3072ddde1a3005e400fae8a6aad33293039bd9ab5498a8425bbaa30945d3dafd
+    bytes:  11100
+    Its one export is wasi:http/handler@0.3.0, whose handle is async-lifted with a callback, and it has no wasi:cli/run.
+    Its imports are wasi:http/types' fields, request and response, wasi:cli/stderr's write-via-stream, and the waitable,
+    context and task built-ins. servepark.wat's header says what each task does.
+
+  servepark.wat     sha256 38fa60b2180c70d77a39d060476c591e99eb01331e525f328b9fcbaac05ad292
+  wit/world.wit     sha256 0dec5807f04c27e6d9be8107ab7242eb8dc46193a3eaaf9d5f6acb2cd9845b86
+  build.sh          sha256 bebbab27e8604d082a113a366ba9bc7a65b12cb227e89104beb10973a304dc2d
+
+THE ORACLE: wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, never the wasmtime on PATH. Read
+by a scratch client, not committed (sha256 62bc874d37b6d6020851ca90162bb30b211c0b9cee3eacd6670fbe73fdd548ec), darwin/arm64,
+2026-11-30, local and unmeasured. Each run starts `wasmtime serve --addr 127.0.0.1:0 --no-logging-prefix servepark.wasm`
+in a process group of its own under `timeout 60`, reads its address line, sends GET / on one connection, waits for the
+guest's line "servepark: the first task is parked" on wasmtime's stderr, sends GET / on a second connection, and reads
+each response for up to 3 s. The process group is killed at the run's end. 10 runs per arm:
+
+  default reuse:                  10 of 10: request 1 200, x-task first; request 2 200, x-task second
+  --max-instance-reuse-count 1:   10 of 10: neither answered within 3 s
+
+So wasmtime puts the second request into the first's instance at its default reuse, and the second wakes the first; at
+one request an instance, the second is a first of another instance and parks there too. **The guest's line comes before
+its WAIT**, so a client that waits for it can in principle send the second request before the first's callback has
+returned; wasmtime read the default arm 10 of 10. The Burroughs witnesses do not wait on the line alone: they read the
+pool's view (hostserve_ceiling_test.go), and cmd/burroughs' through-serve arm absorbs a second request placed elsewhere.
+
+ADR 0148 designed the wake as a future whose writable end the first task leaves in a global. It is a stream<u8>, so the
+second task's write into the first's read in flight is F15's pin rule 1 itself, a same-instance stream write into a read
+in flight completing at once. The fixture's header says so too.

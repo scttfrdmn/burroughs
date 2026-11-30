@@ -59,7 +59,7 @@ func TestAHostCallIsAnsweredAtTaskReturnWhileTheTaskRuns(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- in.callReturning(context.Background(), "handle", held,
-					func(r []canon.Value) { answered <- r }, canon.Own(th.res.rt, uint32(idx)))
+					func(r []canon.Value) { answered <- r }, nil, canon.Own(th.res.rt, uint32(idx)))
 			}()
 
 			var res []canon.Value
@@ -150,7 +150,7 @@ func TestAnOwnResultIsRefusedWithoutAHostTable(t *testing.T) {
 
 	held := newHostTable()
 	var res []canon.Value
-	if cerr := in.callReturning(context.Background(), "make", held, func(r []canon.Value) { res = r }); cerr != nil {
+	if cerr := in.callReturning(context.Background(), "make", held, func(r []canon.Value) { res = r }, nil); cerr != nil {
 		t.Fatalf("callReturning(make) = %v", cerr)
 	}
 	if len(res) != 1 {
@@ -169,7 +169,7 @@ func TestAnOwnResultIsRefusedWithoutAHostTable(t *testing.T) {
 		t.Fatalf("the guest's table still holds %d things; its own moved to the host's table", left)
 	}
 
-	err = in.callReturning(context.Background(), "exited", nil, func([]canon.Value) {})
+	err = in.callReturning(context.Background(), "exited", nil, func([]canon.Value) {}, nil)
 	if !errors.Is(err, ErrUnsupportedForm) || !strings.Contains(err.Error(), "sync lift") {
 		t.Fatalf("callReturning(exited) = %v; want a sync lift refused by name", err)
 	}

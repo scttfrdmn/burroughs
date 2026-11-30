@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/scttfrdmn/burroughs/internal/interp"
@@ -222,6 +223,11 @@ type asyncHandles struct {
 	// httpPending is the same count for wasi:http (hosthttpsend.go, ADR 0135): a send whose round trip has not resolved,
 	// and a request body's re-arm or release on its way to the run slot. Guarded by mu.
 	httpPending int
+	// serveOpen is set while a served instance can take another task (ADR 0148): in service, below its server's
+	// ceiling, not retired, and its server not closed. The next request may be what a park in it waits for, so it is a
+	// waker (hostWaitPendingLocked). The pool stores it under HTTPServer.mu, a leaf, so it is atomic rather than
+	// guarded by mu. It is never set at the default ceiling of one, where an instance in service is at its ceiling.
+	serveOpen atomic.Bool
 	// hostIO is the condition a send's writer goroutine waits on for bytes, over mu, made by the first send.
 	// stopProducers broadcasts it, so a waiting writer sees the stop.
 	hostIO *sync.Cond

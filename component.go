@@ -154,6 +154,34 @@ type ComponentConfig struct {
 	// Preopens are the directories wasi:filesystem@0.3 grants the component (ADR 0133); empty, the default,
 	// grants none. Read-only unless Writable. See the type's documentation above.
 	Preopens []Preopen
+
+	// MaxInstanceTasks is the most tasks one instance [Component.Handler] serves on holds at once, each counted from
+	// the request's admission to its task's exit (ADR 0148). 0, the zero value, is the default of one: a request runs
+	// on an instance no other request is in. A negative value is refused at load, naming this field.
+	//
+	// **Setting it above one asserts that the guest supports concurrent tasks in one instance**, and this engine cannot
+	// check the assertion. Two families are known not to. A Rust guest built on wit-bindgen 0.61.1's no-std
+	// `wasm32-wasip3` runtime keeps its task state in one word per instance, and panics on its
+	// `assertion failed: task_state::get().is_null()` when a second task enters while the first is suspended, on any
+	// engine. The fork's Go reactor before F15 (F12-in's slice 1) traps a second task by name, in
+	// `runtime.wasip3ReactorSecondTask`. Those failures are loud. **An unknown guest's may be silent**: one that keeps a
+	// task's state where another task can reach it may answer one request with another's body. See [Component.Handler]
+	// for how a request is placed above one.
+	MaxInstanceTasks int
+}
+
+// checkMaxInstanceTasks refuses a negative MaxInstanceTasks, naming the field (ADR 0148). Both of a configuration's
+// loads ask it, Run's too, which serves nothing, so one configuration is refused or accepted by both alike.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): return nil always, and TestANegativeMaxInstanceTasksIsRefusedAtLoad's
+// LoadComponent row loads the component, and its Run row is refused only later, "no wasi:cli/run export", where each
+// wants the refusal naming the field.
+func (c ComponentConfig) checkMaxInstanceTasks() error {
+	if c.MaxInstanceTasks < 0 {
+		return fmt.Errorf("burroughs: ComponentConfig.MaxInstanceTasks is %d: it is the most tasks one served "+
+			"instance holds at once, so it is at least 1, or 0 for the default of one", c.MaxInstanceTasks)
+	}
+	return nil
 }
 
 // hostPreopens maps the configuration's grants onto the component host's. The value is copied, so an
@@ -186,6 +214,9 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 		return 0, fmt.Errorf("%w: gate:components is off in this build (%s=0); unset it to run a component "+
 			"(the gate is on by default as of the 2026-09-11 flip)",
 			ErrGated, componentsGateEnv)
+	}
+	if err := c.checkMaxInstanceTasks(); err != nil {
+		return 0, err
 	}
 	stdout, stderr := c.Stdout, c.Stderr
 	if stdout == nil {
@@ -305,12 +336,17 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 //	form this engine does not model  -> ErrUnsupported
 //	async on, execution not built    -> ErrUnsupported
 //
-// Each is refused **at load**, which is the earliest point any of them can be known.
+// Each is refused **at load**, which is the earliest point any of them can be known. So is a negative
+// MaxInstanceTasks, by an error that names the field and wraps none of these, since it is the
+// configuration's and not the component's.
 func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 	if !componentsEnabled() {
 		return nil, fmt.Errorf("%w: gate:components is off in this build (%s=0); unset it to load a "+
 			"component (the gate is on by default as of the 2026-09-11 flip)",
 			ErrGated, componentsGateEnv)
+	}
+	if err := c.checkMaxInstanceTasks(); err != nil {
+		return nil, err
 	}
 	stdout, stderr := c.Stdout, c.Stderr
 	if stdout == nil {
@@ -390,7 +426,7 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 	// NEUTER, run: make them with `component.InstantiateWithHostFeatures(own, host(nil), feats)` again, a load per
 	// spawn, here and in LoadComponent, and both of TestAComponentsInstancesShareItsLoadedFormAndNotItsState's rows fail
 	// at the shared loaded form.
-	return &Component{in: in, spawn: func() (*component.Instantiated, error) {
+	return &Component{in: in, ceiling: c.MaxInstanceTasks, spawn: func() (*component.Instantiated, error) {
 		return loaded.Instantiate(host(nil))
 	}}, nil
 }
@@ -449,9 +485,11 @@ type Component struct {
 
 	// spawn makes another instance of this component, with its configuration and an empty stdin, for
 	// [Component.Handler] to serve a request on (ADR 0137). srv is that handler's pool, made at the first call of
-	// Handler and closed by Close; guarded by mu.
-	spawn func() (*component.Instantiated, error)
-	srv   *component.HTTPServer
+	// Handler and closed by Close; guarded by mu. ceiling is its configuration's MaxInstanceTasks, 0 for the bare
+	// [LoadComponent], which the pool reads as the default of one (ADR 0148).
+	spawn   func() (*component.Instantiated, error)
+	srv     *component.HTTPServer
+	ceiling int
 
 	// mu guards `closed` and the `active` increment, which must be atomic *together*: a Call that read
 	// "not closed" and then incremented after Close had started counting would be a call Close does not
@@ -825,13 +863,24 @@ func (c *Component) Close() error {
 //
 // # Instances, and concurrency
 //
-// **Each request runs on an instance of its own**, made from this component's bytes and configuration, never on the
-// instance [Component.Call] reaches. An instance is reused for a later request only once its earlier request's task
-// has exited cleanly, so a request never enters an instance whose last task has returned and not exited, and a trap
-// ends only the instance it happened on. Requests therefore run in parallel, one per instance, as many as the
-// embedder's server admits; a request may see state an earlier one on the same instance left, as under wasmtime's
-// default reuse. Up to 16 idle instances are kept for the next requests. Every instance writes to the configured
-// Stdout and Stderr, one write at a time, and reads an empty stdin.
+// **At the default, each request runs on an instance of its own**, made from this component's bytes and configuration,
+// never on the instance [Component.Call] reaches. An instance is reused for a later request only once its earlier
+// request's task has exited cleanly, so a request never enters an instance whose last task has returned and not
+// exited, and a trap ends only the instance it happened on. Requests therefore run in parallel, one per instance, as
+// many as the embedder's server admits; a request may see state an earlier one on the same instance left, as under
+// wasmtime's default reuse. Up to 16 idle instances are kept for the next requests. Every instance writes to the
+// configured Stdout and Stderr, one write at a time, and reads an empty stdin.
+//
+// **With [ComponentConfig.MaxInstanceTasks] above one**, an instance takes up to that many requests at once, each
+// counted until its task exits (ADR 0148). A request joins an instance already serving only when every task in that
+// instance is parked, waiting on an event rather than running or about to run, as `wasmtime serve` admits one; it
+// otherwise takes an idle instance or a new one. Tasks of one instance never run in parallel, so a burst of requests
+// that compute is still spread across instances, while requests that wait, such as long polls, share one. A task that
+// fails, by a trap, a cancellation or a client gone mid-body, retires its instance: it takes no new request, and is
+// closed once the requests already in it have ended. A trap fails every task sharing the instance. Above one, a task
+// parked in an instance that can take another request does not reach its park's bound before Close, since the next
+// request may be what it waits for. **Setting the ceiling above one asserts the guest supports it**: see
+// [ComponentConfig.MaxInstanceTasks] for the guests known not to, and why an unknown guest's failure may be silent.
 //
 // # What it does not do
 //
@@ -847,7 +896,10 @@ func (c *Component) Handler() http.Handler {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.srv == nil {
-		c.srv = component.NewHTTPServer(c.spawn, c.in.HTTPHandlerExport())
+		// NEUTER, run (2026-11-30, darwin/arm64): pass 1 for the ceiling, and cmd/burroughs'
+		// TestServeSharesAnInstanceUpToItsCeiling's arm at --max-instance-tasks 2 fails at its bound, "8 requests sent, 8
+		// parked as firsts, and the first never answered", while its default arm passes.
+		c.srv = component.NewHTTPServer(c.spawn, c.in.HTTPHandlerExport(), c.ceiling)
 		if c.closed {
 			c.srv.Close(time.Now())
 		}

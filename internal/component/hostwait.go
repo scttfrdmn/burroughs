@@ -158,7 +158,16 @@ func (h *asyncHandles) waitHostWaits() { h.hostWaitsFiring.Wait() }
 //
 // NEUTER: drop the sync-lower term, and TestAPendingSyncLoweredCallOutlivesTheParkBound's park reads
 // ErrLiftParkExpired.
+//
+// **And so does a served instance that can take another task** (ADR 0148): the next request is host work too, and
+// with more than one task to an instance a park may wait on what only a later request delivers, a long poll. The pool
+// sets the term while the instance is in service, below its ceiling and not retired (serveOpen), so a stuck task in an
+// open instance does not expire until the server's Close clears it. At the default ceiling of one the term is never
+// set.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): drop the serve term, and TestTheParkBoundSeesTheNextRequest's first task
+// ends with ErrLiftParkExpired at the shortened bound and is answered with the page, both gate states.
 func (h *asyncHandles) hostWaitPendingLocked() bool {
 	return len(h.hostWaits) > 0 || h.hostWaitsResolving > 0 || h.producerReads > 0 || h.sockPending > 0 ||
-		h.filePending > 0 || h.httpPending > 0 || len(h.syncLowerCalls) > 0
+		h.filePending > 0 || h.httpPending > 0 || len(h.syncLowerCalls) > 0 || h.serveOpen.Load()
 }

@@ -1,0 +1,1052 @@
+// Copyright 2026 Scott Friedman. SPDX-License-Identifier: Apache-2.0
+
+package component
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/scttfrdmn/burroughs/internal/interp"
+)
+
+// ADR 0148's witnesses (#1429, E3): a served instance takes more than one task only up to a ceiling its embedder sets,
+// admitted where every task is parked and counted to each task's exit. Each row runs with gate:cm-threads off and on,
+// and waits only on places, each under p3serveGuard, a harness hang guard and never a measurement.
+
+// cmThreadsStates is every row's two gate states.
+var cmThreadsStates = []string{"0", "1"}
+
+const (
+	serveParkWasm = "testdata/servepark/servepark.wasm"
+	// serveParkParked is the line servepark's first task writes to stderr just before it WAITs for its wake.
+	serveParkParked = "servepark: the first task is parked"
+)
+
+// waitPlace waits, under the guard, until check reports the place reached. check also returns what the place is now,
+// which the failure names, and whether the place can no longer be reached, which fails at once rather than at the
+// guard: a request already placed on the wrong instance will not move.
+func waitPlace(t *testing.T, what string, check func() (reached, lost bool, now string)) {
+	t.Helper()
+	guard := time.Now().Add(p3serveGuard) // a harness hang guard, not a measurement
+	for {
+		reached, lost, now := check()
+		if reached {
+			return
+		}
+		if lost {
+			t.Fatalf("%s: lost, at %s", what, now)
+		}
+		if time.Now().After(guard) {
+			t.Fatalf("%s: not reached within %s; the place is %s\n%s", what, p3serveGuard, now, servePlaces())
+		}
+		runtime.Gosched()
+	}
+}
+
+// inService is the instances of a view that hold a task.
+func inService(vs []servedView) []servedView {
+	var out []servedView
+	for _, v := range vs {
+		if v.tasks > 0 {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// viewString names a view: each instance by the order it was made, its tasks, and whether they are all parked.
+func viewString(vs []servedView) string {
+	if len(vs) == 0 {
+		return "no instance"
+	}
+	parts := make([]string, len(vs))
+	for i, v := range vs {
+		s := fmt.Sprintf("instance %d: %d task(s)", v.made, v.tasks)
+		switch {
+		case v.idle:
+			s += ", idle"
+		case v.parked:
+			s += ", all parked"
+		default:
+			s += ", not all parked"
+		}
+		if v.retired {
+			s += ", retired"
+		}
+		parts[i] = s
+	}
+	return strings.Join(parts, "; ")
+}
+
+// liveInstance is the servedInstance the pool made made-th, for a test door into its run slot.
+func liveInstance(t *testing.T, srv *HTTPServer, made int) *servedInstance {
+	t.Helper()
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for _, si := range srv.live {
+		if si.made == made {
+			return si
+		}
+	}
+	t.Fatalf("the pool holds no instance %d", made)
+	return nil
+}
+
+// sent is a response a client reads in the background: its status line and the headers and body a row prints.
+type sent struct {
+	c   net.Conn
+	out chan string
+}
+
+// send writes head on a connection of its own and reads the response in the background, printed by show.
+func send(t *testing.T, a *serveArm, head string, show func(*http.Response, []byte, error) string) *sent {
+	t.Helper()
+	c, err := a.dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	if _, werr := io.WriteString(c, head); werr != nil {
+		t.Fatal(werr)
+	}
+	s := &sent{c: c, out: make(chan string, 1)}
+	go func() {
+		resp, rerr := http.ReadResponse(bufio.NewReader(c), nil)
+		if rerr != nil {
+			s.out <- "no response: " + errClass(rerr)
+			return
+		}
+		b, berr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		s.out <- show(resp, b, berr)
+	}()
+	return s
+}
+
+// read is the response, or the place it had not come by the guard.
+func (s *sent) read(t *testing.T, what string) string {
+	t.Helper()
+	select {
+	case got := <-s.out:
+		return got
+	case <-time.After(p3serveGuard): // a harness hang guard
+		t.Fatalf("%s: no response within %s\n%s", what, p3serveGuard, servePlaces())
+		return ""
+	}
+}
+
+// readEnd names how a body read ended: ok, or errClass's name for its error.
+func readEnd(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return errClass(err)
+}
+
+// showPark prints a servepark response: its status, the x-task it names, and its body's length.
+func showPark(resp *http.Response, b []byte, err error) string {
+	return fmt.Sprintf("%d %q, x-task %q, body %d bytes, %s", resp.StatusCode, resp.Status, resp.Header.Get("X-Task"),
+		len(b), readEnd(err))
+}
+
+// sendPark is a GET of servepark.
+func sendPark(t *testing.T, a *serveArm) *sent {
+	t.Helper()
+	return send(t, a, "GET / HTTP/1.1\r\nHost: servepark.test\r\n\r\n", showPark)
+}
+
+const (
+	parkFirst  = `200 "200 OK", x-task "first", body 0 bytes, ok`
+	parkSecond = `200 "200 OK", x-task "second", body 0 bytes, ok`
+)
+
+// servedReqs is how many requests the server holds whose task has not ended.
+func servedReqs(srv *HTTPServer) int {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	return len(srv.reqs)
+}
+
+// waitParkedFirsts waits for the place where n of servepark's first tasks have said they are parked, and every
+// instance in service has all its tasks parked.
+func waitParkedFirsts(t *testing.T, a *burroughsServe, n int) {
+	t.Helper()
+	waitPlace(t, fmt.Sprintf("%d first task(s) parked", n), func() (bool, bool, string) {
+		said := 0
+		a.stderr.mu.Lock()
+		for _, l := range a.stderr.lines {
+			if strings.HasPrefix(l, serveParkParked) {
+				said++
+			}
+		}
+		a.stderr.mu.Unlock()
+		vs := a.srv.views()
+		all := len(inService(vs)) > 0
+		for _, v := range inService(vs) {
+			all = all && v.parked
+		}
+		return said == n && all, said > n, fmt.Sprintf("%d said parked; %s", said, viewString(vs))
+	})
+}
+
+// TestAnInstanceTakingItsTurnTakesNoNewTask is ADR 0148's row 3, the turn rule, as a place, at ceiling 2. An instance
+// whose one task is parked takes no new task while a test door holds one of the two slots a task holds while it runs:
+//
+//   - **the run slot**, as a task holds it while it executes (ADR 0101);
+//   - **the entry slot**, as a callback holds it from its entry to its return, across a blocking wait inside it
+//     (`exclusive_thread`), which is where p3svc's Go reactor waits for an outgoing request's answer.
+//
+// Either way the next request lands on a second instance. Released, the door leaves both instances parked, each with
+// one first task, and the next request goes to the one most recently given a task (take's rule 1), whose first it
+// wakes; the one after goes to the other. The predicate's third half, a task admitted and not yet parked, has no
+// door a task can be held at with both slots free; TestTheParkedPredicateReadsAllThree reads it directly.
+//
+// NEUTER, run: take's parked predicate dropped (admit to any instance in service below the ceiling). Both arms fail at
+// the second request's placement, both gate states: "instance 1: 2 task(s), not all parked", where each wants instance
+// 2 with the request.
+func TestAnInstanceTakingItsTurnTakesNoNewTask(t *testing.T) {
+	for _, door := range []string{"run slot", "entry slot"} {
+		for _, gate := range cmThreadsStates {
+			t.Run("door="+door+"/cm-threads="+gate, func(t *testing.T) { turnRule(t, gate, door) })
+		}
+	}
+}
+
+// TestTheParkedPredicateReadsAllThree is the parked predicate asked directly (servedInstance.parked, ADR 0148), over
+// every combination of its three inputs on an instance's own records: a task out of a park (awake, the first-park
+// signal's count), the run slot held, and the entry slot held. It is parked only with all three clear. The first is
+// the one no place in a served fixture can hold still while both slots are free: a task between its admission and its
+// first entry, or between a park's end and its next take of the slot.
+//
+// NEUTER, run: each half dropped from parked alone. Each fails here on that input alone: "a task out of a park true,
+// the run slot held false, the entry slot held false: parked true", and the run slot's and the entry slot's alike.
+func TestTheParkedPredicateReadsAllThree(t *testing.T) {
+	for _, awake := range []bool{false, true} {
+		for _, run := range []bool{false, true} {
+			for _, entry := range []bool{false, true} {
+				h := newAsyncHandles()
+				si := &servedInstance{in: &Instantiated{w: &walker{async: h}}}
+				if awake {
+					si.awake.Add(1)
+				}
+				if run {
+					h.runSlot <- struct{}{}
+				}
+				if entry {
+					h.entrySem <- struct{}{}
+				}
+				if got, want := si.parked(), !awake && !run && !entry; got != want {
+					t.Errorf("a task out of a park %v, the run slot held %v, the entry slot held %v: parked %v; want %v",
+						awake, run, entry, got, want)
+				}
+			}
+		}
+	}
+}
+
+// turnRule is one arm of TestAnInstanceTakingItsTurnTakesNoNewTask.
+func turnRule(t *testing.T, gate, door string) {
+	t.Helper()
+	a := startServed(t, gate, servedFixture{wasm: serveParkWasm, ceiling: 2})
+	r1 := sendPark(t, a.serveArm)
+	waitParkedFirsts(t, a, 1)
+	h := liveInstance(t, a.srv, 1).in.w.async
+	var release func()
+	if door == "run slot" {
+		// The test door: instance 1's run slot, held as its task would hold it while it runs.
+		slot := &runChain{}
+		if !h.acquireRun(slot, nil, nil) {
+			t.Fatal("the test door could not take instance 1's free run slot")
+		}
+		release = sync.OnceFunc(func() { h.releaseRunFor(slot) })
+	} else {
+		// The test door: instance 1's entry slot, held as a callback holds it across a blocking wait inside it.
+		h.entrySem <- struct{}{}
+		release = sync.OnceFunc(func() { <-h.entrySem })
+	}
+	t.Cleanup(release)
+
+	r2 := sendPark(t, a.serveArm)
+	waitPlace(t, "the second request admitted", func() (bool, bool, string) {
+		return servedReqs(a.srv) == 2, false, viewString(a.srv.views())
+	})
+	if vs := a.srv.views(); len(vs) != 2 || vs[0].tasks != 1 || vs[1].tasks != 1 {
+		t.Fatalf("door %s: a request sent while instance 1's one task was taking its turn was placed so: %s; want "+
+			"instance 1 with its one task and instance 2 with the request", door, viewString(vs))
+	}
+	release()
+	waitParkedFirsts(t, a, 2) // r1's and r2's
+
+	// Rule 1: both instances are in service, below the ceiling and parked; instance 2 was given a task last.
+	r3 := sendPark(t, a.serveArm)
+	if got := r3.read(t, "the third request"); got != parkSecond {
+		t.Fatalf("the third request read %s; want %s, the second task of instance 2", got, parkSecond)
+	}
+	if got := r2.read(t, "the second request"); got != parkFirst {
+		t.Fatalf("the second request read %s; want %s, woken by the third", got, parkFirst)
+	}
+	// Answered is not exited: each holds its place until its task exits, and one parked in its trailers' write is a
+	// parked task of an instance below its ceiling, given a task more recently than instance 1, so rule 1 would take
+	// it (read under -race, where the fourth request became a first of instance 2). The place: instance 2 idle, and
+	// instance 1 holding its one first, parked.
+	waitPlace(t, "instance 2 idle beside instance 1's first", func() (bool, bool, string) {
+		vs := a.srv.views()
+		return len(vs) == 2 && vs[0].tasks == 1 && vs[0].parked && vs[1].idle, false, viewString(vs)
+	})
+	r4 := sendPark(t, a.serveArm)
+	if got := r4.read(t, "the fourth request"); got != parkSecond {
+		t.Fatalf("the fourth request read %s; want %s, the second task of instance 1", got, parkSecond)
+	}
+	if got := r1.read(t, "the first request"); got != parkFirst {
+		t.Fatalf("the first request read %s; want %s, woken by the fourth", got, parkFirst)
+	}
+	waitNoneServing(t, a.srv)
+	if vs := a.srv.views(); len(vs) != 2 || !vs[0].idle || !vs[1].idle {
+		t.Fatalf("after every task ended the pool holds %s; want two instances, idle", viewString(vs))
+	}
+}
+
+// TestTheParkBoundSeesTheNextRequest is ADR 0148's row 5: at ceiling 2, with the park bound shortened, servepark's
+// first task parks on a wake only the next request's task delivers. Its instance is in service and below its ceiling,
+// so the next request is a waker for the park (hostWaitPendingLocked's serveOpen term): the park outlives its bound,
+// read at the bound itself, twice (liftParkBoundReached), and the first task is answered once the second request
+// arrives and wakes it.
+//
+// NEUTER, run: the waker term dropped (hostWaitPendingLocked without serveOpen, and separately openLocked storing
+// false). Under each, the first task ends with ErrLiftParkExpired at the 20 ms bound and is answered with the page,
+// both gate states. Under the second, the second request, a first on a new instance since the first's is retired,
+// read the page too.
+func TestTheParkBoundSeesTheNextRequest(t *testing.T) {
+	for _, gate := range cmThreadsStates {
+		t.Run("cm-threads="+gate, func(t *testing.T) {
+			// Registered before the server, so they are undone after its Close, when no park reads them.
+			prev := liftParkBound
+			liftParkBound = 20 * time.Millisecond
+			reached := make(chan struct{}, 1)
+			liftParkBoundReached = func() {
+				select {
+				case reached <- struct{}{}:
+				default:
+				}
+			}
+			t.Cleanup(func() { liftParkBound, liftParkBoundReached = prev, nil })
+			a := startServed(t, gate, servedFixture{wasm: serveParkWasm, ceiling: 2})
+			r1 := sendPark(t, a.serveArm)
+			waitParkedFirsts(t, a, 1)
+			q1 := servedSince(t, a.srv, map[*serveRequest]bool{})
+
+			// The place: the first task's park has reached its bound twice, so it re-armed once, or its task has ended.
+		bound:
+			for range 2 {
+				select {
+				case <-reached:
+				case <-q1.ended:
+					break bound
+				case <-time.After(p3serveGuard): // a harness hang guard
+					t.Fatalf("the first task's park never reached its %s bound", liftParkBound)
+				}
+			}
+			r2 := sendPark(t, a.serveArm)
+			got1, got2 := r1.read(t, "the first request"), r2.read(t, "the second request")
+			q1.mu.Lock()
+			terr := q1.taskErr
+			q1.mu.Unlock()
+			if got1 != parkFirst || got2 != parkSecond {
+				t.Fatalf("a first task parked past its bound in an open instance, then a second request:\n  first:  %s "+
+					"(its task ended with %v)\n  second: %s\nwant:\n  first:  %s\n  second: %s", got1, terr, got2,
+					parkFirst, parkSecond)
+			}
+			if vs := a.srv.views(); len(vs) != 1 {
+				t.Fatalf("the two requests ran on %s; want one instance", viewString(vs))
+			}
+		})
+	}
+}
+
+// p3hold is F15's witness service (#1428), handed over for E3 (forkp3/PROVENANCE): an ordinary Go net/http service
+// built as the fork's GOOS=wasip3 reactor, which serves N tasks on one instance. Its /hold records that it waits in
+// its state directory, then parks reading its request body until a line of that body releases it.
+const p3holdWasm = "testdata/forkp3/p3hold.wasm"
+
+// p3holdReleased is a released hold's body: the line that released it, and whether its context was still alive.
+const p3holdReleased = `200, body "hold released by \"release\\n\"; context alive true\n", ok`
+
+// startHold serves p3hold at ceiling, its state directory a writable preopen at /state, as F15 ran it.
+func startHold(t *testing.T, gate string, ceiling int) (*burroughsServe, string) {
+	t.Helper()
+	state := t.TempDir()
+	return startServed(t, gate, servedFixture{
+		wasm: p3holdWasm, ceiling: ceiling, loadOnce: true,
+		preopens: []Preopen{{Host: state, Guest: "/state", Writable: true}},
+	}), state
+}
+
+// showBody prints a response's status and its body, quoted, and how the body ended.
+func showBody(resp *http.Response, b []byte, err error) string {
+	return fmt.Sprintf("%d, body %q, %s", resp.StatusCode, b, readEnd(err))
+}
+
+// openHold puts hold k in flight: a POST of /hold?k=k whose chunked body the client holds open.
+func openHold(t *testing.T, a *serveArm, k int) *sent {
+	t.Helper()
+	return send(t, a, fmt.Sprintf("POST /hold?k=%d HTTP/1.1\r\nHost: p3hold.test\r\nTransfer-Encoding: chunked\r\n\r\n", k),
+		showBody)
+}
+
+// releaseHold sends the line that releases a hold, and ends its body.
+func releaseHold(t *testing.T, h *sent) {
+	t.Helper()
+	if _, err := io.WriteString(h.c, "8\r\nrelease\n\r\n0\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// bodiesReading is how many served requests have a Read of their request body in flight: a hold parked in its read.
+func bodiesReading(srv *HTTPServer) int {
+	srv.mu.Lock()
+	qs := make([]*serveRequest, 0, len(srv.reqs))
+	for q := range srv.reqs {
+		qs = append(qs, q)
+	}
+	srv.mu.Unlock()
+	n := 0
+	for _, q := range qs {
+		q.incoming.mu.Lock()
+		if q.incoming.reading {
+			n++
+		}
+		q.incoming.mu.Unlock()
+	}
+	return n
+}
+
+// waitHeld is the place a hold is sent at, and the place after the last: n holds in flight, each parked in its body's
+// read, with its Read in flight, on exactly instances instances in service, every one of them with all its tasks
+// parked. **A hold's record is not its park**: the guest records before it reads (PROVENANCE), so the place is the
+// pool's view and the engine's Read, not the record. A request on more instances than wanted will not move, so it fails
+// at once.
+func waitHeld(t *testing.T, a *burroughsServe, n, instances int) {
+	t.Helper()
+	waitPlace(t, fmt.Sprintf("%d hold(s) parked on %d instance(s)", n, instances), func() (bool, bool, string) {
+		vs := inService(a.srv.views())
+		tasks, parked := 0, true
+		for _, v := range vs {
+			tasks += v.tasks
+			parked = parked && v.parked
+		}
+		reading := bodiesReading(a.srv)
+		now := fmt.Sprintf("%s; %d body Read(s) in flight", viewString(vs), reading)
+		settled := tasks == n && parked && reading == n
+		return settled && len(vs) == instances, len(vs) > instances || (settled && len(vs) != instances), now
+	})
+}
+
+// holdMarkers is each hold's record, "hold: waiting N", read from the state directory for k from 1 to n: N is how many
+// holds waited in the hold's instance when it recorded, so eight holds in one instance read 1 to 8.
+func holdMarkers(t *testing.T, state string, n int) []int {
+	t.Helper()
+	got := make([]int, n)
+	for i := range got {
+		b, err := os.ReadFile(filepath.Join(state, "hold-"+strconv.Itoa(i+1)))
+		s, ok := strings.CutPrefix(string(b), "hold: waiting ")
+		v, aerr := strconv.Atoi(strings.TrimSuffix(s, "\n"))
+		if err != nil || !ok || aerr != nil {
+			t.Fatalf("hold %d's record is %q, %v; want \"hold: waiting N\"", i+1, b, err)
+		}
+		got[i] = v
+	}
+	return got
+}
+
+// TestEightHoldsParkInOneInstance is ADR 0148's row 1: F15's sequential holds, as a place. At ceiling 8, hold k+1 is
+// sent only once the pool reports one instance in service holding k tasks, all parked, each in its body's Read. After
+// the eighth: one instance live, none idle, eight tasks, all parked, and the guest's markers [1 2 3 4 5 6 7 8],
+// wasmtime 49.0.3's reading (p3hold-wasmtime.reading's line 8). **The ceiling is its own place**: a ninth hold, sent
+// while the eight are parked, lands on a second instance. Each hold is then released by the service's own means, a line
+// of its body, and answered, and the instances go idle with no task. At the default ceiling the same client reads
+// [1 1 1 1 1 1 1 1] on eight instances, F15's Burroughs reading of one task per instance.
+//
+// This is not F15's client: its last hold's client leaves before its answer, which retires the shared instance (ADR
+// 0148), so here every hold is released cleanly. TestF15ClientReadsTheCommittedReadings runs F15's client against
+// the committed readings, and cmd/burroughs' TestServeSharesAnInstanceUpToItsCeiling reads the flag at the public door.
+//
+// NEUTER, run: the ceiling ignored, one task an instance (take's rule 1 skipped): the ceiling-8 arms lose their place at
+// hold 2, two instances with one task each, both gate states, and the default arms pass. take's `tasks >= ceiling`
+// test dropped: the ninth hold joins instance 1, which holds 9.
+func TestEightHoldsParkInOneInstance(t *testing.T) {
+	for _, ceiling := range []int{8, 0} {
+		for _, gate := range cmThreadsStates {
+			t.Run(fmt.Sprintf("ceiling=%d/cm-threads=%s", ceiling, gate), func(t *testing.T) { eightHolds(t, gate, ceiling) })
+		}
+	}
+}
+
+// eightHolds is one arm of TestEightHoldsParkInOneInstance.
+func eightHolds(t *testing.T, gate string, ceiling int) {
+	t.Helper()
+	a, state := startHold(t, gate, ceiling)
+	// A request first, so the holds find an instance made, as F15's client sends one.
+	if got := send(t, a.serveArm, "GET /hello HTTP/1.1\r\nHost: p3hold.test\r\n\r\n", showBody).read(t, "GET /hello"); got !=
+		`200, body "hello, world\n", ok` {
+		t.Fatalf("GET /hello read %s", got)
+	}
+	waitNoneServing(t, a.srv)
+	const n = 8
+	shared := ceiling >= n
+	holds := make([]*sent, n)
+	for i := range holds {
+		holds[i] = openHold(t, a.serveArm, i+1)
+		on := 1
+		if !shared {
+			on = i + 1
+		}
+		waitHeld(t, a, i+1, on)
+	}
+	vs := a.srv.views()
+	markers := holdMarkers(t, state, n)
+	want := []int{1, 2, 3, 4, 5, 6, 7, 8}
+	wantInstances := 1
+	if !shared {
+		want, wantInstances = []int{1, 1, 1, 1, 1, 1, 1, 1}, n
+	}
+	if fmt.Sprint(markers) != fmt.Sprint(want) || len(vs) != wantInstances || len(inService(vs)) != wantInstances {
+		t.Fatalf("eight sequential holds at ceiling %d: markers %v on %s; want %v on %d instance(s), none idle", ceiling,
+			markers, viewString(vs), want, wantInstances)
+	}
+	if shared {
+		holds = append(holds, openHold(t, a.serveArm, n+1))
+		waitHeld(t, a, n+1, 2)
+		if vs := inService(a.srv.views()); vs[0].tasks != n || vs[1].tasks != 1 {
+			t.Fatalf("a ninth hold sent while eight were parked at ceiling %d was placed so: %s; want instance 1 at its "+
+				"ceiling and the ninth on instance 2", ceiling, viewString(vs))
+		}
+	}
+	for i, h := range holds {
+		releaseHold(t, h)
+		if got := h.read(t, fmt.Sprintf("hold %d, released", i+1)); got != p3holdReleased {
+			t.Fatalf("hold %d, released, read %s; want %s", i+1, got, p3holdReleased)
+		}
+	}
+	waitNoneServing(t, a.srv)
+	for _, v := range a.srv.views() {
+		if !v.idle || v.tasks != 0 || v.retired {
+			t.Fatalf("after every hold was released the pool holds %s; want every instance idle, with no task and not "+
+				"retired", viewString(a.srv.views()))
+		}
+	}
+	t.Logf("ceiling %d: markers %v; after the release, %s", ceiling, markers, viewString(a.srv.views()))
+}
+
+// streamed is a POST of p3hold's /stream: its head and chunk 1 arrive at the handler's flush, and the handler then
+// parks reading its request body for the client's signal before it writes chunk 2.
+type streamed struct {
+	c    net.Conn
+	resp *http.Response
+}
+
+// openStream sends /stream and reads its head and chunk 1, so its task has answered and is mid-body.
+func openStream(t *testing.T, a *serveArm) *streamed {
+	t.Helper()
+	c, err := a.dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	if _, werr := io.WriteString(c, "POST /stream HTTP/1.1\r\nHost: p3hold.test\r\nTransfer-Encoding: chunked\r\n\r\n"); werr != nil {
+		t.Fatal(werr)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(p3serveGuard))     // a harness hang guard; a deadline set on a live conn cannot fail
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil) //nolint:bodyclose // finish reads it to its end, or the cleanup closes its connection
+	if err != nil {
+		t.Fatalf("/stream's head: %v", err)
+	}
+	first := make([]byte, len("chunk 1\n"))
+	if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "chunk 1\n" {
+		t.Fatalf("/stream's chunk 1 read %q, %v", first, err)
+	}
+	return &streamed{c: c, resp: resp}
+}
+
+// finish sends the client's signal, ends the request body, and reads the rest of the response: its bytes, quoted,
+// and how it ended.
+func (s *streamed) finish(t *testing.T) string {
+	t.Helper()
+	if _, err := io.WriteString(s.c, "d\r\nread chunk 1\n\r\n0\r\n\r\n"); err != nil {
+		return "the signal's write failed: " + errClass(err)
+	}
+	rest, err := io.ReadAll(s.resp.Body)
+	return fmt.Sprintf("%q, %s", rest, readEnd(err))
+}
+
+// quietState is what makes an instance with answered tasks quiet, read under its table's lock: its HTTP count, which
+// is one for each response body being copied once every delivery of theirs is done, and how many waitable sets a
+// waiter is parked on hold an event. **A parked task whose event has arrived reads parked until its park ends**, and
+// is about to run: a request admitted then takes another instance. p3serve's respond drops its trailers writer unused,
+// so wit-bindgen writes the default, and that write completes at ServeHTTP's setup delivery, after the echo has parked
+// (read under -race, where the hello took a second instance).
+func quietState(h *asyncHandles) (pending, events int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, e := range h.entries {
+		if s, ok := e.(*waitableSet); ok && s.waiting > 0 && s.hasPendingEventLocked() {
+			events++
+		}
+	}
+	return h.httpPending, events
+}
+
+// waitStreamsQuiet is the place after waitHeld for n answered /streams on instance 1: every delivery of their response
+// bodies done, so its HTTP count is the n bodies' copies alone (respond's own), no event waiting for a parked task, and
+// the instance still parked. An answered task's instance can read parked while ServeHTTP's setup or re-arm delivery
+// waits for, or holds, its run slot, or while the event that delivery completed waits for its task.
+func waitStreamsQuiet(t *testing.T, a *burroughsServe, n int) {
+	t.Helper()
+	h := liveInstance(t, a.srv, 1).in.w.async
+	waitPlace(t, fmt.Sprintf("%d answered /stream(s) quiet", n), func() (bool, bool, string) {
+		pending, events := quietState(h)
+		vs := a.srv.views()
+		return len(vs) == 1 && vs[0].parked && bodiesReading(a.srv) == n && pending == n && events == 0, false,
+			fmt.Sprintf("%s; %d HTTP deliveries or copies pending, %d event(s) waiting", viewString(vs), pending, events)
+	})
+}
+
+// p3holdStreamRest is /stream's response after chunk 1, read whole: chunk 2, naming the client's signal.
+const p3holdStreamRest = `"chunk 2, after the signal \"read chunk 1\\n\" (ok); full duplex ok, flush ok\n", ok`
+
+// TestARetiredInstanceKeepsItsOtherTasks is ADR 0148's row 4, retire and not close: two /stream tasks of p3hold share
+// one instance at ceiling 2, each answered and mid-body, and the first's client goes away mid-body. That retires the
+// instance. **The second's response arrives whole**, a third request lands on a new instance, and the shared instance
+// is closed once its tasks have both exited.
+//
+// NEUTER, run: close the instance at the unclean finish (retire closing it). The second's response is cut: the rest of
+// its body reads "" and ends cleanly, both gate states, the silent truncation of a trap after the answer.
+func TestARetiredInstanceKeepsItsOtherTasks(t *testing.T) {
+	for _, gate := range cmThreadsStates {
+		t.Run("cm-threads="+gate, func(t *testing.T) {
+			a, _ := startHold(t, gate, 2)
+			first := openStream(t, a.serveArm)
+			waitHeld(t, a, 1, 1)
+			waitStreamsQuiet(t, a, 1)
+			second := openStream(t, a.serveArm)
+			waitHeld(t, a, 2, 1)
+			waitStreamsQuiet(t, a, 2)
+
+			first.c.Close() // the first's client goes away, mid-body
+			// Retired, or closed already: a pool that closed it is read at the second's response, where it is cut.
+			waitPlace(t, "the shared instance retired", func() (bool, bool, string) {
+				vs := a.srv.views()
+				return len(vs) == 0 || len(vs) == 1 && vs[0].retired, false, viewString(vs)
+			})
+			if got := send(t, a.serveArm, "GET /hello HTTP/1.1\r\nHost: p3hold.test\r\n\r\n", showBody).read(t,
+				"GET /hello"); got != `200, body "hello, world\n", ok` {
+				t.Fatalf("GET /hello, sent once the shared instance was retired, read %s", got)
+			}
+			if got := second.finish(t); got != p3holdStreamRest {
+				t.Fatalf("the second /stream, beside the one whose client went, read the rest of its body as %s; want "+
+					"%s, whole", got, p3holdStreamRest)
+			}
+			// The place: GET /hello's instance, made second, idle, and the retired one closed once its tasks ended.
+			waitPlace(t, "the retired instance closed once its last task ended", func() (bool, bool, string) {
+				vs := a.srv.views()
+				return len(vs) == 1 && vs[0].made == 2 && vs[0].idle, false, viewString(vs)
+			})
+		})
+	}
+}
+
+// TestCloseCancelsEveryTaskOfASharedInstance is ADR 0148's row 6: eight unanswered holds share one instance at
+// ceiling 8, held at row 1's places, and Close ends every task within its bound, **each by its own TASK_CANCELLED**,
+// read on the engine's side (taskWatch's cancelDelivered, at the delivery to the task's own callback), and leaves no
+// serving goroutine and no instance. The service prints no per-task cancel cause (PROVENANCE: ctx.Err() only, in one
+// shared record), and a cancel does not end a parked hold's body read, so each hold sees its cancellation once Close's
+// let-go has ended its body. The guest's own lines are logged, not asserted: each hold says it went "after 0 writes",
+// its context already ended when its body did.
+//
+// NEUTER, run: Close cancels only an instance's first task (every later task's call given a context Close does not
+// cancel). It fails at the engine's reading, "Close told 1 of the 8 tasks", both gate states. ADR 0148 predicted Close
+// would reach its bound with seven parked; it did not, since its let-go ends each hold's body anyway, which is why the
+// row reads each task's own cancellation and not Close's verdict.
+func TestCloseCancelsEveryTaskOfASharedInstance(t *testing.T) {
+	for _, gate := range cmThreadsStates {
+		t.Run("cm-threads="+gate, func(t *testing.T) {
+			a, state := startHold(t, gate, 8)
+			const n = 8
+			holds := make([]*sent, n)
+			for i := range holds {
+				holds[i] = openHold(t, a.serveArm, i+1)
+				waitHeld(t, a, i+1, 1)
+			}
+			a.srv.mu.Lock()
+			qs := make([]*serveRequest, 0, len(a.srv.reqs))
+			for q := range a.srv.reqs {
+				qs = append(qs, q)
+			}
+			a.srv.mu.Unlock()
+			from := a.stderr.len()
+			if !a.srv.Close(time.Now().Add(p3serveGuard)) {
+				t.Fatalf("Close reached its bound with eight holds in one instance:\n%s", servePlaces())
+			}
+			told := 0
+			for _, q := range qs {
+				q.mu.Lock()
+				if q.cancelled {
+					told++
+				}
+				q.mu.Unlock()
+			}
+			if told != n {
+				t.Fatalf("Close told %d of the %d tasks sharing one instance TASK_CANCELLED in their own callbacks; want "+
+					"every one", told, n)
+			}
+			deadline := time.Now().Add(p3serveGuard) // a harness hang guard for a goroutine between its last act and its end
+			for gs := serveGoroutines(); len(gs) > 0; gs = serveGoroutines() {
+				if time.Now().After(deadline) {
+					t.Fatalf("%d serving goroutine(s) outlived Close:\n%s", len(gs), strings.Join(gs, "\n\n"))
+				}
+				runtime.Gosched()
+			}
+			if vs := a.srv.views(); len(vs) != 0 {
+				t.Fatalf("Close left %s", viewString(vs))
+			}
+			for i, h := range holds {
+				t.Logf("hold %d's client read %s", i+1, h.read(t, fmt.Sprintf("hold %d", i+1)))
+			}
+			a.stderr.mu.Lock()
+			lines := append([]string(nil), a.stderr.lines[from:]...)
+			a.stderr.mu.Unlock()
+			gone, _ := os.ReadFile(filepath.Join(state, "hold-gone"))
+			t.Logf("the guest's lines after Close:\n  %s\nits hold-gone record: %q", strings.Join(lines, "\n  "), gone)
+		})
+	}
+}
+
+// TestABurstOfHoldsStaysWithinTheCeiling is ADR 0148's row 9: eight holds sent at once, at ceiling 8 and at ceiling 2,
+// every one parked and then released and answered, and no instance above its ceiling at the place where all eight are
+// parked. **Placement is not asserted**: wasmtime lands a burst on eight instances by arrival, and the turn rule's
+// placement depends on when each request finds its instance parked. At ceiling 8 the bound cannot be exceeded by eight
+// requests, so that arm asserts only that every hold is answered; the ceiling's own place is
+// TestEightHoldsParkInOneInstance's ninth hold, and the arm at ceiling 2 is where a burst could exceed it.
+func TestABurstOfHoldsStaysWithinTheCeiling(t *testing.T) {
+	for _, ceiling := range []int{8, 2} {
+		for _, gate := range cmThreadsStates {
+			t.Run(fmt.Sprintf("ceiling=%d/cm-threads=%s", ceiling, gate), func(t *testing.T) {
+				a, _ := startHold(t, gate, ceiling)
+				const n = 8
+				holds := make([]*sent, n)
+				for i := range holds {
+					holds[i] = openHold(t, a.serveArm, i+1)
+				}
+				var at []servedView
+				waitPlace(t, "every hold of the burst parked", func() (bool, bool, string) {
+					vs := inService(a.srv.views())
+					tasks, parked, over := 0, true, false
+					for _, v := range vs {
+						tasks += v.tasks
+						parked = parked && v.parked
+						over = over || v.tasks > ceiling
+					}
+					at = vs
+					reading := bodiesReading(a.srv)
+					return tasks == n && parked && reading == n, over, fmt.Sprintf("%s; %d body Read(s) in flight",
+						viewString(vs), reading)
+				})
+				for _, v := range at {
+					if v.tasks > ceiling {
+						t.Fatalf("a burst at ceiling %d placed %s", ceiling, viewString(at))
+					}
+				}
+				for i, h := range holds {
+					releaseHold(t, h)
+					if got := h.read(t, fmt.Sprintf("hold %d, released", i+1)); got != p3holdReleased {
+						t.Fatalf("hold %d of the burst, released, read %s; want %s", i+1, got, p3holdReleased)
+					}
+				}
+				waitNoneServing(t, a.srv)
+				t.Logf("ceiling %d: the burst was placed %s (logged, not asserted)", ceiling, viewString(at))
+			})
+		}
+	}
+}
+
+// wbPanic is wit-bindgen 0.61.1's assertion at a task's start, which a second task of p3serve's instance fails while
+// the first is suspended, on any engine (ADR 0148: its task word is one static per instance).
+const wbPanic = "assertion failed: task_state::get().is_null()"
+
+// TestP3ServeIsSafeOnlyAtTheDefaultCeiling is ADR 0148's row 2: a held echo of p3serve, answered and parked reading a
+// body its client holds open, and then a GET /hello. **At the default ceiling** the hello lands on a second instance
+// and is answered 200, which is TestAServedInstanceIsReusedOnlyAfterItsTaskExits's shape read through the pool's view.
+// **The calibration at ceiling 2** asserts the unsafe outcome, so the default arm is not vacuous: the hello enters the
+// echo's instance, wit-bindgen's assertion fails in the guest, and the hello is answered with the page. This is the
+// Burroughs reading of the diagnosis ADR 0148 read on wasmtime 49.0.3 only. What the held echo itself then reads is
+// logged, with each task's end.
+func TestP3ServeIsSafeOnlyAtTheDefaultCeiling(t *testing.T) {
+	for _, ceiling := range []int{0, 2} {
+		for _, gate := range cmThreadsStates {
+			t.Run(fmt.Sprintf("ceiling=%d/cm-threads=%s", ceiling, gate), func(t *testing.T) {
+				a := startServed(t, gate, servedFixture{wasm: p3serveWasm, ceiling: ceiling})
+				seen := map[*serveRequest]bool{}
+				held := holdEcho(t, a.serveArm)
+				echo := servedSince(t, a.srv, seen)
+				// **Quiet, not only parked**: the echo answers and reads its body before ServeHTTP's setup delivery of
+				// its response body has run, and that delivery holds the run slot and completes the echo's default
+				// trailers write, whose event wakes it once more (quietState). So a hello sent at a parked view could
+				// still find the instance taking a turn: under -race it took a second instance, 3 of 3. The place: its
+				// response body recorded, its body's Read in flight, its delivery done (httpPending down to the body
+				// copy's own count), no event waiting for it, and the instance parked.
+				h := liveInstance(t, a.srv, 1).in.w.async
+				quiet := func() {
+					waitPlace(t, "the held echo parked and quiet", func() (bool, bool, string) {
+						echo.mu.Lock()
+						recorded := echo.body != nil
+						echo.mu.Unlock()
+						pending, events := quietState(h)
+						vs := a.srv.views()
+						others := true // every other instance idle: a hello placed elsewhere has ended
+						for _, v := range vs[1:] {
+							others = others && v.idle
+						}
+						return vs[0].made == 1 && vs[0].parked && others && bodiesReading(a.srv) == 1 && recorded &&
+								pending == 1 && events == 0, false,
+							fmt.Sprintf("%s; response body recorded %v, %d HTTP deliveries or reads pending, %d event(s) "+
+								"waiting", viewString(vs), recorded, pending, events)
+					})
+				}
+				// **A hello placed elsewhere is absorbed at the calibration** (ADR 0148's predicate is racy by design):
+				// under -race, about 1 run in 20 found the echo's task in a callback after this place, by a cause the
+				// probes that print each turn hid (0 of 40 with them in). Such a hello is answered 200, on another
+				// instance, which then goes idle, and the next hello prefers the echo's instance, in service, to it (rule
+				// 1). The calibration's reading is the first hello that enters.
+				const attempts = 4
+				var ls []string
+				var from, misplaced int
+				var placed string
+				for try := 1; ; try++ {
+					quiet()
+					from = a.stderr.len()
+					var err error
+					ls, err = a.exchange("GET /hello HTTP/1.1\r\nHost: p3serve.test\r\n\r\n")
+					if err != nil || len(ls) == 0 {
+						t.Fatalf("GET /hello beside a held echo: %v, %v", ls, err)
+					}
+					placed = viewString(a.srv.views())
+					if ceiling == 0 {
+						if vs := a.srv.views(); ls[0] != "status: 200 OK" || len(vs) != 2 {
+							t.Fatalf("at the default ceiling, GET /hello beside a held echo read %v on %s; want 200 on a "+
+								"second instance", ls, placed)
+						}
+						held.finish(t, "held")
+						return
+					}
+					if ls[0] != "status: 200 OK" {
+						break // not answered: it entered the echo's instance, which the stderr line below confirms
+					}
+					misplaced++
+					if try == attempts {
+						t.Fatalf("at ceiling 2, %d hellos beside a held echo were each answered 200, placed on another "+
+							"instance (%s); want one to enter the echo's instance", attempts, placed)
+					}
+				}
+				if misplaced > 0 {
+					t.Logf("ceiling 2: %d hello(s) placed on another instance and answered 200 before one entered", misplaced)
+				}
+				var line string
+				var werr error
+				for next := from; ; {
+					line, next, werr = a.stderr.waitPrefix(next, "")
+					if werr != nil || strings.Contains(line, wbPanic) {
+						break
+					}
+				}
+				if ls[0] != "status: 500 Internal Server Error" || werr != nil {
+					t.Fatalf("at ceiling 2, GET /hello beside a held echo read %v on %s, and the guest's stderr %v; want the "+
+						"page, and %q on the guest's stderr", ls, placed, werr, wbPanic)
+				}
+				_, _ = fmt.Fprintf(held.c, "4\r\nheld\r\n0\r\n\r\n") // a write to a connection the trap may have cut
+				b, berr := io.ReadAll(held.resp.Body)
+				select {
+				case <-echo.ended:
+				case <-time.After(p3serveGuard): // a harness hang guard
+					t.Fatalf("the held echo's task did not end within %s of the trap", p3serveGuard)
+				}
+				echo.mu.Lock()
+				eerr := echo.taskErr
+				echo.mu.Unlock()
+				t.Logf("ceiling 2: GET /hello entered the held echo's instance (the pool has made %d), was answered %s, and "+
+					"the guest said %q. The held echo then read %d bytes, %q, %s, and its task ended with: %v",
+					madeInstances(a.srv), ls[0], line, len(b), b, readEnd(berr), eerr)
+			})
+		}
+	}
+}
+
+// heldPeer is p3svc's peer for its /proxy route, which holds every /data request until it is released: so /proxy's
+// task is parked on an outgoing request nobody has answered.
+type heldPeer struct {
+	url     string
+	entered chan struct{}
+	release func() // idempotent
+}
+
+// startHeldPeer is a peer that holds every request, unread, until it is released, or its client goes.
+func startHeldPeer(t *testing.T) *heldPeer {
+	t.Helper()
+	released := make(chan struct{})
+	p := &heldPeer{entered: make(chan struct{}, 4), release: sync.OnceFunc(func() { close(released) })}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.entered <- struct{}{}
+		select {
+		case <-released:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, "peer data\n") // the client's read of it is the check
+	})}
+	go func() { _ = srv.Serve(ln) }() // Serve's error is the Close below
+	t.Cleanup(func() {
+		p.release()
+		_ = srv.Close() // closes the listener and every connection
+	})
+	p.url = "http://" + ln.Addr().String()
+	return p
+}
+
+// madeInstances is how many instances the pool has made: a request that entered an instance already made leaves it
+// where it was, however soon a trap closes that instance.
+func madeInstances(srv *HTTPServer) int {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	return srv.made
+}
+
+// p3svcGreeting is p3svc's GET / with the configuration TestP3svcTrapsASecondTaskByName writes.
+const p3svcGreeting = `200, body "hello from p3svc's app.conf\n", ok`
+
+// TestP3svcTrapsASecondTaskByName is ADR 0148's row 2's second calibration: p3svc, v0.16.0's committed Go service
+// built from F12-in's slice-1 reactor, which serves one task in flight and traps a second by name (ADR 0137's option
+// 2). Its peer holds every request it is sent. Two shapes:
+//
+//   - **proxy-post**: a POST /proxy-post whose client holds its body open after five bytes parks in its callback's WAIT,
+//     reading that body, with both of its instance's slots free. At ceiling 2 the next request, GET /, enters its
+//     instance, and the second task traps in runtime.wasip3ReactorSecondTask, which locks the store (ADR 0105). At the
+//     default it lands on a second instance and is answered.
+//   - **proxy**: a GET /proxy waits for its peer's answer in a blocking waitable-set.wait inside its callback, which
+//     holds the instance's entry slot across the wait. **This is ADR 0148's probe shape, which wasmtime 49.0.3 put into
+//     the same instance 6 of 6.** At ceiling 2 on Burroughs the GET / lands on a second instance, the predicate's entry
+//     half, and is answered; released, /proxy is answered too.
+//
+// What each request then reads, and each task's end, is logged.
+func TestP3svcTrapsASecondTaskByName(t *testing.T) {
+	for _, arm := range []struct {
+		shape   string
+		ceiling int
+	}{{"proxy-post", 0}, {"proxy-post", 2}, {"proxy", 2}} {
+		for _, gate := range cmThreadsStates {
+			t.Run(fmt.Sprintf("%s/ceiling=%d/cm-threads=%s", arm.shape, arm.ceiling, gate), func(t *testing.T) {
+				secondTask(t, gate, arm.shape, arm.ceiling)
+			})
+		}
+	}
+}
+
+// secondTask is one arm of TestP3svcTrapsASecondTaskByName.
+func secondTask(t *testing.T, gate, shape string, ceiling int) {
+	t.Helper()
+	peer := startHeldPeer(t)
+	conf := t.TempDir()
+	if err := os.WriteFile(filepath.Join(conf, "app.conf"), []byte("greeting=hello from p3svc's app.conf\n"+
+		"peer="+peer.url+"\ndown=http://127.0.0.1:1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := startServed(t, gate, servedFixture{
+		wasm: "testdata/forkp3/p3svc.wasm", ceiling: ceiling,
+		preopens: []Preopen{{Host: conf, Guest: "/config"}}, loadOnce: true,
+	})
+	t.Cleanup(peer.release) // before the server's Close, which would otherwise wait out its bound on the peer
+	seen := map[*serveRequest]bool{}
+	var first *sent
+	if shape == "proxy-post" {
+		first = send(t, a.serveArm, "POST /proxy-post HTTP/1.1\r\nHost: p3svc.test\r\nTransfer-Encoding: chunked\r\n\r\n"+
+			"5\r\nhello\r\n", showBody)
+	} else {
+		first = send(t, a.serveArm, "GET /proxy HTTP/1.1\r\nHost: p3svc.test\r\n\r\n", showBody)
+	}
+	q1 := servedSince(t, a.srv, seen)
+	select {
+	case <-peer.entered:
+	case <-time.After(p3serveGuard): // a harness hang guard
+		t.Fatalf("%s's request never reached the peer\n%s", shape, servePlaces())
+	}
+	h := liveInstance(t, a.srv, 1).in.w.async
+	waitPlace(t, shape+"'s task at its place", func() (bool, bool, string) {
+		vs := a.srv.views()
+		if shape == "proxy-post" {
+			return len(vs) == 1 && vs[0].parked && bodiesReading(a.srv) == 1, false, viewString(vs)
+		}
+		// In its callback's blocking wait: the entry slot held, the run slot given up.
+		return len(h.entrySem) == 1 && len(h.runSlot) == 0, false, fmt.Sprintf("%s; entry slot %d, run slot %d",
+			viewString(vs), len(h.entrySem), len(h.runSlot))
+	})
+	root := send(t, a.serveArm, "GET / HTTP/1.1\r\nHost: p3svc.test\r\n\r\n", showBody)
+	q2 := servedSince(t, a.srv, seen)
+	made := madeInstances(a.srv)
+	if shape == "proxy" || ceiling == 0 {
+		got := root.read(t, "GET /")
+		if got != p3svcGreeting || made != 2 {
+			t.Fatalf("%s at ceiling %d: GET / read %s, the pool having made %d instance(s); want the greeting, on a "+
+				"second instance", shape, ceiling, got, made)
+		}
+		peer.release()
+		if shape == "proxy-post" {
+			_, _ = io.WriteString(first.c, "0\r\n\r\n") // the held body's end; the peer answers whatever it read
+		}
+		t.Logf("%s at ceiling %d: GET / read %s on instance 2; %s read %s", shape, ceiling, got, shape,
+			first.read(t, shape))
+		return
+	}
+	// The calibration: the unsafe outcome, at its place.
+	got := root.read(t, "GET /")
+	select {
+	case <-q2.ended:
+	case <-time.After(p3serveGuard): // a harness hang guard
+		t.Fatalf("GET /'s task did not end within %s", p3serveGuard)
+	}
+	q2.mu.Lock()
+	terr := q2.taskErr
+	q2.mu.Unlock()
+	a.stderr.mu.Lock()
+	said := strings.Join(a.stderr.lines, "\n  ")
+	a.stderr.mu.Unlock()
+	// **Read as `unreachable`, not by its function**: a Burroughs trap carries its reason and no frames, so the name
+	// wasmtime logs, runtime.wasip3ReactorSecondTask, is not readable here, and the guest writes nothing to stderr first.
+	// What places it is the default arm: the same GET / on a second instance is answered.
+	var trap *interp.Trap
+	if made != 1 || !strings.HasPrefix(got, "500,") || !errors.As(terr, &trap) || trap.Reason != "unreachable" {
+		t.Fatalf("proxy-post at ceiling 2: GET / read %s, the pool having made %d instance(s), its task ending with %v; "+
+			"want the page, in /proxy-post's instance, and the guest's abort, an unreachable trap. The guest said:\n  %s",
+			got, made, terr, said)
+	}
+	peer.release()
+	_, _ = io.WriteString(first.c, "0\r\n\r\n") // a write to a connection the trap may have cut
+	fgot := first.read(t, shape)
+	q1.mu.Lock()
+	ferr := q1.taskErr
+	q1.mu.Unlock()
+	t.Logf("proxy-post at ceiling 2: GET / entered /proxy-post's instance and read %s; its task ended with: %v. "+
+		"/proxy-post then read %s, its task ending with: %v", got, terr, fgot, ferr)
+}

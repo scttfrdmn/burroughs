@@ -52,15 +52,16 @@ func newHostTable() *hostResources {
 // It returns when the task has exited, with nil or the error that ended it: a trap after the return included,
 // which locks the store as any trap does (lockdown.go). Whether onReturn ran is how a caller tells a failure
 // before the answer from one after it. The context is CallValuesCtx's: cancelling it requests the task's
-// cancellation.
+// cancellation. watch, which may be nil, is told where the task's loop parks and when it is told TASK_CANCELLED
+// (taskWatch, ADR 0148).
 func (in *Instantiated) callReturning(ctx context.Context, name string, held *hostResources,
-	onReturn func(result []canon.Value), args ...canon.Value,
+	onReturn func(result []canon.Value), watch taskWatch, args ...canon.Value,
 ) error {
 	if err := in.w.lock.locked(); err != nil {
 		return err
 	}
 	startedLocked := in.w.lock.trap() != nil
-	err := in.callReturningBody(ctx, name, held, onReturn, args)
+	err := in.callReturningBody(ctx, name, held, onReturn, watch, args)
 	if ferr := in.w.lock.finish(startedLocked, err); ferr != nil {
 		return reportExit(ferr)
 	}
@@ -68,7 +69,7 @@ func (in *Instantiated) callReturning(ctx context.Context, name string, held *ho
 }
 
 func (in *Instantiated) callReturningBody(ctx context.Context, name string, held *hostResources,
-	onReturn func(result []canon.Value), args []canon.Value,
+	onReturn func(result []canon.Value), watch taskWatch, args []canon.Value,
 ) error {
 	fn, err := in.resolveValueExport(name)
 	if err != nil {
@@ -97,6 +98,7 @@ func (in *Instantiated) callReturningBody(ctx context.Context, name string, held
 	}
 	task := fn.newLiftTask(ctx)
 	task.held = held
+	task.watch = watch
 	// The lifted result is checked against the declared one as CallValues checks it (liftFlatResult). A mismatch
 	// is an engine refusal with no reader inside the guest's task.return, so it is kept and returned at the exit,
 	// and the host is not answered.

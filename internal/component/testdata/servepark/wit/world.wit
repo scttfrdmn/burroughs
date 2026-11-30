@@ -1,0 +1,7 @@
+// servepark's world (ADR 0148, #1429): wasi:http/service@0.3.0 alone. build.sh stages the nightly's vendored WASI
+// 0.3.0 WIT beside it as deps, as p3serve/build.sh does.
+package burroughs:servepark;
+
+world service {
+  include wasi:http/service@0.3.0;
+}
