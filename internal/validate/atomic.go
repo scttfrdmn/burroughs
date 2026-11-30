@@ -122,8 +122,10 @@ import (
 // It runs correctly, which was printed and not assumed, and the printing is why `atomicAccess`'
 // separator handling was hardened next door without a grave: the predicate answered differently for
 // `i32_atomic_load` and `i32.atomic.load`, and the write-up asserting that this path would therefore
-// be checked in NonAtomic mode was **wrong** — the arm below passes the table's spelling, the one the
-// old predicate read. That section carries the withdrawal and the two measurements.
+// be checked in NonAtomic mode was **wrong** — the arm below passed the table's spelling, the one the
+// old predicate read. That section carries the withdrawal and the two measurements. Since ADR 0142
+// the arm passes no name: `checkMemop` reads the row's mode from `opTable`, which `atomicAccess`
+// filled at init on the table's spelling.
 //
 // # Its citation was pointing at the wrong pin, and naming the subject is what found that
 //
@@ -259,7 +261,7 @@ func atomicSignature(m *binary.Module, in binary.Instr) (sig, error) {
 	// type), then alignment, then the offset bound. All six of the memarg-bearing families take it,
 	// which is the same reason slice 1's two arms and slice 2's four route here rather than reading
 	// the address type directly.
-	addr, err := checkMemop(m, in, name)
+	addr, err := checkMemop(m, in)
 	if err != nil {
 		return sig{}, err
 	}

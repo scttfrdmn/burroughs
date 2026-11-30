@@ -121,7 +121,14 @@ import (
 // one: `v128.store8_lane align=2 0` has a legal lane and an illegal alignment, and its module also
 // declares `(result v128)` on a function whose body stores — three candidate verdicts, of which the
 // reference reports this one.
-func checkMemop(m *binary.Module, in binary.Instr, name string) (binary.ValType, error) {
+//
+// **It took the instruction's name until ADR 0142, and it takes none now.** Every per-opcode fact it
+// reads (whether the row carries a memarg, its natural width, its atomic mode) is in the row
+// `opTable` derived at init, by the same `binary.HasMemarg`, `naturalWidth` and `atomicAccess` this
+// function used to call per instruction. So the seven call sites pass the instruction alone, and the
+// name's two spellings (`sig.go` dotted it, `vec.go` and `atomic.go` did not) no longer reach here.
+func checkMemop(m *binary.Module, in binary.Instr) (binary.ValType, error) {
+	f := factsOf(in)
 	// A row carrying no memarg encodes neither a memory index nor an offset, so it names memory 0
 	// and has nothing for the bound to reject. That is the *absence* of the two operands rather than
 	// an exemption from the two rules — all six call sites are load/store families, which the table
@@ -129,14 +136,14 @@ func checkMemop(m *binary.Module, in binary.Instr, name string) (binary.ValType,
 	// values its encoding does not carry.
 	var offset uint64
 	var memIdx uint32
-	if binary.HasMemarg(in.Prefix, in.Op) {
+	if f.memarg {
 		offset, memIdx, _ = binary.Memarg(in.Imm0, in.Imm1)
 	}
 	addr, err := addrTypeAt(m, memIdx)
 	if err != nil {
 		return binary.ValType{}, err
 	}
-	if err := checkAlignment(in, name); err != nil {
+	if err := checkAlignment(in, f); err != nil {
 		return binary.ValType{}, err
 	}
 	if err := checkOffset(in, addr, offset); err != nil {
@@ -209,17 +216,18 @@ func checkOffset(in binary.Instr, addr binary.ValType, offset uint64) error {
 //
 // The domain is `binary.HasMemarg`'s rather than this package's guess about which mnemonics carry a
 // memarg — one derived domain, from the generated table, instead of a second opinion that can
-// under-match and exempt a row in silence.
-func checkAlignment(in binary.Instr, name string) error {
-	if !binary.HasMemarg(in.Prefix, in.Op) {
+// under-match and exempt a row in silence. Since ADR 0142 the predicate, the width and the mode are
+// read from the instruction's row in `opTable`, which `deriveFacts` filled from those three at init.
+func checkAlignment(in binary.Instr, f *opFacts) error {
+	if !f.memarg {
 		return nil
 	}
-	natural, ok := naturalWidth(name)
-	if !ok {
-		return fmt.Errorf("%w: %s (%#02x %#02x)", errNoNaturalWidth, name, in.Prefix, in.Op)
+	natural := f.natural
+	if !f.widthOK {
+		return fmt.Errorf("%w: %s (%#02x %#02x)", errNoNaturalWidth, mnemonic(in), in.Prefix, in.Op)
 	}
 	_, _, alignExp := binary.Memarg(in.Imm0, in.Imm1)
-	if atomicAccess(name) {
+	if f.atomic {
 		// The threads pin's `Atomic` mode: equality, not a ceiling. Returned from here rather than
 		// falling through to the comparison below, because the two rules are not nested — an
 		// alignment *smaller* than natural passes the ceiling and fails this.
@@ -271,8 +279,8 @@ func checkAlignment(in binary.Instr, name string) error {
 // So the two halves of one rule disagreed about their input's spelling, and which half was right
 // depended on the caller. **No caller was ever wrong**, and that was measured too rather than
 // assumed: `checkMemop`'s three call sites are `sig.go`'s two arms (which dot the name — the
-// `strings.ReplaceAll` in `internal/validate/sig.go:signature` — and to which no atomic mnemonic can
-// arrive), `vec.go`'s four (table spelling, never atomic), and
+// `strings.ReplaceAll` now in `internal/validate/sig.go:deriveForm`, and in `signature` until ADR
+// 0142 — and to which no atomic mnemonic can arrive), `vec.go`'s four (table spelling, never atomic), and
 // `atomic.go`'s one (table spelling). The row that reaches here is `i32_atomic_load`, the old
 // predicate answered true for it, and the equality rule fired:
 //
@@ -296,14 +304,19 @@ func checkAlignment(in binary.Instr, name string) error {
 //
 // The hardening stands on what is left, which is a fragility rather than a defect: the predicate's
 // correctness was a property of *which caller*, not of itself, and the caller most likely to be
-// written next is the one that dots. `signature` normalizes at the top and parses afterwards,
-// `atomicForm` normalizes internally, and an `atomicSignature` written in either of those two shapes
-// — the two shapes this package already has — would hand the dotted spelling straight through. The
-// failure would be accept-direction and the board could not see it: the corpus the harness runs has
-// no atomic-alignment vector at all (atomic.go's header on the two snapshots, and #537).
+// written next is the one that dots. `signature` normalized at the top and parsed afterwards (that
+// parse is `deriveForm` now), `atomicForm` normalizes internally, and an `atomicSignature` written in
+// either of those two shapes — the two shapes this package already has — would hand the dotted
+// spelling straight through. The failure would be accept-direction and the board could not see it:
+// the corpus the harness runs has no atomic-alignment vector at all (atomic.go's header on the two
+// snapshots, and #537).
 //
 // The separator set is derived from the two spellings that exist rather than from a guess about
 // future ones: the generated table's, and the spec's.
+//
+// **Since ADR 0142 no caller's spelling reaches it.** `deriveFacts` calls it once per memarg row at
+// init, on the table's spelling, and `checkAlignment` reads the stored answer. The hardening still
+// stands, because this function is the derivation and a test asks it about both spellings.
 func atomicAccess(name string) bool {
 	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return r == '_' || r == '.' }) {
 		if part == "atomic" {

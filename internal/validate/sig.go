@@ -17,6 +17,18 @@ type sig struct {
 
 // signature returns the type of a non-structural instruction, derived from its mnemonic.
 //
+// # Derived once per opcode, at init, and read per instruction (ADR 0142)
+//
+// The derivation this header argues for is `deriveForm`, and it no longer runs per instruction.
+// `opTable` (opfacts.go) runs it once per row of the authority's tables when the package
+// initialises, and this function reads the row. It parsed the mnemonic for every instruction it met
+// until then: a map lookup, `strings.ReplaceAll`, `strings.Cut`, string-keyed operator classes and
+// a fresh `sig`, all for an answer that is the same for every occurrence of an opcode. R1 measured
+// that at 40.4% of a `p3svc` pool instance's samples on janus (#1423). What is stored is the
+// derivation's output, so everything below about *derived, not transcribed* holds unchanged; only
+// the moment the derivation runs moved. `TestTheSignatureTableAgreesWithTheDerivationItReplaced`
+// keeps main's per-instruction code as its oracle and compares the two over every opcode.
+//
 // # Derived, not transcribed, and that choice is a control rather than a convenience
 //
 // The obvious implementation is a hand-written row per opcode: 0xB0 is `i32.wrap_i64`, so
@@ -57,18 +69,47 @@ type sig struct {
 // the last two into one "cannot derive" bool would report `i32.load` in a module with no memory
 // as out of scope, when the reference has a verdict for it and so does this package.
 func signature(m *binary.Module, in binary.Instr) (sig, error) {
-	name, ok := opMnemonic(in)
-	if !ok {
-		return sig{}, errNoSignature(in)
-	}
+	f := factsOf(in)
+	switch f.form {
+	case formFixed:
+		return f.sigs[0], nil
 
+	// The two memarg arms, a load and a store, and they route through `checkMemop` rather than
+	// `addrType` directly: resolving the address type is only half of the reference's shared
+	// preamble, the other half being the alignment rule, and two arms remembering to call the second
+	// half separately is the shape that had it called from nowhere. The address type then chooses
+	// between the two signatures the row stores, so a load allocates nothing.
+	case formMemarg:
+		addr, err := checkMemop(m, in)
+		if err != nil {
+			return sig{}, err
+		}
+		return f.sigs[addrSlot(addr)], nil
+
+	case formMemorySize, formMemoryGrow:
+		return memoryIndexOp(m, in, f.form == formMemoryGrow)
+
+	case formDecline:
+	}
+	return sig{}, errNoSignature(in)
+}
+
+// deriveForm is the derivation the header above argues for, run once per named row by `opTable`
+// (opfacts.go). It is `signature`'s parse as it stood before ADR 0142, with the module taken out:
+// what depends on the module (a memory's address type, the alignment and offset rules) is a form
+// `signature` resolves per instruction, and everything else is stored here.
+//
+// The signatures it returns are shared by every instruction of their opcode, so no caller may write
+// them. Every slice is a literal, whose capacity is its length, so an `append` copies rather than
+// writing into the table.
+func deriveForm(name string) (sigForm, *[2]sig) {
 	// The mnemonics are `i32_add` style in the table (the reference's own spelling); the suite
 	// and the spec write `i32.add`. Normalized here so the parsing below reads like the spec.
 	name = strings.ReplaceAll(name, "_", ".")
 
 	prefix, rest, found := strings.Cut(name, ".")
 	if !found {
-		return sig{}, errNoSignature(in)
+		return formDecline, nil
 	}
 
 	// `memory.size` and `memory.grow` are typed by the memory they name, not by a type prefix, so
@@ -76,58 +117,79 @@ func signature(m *binary.Module, in binary.Instr) (sig, error) {
 	// are encoded in its region — they are plain `0x3F`/`0x40` — but because they read the memory
 	// index space, which is what that slice is; see bulk.go's header on the difference.
 	if prefix == "memory" && (rest == "size" || rest == "grow") {
-		return memoryIndexOp(m, in, rest == "grow")
+		if rest == "grow" {
+			return formMemoryGrow, nil
+		}
+		return formMemorySize, nil
 	}
 
 	t, ok := numType(prefix)
 	if !ok {
-		return sig{}, errNoSignature(in)
+		return formDecline, nil
 	}
 
 	switch {
 	case rest == "const":
-		return sig{results: []binary.ValType{t}}, nil
+		return fixedForm(sig{results: []binary.ValType{t}})
 
 	case rest == "eqz":
 		// The one unary operator whose result is not its operand's type.
-		return sig{params: []binary.ValType{t}, results: []binary.ValType{binary.I32}}, nil
+		//
+		// NEUTER, run (2026-11-29, darwin/arm64, go1.26.11): with this arm's result written as `t`, one
+		// table entry is corrupt (i64.eqz returns i64; i32.eqz is unchanged, its `t` being i32).
+		// TestTheSignatureTableAgreesWithTheDerivationItReplaced fails on i64_eqz, and it is the only
+		// test in this package that does. The board reads 63764 pass and 5 fail, against 63769 and 0:
+		// one "module text must validate" over-rejection each in call.wast, call_indirect.wast,
+		// i64.wast, loop.wast and unwind.wast, with validateOverRejectCeiling and passFloor firing.
+		return fixedForm(sig{params: []binary.ValType{t}, results: []binary.ValType{binary.I32}})
 
 	case unaryOps[rest]:
-		return sig{params: []binary.ValType{t}, results: []binary.ValType{t}}, nil
+		return fixedForm(sig{params: []binary.ValType{t}, results: []binary.ValType{t}})
 
 	case binaryOps[rest]:
-		return sig{params: []binary.ValType{t, t}, results: []binary.ValType{t}}, nil
+		return fixedForm(sig{params: []binary.ValType{t, t}, results: []binary.ValType{t}})
 
 	case compareOps[rest]:
-		return sig{params: []binary.ValType{t, t}, results: []binary.ValType{binary.I32}}, nil
+		return fixedForm(sig{params: []binary.ValType{t, t}, results: []binary.ValType{binary.I32}})
 
-	// The two memarg arms, and they route through `checkMemop` rather than `addrType` directly:
-	// resolving the address type is only half of the reference's shared preamble, the other half
-	// being the alignment rule, and two arms remembering to call the second half separately is the
-	// shape that had it called from nowhere.
+	// The memarg arms. The address operand is the memory's address type, which only the module
+	// knows, so both are stored: an i32 address at addrSlot 0 and an i64 one at 1.
 	case strings.HasPrefix(rest, "load"):
-		addr, err := checkMemop(m, in, name)
-		if err != nil {
-			return sig{}, err
+		return formMemarg, &[2]sig{
+			{params: []binary.ValType{binary.I32}, results: []binary.ValType{t}},
+			{params: []binary.ValType{binary.I64}, results: []binary.ValType{t}},
 		}
-		return sig{params: []binary.ValType{addr}, results: []binary.ValType{t}}, nil
 
 	case strings.HasPrefix(rest, "store"):
-		addr, err := checkMemop(m, in, name)
-		if err != nil {
-			return sig{}, err
+		return formMemarg, &[2]sig{
+			{params: []binary.ValType{binary.I32, t}},
+			{params: []binary.ValType{binary.I64, t}},
 		}
-		return sig{params: []binary.ValType{addr, t}}, nil
 	}
 
 	// The conversions: `<op>.<src>` optionally suffixed `_s`/`_u`, where src is a numeric type.
 	// `i32.wrap.i64`, `f64.convert.i32.u`, `i32.reinterpret.f32`, `i32.trunc.sat.f32.s` all
 	// resolve here, and their operand type is read off the name rather than enumerated.
 	if src, ok := conversionSource(rest); ok {
-		return sig{params: []binary.ValType{src}, results: []binary.ValType{t}}, nil
+		return fixedForm(sig{params: []binary.ValType{src}, results: []binary.ValType{t}})
 	}
 
-	return sig{}, errNoSignature(in)
+	return formDecline, nil
+}
+
+// fixedForm is a signature no module fact changes, stored at both address types so that
+// `signature` reads every form's answer from the same pair.
+func fixedForm(s sig) (sigForm, *[2]sig) {
+	return formFixed, &[2]sig{s, s}
+}
+
+// addrSlot is where a memarg row's signature for one address type is stored: 0 for i32 and 1 for
+// i64. `addrTypeOf` answers one of the two, so nothing else reaches here.
+func addrSlot(addr binary.ValType) int {
+	if addr == binary.I64 {
+		return 1
+	}
+	return 0
 }
 
 // opMnemonic is the authority's name for an instruction, from whichever of its tables holds the

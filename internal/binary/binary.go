@@ -496,14 +496,34 @@ type Module struct {
 	// `memory.init` name. Retained as of 0015; see DataSegment for why it was error-only
 	// until #7 became its consumer.
 	Datas []DataSegment
+
+	// imports is how many imports of each kind Imports holds, counted once by DecodeModule
+	// (`countImports`) and read by every Imported* accessor. See importedCount for why it is
+	// stored, what reads it, and what a module DecodeModule did not finish does instead.
+	imports importCounts
+}
+
+// importCounts is one module's import count per extern kind, indexed by ExternKind.
+//
+// counted is false on every module DecodeModule did not finish, so a struct literal's zero value
+// says "not counted" rather than "no imports". Those are different facts, and a test's literal
+// with an Imports field is the module that would tell them apart.
+type importCounts struct {
+	n       [externKinds]int
+	counted bool
 }
 
 // ImportedFuncs counts the function imports, which is the offset defined functions
 // start at in the function index space.
 //
-// Computed rather than stored, because a stored count is a second place knowing a fact
-// Imports already holds — and the two would drift exactly when a new import kind
-// arrives. The loop is over a slice that is empty for most modules.
+// **Stored since ADR 0142, and this comment argued the opposite until then.** It read
+// *"Computed rather than stored, because a stored count is a second place knowing a fact
+// Imports already holds — and the two would drift exactly when a new import kind arrives.
+// The loop is over a slice that is empty for most modules."* The last sentence was the
+// premise, and a Go guest falsifies it: its core module imports its WASI functions, and the
+// validator asked this question for every memory and global access in every body, and the
+// interpreter for every call (`resolveCall` → DefinedFunc). importedCount says what answers
+// the drift objection.
 func (m *Module) ImportedFuncs() int { return m.importedCount(ExternFunc) }
 
 // ImportedMems counts the memory imports, which is the offset defined memories start at
@@ -548,7 +568,35 @@ func (m *Module) ImportedTags() int { return m.importedCount(ExternTag) }
 // Shared rather than written once per kind: two loops differing only in a constant is the
 // two-places-know-one-fact shape, and the fact here (imports occupy the low indices of their
 // kind's space) is one fact about all five kinds.
+//
+// # Read from the module's counts, which DecodeModule takes once (ADR 0142)
+//
+// On a module DecodeModule returned, this is an array read. The counts are taken by
+// countImports at the end of DecodeModule, after its last verdict and before the module is
+// returned, so no accessor writes. That matters because ADR 0141 shares one decoded module
+// across every instance a Component makes, and nothing may write it after load.
+//
+// **The drift objection ImportedFuncs used to make is answered by where the count is taken.**
+// It is taken from the finished Imports slice, by the loop below, so the fact still has one
+// derivation, and a new extern kind is counted the day the decoder accepts it (externKinds).
+// What the stored answer adds is a precondition: nothing writes Imports after decode. The
+// decoder's decodeImport is the only writer in the tree, which a search established. That is
+// an enumeration by a scan, not by construction, and ADR 0142 names it as a limit.
+//
+// **A module DecodeModule did not finish has no counts, and this walks Imports for it, writing
+// nothing.** That is a test's struct literal, and the module a bare Decoder builds when a test
+// drives one section's production directly (Decoder.mod). It is the old code, kept as the
+// fallback so that those modules answer correctly rather than reading a zero count.
 func (m *Module) importedCount(k ExternKind) int {
+	if m.imports.counted {
+		return m.imports.n[k]
+	}
+	return m.scanImports(k)
+}
+
+// scanImports walks Imports for one kind's count. It is importedCount's fallback and
+// countImports' loop, so the stored count and the walked one cannot be two derivations.
+func (m *Module) scanImports(k ExternKind) int {
 	n := 0
 	for _, im := range m.Imports {
 		if im.Kind == k {
@@ -556,6 +604,19 @@ func (m *Module) importedCount(k ExternKind) int {
 		}
 	}
 	return n
+}
+
+// countImports takes the per-kind import counts importedCount reads, and DecodeModule is its
+// only caller, after its last verdict (ADR 0142).
+//
+// One scanImports per kind rather than one pass incrementing n[im.Kind]: an import whose kind
+// is outside externKinds is counted by no kind, exactly as the walk counts it, rather than
+// indexing past the array.
+func (m *Module) countImports() {
+	for k := range externKinds {
+		m.imports.n[k] = m.scanImports(ExternKind(k))
+	}
+	m.imports.counted = true
 }
 
 // DefinedFunc maps a function index to the defined function it names, reporting false
@@ -1048,6 +1109,12 @@ func (d *Decoder) DecodeModule(b []byte) (*Module, error) {
 	// verdict is left to return, so it is the first point at which sizing the arena to what
 	// the module actually kept is sizing it to something final.
 	d.trimEnds()
+	// The import counts, for trimEnds' reason: Imports is final here, and the module has not
+	// been returned, so this is the last write it gets (ADR 0142; importedCount on why).
+	//
+	// NEUTER, run: see TestImportCountsAreTakenOnceAtDecodeForEveryKind's comment for what
+	// fails with this line dropped and with a miscount in countImports.
+	m.countImports()
 	return m, nil
 }
 

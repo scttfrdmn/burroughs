@@ -70,11 +70,37 @@ Every one of those answers is a fact about the opcode, or about the module's imp
 
 - **A table-typed instruction costs two array reads, with no string operation, no map lookup and no allocation.** A load or store adds `checkMemop`'s module lookup, which is now an array read of the memory imports' count.
 - **Every import-count accessor is an array read on any module `DecodeModule` returned.** That is all of production's: `burroughs.go`, `wasi.go`, `cmd/burroughs`, `internal/component`'s loader and `internal/wasi`'s runner all decode through it.
-- **`naturalWidth`, `atomicAccess`, `numType`, `conversionSource` and the operator classes now run only at init.** Their tests (`TestNaturalWidthsMatchTheReference`, `TestAtomicModeMatchesTheThreadsReference`, `TestEveryNumericOpcodeHasASignature`, `TestOperatorClassesAreDisjoint`) still check them, and so still check the table they fill.
+- **`naturalWidth`, `atomicAccess`, `conversionSource` and the operator classes now run only at init.** (`numType` also runs per instruction in `atomicForm`.) Their tests (`TestNaturalWidthsMatchTheReference`, `TestAtomicModeMatchesTheThreadsReference`, `TestEveryNumericOpcodeHasASignature`, `TestOperatorClassesAreDisjoint`) still check them, and so still check the table they fill.
 - **Named limits:**
   - **The oracle is frozen at main's derivation.** A later change to the derivation, such as a proposal adding an opcode, fails the equivalence test until that change updates the oracle or retires it. That is the test doing its job, but it is a cost every such change pays.
   - **The counts' agreement with `Imports` rests on nothing writing `Imports` after decode,** which no control asserts. A test that decodes a module and then edits its imports would read stale counts.
   - **The shared slices are protected against `append` and not against an indexed write.**
+
+## The build, as measured
+
+On darwin/arm64, go1.26.11, in #1435's worktree, from main at 02ac9e35. Every figure here is local. The benchmark readings are unmeasured: they did not run in a pueue `measured` group, and they are not results.
+
+- **The equivalence proof** (`TestTheSignatureTableAgreesWithTheDerivationItReplaced`, `opfacts_test.go`) agrees in 321,965 comparisons. They cover 591 named or memarg rows, each under six module shapes and 54 immediates: 426 rows decline, 140 are fixed-form, 23 are memarg-form, and one each is `memory.size` and `memory.grow`. 111 of the rows carry a memarg. The 130,481 pairs no table names are checked once each. The rows compared lie under the five prefixes 0x00, 0xfb, 0xfc, 0xfd and 0xfe.
+- **`TestASignatureIsStoredOnceAndNotAllocatedPerInstruction`:** `signature` allocates 0 times per call for `i32.add` and for `i32.load`.
+- **The board is unchanged:** 256 files, 63769 pass, 0 fail, 0 unsupported, 1368 gated, 0 unimplemented, identical to main's file by file. The gate lanes are unchanged too, each identical to main's:
+  - the default lane's 50 bound;
+  - ExceptionHandling alone, 63910 pass and 1221 gated;
+  - GC alone, 64927 pass and 189 gated;
+  - all gates on, 65109 pass, 0 fail and 0 gated;
+  - the threads lane, 576 pass and 41 fail over 4 files.
+
+  The `burroughs_endtable` build passes `internal/binary`, `internal/validate`, `internal/interp` and `internal/spec`.
+- **The neuters**, each run and reverted, and recorded at their sites as `NEUTER, run:` comments:
+  - **One corrupted entry** (i64.eqz's result as i64, in `deriveForm`): the equivalence test fails on i64_eqz, the only test in `internal/validate` that does. The board reads 63764 pass and 5 fail, each a "module text must validate" over-rejection.
+  - **`countImports` dropped:** only the witness's counted check fails, because the fallback answers correctly. That check is the reason the witness asks.
+  - **One function import too few:** both binary witnesses and two validate tests fail, and `Instance.link` panics on its import slots, in `internal/interp` and on the board alike.
+  - **One function import too many:** this links, so it reaches `resolveCall`. `TestImportSlotIndicesAreCountedPerKind` reads each export as the defined function before it, and the board reads 61800 pass and 1969 fail. Its largest buckets are calls resolved to the wrong function.
+- **Init:** with `GODEBUG=inittrace=1` on the package's test binary, `internal/validate`'s init takes 0.27–0.40 ms of clock, 227,944 bytes and 2352 allocations, against main's 0.17–0.22 ms, 160,088 bytes and 944 allocations.
+- **`BenchmarkServeInstanceCreate`, `-benchtime 3x -count 3`, local and unmeasured.** Main's tree and this branch were run back to back, and each arm's first reading, an hour earlier, is in brackets:
+  - **`p3svc`:** 610–614 ms/op on main [620–621] against 222–223 [236–237]; 490.3 MB/op against 413.8 MB; 6.838M allocs/op against 1.664M.
+  - **`p3serve`:** 10.7–11.0 ms/op on main [11.0–11.3] against 5.6–5.7 [6.3–6.6]; 115.2k allocs/op against 32.1k.
+- **The local profile after the change** (the same benchmark, `-benchtime 5x`, shares of samples): `validate.Module` is 13.6% of samples, against 51.0% on main, and neither `signature` nor `importedCount` is among the top entries. Decode is now the largest part (`instrCtx.instr` 42.1%, `instrCtx.emit` 20.0%).
+- **The measured A/B** on janus is the plan's, in pueue's `measured` group, and is not taken here.
 
 ## Rollback
 

@@ -304,21 +304,21 @@ func vecSignature(m *binary.Module, in binary.Instr) (sig, error) {
 	// through the same `checkMemop` slice 1's loads and stores use — including its `unknown memory
 	// N` verdict, which is a rule and not a decline, and since #310 the offset bound as well.
 	case "VecLoad": // valid.ml:663 — [addr] --> [VecT t]
-		addr, err := checkMemop(m, in, name)
+		addr, err := checkMemop(m, in)
 		if err != nil {
 			return sig{}, err
 		}
 		return sig{params: []binary.ValType{addr}, results: []binary.ValType{v128}}, nil
 
 	case "VecStore": // valid.ml:668 — [addr; VecT t] --> []
-		addr, err := checkMemop(m, in, name)
+		addr, err := checkMemop(m, in)
 		if err != nil {
 			return sig{}, err
 		}
 		return sig{params: []binary.ValType{addr, v128}}, nil
 
 	case "VecLoadLane": // valid.ml:673 — [addr; VecT t] --> [VecT t], lane index bounded
-		addr, err := checkMemop(m, in, name)
+		addr, err := checkMemop(m, in)
 		if err != nil {
 			return sig{}, err
 		}
@@ -328,7 +328,7 @@ func vecSignature(m *binary.Module, in binary.Instr) (sig, error) {
 		return sig{params: []binary.ValType{addr, v128}, results: []binary.ValType{v128}}, nil
 
 	case "VecStoreLane": // valid.ml:680 — [addr; VecT t] --> [], lane index bounded
-		addr, err := checkMemop(m, in, name)
+		addr, err := checkMemop(m, in)
 		if err != nil {
 			return sig{}, err
 		}

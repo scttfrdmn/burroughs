@@ -90,6 +90,26 @@ says what it now requires and what it gives up.
     is guest execution. `validate.signature` is E4 ([#1435](https://github.com/scttfrdmn/burroughs/issues/1435)).
     The default lane's pairing tables are still built per instance. A nested component's core modules still decode
     with the default feature set rather than the configuration's.
+- **The validator reads each instruction's signature from a per-opcode table, and a module's import counts are taken
+  once, at decode** ([#1435](https://github.com/scttfrdmn/burroughs/issues/1435), ADR 0142; E4 of
+  [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). `validate.signature` parsed each instruction's
+  mnemonic every time it met one, and every memory and global access walked the module's import list to count it. R1
+  measured `signature` at 40.4% of a `p3svc` pool instance's CPU samples on janus
+  ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)).
+  - **The table is filled at package init by the derivation that was there** (`deriveForm`, which is `signature`'s
+    parse with the module taken out, and `naturalWidth` and `atomicAccess`), once per row of every region the
+    authority's tables define. So it is derived, not transcribed. A row stores its signature at both address types,
+    and `checkMemop`'s per-opcode facts, so a load or store allocates nothing and `checkMemop` takes no name.
+  - **`binary.Module` carries its import count per kind**, taken at the end of `DecodeModule` after its last
+    verdict, so nothing writes a decoded module afterwards (ADR 0141's sharing). Every `Imported*` accessor and
+    `DefinedFunc` read it, and so does the interpreter's `resolveCall` on every call. A module `DecodeModule` did not
+    finish, such as a test's struct literal, walks `Imports` as before.
+  - **Witnesses:** `TestTheSignatureTableAgreesWithTheDerivationItReplaced` keeps main's per-instruction derivation as
+    its oracle and agrees with the table over every prefix byte and opcode to 0x1ff, 591 rows under six module shapes
+    and 54 immediates each. `TestImportCountsAreTakenOnceAtDecodeForEveryKind` decodes a module importing every kind.
+    Neuters are recorded at their sites: one corrupted table entry fails the equivalence test and five board rows,
+    and a function-import count one too many misresolves `resolveCall`'s callees and fails 1969 board rows.
+  - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
 
 - **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
   than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
