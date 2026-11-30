@@ -139,6 +139,29 @@ allocs/op on `ServeBigBody/fixture=p3svc` read +1.38% (p=0.041) on a spread of �
 - **The witness changed with the design.** `TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined` gained `local.set` and `local.tee` rows on an empty stack, since those sites no longer call the guards it asks directly. Two neuters, recorded at the test: the i32 arithmetic arm returning `numUnderflow(1)` where it tests for 2 fails its row alone and leaves the board green; `lacksNum` as `<=` fails the four equal-depth rows, and the board reads 8503 pass and 55268 fail.
 - **The re-measure is the coordinator's**, on janus: ADR 0146's implementation against this build, for forecast 4's row, and main against it, for the slice.
 
+### The re-measure, on janus: every forecast line holds
+
+janus.local, pueue `measured` group, **task 290**, 0 tasks running at submit, 4598f7a8 (ADR 0146's implementation) → 24dbaa63 (this build, repaired), `--bench Serve[HBP] --benchtime 3s --rounds 10 --null`. The null arm reads `~` on every row. sec/op, n=10, p=0.000:
+
+| row | 4598f7a8 | 24dbaa63 | delta |
+|---|---|---|---|
+| ServeHelloRequest p3serve | 758.5µ | 742.9µ | **−2.06%** |
+| ServeHelloRequest p3svc | 7.258m | 6.911m | −4.79% |
+| ServeBigBody p3svc | 645.2m | 610.4m | −5.39% |
+| ServeBigBody p3serve | 833.2m | 716.4m | −14.02% |
+| ServeP3svcRoute proxy | 243.5m | 224.9m | −7.66% |
+| ServeP3svcRoute proxy-post | 26.79m | 25.62m | −4.35% |
+| geomean | 25.20m | 23.85m | −5.36% |
+
+1. `/big` p3serve falls by at least 4%: **−14.02%**, held, at the high end of the expected 6–15%.
+2. `/proxy` falls by at least 4%: **−7.66%**, held.
+3. `/big` p3svc falls by at least 2%: **−5.39%**, held, and by less than either of the two above, so the order holds.
+4. No Serve row rises by more than 2%: **held.** Every row falls, and the hello row that broke the first build now falls 2.06%. B/op and allocs/op move by at most 0.05% where benchstat flags them.
+
+The repair did more than recover the row: `/big` p3serve's fall went from 5.11% on the first build to 14.02%. That fits the cause read above, since the slow blocks left the hot code and the next pop's bounds check went with them, but the cause is still read from the code, not measured.
+
+**The slice as merged**, task 291, 09170b69 → 24dbaa63, same protocol: `/big` p3svc **−19.12%**, `/proxy` **−21.81%**, `/big` p3serve **−23.11%**, `ServeHelloRequest` p3serve −7.89% and p3svc −16.83%, geomean **−17.68%**, no row up. The compound forecast (at least 8%, 6% and 5%, and no row above +2%) holds. arm64 is unmeasured, because orion does not resolve.
+
 ## Rollback
 
 Revert the implementation commit: the error is built inside `needNum` and `needRef` again. The declined half has nothing to roll back.

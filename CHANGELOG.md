@@ -203,8 +203,10 @@ says what it now requires and what it gives up.
     bytes. Its hot rows fell (BigBody `p3serve` −5.11%, `/proxy` −6.60%, BigBody `p3svc` −4.15%), and
     `ServeHelloRequest/fixture=p3serve`, cold interpretation, rose **+2.67%** against a forecast of at most +2%. A stack
     hypothesis was tested and refuted under amd64 emulation (both builds grow the request goroutine to 128 KiB). The
-    repair above is this build; its re-measure on janus is owed. The slice, first build against main (task 289):
-    `/big` p3svc −18.29%, `/proxy` −21.24%, `/big` p3serve −15.07%, geomean −15.76%, no row up.
+    repair above is this build. **Re-measured on janus** (task 290, against ADR 0146's build): every forecast line
+    holds. `ServeHelloRequest/fixture=p3serve` −2.06%, BigBody `p3serve` −14.02%, `/proxy` −7.66%, BigBody `p3svc`
+    −5.39%, no row up. **The slice against main** (task 291): `/big` p3svc −19.12%, `/proxy` −21.81%, `/big` p3serve
+    −23.11%, geomean −17.68%, no row up.
   - **Not changed:** `local.get`, and integer arithmetic, which still call `frame.getLocal` and `binI32`/`binI64`; and
     the second pop's bounds check.
   - **Plain stores to an unshared memory are not taken.** ADR 0054 (stamped) keeps every aligned access atomic because
