@@ -61,10 +61,13 @@ package burroughs
 // **They do not slow `make check`.** `go test` runs no benchmark without -bench, and no workflow passes -bench
 // (internal/testenv's inventory). Run them as
 //
-//	go test -run '^$' -bench Serve -benchmem -count 10 .
+//	go test -run '^$' -bench Serve -benchmem -benchtime 3s -count 10 .
 //
 // where Serve selects this file's rows and no other benchmark in the package. A measured figure goes through pueue's
-// `measured` group (CLAUDE.md's lab section).
+// `measured` group (CLAUDE.md's lab section), and an A/B passes ab.sh `--pkg . --bench Serve --benchtime 3s`. The
+// baseline on #1423 ran at 3s. At the default 1s, p3svc's warm rows were bimodal on janus: in 3 of 10 counts its hello
+// took about 10% longer, and benchstat gave it ±11% (task 278). At 3s its hello read ±1% (task 279), though config,
+// with 2 slow counts of 10, still read ±7%.
 
 import (
 	"bytes"
