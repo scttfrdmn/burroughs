@@ -1452,7 +1452,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 		// alignment is deliberately not retained, being a validation constraint with no
 		// execution semantics. The width, signedness and slot type come from `memops`,
 		// whose rows are cross-checked against the generated table's mnemonics rather
-		// than hand-asserted (memop.go).
+		// than hand-asserted (memop.go), read through the array derived from it (ADR 0145).
 
 		case 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
 			0x30, 0x31, 0x32, 0x33, 0x34, 0x35,

@@ -139,3 +139,83 @@ func parseMemopMnemonic(name string) (memop, bool) {
 	}
 	return m, true
 }
+
+// TestTheMemopArrayAgreesWithTheMapItWasDerivedFrom is ADR 0145's equivalence witness: `memopFor`, which
+// `memAccess` reads, answers exactly what `memops[op]` answered, for every opcode a `binary.Instr` can carry
+// into the family's arm and for every one it cannot.
+//
+// **The map is the oracle, and it is not this test's own derivation.** Its rows are checked against the generated
+// opcode table's mnemonics by TestMemopTableAgreesWithMnemonics above, so agreement here carries that check to
+// what the dispatch loop now reads. The domain is the whole 9-bit opcode space plus `uint32`'s extremes and the
+// span's two neighbours: the family's case list in `runFrame` names 23 opcodes, and the array answers every
+// other one too, which is where an off-by-one in its origin or its length would land.
+func TestTheMemopArrayAgreesWithTheMapItWasDerivedFrom(t *testing.T) {
+	ops := []uint32{memopFirst - 1, memopFirst + uint32(len(memopByOp)), 1 << 31, ^uint32(0)}
+	for op := range uint32(0x200) {
+		ops = append(ops, op)
+	}
+	present := 0
+	for _, op := range ops {
+		got, gotOK := memopFor(op)
+		want, wantOK := memops[op]
+		if gotOK != wantOK || got != want {
+			t.Errorf("opcode %#x: the array answers %+v (present %t), the map %+v (present %t)",
+				op, got, gotOK, want, wantOK)
+		}
+		if gotOK {
+			present++
+		}
+	}
+	// Exact, for TestMemopTableAgreesWithMnemonics' reason: the count is knowable, and a floor would stay green
+	// through a lost row. Each family opcode appears once in `ops`.
+	if present != len(memops) || present != 23 {
+		t.Errorf("the array answers %d opcodes, the map has %d rows, want 23 of each", present, len(memops))
+	}
+}
+
+// TestMemAtAnswersWhatMemoryForAnswers is ADR 0145's second witness: the slot read `memAccess` makes first gives the
+// memory `memoryFor` gives wherever `memoryFor` gives one, and nil exactly where `memoryFor` refuses, so the
+// fallback to it reaches every refusal.
+//
+// The rows are an instantiated module with two memories (multi-memory is default-on), the same instance's slots
+// with the second one left empty (a reserved slot nothing filled, which refuse-at-link makes unreachable through
+// `Instantiate` and which `memoryFor` still answers), and indices past the end, `uint64`'s largest included.
+func TestMemAtAnswersWhatMemoryForAnswers(t *testing.T) {
+	in, trap := instantiate1(t, `(module (memory 1) (memory 2))`)
+	if trap != nil {
+		t.Fatalf("instantiate: %v", trap)
+	}
+	if len(in.mems) != 2 || in.mems[0] == nil || in.mems[1] == nil {
+		t.Fatalf("instantiated with %d memory slots %v, want two filled ones", len(in.mems), in.mems)
+	}
+	holed := &Instance{mod: in.mod, mems: []*memory{in.mems[0], nil}}
+	var filled, refused int
+	for _, row := range []struct {
+		name string
+		in   *Instance
+	}{{"instantiated", in}, {"second slot empty", holed}} {
+		idxs := []uint64{^uint64(0), 1 << 32}
+		for idx := range uint64(len(row.in.mems)) + 2 {
+			idxs = append(idxs, idx)
+		}
+		for _, idx := range idxs {
+			got := row.in.memAt(idx)
+			want, err := row.in.memoryFor("instruction", idx)
+			switch {
+			case err != nil && got != nil:
+				t.Errorf("%s, memory %d: memAt answers %p where memoryFor refuses (%v), so the access would run "+
+					"against a memory memoryFor says is not there", row.name, idx, got, err)
+			case err == nil && got != want:
+				t.Errorf("%s, memory %d: memAt answers %p, memoryFor %p", row.name, idx, got, want)
+			case err == nil:
+				filled++
+			default:
+				refused++
+			}
+		}
+	}
+	// Exact counts: three filled answers (two slots, then one), and every other index refused.
+	if filled != 3 || refused != 9 {
+		t.Errorf("compared %d filled and %d refused answers, want 3 and 9", filled, refused)
+	}
+}

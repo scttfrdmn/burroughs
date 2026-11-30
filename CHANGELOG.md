@@ -147,6 +147,21 @@ says what it now requires and what it gives up.
     postscripts, the second recording that its sentinel check's cost was paid on every frame entry, not only on the
     error return.
 
+- **A load or store reads its width, signedness and slot type from an array, and finds its memory without a call**
+  ([#1436](https://github.com/scttfrdmn/burroughs/issues/1436), ADR 0145; E5 of
+  [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). R1 put `memAccess`'s `memops[ins.Op]` map lookup at 3–7%
+  of the guest-heavy rows' samples on janus ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)), and its
+  memory came from `memoryFor`, which is not inlinable.
+  - **`memopByOp`** is `memops` as an array indexed by opcode, filled at package init from the map, which stays the
+    authority `TestMemopTableAgreesWithMnemonics` checks. On amd64, `memAccess`'s entry indexes it where it spilled its
+    arguments and called `mapaccess2_fast32`.
+  - **`memAt`** reads a filled memory slot inline, and `memoryFor` is asked only about a slot it refuses, so every
+    refusal and its message are unchanged. The bulk, SIMD and atomic families still call `memoryFor`.
+  - **Witnesses:** `TestTheMemopArrayAgreesWithTheMapItWasDerivedFrom`, over the 9-bit opcode space and `uint32`'s
+    extremes, and `TestMemAtAnswersWhatMemoryForAnswers`. Their neuters are recorded at the sites: one row stored
+    unsigned fails 4 board vectors, and a slot read that ignores the index fails 343.
+  - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
+
 - **A warm canon call allocates no caller, a scoped built-in's arguments are lent from its stack, a type a host's WIT
   or a signature fixes is built once, and a served body's buffer is pooled** (ADR 0144, E2b of
   [#1426](https://github.com/scttfrdmn/burroughs/issues/1426)). R1 ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423))
