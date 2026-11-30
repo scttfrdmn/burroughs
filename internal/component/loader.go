@@ -209,8 +209,15 @@ type Section struct {
 }
 
 // Component is a loaded component's structure: the section sequence, the decoded embedded core modules,
-// and the component-level imports and exports. It is the structural view slice 1 produces; it holds no
-// lift/lower state (slice 2).
+// and the component-level imports and exports. It holds no lift/lower state: that is the walk's, per
+// instance.
+//
+// **It is the loaded form every instance of a component is walked from, and nothing writes it after
+// [LoadWithFeatures] returns** (ADR 0141). The root package's `Component` and its serving pool make every
+// instance from one of these ([Component.Instantiate]), so its core modules, ADR 0002's internal form inside
+// them, its type information and its nested components' loaded forms are shared by all of them at once, from
+// several goroutines. Everything an instance writes, the walk creates for it. A field or a cache that is
+// written after load belongs on the walker, not here.
 type Component struct {
 	Version          uint16
 	Sections         []Section
@@ -228,6 +235,37 @@ type Component struct {
 	// Defs is every definition in stream order, each tagged with the index space it adds to — the
 	// structure the cross-sort ordering rule needs (the B.1 finding). The engine walks it in order.
 	Defs []Def
+
+	// nestedForms is each nested component's loaded form, or the error its load gave, in NestedComponents'
+	// order (ADR 0141). They are loaded once, at load, so every walk of this component shares them and none
+	// of them is written after load. The error is kept rather than returned, so the walk reports it where it
+	// always has: at that component's step (walker.componentStep).
+	nestedForms []nestedForm
+}
+
+// nestedForm is one nested component's load: its loaded form, or the error loading it gave.
+type nestedForm struct {
+	c   *Component
+	err error
+}
+
+// loadNested loads every nested component once (ADR 0141), with the default feature set, which is what the walk's
+// `Load` of each used, so nothing a walk reaches changes.
+func (c *Component) loadNested() {
+	c.nestedForms = make([]nestedForm, len(c.NestedComponents))
+	for i, b := range c.NestedComponents {
+		nc, err := Load(b)
+		c.nestedForms[i] = nestedForm{c: nc, err: err}
+	}
+}
+
+// nestedComponent is the i'th nested component's loaded form, or the error its load gave. A Component that
+// LoadWithFeatures did not make (a test's literal) has no forms, so its nested component is loaded here.
+func (c *Component) nestedComponent(i int) (*Component, error) {
+	if i < len(c.nestedForms) {
+		return c.nestedForms[i].c, c.nestedForms[i].err
+	}
+	return Load(c.NestedComponents[i])
 }
 
 // componentVersion is the format version at the pin (Binary.md @ 2e7895c: version 0x000d, layer
@@ -355,6 +393,8 @@ func LoadWithFeatures(b []byte, feats bin.Features) (*Component, error) {
 	if err := c.checkCanonOpts(); err != nil {
 		return nil, err
 	}
+	// Last, once this component is accepted, so a component refused above loads none of its nested ones.
+	c.loadNested()
 	return c, nil
 }
 

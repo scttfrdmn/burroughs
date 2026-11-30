@@ -1108,13 +1108,19 @@ type nestedDef struct {
 // c.Imports or c.Aliases, indexed c.NestedComponents. A middle component that outer-aliased its parent's component
 // after two outer-aliased core modules indexed past the end and panicked, where wasmtime 49.0.3 runs it.
 //
-// NEUTER, run: `Load(w.c.NestedComponents[d.Item])` for every entry but an export again, and both of
-// TestAComponentIsNamedByItsIndexSpace's rows panic with an index out of range.
+// NEUTER, run: `w.c.nestedComponent(d.Item)` for every entry but an export again (it was
+// `Load(w.c.NestedComponents[d.Item])` until ADR 0141), and both of TestAComponentIsNamedByItsIndexSpace's rows panic
+// with an index out of range.
 func (w *walker) componentStep(d Def) error {
 	var nd nestedDef
 	switch d.Section {
 	case SectionComponent:
-		nc, err := Load(w.c.NestedComponents[d.Item])
+		// The nested component's loaded form, made once at load and shared by every walk (ADR 0141). It was
+		// `Load(w.c.NestedComponents[d.Item])`, a decode and validation per walk, so per pool instance.
+		//
+		// NEUTER, run: that `Load` here again, and TestInstancesOfOneLoadedFormShareItAndOwnTheirState finds each
+		// instance's nested component, and the core module inside it, a load of its own.
+		nc, err := w.c.nestedComponent(d.Item)
 		if err != nil {
 			return fmt.Errorf("component: nested component %d: %w", d.Item, err)
 		}
@@ -1556,12 +1562,27 @@ func InstantiateWithHost(bytes []byte, h *Host) (*Instantiated, error) {
 }
 
 // InstantiateWithHostFeatures is InstantiateWithHost with the caller's feature set for the
-// component's core modules (ADR 0088).
+// component's core modules (ADR 0088). It loads the component and makes one instance of it, which is
+// [LoadWithFeatures] and then [Component.Instantiate].
 func InstantiateWithHostFeatures(bytes []byte, h *Host, feats bin.Features) (*Instantiated, error) {
 	c, err := LoadWithFeatures(bytes, feats)
 	if err != nil {
 		return nil, err
 	}
+	return c.Instantiate(h)
+}
+
+// Instantiate makes an instance of an already-loaded component against a real host (ADR 0141): it walks the loaded
+// form, instantiating every core module and binding every import and export, and returns the instance. It neither
+// decodes nor validates anything, so a component loaded once can be instantiated many times, from several
+// goroutines at once. That is how the root package's `Component` and its serving pool make their instances.
+//
+// Every instance shares c's core modules, with ADR 0002's internal form inside them, its type information and its
+// nested components' loaded forms, none of which anything writes after load. Everything an instance writes is its
+// own: its core instances' memories, tables and globals, its handle tables, its Threads and agents, its run slot,
+// and h. A Host carries a run's exit and its stdin, so each instance is given one of its own, as the serving pool
+// gives each (ADR 0137).
+func (c *Component) Instantiate(h *Host) (*Instantiated, error) {
 	// A preopen that names no directory is the embedder's mistake, refused before anything runs (ADR 0133).
 	if perr := h.checkPreopens(); perr != nil {
 		return nil, perr
@@ -1573,6 +1594,10 @@ func InstantiateWithHostFeatures(bytes []byte, h *Host, feats bin.Features) (*In
 	}
 	return newInstantiated(w), nil
 }
+
+// Loaded is the loaded form this instance was walked from (ADR 0141), which every instance of one loaded component
+// shares. It is for the witnesses that hold that sharing, and nothing may write through it.
+func (in *Instantiated) Loaded() *Component { return in.w.c }
 
 // Call invokes a component export by name. For run() (no params, empty result) this drives the guest;
 // with the stub host, reaching a wasi import returns the refusal. Value-carrying exports are a later

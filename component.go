@@ -341,7 +341,19 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 	if ferr != nil {
 		return nil, ferr
 	}
-	in, err := component.InstantiateWithHostFeatures(wasm, host(c.Stdin), feats)
+	// **Loaded once, from bytes this Component owns, and every instance is walked from that loaded form** (ADR 0141):
+	// its own, and each one Handler's pool serves a request on. Its core modules alias the clone and not the caller's
+	// slice, so an embedder writing to wasm afterwards reaches no instance.
+	//
+	// NEUTER, run: load from wasm in place of own, here and in LoadComponent, and
+	// TestAComponentsInstancesShareItsLoadedFormAndNotItsState's instance made after the caller's slice is cleared reads
+	// its memory word as 0.
+	own := bytes.Clone(wasm)
+	loaded, err := component.LoadWithFeatures(own, feats)
+	var in *component.Instantiated
+	if err == nil {
+		in, err = loaded.Instantiate(host(c.Stdin))
+	}
 	if err != nil {
 		// #1162's two verdicts, and #1134's canon option — see ComponentConfig.Run.
 		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) {
@@ -370,13 +382,16 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 		return nil, err
 	}
 	// Each instance a request is served on is this configuration's, with an empty stdin: two instances reading one
-	// reader would split it between them (ADR 0137).
+	// reader would split it between them (ADR 0137). It is walked from the loaded form, so it decodes and validates
+	// nothing (ADR 0141).
 	//
 	// NEUTER, run: make them on a bare host instead, and TestHandlerInstancesTakeTheComponentsConfiguration's granted
 	// row reads "send: err ErrorCode::HttpRequestDenied".
-	own := bytes.Clone(wasm)
+	// NEUTER, run: make them with `component.InstantiateWithHostFeatures(own, host(nil), feats)` again, a load per
+	// spawn, here and in LoadComponent, and both of TestAComponentsInstancesShareItsLoadedFormAndNotItsState's rows fail
+	// at the shared loaded form.
 	return &Component{in: in, spawn: func() (*component.Instantiated, error) {
-		return component.InstantiateWithHostFeatures(own, host(nil), feats)
+		return loaded.Instantiate(host(nil))
 	}}, nil
 }
 
@@ -521,8 +536,15 @@ func LoadComponent(wasm []byte) (*Component, error) {
 			"component (the gate is on by default as of the 2026-09-11 flip)",
 			ErrGated, componentsGateEnv)
 	}
-	h := component.NewHost(io.Discard, io.Discard, nil)
-	in, err := component.InstantiateWithHost(wasm, h)
+	// Loaded once from this Component's own bytes, as ComponentConfig.LoadComponent loads (ADR 0141). The decode's
+	// feature set is the default one read here, for its own instance and every one Handler's pool makes: until ADR 0141
+	// each pool instance read the default again when it decoded.
+	own := bytes.Clone(wasm)
+	loaded, err := component.Load(own)
+	var in *component.Instantiated
+	if err == nil {
+		in, err = loaded.Instantiate(component.NewHost(io.Discard, io.Discard, nil))
+	}
 	if err != nil {
 		// #1162's two verdicts, and #1134's canon option — see ComponentConfig.Run.
 		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) {
@@ -559,9 +581,8 @@ func LoadComponent(wasm []byte) (*Component, error) {
 		}
 		return nil, err
 	}
-	own := bytes.Clone(wasm)
 	return &Component{in: in, spawn: func() (*component.Instantiated, error) {
-		return component.InstantiateWithHost(own, component.NewHost(io.Discard, io.Discard, nil))
+		return loaded.Instantiate(component.NewHost(io.Discard, io.Discard, nil))
 	}}, nil
 }
 

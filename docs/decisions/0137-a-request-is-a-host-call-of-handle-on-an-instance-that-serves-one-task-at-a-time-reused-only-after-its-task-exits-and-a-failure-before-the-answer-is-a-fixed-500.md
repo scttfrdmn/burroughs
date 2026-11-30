@@ -237,3 +237,7 @@ A scratch driver read three more facts, none of them in the reading:
   - With an abort armed for an empty body, it fails 10 of 10 at sent-empty's first request, and so does the sent-empty row.
 - **`TestTheLastDeclaredBytesAreCutWhenTheirFlushFails`**: `copyBody` with a writer whose flush fails. With the check dropped, it reads the body whole.
 - **`TestAFixedLengthResponseItsClientCutsIsNotDelivered`** keeps the cut-body rule: the guest's write is told its reader has gone, its trailers are not taken, the future resolves `err(connection-terminated)`, and the instance is closed. It passes under the stop's neuter, as it should, since its client goes before the declared length is reached.
+
+## Postscript, 2026-11-29 — instances are no longer made by parsing the bytes again, and this is a pointer
+
+The named limit under Consequences, *"Instances are made by parsing the component's bytes again; a loaded component shared by its instances would parse once"*, no longer holds. [ADR 0141](0141-a-component-is-decoded-and-validated-once-and-every-instance-a-component-makes-is-walked-from-that-one-loaded-form-which-nothing-writes-after-load.md) (#1425) loads a component once and walks every instance the pool makes from that loaded form. Each instance is still made from the component's configuration with a host of its own, as The pool says. The limit is left as written above, as a record. This changes no commitment of this ADR, so it carries no stamp.
