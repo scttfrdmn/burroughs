@@ -192,3 +192,48 @@ It reverses no stamped ADR and adds no surface. Close's posture, a bounded wait 
 The two end-to-end witnesses were also run with both orders forced by an experiment, since reverted, that held every Read and every body's recording until Close's let-go. Without the repair, both reached their bounds, with forever and echo parked. With it, both passed. After the repair, under the same load and `-race`, the two Close witnesses failed none of 240 runs (`TestCloseEndsEveryServedTaskAndItsGoroutine` and `TestCloseEndsATaskAwaitingTheTrailersOfABodyItStoppedReading`, 120 each).
 
 **A limit read from the code and not driven.** Close's let-go is a delivery, and a delivery waits for the run slot (`deliverHTTP`). So a guest that has answered and then computes without yielding holds Close inside step 2, before its bounded wait starts. That wait is abandoned only by `producerStop`, which closes at step 4. It is the shape [#1398](https://github.com/scttfrdmn/burroughs/issues/1398) names for `acquireRun`. No p3serve row computes after its answer.
+
+## Postscript, 2026-11-29 — a client gone after a fixed-length response's last declared byte has not cut it, and this is a postscript rather than an edit
+
+**What was found.** F14 on the fork ([#1427](https://github.com/scttfrdmn/burroughs/issues/1427)) gave a Go guest's short responses a `Content-Length`. On Burroughs `88433c3`, 12 of 12 such responses that their client read whole resolved `response.new`'s transmission future `err(connection-terminated)`, and 9 of 9 chunked ones resolved `ok`. So the pool closed the instance after each fixed-length response, and the next request paid a fresh instance ([#1434](https://github.com/scttfrdmn/burroughs/issues/1434)). No row read the future before: p3serve's guest dropped it, so the code's three outcomes were Burroughs' own, none read on wasmtime.
+
+**What the oracle does.** p3serve gains a `transmitted` helper. Its guest writes the whole body, ends it, writes its trailers as none, awaits the future, and says on stderr whether its body and trailers were taken and what the future resolved to. wasmtime 49.0.3 serve (`--max-instance-reuse-count 1`) read four rows the same, 10 of 10, and the reading was committed before the engine code:
+
+| row | client | wasmtime |
+|---|---|---|
+| sent-fixed | `Connection: close`, reads 5 `Content-Length` bytes, closes | body whole, trailers taken, `ok` |
+| sent-fixed-held | the same response, the connection held until the guest's line | the same |
+| sent-empty | `Content-Length: 0`, `Connection: close`, closes | the same |
+| sent-chunked | chunked, `Connection: close`, closes | the same |
+
+A scratch driver read three more facts, none of them in the reading:
+
+- **A body its client cuts** (the fixture's `sent-cut`, 4 MiB declared, 256 KiB read) resolves `ok` with its trailers taken, 10 of 10 for each kind of client.
+- **Trailers resolved as an error** (a scratch guest) resolve the future `ok`, in each of the 7 of 10 runs whose line could be read. The other 3 were interleaved with wasmtime's own error log.
+- **A guest that awaits the future before writing any body is never answered**, 3 of 3. So wasmtime resolves the future after the body, not at the answer.
+
+**The cause.** `copyBody`'s `context.AfterFunc` abort stayed armed after the last declared byte was written. A client that has read a `Content-Length` response whole may close at once. Go's server sees the close, cancels the request's context, and the abort stops the body's Read, which checks a stop before the guest's end. So a response whose every byte had been written was read as a client gone mid-body. A chunked response cannot lose the race, because its client cannot finish before the final chunk, which net/http writes at the handler's return. On Burroughs `fee9f2b5`, sent-fixed read `err(connection-terminated)` in 19 of 20 runs, and sent-empty, driven alone, in 10 of 10.
+
+**The repair** (`copyBody`, `declaredLength`). The declared length is read as net/http's `WriteHeader` reads it.
+
+- **The abort is stopped before the Write of the last declared byte.** From that Write on, the body is read on to the guest's own end and its trailers taken, as for a client that stays, which is wasmtime's reading in both cases.
+- **An empty fixed-length body arms no abort.** It is whole at its head, which respond has flushed before the copy starts, and an abort armed on a context already done starts at once.
+- **A departure before the stop still cuts the body**, because the abort has started already. A failed Write still cuts it, and so does a failed flush of the last bytes, which no later write would report.
+
+**What it changes of the choices above, and why a postscript.** The rule *"for a client gone after the answer … drops the host's reader of the body"* now holds for a client gone before the last byte a fixed-length response declares is written. After that byte, the client's going is not an event for the body. So such a response finishes cleanly, and its instance is reused. The disconnect rule is this ADR's own mechanism, not the stamped surface. The repair reverses no stamped ADR and adds no surface. This ADR is accepted, so its rule is amended here, not in place.
+
+**Kept as named divergences, now read.** For a cut body Burroughs resolves `err(connection-terminated)` and drops the trailers' reader, and for error trailers it resolves the trailers' own code. wasmtime resolves `ok` for both. The codes are kept because a response that did not arrive whole was not delivered. This slice's brief also ordered ADR 0137's rules for a cut body and an error trailer kept.
+
+**Limits read from the code, not driven:**
+
+- **Delivered means written to the connection without error.** A client gone in the instant between the stop and the last Write is read as delivered if no Write or Flush reports its departure. A server's write can know no more than that.
+- **The guest's end is waited for after the client has gone.** A guest that writes every declared byte and then holds its stream open keeps ServeHTTP until it ends the stream, its task ends, or Close lets the body go. This was already so for a client that stays, and the instance is held to the task's exit either way.
+- **A declared length never reached is unchanged:** a HEAD response whose guest writes no body is one. No HEAD row was read on wasmtime.
+
+**Witnesses, each with its neuter run:**
+
+- **`TestAFixedLengthResponseReadWholeIsDeliveredAndItsInstanceReused`** sends sent-fixed and sent-empty ten times each, one after another on one instance. Each must resolve `ok` and leave the instance idle, with both `gate:cm-threads` states.
+  - With the stop dropped, it fails 10 of 10 at sent-fixed's first request, and TestP3ServeMatchesWasmtime's sent-fixed row fails 9 of 10. That one-drive row passed once, so the witness's repetition is what makes the neuter decisive.
+  - With an abort armed for an empty body, it fails 10 of 10 at sent-empty's first request, and so does the sent-empty row.
+- **`TestTheLastDeclaredBytesAreCutWhenTheirFlushFails`**: `copyBody` with a writer whose flush fails. With the check dropped, it reads the body whole.
+- **`TestAFixedLengthResponseItsClientCutsIsNotDelivered`** keeps the cut-body rule: the guest's write is told its reader has gone, its trailers are not taken, the future resolves `err(connection-terminated)`, and the instance is closed. It passes under the stop's neuter, as it should, since its client goes before the declared length is reached.

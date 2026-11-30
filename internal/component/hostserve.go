@@ -561,6 +561,7 @@ func (s *HTTPServer) respond(w http.ResponseWriter, r *http.Request, rc *http.Re
 		}
 		head[http.CanonicalHeaderKey(g.name)] = vs
 	}
+	declared := declaredLength(head)
 	w.WriteHeader(int(status))
 	// The head leaves at the answer, whatever body follows (p3serve's late and concurrent rows). A client gone is seen
 	// at the body's first write, so the flush's error is not read here.
@@ -600,13 +601,17 @@ func (s *HTTPServer) respond(w http.ResponseWriter, r *http.Request, rc *http.Re
 		}
 		h.hostIO.Broadcast()
 	})
-	whole, label := s.copyBody(w, r, rc, b)
+	whole, label := s.copyBody(w, r, rc, b, declared)
 	h.mu.Lock()
 	h.httpPending--
 	h.mu.Unlock()
 	closeServedBody(b, nil)
 	// The transmission future (response.new's): ok for a response sent whole, the trailers' own code for one they
-	// failed, connection-terminated otherwise. Neither code was read on wasmtime: p3serve's guest drops its future.
+	// failed, connection-terminated otherwise. **ok is wasmtime's reading** for a body read whole, fixed-length or
+	// chunked, whether its client closes or stays (p3serve's sent-* rows, #1434). **The two codes are Burroughs' own**:
+	// wasmtime 49.0.3 resolved ok for a body its client cut part way and for trailers resolved as an error too, each
+	// read by a scratch driver and neither in the reading (ADR 0137's postscript of 2026-11-29), so each is a named
+	// divergence, kept because a response that did not arrive whole was not delivered.
 	sent := resp.sent
 	h.mu.Lock()
 	h.httpPending++
@@ -654,19 +659,59 @@ func closeServedBody(b *httpReqBody, until <-chan struct{}) {
 
 // copyBody copies the guest's body to the writer, flushing after every Read, and then writes its trailers, only for
 // a request whose TE names trailers (hyper's rule, p3serve's trailers and trailers-te rows). It reports whether the
-// body was sent whole, and the code of trailers resolved as an error.
-func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.ResponseController, b *httpReqBody) (whole bool, label string) {
+// body was sent whole, and the code of trailers resolved as an error. declared is the length the response's head
+// declares (declaredLength), or -1.
+func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.ResponseController, b *httpReqBody,
+	declared int64,
+) (whole bool, label string) {
 	// A client gone while the guest writes nothing is told by the request's context, which aborts the Read.
-	stop := context.AfterFunc(r.Context(), b.abort)
+	//
+	// **Only until the last byte a fixed-length response declares is written** (#1434, ADR 0137's postscript of
+	// 2026-11-29). From that Write on the response is whole on the wire, and a client that has read it may go at once,
+	// as one that sent `Connection: close` does. So the abort is stopped before that Write, and the body is read on to
+	// the guest's own end and its trailers taken, as for a client that stays, which is what wasmtime 49.0.3 does in
+	// both cases (p3serve's sent-fixed and sent-fixed-held rows). Left armed, the departure raced the guest's end, and
+	// a response whose every byte was written resolved its transmission future err(connection-terminated) and closed
+	// its instance. A departure before the stop has started the abort already, so the body is cut, ADR 0137's rule for
+	// a client gone mid-body; so is a failed Write, or a failed Flush of the last bytes, which is the client gone
+	// before they left. **An empty fixed-length body is whole at its head**, which respond has flushed already, so its
+	// client may have gone before this runs, and no abort is armed for it at all: one armed on a context already done
+	// starts at once.
+	//
+	// NEUTER, run: drop the stop at the declared length, and
+	// TestAFixedLengthResponseReadWholeIsDeliveredAndItsInstanceReused fails 10 of 10 (5 counts, both cm-threads
+	// states), each at sent-fixed's first request: its future "resolved err ErrorCode::ConnectionTerminated" and its
+	// instance closed, where it wants ok and the instance idle. TestP3ServeMatchesWasmtime's sent-fixed row fails 9 of
+	// 10 the same way, where wasmtime reads ok, and passed once, one drive having lost the race: the first witness's
+	// repetition is what makes it this neuter's place. TestAFixedLengthResponseItsClientCutsIsNotDelivered passes under
+	// it, as it should: its client goes before the declared length is reached, so no stop is made for it. Arm the
+	// abort for an empty body too, and the first witness fails 10 of 10 at sent-empty's first request, and
+	// TestP3ServeMatchesWasmtime's sent-empty row 10 of 10, the same way.
+	stop := func() bool { return false }
+	if declared != 0 {
+		stop = context.AfterFunc(r.Context(), b.abort)
+	}
 	defer stop()
+	var written int64
 	buf := make([]byte, httpBodyBufCap)
 	for {
 		n, err := b.Read(buf)
 		if n > 0 {
+			last := declared >= 0 && written+int64(n) >= declared
+			if last {
+				stop()
+			}
 			if _, werr := w.Write(buf[:n]); werr != nil {
 				return false, "" // the client went away: the reader is dropped by closeServedBody (forever)
 			}
-			_ = rc.Flush() // a failed flush is the next write's
+			written += int64(n)
+			// A failed flush is the next write's, except for the last bytes a length declares, which no write follows.
+			// ErrNotSupported is a writer that cannot flush, whose bytes leave as it writes them.
+			//
+			// NEUTER, run: drop this check, and TestTheLastDeclaredBytesAreCutWhenTheirFlushFails reads the body whole.
+			if ferr := rc.Flush(); ferr != nil && last && !errors.Is(ferr, http.ErrNotSupported) {
+				return false, ""
+			}
 		}
 		if err == nil {
 			continue
@@ -686,6 +731,20 @@ func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.R
 			return false, ""
 		}
 	}
+}
+
+// declaredLength is the body length a response's head declares, read as net/http's WriteHeader reads it: the first
+// Content-Length, a base-10 integer of at least 0, or -1 for none or for one net/http drops as invalid.
+func declaredLength(h http.Header) int64 {
+	cl := h.Get("Content-Length")
+	if cl == "" {
+		return -1
+	}
+	v, err := strconv.ParseInt(cl, 10, 64)
+	if err != nil || v < 0 {
+		return -1
+	}
+	return v
 }
 
 // acceptsTrailers reports whether the request's TE names trailers.
