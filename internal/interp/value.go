@@ -333,6 +333,39 @@ type stack struct {
 	// realloc runs on its caller's own stack, so it marks exactly that agent's calls, and another agent's
 	// built-ins are inside no realloc. The reference's instance-wide flag has no parallel agents to scope.
 	mayNotLeave int
+
+	// The fields below are ADR 0143's, a frame's storage on its stack, and they are last so that every field
+	// above keeps the offset it had.
+
+	// ctrl and ctrlTop are the label array every frame on this stack takes its control labels from, and
+	// the top of the labels below the frame about to enter ([ADR 0143]). `runFrame` works on its labels
+	// through a local view into the array from its top (the section above `roomForLabels` in control.go
+	// says why a view needs nothing else). Only the capacity of `ctrl` is used; its length stays zero.
+	//
+	// **The labels were a local of `runFrame`, nil at entry**, so every call grew them from nothing by
+	// append, and a Go function's entry is a nest of blocks: R1 (#1423) measured that append as 92% of a
+	// warm Go request's bytes. From the array, a run grows it on its first descent and reuses it after.
+	//
+	// **ctrlTop is set by a caller before each call and put back by `enterFrame` after every `runFrame`
+	// return.** A frame unwound by a panic skips the put-back, and the stack is then never run again: every
+	// `recover` on a non-test path ends the run whose stack it unwound. A `recover` that resumed guest code
+	// on this stack, or a pool that reused stacks, would have to restore it first.
+	//
+	// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
+	ctrl    []label
+	ctrlTop int
+
+	// locals is the region every non-tail callee's numeric locals are taken from ([ADR 0143]). `invoke`
+	// takes the callee's window from the top with `takeLocals` and truncates back when the callee has
+	// ended, so a warm call allocates no locals. See `takeLocals` for why growing the region copies nothing.
+	locals []uint64
+
+	// frames and frameTop are the frame structs of this stack's non-tail calls, one per call depth,
+	// allocated the first time a run reaches that depth and reused by every call at it after
+	// ([ADR 0143], `takeFrame`). On the heap, as `newFrame`'s were: see `takeFrame` for why not on
+	// `invoke`'s Go stack.
+	frames   []*frame
+	frameTop int
 }
 
 // frame is a call's local-variable storage: 0002's parallel-array split applied to *locals*
@@ -381,15 +414,35 @@ type frame struct {
 	isV128 []bool
 }
 
-// newFrame allocates a call frame sized for total locals, allocating the reference array and
-// the isRef bitmap only when the function actually declares a reference-typed parameter or
-// local — see frame's own doc comment for why that laziness exists. paramTypes is the callee's
-// declared parameter types (for the isRef bitmap's leading entries) and eachLocal iterates the
-// declared locals beyond them, mirroring exactly the two sources invokeIndex's and invoke's own
+// newFrame allocates a call frame sized for total locals on the heap: the boundary frame
+// `invokeIndex` builds before its stack exists, and a tail callee's (`buildFrame`). Every other
+// frame is `invoke`'s local over a window of its stack's locals region ([ADR 0143], `takeLocals`),
+// and both are filled by initFrame.
+//
+// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
+func newFrame(total uint64, paramTypes []binary.ValType, fn *binary.Func) *frame {
+	f := &frame{}
+	initFrame(f, make([]uint64, total), paramTypes, fn)
+	return f
+}
+
+// initFrame makes f the frame of a call to fn over num, its numeric locals, which must be zero and
+// sized for every parameter and declared local. It allocates the reference array and the isRef
+// bitmap only when the function actually declares a reference-typed parameter or local — see
+// frame's own doc comment for why that laziness exists. paramTypes is the callee's declared
+// parameter types (for the isRef bitmap's leading entries) and fn's local groups are the declared
+// locals beyond them, mirroring exactly the two sources invokeIndex's and invoke's own
 // pre-#196/#197 code read to build `locals` — this is one place doing what both used to do
 // separately, per the one-authority reasoning memoryFor's own doc comment gives.
-func newFrame(total uint64, paramTypes []binary.ValType, eachLocal func(func(idx uint32, vt binary.ValType) bool)) *frame {
-	f := &frame{num: make([]uint64, total)}
+//
+// **The census reads `fn.Locals`' run-length groups directly, not through `Func.EachLocal`**
+// (ADR 0143). The closure it passed `EachLocal` was called through a function value, so escape
+// analysis sent the closure and both counters to the heap: three of the five allocations every
+// call made here. A group is `EachLocal`'s own unit, so this is the same flat reading without
+// materialising it, which is what #138 asks of every reader.
+func initFrame(f *frame, num []uint64, paramTypes []binary.ValType, fn *binary.Func) {
+	*f = frame{num: num}
+	total := uint64(len(num))
 	var refTotal, v128Total uint64
 	for _, p := range paramTypes {
 		if p.IsRef() {
@@ -398,24 +451,26 @@ func newFrame(total uint64, paramTypes []binary.ValType, eachLocal func(func(idx
 			v128Total++
 		}
 	}
-	eachLocal(func(_ uint32, vt binary.ValType) bool {
-		if vt.IsRef() {
-			refTotal++
-		} else if vt == binary.V128 {
-			v128Total++
+	for _, g := range fn.Locals {
+		if g.Type.IsRef() {
+			refTotal += uint64(g.Count)
+		} else if g.Type == binary.V128 {
+			v128Total += uint64(g.Count)
 		}
-		return true
-	})
+	}
 	if refTotal > 0 {
 		f.refs = make([]ref, total)
 		f.isRef = make([]bool, total)
 		for i, p := range paramTypes {
 			f.isRef[i] = p.IsRef()
 		}
-		eachLocal(func(idx uint32, vt binary.ValType) bool {
-			f.isRef[uint64(len(paramTypes))+uint64(idx)] = vt.IsRef()
-			return true
-		})
+		i := uint64(len(paramTypes))
+		for _, g := range fn.Locals {
+			for range g.Count {
+				f.isRef[i] = g.Type.IsRef()
+				i++
+			}
+		}
 		// **Grave #246: a reference local defaults to `ref.null`, and Go's zero `ref` is not
 		// null.** `make([]ref, total)` yields `{Null: false, Addr: 0, Inst: nil}`, which this
 		// package reads as *a funcref to function 0 of the current instance* — see `ref`'s own
@@ -472,12 +527,85 @@ func newFrame(total uint64, paramTypes []binary.ValType, eachLocal func(func(idx
 		for i, p := range paramTypes {
 			f.isV128[i] = p == binary.V128
 		}
-		eachLocal(func(idx uint32, vt binary.ValType) bool {
-			f.isV128[uint64(len(paramTypes))+uint64(idx)] = vt == binary.V128
-			return true
-		})
+		i := uint64(len(paramTypes))
+		for _, g := range fn.Locals {
+			for range g.Count {
+				f.isV128[i] = g.Type == binary.V128
+				i++
+			}
+		}
 	}
+}
+
+// minLocalsRegion is the first array a stack's locals region gets, in words. Small, because a run
+// that makes no call never takes a window and one that makes a few takes a few words; the region
+// doubles from there, so a deep first descent costs a logarithmic number of arrays.
+const minLocalsRegion = 32
+
+// takeLocals reserves the next `total` words of the locals region as a frame's numeric locals,
+// zeroed, and returns them with the mark the caller truncates `st.locals` back to when the frame has
+// ended ([ADR 0143]).
+//
+// **The window is a three-index slice**, so no append through it can reach the next frame's words.
+//
+// **Growing the region makes a new array and copies nothing into it.** Every live frame holds its own
+// window into the array that was current when it was entered, and windows are taken in stack order,
+// so live windows occupy disjoint positions whichever array each is in. The new array's words below
+// `mark` are therefore never read through it, and an old array lives exactly as long as a window
+// into it does.
+//
+// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
+func (s *stack) takeLocals(total uint64) (num []uint64, mark int) {
+	mark = len(s.locals)
+	end := mark + int(total)
+	// NEUTER, run (2026-11-29, darwin/arm64): make([]uint64, mark, end) on every call, and
+	// TestAWarmCallAllocatesNoLabelsOrLocals reads 1.00 allocations a call.
+	if end > cap(s.locals) {
+		s.locals = make([]uint64, mark, max(2*cap(s.locals), end, minLocalsRegion))
+	}
+	s.locals = s.locals[:end]
+	num = s.locals[mark:end:end]
+	// The zero default `make` gave a heap frame, which a reused window does not have.
+	clear(num)
+	return num, mark
+}
+
+// takeFrame is the frame struct for the next non-tail call on this stack: the one this depth used
+// last, or a new one the first time a run reaches the depth ([ADR 0143]). `giveFrame` hands it back.
+//
+// **On the heap, and not a local of `invoke`, which is what the first build of ADR 0143 made it.** A
+// local stays on the Go stack, since neither `enterFrame` nor `runFrame` leaks the pointer, so it costs
+// nothing to allocate, and it was the first suspect when the janus A/B (task 283) read BigBody p3serve
+// 6.39% slower: a darwin CPU profile of that row put more of `getLocal`'s time on the loads through the
+// frame pointer. **That reading did not survive a controlled one.** On a local replica of the row's
+// loop, interleaved ten rounds, a frame on `invoke`'s stack and a frame from here read the same, so
+// darwin/arm64 does not price where the frame is, and the profile's difference was the machine's load.
+//
+// It stays here for amd64's sake, and that reason is an expectation, not a measurement. With the struct
+// on it, the first build's `invoke` had a 0x170-byte amd64 frame against main's 0xd0; from here it is
+// 0x108. So each wasm call moves the Go stack under the frames above it by less than it would, and #1036
+// found janus's hot loop priced by where those frames land. From the heap, the frame is where `newFrame` put it, and a run
+// allocates one per depth it reaches.
+//
+// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
+func (s *stack) takeFrame() *frame {
+	// NEUTER, run (2026-11-29, darwin/arm64): a new(frame) on every call, and TestAWarmCallAllocatesNoLabelsOrLocals
+	// reads 1.00 allocations a call.
+	if s.frameTop == len(s.frames) {
+		s.frames = append(s.frames, new(frame))
+	}
+	f := s.frames[s.frameTop]
+	s.frameTop++
 	return f
+}
+
+// giveFrame hands back the frame `takeFrame` gave out last. A frame with reference locals lets them go
+// here, so a reference a dead frame held is not kept alive until a later call reuses the struct.
+func (s *stack) giveFrame(f *frame) {
+	s.frameTop--
+	if f.refs != nil {
+		f.refs, f.isRef = nil, nil
+	}
 }
 
 // getLocal, setLocal, and teeLocal read/write local index idx, dispatching on the frame's own

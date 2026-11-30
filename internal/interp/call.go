@@ -128,7 +128,10 @@ var trapExhaustion = &Trap{Reason: "call stack exhausted"}
 // compiler-backed engine wants and is **the wrong shape for v0**, for the reason 0002 chose the
 // giant switch: the recursion costs nothing per *instruction*, and the flat form's win is paid at
 // every dispatch. `Invoke`'s own value-stack sizing is what makes the recursion cheap here — the
-// stack is shared across frames, so a call allocates the locals and nothing else.
+// stack is shared across frames, so a call allocates nothing once a run has grown it: since ADR 0143
+// its control labels and numeric locals are on the shared stack beside its operands. This sentence
+// said *"a call allocates the locals and nothing else"*, and it was false twice over until then: the
+// labels were a `runFrame` local grown from nil by append, and the locals were a heap frame.
 //
 // It is stated rather than left implicit because v1's stack switching (contract §7) needs the
 // explicit form: a continuation cannot be captured out of the Go stack. So this shape has a known
@@ -282,11 +285,23 @@ func (in *Instance) importedFunc(idx uint32) (*Extern, error) {
 // `enterFrame` returns without a sentinel, whichever function finally left the results left exactly
 // the results this call's `ft` declares, which is property 4's whole content (the declared results
 // stay the original frame's).
+//
+// **The callee's frame struct is the stack's for this depth and its numeric locals are a window of the
+// stack's region** ([ADR 0143]), so a warm call allocates neither: `newFrame`'s heap frame cost it four
+// allocations. Both are given back after `enterFrame` returns, whatever it returned, which is every way
+// the callee can end but a panic, and a panic ends the run (see `stack.ctrl`). A tail callee keeps its
+// heap frame: `tailFrom` builds it while the dying frame's window is the region's top.
+//
+// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
 func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, depth int) error {
-	locals, err := buildFrame(fn, ft, st)
+	total, err := frameFits(fn, ft, st)
 	if err != nil {
 		return err
 	}
+	locals := st.takeFrame()
+	num, mark := st.takeLocals(total)
+	initFrame(locals, num, ft.Params, fn)
+	popArgs(locals, ft, st)
 	// **The callee's results must be exactly its arity, and the check is here rather than at the
 	// boundary**, because a call's results become the caller's operands: a callee leaving scratch
 	// behind would silently corrupt the caller's stack, where at the boundary `Invoke` merely
@@ -306,7 +321,10 @@ func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, dept
 	// wrong, and a shared counter cannot tell the two apart.
 	numBase, refBase := len(st.num), len(st.refs)
 	wantNum, wantRef := countByArray(ft.Results)
-	if err := in.enterFrame(fn, locals, st, wantNum, wantRef, depth+1); err != nil {
+	err = in.enterFrame(fn, locals, st, wantNum, wantRef, depth+1)
+	st.locals = st.locals[:mark]
+	st.giveFrame(locals)
+	if err != nil {
 		return err
 	}
 	if gotNum, gotRef := len(st.num)-numBase, len(st.refs)-refBase; gotNum != wantNum || gotRef != wantRef {
@@ -317,26 +335,42 @@ func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, dept
 	return nil
 }
 
-// buildFrame pops the callee's arguments off the shared stack into a fresh frame — everything
-// `invoke` does *before* entering, and nothing after.
+// buildFrame pops the callee's arguments off the shared stack into a fresh heap frame — everything
+// a tail call does *before* entering, and nothing after.
 //
 // **Split from entry for 0026's second property (#253): a tail call builds the callee's frame
-// exactly the way a plain call does, and this is that loop rather than a second copy of it.** The
-// reference gets the sharing for free — `eval.ml:282-305` steps the plain opcode and re-tags the
-// resulting `Invoke`, so `:1069`'s `take n vs0` runs once in the source — and a second copy here
-// would be grave #105's shape a third time, this time with the v128 two-slot conversion and grave
-// #246's null fill as the facts to re-derive wrongly.
+// exactly the way a plain call does, and its two halves are the loops `invoke` runs rather than a
+// second copy of them.** The reference gets the sharing for free — `eval.ml:282-305` steps the
+// plain opcode and re-tags the resulting `Invoke`, so `:1069`'s `take n vs0` runs once in the
+// source — and a second copy here would be grave #105's shape a third time, this time with the v128
+// two-slot conversion and grave #246's null fill as the facts to re-derive wrongly. What differs is
+// only where the frame lives: `invoke`'s is its local over a window of the stack's locals region
+// (ADR 0143), and this one is on the heap, because `tailFrom` builds it while the dying frame's
+// window is still the region's top and the frame outlives the `runFrame` that builds it.
 //
 // No receiver, `funcRefTarget`'s reason: building a frame reads the callee's own `fn`/`ft` and the
 // shared stack, and touches no instance state at all. The *entering* is what needs an owner, and
 // keeping that distinction in the signatures is what makes a cross-instance tail call hard to spell
 // wrongly (`enterFrame`, tailcall.go).
 func buildFrame(fn *binary.Func, ft *binary.FuncType, st *stack) (*frame, error) {
+	total, err := frameFits(fn, ft, st)
+	if err != nil {
+		return nil, err
+	}
+	locals := newFrame(total, ft.Params, fn)
+	popArgs(locals, ft, st)
+	return locals, nil
+}
+
+// frameFits checks a callee's frame can be built from the shared stack — the frame ceiling, and both
+// arrays' argument counts — and returns its local count. Nothing is popped and nothing is allocated,
+// so a refusal leaves the stack and the locals region as they were.
+func frameFits(fn *binary.Func, ft *binary.FuncType, st *stack) (uint64, error) {
 	total := fn.TotalLocals() + uint64(len(ft.Params))
 	if total > maxFrameLocals {
 		// `Invoke`'s ceiling, reached from the inside. Same reading: an engine limit, not a
 		// verdict and not a trap.
-		return nil, fmt.Errorf("%w: a called function declares %d locals, and this engine's frame ceiling is %d",
+		return 0, fmt.Errorf("%w: a called function declares %d locals, and this engine's frame ceiling is %d",
 			ErrUnsupported, total, maxFrameLocals)
 	}
 	// **Both arrays' arity is checked before either is popped from**, for `needNum`/`needRef`'s
@@ -349,11 +383,18 @@ func buildFrame(fn *binary.Func, ft *binary.FuncType, st *stack) (*frame, error)
 	// somewhere to put the value.
 	paramNum, paramRef := countByArray(ft.Params)
 	if err := st.needNum(paramNum); err != nil {
-		return nil, err
+		return 0, err
 	}
 	if err := st.needRef(paramRef); err != nil {
-		return nil, err
+		return 0, err
 	}
+	return total, nil
+}
+
+// popArgs pops a callee's arguments off the shared stack into its frame, which `initFrame` has just
+// made: the half of building a frame that `invoke` and `buildFrame` share once `frameFits` has
+// passed.
+func popArgs(locals *frame, ft *binary.FuncType, st *stack) {
 	// **The parameters come off the stack in reverse and land in declaration order**, which is
 	// `eval.ml:1126`'s `List.(rev (map Option.some args) @ map default_value ts)`: `args` is
 	// popped from the top, so reversing it puts parameter 0 in local 0. Filling forward instead
@@ -392,7 +433,6 @@ func buildFrame(fn *binary.Func, ft *binary.FuncType, st *stack) (*frame, error)
 	// value mismatches, 4 `left 5 values`, 1 `left 3 values`). Both lanes, identically. §9 G-3's
 	// rule — the one the *sibling* facts needed, an accept-direction defect the suite scores green
 	// — does not apply to a defect eight vectors report.
-	locals := newFrame(total, ft.Params, fn.EachLocal)
 	for i := len(ft.Params) - 1; i >= 0; i-- {
 		switch {
 		case ft.Params[i].IsRef():
@@ -406,9 +446,10 @@ func buildFrame(fn *binary.Func, ft *binary.FuncType, st *stack) (*frame, error)
 			locals.num[i] = st.popNum()
 		}
 	}
-	// The declared locals are already zero — `make` gives that — and zero is the correct default
-	// for every numeric type (`default_value`). **A ref-typed local is not covered by `make`, and
-	// `newFrame` writes its default explicitly: grave #246.**
+	// The declared locals are already zero — `make` gives that to a heap frame, and `takeLocals`'
+	// clear to a window — and zero is the correct default for every numeric type (`default_value`).
+	// **A ref-typed local is not covered by `make`, and `initFrame` writes its default explicitly:
+	// grave #246.**
 	//
 	// This comment used to say the opposite, and the way it was wrong is worth keeping. It
 	// observed correctly that `locals.refs[i]`'s zero value is `ref{}` — i.e. `ref.func 0`, not
@@ -430,9 +471,8 @@ func buildFrame(fn *binary.Func, ft *binary.FuncType, st *stack) (*frame, error)
 	//     concept and `local_init.wast`'s actual subject, and it is still open.
 	//
 	// One case was closed and the other was not; citing the open one to excuse the closed one made
-	// the whole paragraph read as a deferral. See `newFrame` for the fill and for why it covers
+	// the whole paragraph read as a deferral. See `initFrame` for the fill and for why it covers
 	// the parameter slots redundantly rather than wrongly.
-	return locals, nil
 }
 
 // funcRefTarget resolves a non-null funcref to the `(instance, defined function)` pair that owns

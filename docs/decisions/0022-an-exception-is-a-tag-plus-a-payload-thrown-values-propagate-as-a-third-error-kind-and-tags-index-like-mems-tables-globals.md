@@ -259,3 +259,14 @@ threading a fourth concern through code already carrying three interleaved ones.
 - **`ref.eq` remains unimplemented for every reference kind in this engine** (no `0xfb` GC
   dispatch exists yet, per 0020's own opening question) — this ADR adds nothing to that debt for
   exnrefs specifically, since the reference itself declines to define the comparison.
+
+## Postscript, 2026-11-29 — "the local `ctrl`" is still a local, now a view into its stack's label array
+
+Option B's *"matched against the local `ctrl` at each level"* still describes the code: `ctrl` is a local
+of `runFrame`, and `raiseOrCatch` is handed it. Since
+[ADR 0143](0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md)
+its array is a label array the stack owns, and a frame's view starts above its caller's labels, at a top
+the caller sets before the call. A callee writes only above that top, so each level still matches against
+exactly the labels lexically inside its own body. ADR 0143's first build made `ctrl` the stack's array
+itself, read through the stack at each level; its measured A/B is why that changed. What this record
+decided is unchanged, so this is a postscript and the text above is left as written.
