@@ -109,7 +109,8 @@ says what it now requires and what it gives up.
     and 54 immediates each. `TestImportCountsAreTakenOnceAtDecodeForEveryKind` decodes a module importing every kind.
     Neuters are recorded at their sites: one corrupted table entry fails the equivalence test and five board rows,
     and a function-import count one too many misresolves `resolveCall`'s callees and fails 1969 board rows.
-  - Every board figure is unchanged, in the default lane and every gate lane. The measured A/B on janus is owed.
+  - Every board figure is unchanged, in the default lane and every gate lane. **Measured on janus** at E4's own base
+    (task 282): a p3svc load falls from 753.9 ms to 387.9 ms (−48.6%), with 75.7% fewer allocations.
 
 - **A warm call allocates nothing for its control labels, its numeric locals or its frame** (ADR 0143, E2a of
   [#1426](https://github.com/scttfrdmn/burroughs/issues/1426)). R1 ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423))
@@ -251,7 +252,9 @@ says what it now requires and what it gives up.
     `TestConcurrentCanonCallsOnOneInstanceShareNothing`; and in `internal/component` by
     `TestAWarmHostCallBuildsNoCanonType`, `TestTaskReturnLiftsByTheTypeItWasBoundWith` and
     `TestAServedBodysBufferIsNotMadePerResponse`. Each neuter is recorded at its site. The board is unchanged in both
-    lanes. The measured A/B on janus, against the forecast ADR 0144 registers, is owed.
+    lanes. **Measured on janus** (task 285, against main at 09170b69), every forecast line ADR 0144 registers holds:
+    `ServeHelloRequest/fixture=p3serve` −14.11% sec/op, −75.53% allocs/op and −60.59% B/op; `fixture=p3svc` −23.93%
+    B/op; the largest time rise +0.93%.
 
 - **The TCP test peer survives a stray connection, and a closed-port row whose port was taken is asked again rather
   than failed** ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410)). `startPeer`'s drain mode closed
