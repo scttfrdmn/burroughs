@@ -505,9 +505,9 @@ func eightHolds(t *testing.T, gate string, ceiling int) {
 	waitNoneServing(t, a.srv)
 	const n = 8
 	shared := ceiling >= n
-	holds := make([]*sent, n)
-	for i := range holds {
-		holds[i] = openHold(t, a.serveArm, i+1)
+	holds := make([]*sent, 0, n+1)
+	for i := range n {
+		holds = append(holds, openHold(t, a.serveArm, i+1))
 		on := 1
 		if !shared {
 			on = i + 1

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -151,7 +152,7 @@ func TestF15ClientReadsTheCommittedReadings(t *testing.T) {
 
 func f15Say(out io.Writer, format string, args ...any) { fmt.Fprintf(out, format+"\n", args...) }
 
-func f15Sum(b []byte) string { h := sha256.Sum256(b); return fmt.Sprintf("%x", h[:8]) }
+func f15Sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:8]) }
 
 func f15Pattern(n int, seed byte) []byte {
 	b := make([]byte, n)
@@ -219,8 +220,8 @@ func f15Show(w io.Writer, label string, resp *http.Response, err error, headers 
 
 func f15Stream(out io.Writer, c *http.Client, base, label string) {
 	pr, pw := io.Pipe()
-	req, _ := http.NewRequest("POST", base+"/stream", pr)
-	resp, err := c.Do(req)
+	req, _ := http.NewRequest(http.MethodPost, base+"/stream", pr)
+	resp, err := c.Do(req) //nolint:bodyclose // closed below, after the first chunk's read and the rest's
 	if err != nil {
 		f15Say(out, "%s: error %s", label, f15Kind(err))
 		pw.Close()
@@ -272,7 +273,7 @@ func (h *f15Hold) await(deadline time.Time) string {
 func f15Open(c *http.Client, base string, k int) *f15Hold {
 	pr, pw := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("%s/hold?k=%d", base, k), pr)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/hold?k=%d", base, k), pr)
 	h := &f15Hold{k: k, pw: pw, cancel: cancel, out: make(chan string, 1)}
 	go func() {
 		var b strings.Builder
@@ -315,7 +316,7 @@ func f15Client(base, stateDir string, parked func(n int) bool) []byte {
 	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, ExpectContinueTimeout: p3serveGuard}}
 	defer c.CloseIdleConnections()
 
-	resp, err := c.Get(base + "/hello")
+	resp, err := c.Get(base + "/hello") //nolint:bodyclose // f15Show closes it, as at every call below
 	f15Show(&out, "GET /hello, before the holds", resp, err, "Content-Type")
 
 	const n = 8
@@ -342,7 +343,7 @@ func f15Client(base, stateDir string, parked func(n int) bool) []byte {
 		last = (first + 1) % n
 	}
 
-	resp, err = c.Get(base + "/hello")
+	resp, err = c.Get(base + "/hello") //nolint:bodyclose // f15Show closes it
 	f15Show(&out, "GET /hello, while the holds are parked", resp, err, "Content-Type")
 	f15Stream(&out, c, base, "POST /stream, while the holds are parked")
 
@@ -350,7 +351,7 @@ func f15Client(base, stateDir string, parked func(n int) bool) []byte {
 	holds[last].pw.Close()
 	f15Say(&out, "the last hold to park: its client goes")
 	fmt.Fprint(&out, holds[last].await(time.Now().Add(p3serveGuard)))
-	resp, err = c.Get(base + "/holdstatus")
+	resp, err = c.Get(base + "/holdstatus") //nolint:bodyclose // f15Show closes it
 	f15Show(&out, "GET /holdstatus", resp, err, "Content-Type")
 
 	holds[first].release()
@@ -393,24 +394,24 @@ func f15Client(base, stateDir string, parked func(n int) bool) []byte {
 	f15Stream(&out, c, base, "POST /stream")
 
 	for _, te := range []bool{true, false} {
-		req, _ := http.NewRequest("GET", base+"/trailers-out", nil)
+		req, _ := http.NewRequest(http.MethodGet, base+"/trailers-out", nil)
 		label := "GET /trailers-out without TE"
 		if te {
 			req.Header.Set("TE", "trailers")
 			label = "GET /trailers-out with TE: trailers"
 		}
-		resp, err = c.Do(req)
+		resp, err = c.Do(req) //nolint:bodyclose // f15Show closes it
 		f15Show(&out, label, resp, err, "Content-Type", "Trailer")
 	}
 
 	up := f15Pattern(100_000+7, 0x5a)
-	req, _ := http.NewRequest("POST", base+"/trailers-in", io.MultiReader(bytes.NewReader(up)))
-	req.Trailer = http.Header{"X-Up-Sum": {f15Sum(up)}, "X-Up-Count": {fmt.Sprint(len(up))}}
+	req, _ := http.NewRequest(http.MethodPost, base+"/trailers-in", io.MultiReader(bytes.NewReader(up)))
+	req.Trailer = http.Header{"X-Up-Sum": {f15Sum(up)}, "X-Up-Count": {strconv.Itoa(len(up))}}
 	f15Say(&out, "POST /trailers-in: sending %d bytes sha %s", len(up), f15Sum(up))
-	resp, err = c.Do(req)
+	resp, err = c.Do(req) //nolint:bodyclose // f15Show closes it
 	f15Show(&out, "POST /trailers-in", resp, err, "Content-Type")
 
-	resp, err = c.Get(base + "/cancel")
+	resp, err = c.Get(base + "/cancel") //nolint:bodyclose // closed below, after the line's read
 	if err != nil {
 		f15Say(&out, "GET /cancel: error %s", f15Kind(err))
 	} else {
@@ -418,8 +419,8 @@ func f15Client(base, stateDir string, parked func(n int) bool) []byte {
 		read := make(chan string, 1)
 		go func() {
 			line := make([]byte, len("waiting for the context\n"))
-			n, err := io.ReadFull(resp.Body, line)
-			read <- fmt.Sprintf("%q (%s)", line[:n], f15Kind(err))
+			n, rerr := io.ReadFull(resp.Body, line)
+			read <- fmt.Sprintf("%q (%s)", line[:n], f15Kind(rerr))
 		}()
 		select {
 		case got := <-read:
@@ -429,7 +430,7 @@ func f15Client(base, stateDir string, parked func(n int) bool) []byte {
 		}
 		resp.Body.Close()
 	}
-	resp, err = c.Get(base + "/status")
+	resp, err = c.Get(base + "/status") //nolint:bodyclose // f15Show closes it
 	f15Show(&out, "GET /status", resp, err, "Content-Type")
 
 	var got1xx []int
@@ -439,20 +440,17 @@ func f15Client(base, stateDir string, parked func(n int) bool) []byte {
 		Got100Continue: func() { got100 = true },
 	}
 	body := f15Pattern(70_000, 0xa5)
-	req, _ = http.NewRequestWithContext(httptrace.WithClientTrace(context.Background(), trace), "POST", base+"/continue",
-		bytes.NewReader(body))
+	req, _ = http.NewRequestWithContext(httptrace.WithClientTrace(context.Background(), trace), http.MethodPost,
+		base+"/continue", bytes.NewReader(body))
 	req.Header.Set("Expect", "100-continue")
 	f15Say(&out, "POST /continue: sending %d bytes sha %s", len(body), f15Sum(body))
-	resp, err = c.Do(req)
+	resp, err = c.Do(req) //nolint:bodyclose // f15Show closes it
 	f15Say(&out, "POST /continue: informational %v, 100 Continue %v", got1xx, got100)
 	f15Show(&out, "POST /continue", resp, err, "Content-Type", "Link")
 
-	resp, err = c.Get(base + "/remote")
+	resp, err = c.Get(base + "/remote") //nolint:bodyclose // f15Show closes it
 	f15Show(&out, "GET /remote", resp, err, "Content-Type")
 
 	f15Say(&out, "done")
 	return out.Bytes()
 }
-
-// holdLines is a stdout's lines, without the empty one after its last newline.
-func holdLines(b []byte) []string { return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") }

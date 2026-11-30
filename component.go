@@ -215,8 +215,8 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 			"(the gate is on by default as of the 2026-09-11 flip)",
 			ErrGated, componentsGateEnv)
 	}
-	if err := c.checkMaxInstanceTasks(); err != nil {
-		return 0, err
+	if cerr := c.checkMaxInstanceTasks(); cerr != nil {
+		return 0, cerr
 	}
 	stdout, stderr := c.Stdout, c.Stderr
 	if stdout == nil {
