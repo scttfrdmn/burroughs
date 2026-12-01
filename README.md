@@ -49,9 +49,12 @@ $ ./bin/burroughs serve --addr 127.0.0.1:8080 service.wasm
 Serving HTTP on http://127.0.0.1:8080/
 ```
 
-Each request is a call of the component's `handle`, on an instance of its own, and the component may make outgoing
-requests. `--dir`, `--scratch`, `--inherit-network` and `--allow-ip-name-lookup` grant what they grant to `run`. From
-Go, `Component.Handler()` is an `http.Handler`, served on whatever listener, TLS and timeouts the embedder chooses.
+Each request is a call of the component's `handle`, by default on an instance of its own, and the component may make
+outgoing requests. `--max-instance-tasks N` lets up to N requests share an instance, each joining only while every
+request already in it is waiting, and setting it asserts that the component supports that. `--dir`, `--scratch`,
+`--inherit-network` and `--allow-ip-name-lookup` grant what they grant to `run`. From Go, `Component.Handler()` is an
+`http.Handler`, served on whatever listener, TLS and timeouts the embedder chooses, with
+`ComponentConfig.MaxInstanceTasks` as its ceiling.
 
 ## From Go
 
@@ -99,7 +102,7 @@ it does not show.
 
 ## Status
 
-*Written against `v0.16.0`.*
+*Written against `v0.17.0`.*
 
 - **The threads phase**, v1 (decision 0099). The MVP core suite is green.
 - **On by default:** threads, SIMD, relaxed SIMD, extended constant expressions, tail calls, multi-memory, memory64,
@@ -111,9 +114,12 @@ it does not show.
   `--dir` (read-only) or `--scratch` (writable), the network with `--inherit-network` (TCP and UDP) or
   `--allow-ip-name-lookup`, and outgoing HTTP with `--allow-http`, which `burroughs serve` grants as `wasmtime serve`
   does. A Go service built by the Phase 4 fork for `GOOS=wasip3` runs on it under `burroughs serve`: it serves HTTP
-  through `wasi:http`, reads its configuration from a preopened directory, and makes outgoing requests, and its
-  responses match stock Go's and wasmtime 49.0.3's byte for byte. By default a component executes guest code on one
-  agent at a time.
+  through `wasi:http`, reads its configuration from a preopened directory, makes outgoing requests, streams a response
+  as it writes it, sends and reads trailers, and sees a departed client end its request context. With
+  `--max-instance-tasks 8` it holds eight requests in one instance. Its client's output matches stock Go's byte for
+  byte, except on five lines where it matches wasmtime 49.0.3's. Serve makes every instance from one loaded form, and
+  its cost against v0.16.0 is measured in the [changelog](CHANGELOG.md). By default a component executes guest code on
+  one agent at a time, and a served instance holds one request at a time.
 - **WASI 0.3 across more than one thread** is behind `gate:cm-shared-memory`, off by default
   (`BURROUGHS_CM_SHARED_MEMORY=1`). With it on, a fork-built Go program at GOMAXPROCS 4 runs inside a component on
   four agents at once, and its output matches stock Go's byte for byte. It is a Burroughs-only extension: the
