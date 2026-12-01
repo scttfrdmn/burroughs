@@ -86,6 +86,18 @@ type world struct {
 	// limit of what membership can say.
 	peakLive int
 
+	// executing is how many live agents are executing guest code at this moment, by `ExecutingAgents`'
+	// predicate (`callers > blocked`), and peakExecuting is the most it has been: the high-water mark #1448's
+	// witness reads through `PeakExecutingAgents`. Both move only in `noteExecutingLocked`, which the four
+	// transitions of a caller mark (`enterCall`, `leaveCall`, `enterBlocked`, `unmarkBlocked`) call under the
+	// `mu` each already holds. So the mark is raised at the transition that reaches it, and no interval between
+	// two readings can miss it, which a sampler of `ExecutingAgents` could (grave #1360's rule: a peak is
+	// evidence at a place, never a timed sample).
+	//
+	// Membership does not move the count: `addLocked` admits a thread with no caller, and `retire` removes one
+	// whose callers have all left, so this equals `ExecutingAgents`' walk of `live` at every acquisition of `mu`.
+	executing, peakExecuting int
+
 	// exited is T-5.2's `tid`→terminal-status record: what a `Join` answers for a thread that has
 	// already gone. Nil until the first exit, so an instance that never spawns carries no map.
 	//
@@ -733,6 +745,19 @@ func (w *world) addLocked(t *thread) {
 	}
 }
 
+// noteExecutingLocked moves `executing` across one transition of t's caller marks, and raises `peakExecuting`
+// when it climbs: `was` is whether t was executing guest code before the transition, and t's marks say whether
+// it is after. `mu` held. See `world.executing`.
+func (w *world) noteExecutingLocked(t *thread, was bool) {
+	switch now := t.callers > t.blocked; {
+	case now && !was:
+		w.executing++
+		w.peakExecuting = max(w.peakExecuting, w.executing)
+	case was && !now:
+		w.executing--
+	}
+}
+
 // Stop is contract §3 SP-1's host request: bring every guest thread of this instance to a safepoint,
 // within `deadline`.
 //
@@ -922,7 +947,9 @@ func (t *thread) enterBlocked() {
 	w := t.w
 
 	w.mu.Lock()
+	was := t.callers > t.blocked
 	t.blocked++
+	w.noteExecutingLocked(t, was)
 	stopping := w.resume != nil
 	w.mu.Unlock()
 
@@ -986,7 +1013,9 @@ func (t *thread) unmarkBlocked() {
 	w := t.w
 
 	w.mu.Lock()
+	was := t.callers > t.blocked
 	t.blocked--
+	w.noteExecutingLocked(t, was)
 	w.mu.Unlock()
 }
 
@@ -1036,7 +1065,9 @@ func (t *thread) enterCall() {
 	w := t.w
 
 	w.mu.Lock()
+	was := t.callers > t.blocked
 	t.callers++
+	w.noteExecutingLocked(t, was)
 	w.mu.Unlock()
 }
 
@@ -1067,7 +1098,9 @@ func (t *thread) leaveCall() {
 	w := t.w
 
 	w.mu.Lock()
+	was := t.callers > t.blocked
 	t.callers--
+	w.noteExecutingLocked(t, was)
 	idle := w.releaseIfQuiescent()
 	stopped := w.releaseIfAtSafepoint()
 	w.mu.Unlock()

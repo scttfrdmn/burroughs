@@ -1349,7 +1349,8 @@ func (in *Instance) PeakLiveAgents() int {
 // call (`callers`) and not parked in a host call or a wait (`blocked`). A witness samples it while a guest runs,
 // because `PeakLiveAgents` cannot separate parallel execution from idle Ms. A Go runtime keeps several Ms alive
 // even at GOMAXPROCS = 1 (measured: a peak of 3), and its idle Ms park in a futex wait, which this does not count.
-// It takes `world.mu`, so it is for witnesses, not hot paths.
+// It takes `world.mu`, so it is for witnesses, not hot paths. A sample of it can miss a peak, so a witness that
+// asserts one reads `PeakExecutingAgents`, its exact high-water mark (grave #1360).
 func (in *Instance) ExecutingAgents() int {
 	in.world.mu.Lock()
 	defer in.world.mu.Unlock()
@@ -1360,6 +1361,18 @@ func (in *Instance) ExecutingAgents() int {
 		}
 	}
 	return n
+}
+
+// PeakExecutingAgents is the most of this instance's agents that have executed guest code at once: the high-water
+// mark of what `ExecutingAgents` reports, raised at the transition of a caller mark that reaches it, under the lock
+// that transition holds (`world.executing`). So it is exact where a sampler of `ExecutingAgents` is not: no
+// interval between two readings can hide a peak from it (#1448, grave #1360). A witness reads it once, after the
+// work; it takes `world.mu`. Like `PeakLiveAgents` it is for witnesses, and it is not on the public API, which
+// holds this instance in a named field.
+func (in *Instance) PeakExecutingAgents() int {
+	in.world.mu.Lock()
+	defer in.world.mu.Unlock()
+	return in.world.peakExecuting
 }
 
 // Close is contract §5 H-3's engine shutdown and §2 T-5.4's: terminal, cancelling, *ending every thread*,

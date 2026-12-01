@@ -48,6 +48,17 @@ const (
 
 const t406DeadlockFatal = "fatal error: all goroutines are asleep - deadlock!"
 
+// t406ExecutingFloor is the fewest agents c1alloc requires sampled executing guest code AT ONCE, every 200µs during
+// the run. It was v0.12.0's witness's floor (threads012), derived there by measurement on darwin/arm64, 2026-10-27:
+// the threads012 guest at GOMAXPROCS = 4 sampled 4 in 4 of 4 runs, and its GOMAXPROCS = 1 rebuild 2 in 4 of 4, so
+// 3 sat between them. Peak live agents could not discriminate: the GOMAXPROCS = 1 build reached 3 live agents.
+//
+// **A sampled floor is grave #1360's shape**, and #1448 repaired threads012 for it: its witness now asserts a
+// rendezvous and the engine's exact mark (`interp.Instance.PeakExecutingAgents`). c1alloc still samples: #1448's
+// slice found it and did not repair it, because moving it to the exact mark changes what its floor can
+// discriminate, and that needs its own neuter watched.
+const t406ExecutingFloor = 3
+
 // t406Result is one run's observables.
 type t406Result struct {
 	class   t406Class
@@ -95,9 +106,9 @@ type t406Case struct {
 
 var t406Cases = []t406Case{
 	// Case 1: stop-the-world under load. c1alloc's workers allocate, which is where the fork's runtime can stop
-	// them, and the case requires several agents executing at once, as v0.12.0's witness does (its floor's
-	// derivation is at threads012ExecutingFloor).
-	{name: "c1alloc", floor: threads012ExecutingFloor},
+	// them, and the case requires several agents sampled executing at once (its floor's derivation is at
+	// t406ExecutingFloor).
+	{name: "c1alloc", floor: t406ExecutingFloor},
 	// c1stw's workers spin without allocating. On the fork they are never preempted, so the collections never
 	// complete: #1064's known limit, recorded on #406 with the variants that characterize it.
 	{name: "c1stw", pinned: "#1064", pinnedClass: t406Hung, reportOnly: "#1172"},

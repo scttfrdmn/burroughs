@@ -1,27 +1,47 @@
-v0.12.0's end-to-end witness guest (#1122) — provenance, per clause 2's and clause 3's. The binary is not
-reproducible from this repository alone: it comes from the Phase 4 fork.
+v0.12.0's end-to-end witness guest (#1122), rebuilt on #1448 — provenance, per clause 2's and clause 3's. The
+binary is not reproducible from this repository alone: it comes from the Phase 4 fork.
 
-Fork tree:    github.com/scttfrdmn/wp-phase4 (local), branch wasmpreempt/phase4
-Fork HEAD:    944cfd235088042487b0873555f73d03d0890fac
-Toolchain:    go version go1.28-devel_d147ddc568 Thu Oct 1 17:47:21 2026 -0700 darwin/arm64
-              (the fork's bin/go; the runtime is compiled from the fork tree's src/ at the HEAD above)
-Built on:     darwin/arm64, 2026-10-27
-Guest source: guest.go.txt in this directory (module `threads012`, go 1.26)
+Fork tree:    the Phase 4 fork's local checkout, branch wasip3/e3fx
+Fork commit:  1b803994eda83b36665ef2dffb62a190708510d7
+Toolchain:    go version go1.28-devel_c2c179140a Thu Nov 26 13:25:33 2026 -0800 darwin/arm64
+              (the fork's bin/go, built at c2c179140a; a guest's runtime is compiled from the fork tree's src/,
+              which was at the fork commit above for every build below)
+Built on:     darwin/arm64, 2026-11-30
+Guest source: guest.go.txt in this directory, copied to main.go beside a go.mod reading `module threads012` and
+              `go 1.26`, in a scratch directory outside any checkout
 
   threads012.wasm
-    GOEXPERIMENT=burroughsspawn GOOS=wasip1 GOARCH=wasm $(fork)/bin/go build -o threads012.wasm .
-    sha256: 5313c7795520d4179cf9b84d8714c694b872697ac8db8276e18d101950fa1700
-    bytes:  2595469
+    GOEXPERIMENT=burroughsspawn GOOS=wasip1 GOARCH=wasm $(fork)/bin/go build -trimpath -o threads012.wasm .
+    sha256: 80d9e0f792926e68801c81d8dc51afdc7016ef7e15e0e71745f522ca726d24c4
+    bytes:  2592458
+    Built twice from the same source; the two outputs were byte-identical (cmp).
 
 It imports "burroughs" "spawn", exports mstart, and declares a shared memory: the fork's spawn door, which
 v0.12.0 serves on the public WASIP1 path (internal/wasi/spawn.go).
 
-EXPECTED OUTPUT (stock Go, natively, from the same source, `go run .`):
+EXPECTED OUTPUT (stock Go, natively, from the same source, `go run .` with go1.26.11 darwin/arm64):
+    rendezvous met: 3 of 4 workers spinning at once
     digest 194b925792819171
     workers 4
     gc VERIFIED nodes 50 finalized 0 collections 8
+The engine's stdout for the committed binary was compared with that file by cmp, and was identical. stderr is not
+part of the oracle: it carries the longest spin and the most spinners seen at once, which differ run to run.
 
-NOT runtime.LockOSThread. The first build pinned each worker with LockOSThread; on this fork a locked M that
-needs a new M throws "fatal error: on a locked thread with no template thread". That is a fork-side
-limitation, recorded on #1122. The guest relies on GOMAXPROCS = workers and busy goroutines instead, and the
-engine's live-agent gauge (Instance.PeakLiveAgents) is the evidence that several agents existed.
+THE GOMAXPROCS = 1 NEUTER (not committed). The same source with `runtime.GOMAXPROCS(workers)` replaced by
+`runtime.GOMAXPROCS(1)`, built by the same recipe:
+    source sha256: 34354de3ef30bc965827ee3f936dc7e1e260e210a20df99e5e4e91b5462b142c
+    wasm sha256:   124f5ddc0f08d21e40f8fe4701a67c219d942461db130c2089ffe07a2263ff5a
+    bytes:         2592458
+What it does under the witness is recorded at TestAForkBuiltGoProgramRunsWithRealThreadsThroughThePublicPath.
+
+-trimpath is new with this build. The previous one embedded the build machine's paths, the fork tree's among them;
+this one embeds none, and so reproduces from any directory.
+
+THE PREVIOUS BUILD (#1122, 2026-10-27), replaced because its witness asserted a timed sample (#1448): fork commit
+944cfd235088042487b0873555f73d03d0890fac, toolchain go1.28-devel_d147ddc568, the recipe above without -trimpath,
+sha256 5313c7795520d4179cf9b84d8714c694b872697ac8db8276e18d101950fa1700, 2595469 bytes. Its source had no
+rendezvous, and its stdout was the three lines after the rendezvous line above.
+
+NOT runtime.LockOSThread. #1122's first build pinned each worker with LockOSThread; on that fork commit a locked M
+that needs a new M throws "fatal error: on a locked thread with no template thread". That is a fork-side limitation,
+recorded on #1122. The guest relies on GOMAXPROCS = workers and spinning goroutines instead.
