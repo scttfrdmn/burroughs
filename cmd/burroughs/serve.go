@@ -133,6 +133,11 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 		// NEUTER, run (2026-11-30, darwin/arm64): pass no MaxInstanceTasks, and TestServeSharesAnInstanceUpToItsCeiling's
 		// arm at 2 fails at the configuration serve loads, "serve loaded MaxInstanceTasks [0], where
 		// --max-instance-tasks 2 asks [2]", while its default arm passes.
+		//
+		// **And at the pool, through serve's door** (C5, #1430). NEUTER, run (2026-12-01, darwin/arm64): the same, and
+		// TestC5BurroughsServeMatchesTheReadings' arm at 8 fails at hold 2 at the guard, every one of 10127 attempts a
+		// first of another instance, "hold: waiting 1", where the guest's own count must reach 8. NEUTER, run: pass 8
+		// whatever the flag says, and its default arm fails 10 of 10 at hold 3, "hold: waiting 2" at the default.
 		MaxInstanceTasks: *maxTasks,
 	}, wasm)
 	if err != nil {
