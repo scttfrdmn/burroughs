@@ -256,6 +256,37 @@ func TestTheParkedPredicateReadsAllThree(t *testing.T) {
 	}
 }
 
+// TestTheHeldPlaceCountsATaskThatHasEnded is heldPlace asked directly (#1461), over a pool's own records: one instance
+// holding a hold, parked with its body Read in flight, and beside it a task that has ended and is not yet released,
+// which the pool still counts and which neither holds a slot nor is out of a park. inServiceQuiet reads that instance
+// quiet, and one body Read is in flight, which was F15's place; heldPlace reads it unsettled until the ended task is
+// released.
+//
+// NEUTER, run (2026-12-01, darwin/arm64): heldPlace without the task count, and this fails: "an instance holding one
+// hold and a task that has ended read as the place for one hold: instance 1: 2 task(s), all parked".
+func TestTheHeldPlaceCountsATaskThatHasEnded(t *testing.T) {
+	h := newAsyncHandles()
+	in := &Instantiated{w: &walker{async: h}}
+	si := &servedInstance{in: in, made: 1, tasks: 2, awake: &h.serveAwake}
+	hold := &serveRequest{si: si, incoming: &httpIncoming{reading: true}}
+	srv := &HTTPServer{live: map[*Instantiated]*servedInstance{in: si}, reqs: map[*serveRequest]struct{}{hold: {}}}
+	if !inServiceQuiet(srv) || bodiesReading(srv) != 1 {
+		t.Fatalf("the witness's premise: the instance quiet %v and %d body Read(s) in flight; want quiet and 1",
+			inServiceQuiet(srv), bodiesReading(srv))
+	}
+	if ok, vs, _, _ := heldPlace(srv, 1); ok {
+		t.Errorf("an instance holding one hold and a task that has ended read as the place for one hold: %s",
+			viewString(vs))
+	}
+	srv.mu.Lock()
+	si.tasks = 1 // the ended task released
+	srv.mu.Unlock()
+	if ok, vs, quiet, reading := heldPlace(srv, 1); !ok {
+		t.Errorf("once the ended task was released the place for one hold read %s, quiet %v, %d body Read(s) in flight; "+
+			"want it settled", viewString(vs), quiet, reading)
+	}
+}
+
 // turnRule is one arm of TestAnInstanceTakingItsTurnTakesNoNewTask.
 func turnRule(t *testing.T, gate, door string) {
 	t.Helper()
@@ -511,23 +542,38 @@ func bodiesReading(srv *HTTPServer) int {
 	return n
 }
 
+// heldPlace reads the place a hold is sent at, and the place after the last, in this order: every instance in service
+// parked with no event waiting, each in one snapshot (inServiceQuiet); then n body Reads in flight; then the pool's
+// view, its tasks summing to n, no task but the holds. It reports whether all three hold, with the view and the first
+// two readings.
+//
+// **The view is read last** (#1461). A task that has ended stays counted in its instance until its release, and its
+// release first closes its host table under the run slot (serveRequest.finish). So an instance with such a task in it
+// reads parked, the ended task being neither out of a park nor holding a slot, and takes the run slot by itself a moment
+// later, which turns away a request sent then. Read last, a sum of n means every task that had ended at the quiet
+// reading has been released since, its turn at the run slot with it, because no request is sent while the place is
+// awaited. Read first, as waitHeld read it, a task ending after the read could hide behind a hold not yet admitted.
+func heldPlace(srv *HTTPServer, n int) (ok bool, vs []servedView, quiet bool, reading int) {
+	quiet = inServiceQuiet(srv)
+	reading = bodiesReading(srv)
+	vs = inService(srv.views())
+	tasks := 0
+	for _, v := range vs {
+		tasks += v.tasks
+	}
+	return quiet && reading == n && tasks == n, vs, quiet, reading
+}
+
 // waitHeld is the place a hold is sent at, and the place after the last: n holds in flight, each parked in its body's
 // read, with its Read in flight, on exactly instances instances in service, every one of them with all its tasks
-// parked. **A hold's record is not its park**: the guest records before it reads (PROVENANCE), so the place is the
-// pool's view and the engine's Read, not the record. A request on more instances than wanted will not move, so it fails
-// at once.
+// parked, and no other task (heldPlace). **A hold's record is not its park**: the guest records before it reads
+// (PROVENANCE), so the place is the pool's view and the engine's Read, not the record. A request on more instances
+// than wanted will not move, so it fails at once.
 func waitHeld(t *testing.T, a *burroughsServe, n, instances int) {
 	t.Helper()
 	waitPlace(t, fmt.Sprintf("%d hold(s) parked on %d instance(s)", n, instances), func() (bool, bool, string) {
-		vs := inService(a.srv.views())
-		tasks := 0
-		for _, v := range vs {
-			tasks += v.tasks
-		}
-		parked := inServiceQuiet(a.srv)
-		reading := bodiesReading(a.srv)
+		settled, vs, parked, reading := heldPlace(a.srv, n)
 		now := fmt.Sprintf("%s; quiet %v; %d body Read(s) in flight", viewString(vs), parked, reading)
-		settled := tasks == n && parked && reading == n
 		return settled && len(vs) == instances, len(vs) > instances || (settled && len(vs) != instances), now
 	})
 }
@@ -934,17 +980,13 @@ func TestABurstOfHoldsStaysWithinTheCeiling(t *testing.T) {
 				}
 				var at []servedView
 				waitPlace(t, "every hold of the burst parked", func() (bool, bool, string) {
-					vs := inService(a.srv.views())
-					tasks, over := 0, false
+					settled, vs, _, reading := heldPlace(a.srv, n)
+					over := false
 					for _, v := range vs {
-						tasks += v.tasks
 						over = over || v.tasks > ceiling
 					}
-					parked := inServiceQuiet(a.srv)
 					at = vs
-					reading := bodiesReading(a.srv)
-					return tasks == n && parked && reading == n, over, fmt.Sprintf("%s; %d body Read(s) in flight",
-						viewString(vs), reading)
+					return settled, over, fmt.Sprintf("%s; %d body Read(s) in flight", viewString(vs), reading)
 				})
 				for _, v := range at {
 					if v.tasks > ceiling {

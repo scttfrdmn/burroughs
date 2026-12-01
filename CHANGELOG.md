@@ -329,6 +329,41 @@ says what it now requires and what it gives up.
 
 ### Fixed
 
+- **F15's client sends each hold at a place that counts the pool's tasks**
+  ([#1461](https://github.com/scttfrdmn/burroughs/issues/1461)). macOS CI read
+  `TestF15ClientReadsTheCommittedReadings` at ceiling 8 with its second hold on a new instance, markers
+  `[1 1 2 3 4 5 6 7]`. The client sends `GET /hello` and then its first hold, so the first hold can join the hello's
+  instance while the hello's task, which has answered and ended, is still counted there until its release. Such an
+  instance reads parked, and at the release it closes the ended task's host table under the run slot, so a request sent
+  then is turned away by the turn rule, rightly. A recorder read both halves: the first hold admitted beside the
+  hello's ended task, and an admission declined on the run slot while an ended task's table was being closed. The
+  client's place read the quiet snapshot and the body Reads, and never the task count, which waitHeld's place has.
+  - `heldPlace` is now the one place for F15's client, `waitHeld` (rows 1, 4 and 6) and row 9's burst. It reads the
+    quiet snapshot, then the body Reads, then the pool's view, whose tasks must sum to n. Read last, the count cannot
+    miss a task that ended while a hold was being admitted.
+  - `TestTheHeldPlaceCountsATaskThatHasEnded` holds a hold beside an ended task in one instance, which the old place
+    read as settled. Without the count, it fails.
+  - No engine code changes. The predicate is unchanged: an instance whose only other task has ended takes the next
+    request, or turns it away for the one turn its release takes.
+
+- **F15's client ends its departing hold's body with an error, so its server never reads a clean end**
+  ([#1463](https://github.com/scttfrdmn/burroughs/issues/1463)). macOS CI read the default ceiling's arm with that
+  hold answered, status 200 and one `still holding\n`, where the readings have an error. As the source client does,
+  the in-test client cancelled the request and then closed its body. In Go's transport the close let the write loop
+  send the body's last chunk before the cancel closed the connection, which locally was every time. So the hold read
+  a clean end from a client still connected, and wrote once, and the response reached `Do` whenever its head beat the
+  cancel.
+  - The body is now ended by `CloseWithError`. The write loop then writes no last chunk and closes the connection
+    itself, so the server learns of the departure from the connection alone, after which no response can reach `Do`.
+  - Cancelling without closing the body, or closing it only after `Do` returns, hung the request until the guard:
+    `Do` waits for the write loop, and the write loop waits on the body.
+  - The readings are unchanged: the error, and the hold's record, "context ended: context canceled". The hold's own
+    stderr line now reads its body as cut where it read a clean end, and the test asserts that premise. With the
+    source's close, all 40 runs at `-count 10` fail there, though their stdout matched the readings in every run.
+  - No engine code changes. The guest learns its client went at its first refused write, which is what its own source
+    expects of an engine ("at the first write the host refuses"). The readings, wasmtime's included, record the same
+    end of its context.
+
 - **A served request whose guest never reads its body no longer ends its connection in a reset, when the body has a
   declared length and the connection closes after the reply** ([#1445](https://github.com/scttfrdmn/burroughs/issues/1445),
   [ADR 0149](docs/decisions/0149-a-declared-length-request-body-left-unread-on-a-connection-that-closes-after-the-reply-is-drained-to-net-https-own-bound-so-the-close-is-not-a-reset.md)).
