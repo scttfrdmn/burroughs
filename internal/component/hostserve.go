@@ -647,16 +647,43 @@ func underRunSlot(h *asyncHandles, f func()) {
 	f()
 }
 
+// closing reports whether Close has begun.
+func (s *HTTPServer) closing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
 // ServeHTTP serves one request: it mints the request, starts the call, and answers at the guest's task.return with
-// the response's head, then its body, flushed as it goes, then its trailers (ADR 0137).
+// the response's head, then its body, flushed as it goes, then its trailers (ADR 0137). Then it drains what is left of
+// the request's body where net/http will not (drainUnread, ADR 0149).
+//
+// **The drain is deferred first, so it runs last**: after the body's finish and its leaving the instance's registry,
+// so it is the connection's act and never the instance's. Every path that answered arms it, the page included. A
+// client gone before the answer, which has nothing left to read, does not, and nor do trailers resolved as an error,
+// whose abort cuts the connection. **Nor does a server that is closing drain anything**, so a Close is not held by a
+// client that holds its body open.
+//
+// NEUTER, run (2026-12-01, darwin/arm64): drop the closing test, and TestNoBodyIsDrainedOnceTheServerIsClosing fails
+// both gate states, "the server did not close the connection within 1m0s, with Close done and the client holding 990
+// bytes of its declared body": /cancel's task ended at Close's cancel, and its ServeHTTP drained a body its client held.
 func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var body *httpIncoming // nil where none was made
+	drain := false
+	defer func() {
+		if drain && !s.closing() {
+			drainUnread(r, body)
+		}
+	}()
 	if s.export == "" {
 		writeServePage(w)
+		drain = true
 		return
 	}
 	si, err := s.take()
 	if err != nil {
 		writeServePage(w)
+		drain = true
 		return
 	}
 	in := si.in
@@ -668,7 +695,7 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// NEUTER, run: skip it, and TestP3ServeMatchesWasmtime's concurrent row fails at its place: the first held
 	// request's response head never arrives within the guard, its handler having answered while its body is open.
 	_ = rc.EnableFullDuplex() //nolint:errcheck // HTTP/2's ErrNotSupported: full duplex there already
-	body := &httpIncoming{body: r.Body, trailer: r.Trailer, rc: rc}
+	body = &httpIncoming{body: r.Body, trailer: r.Trailer, rc: rc}
 	res := in.w.hostRes
 	res.http.addIncoming(body)
 	defer res.http.dropIncoming(body)
@@ -687,6 +714,7 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		si.awake.Add(-1) // admitted, and its task never started
 		s.release(si, false)
 		writeServePage(w)
+		drain = true
 		return
 	}
 	s.reqs[q] = struct{}{}
@@ -702,6 +730,7 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeServePage(w)
 			q.finish(true)
+			drain = true
 			return
 		}
 	case <-r.Context().Done():
@@ -721,6 +750,53 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// ended" where wasmtime closes the connection first.
 		panic(http.ErrAbortHandler)
 	}
+	drain = true
+}
+
+// serveDrainMax is how much of a request body left unread drainUnread reads before the connection closes:
+// net/http's maxPostHandlerReadBytes, the bound past which net/http gives up a body its handler left (ADR 0149).
+const serveDrainMax = 256 << 10
+
+// drainUnread reads what is left of the body of a request ServeHTTP has answered, and discards it, so the
+// connection's close is not a reset (ADR 0149, #1445). net/http drains every request body a handler leaves unread, up
+// to its bound and after the response's end (finishRequest), **except a declared-length body on a connection that
+// closes after the reply**: `(*body).Close` reads nothing there, and a close over unread bytes is a reset, at which
+// Windows discards what the client has not yet read of the response. C4's client sends exactly that body, and read
+// /proxy-post's 500 without its body, and once without its chunked end. So that body is drained here, as net/http
+// drains any other: at most serveDrainMax+1 bytes, past which the rest stays unread and the close resets, as
+// net/http's does past its bound. b is the body's reader, nil where none was made; a read deadline left in the past on
+// the connection is lifted first (liftCut).
+//
+// **It runs once ServeHTTP's party has finished** (serveRequest.finish), so neither its outcome nor its duration
+// reaches the instance: an unread body is not an unclean end, ADR 0148's retire rule is untouched, and the instance
+// can serve its next request while this connection drains. **An instance closed at that finish does not end it**:
+// the instance's stop aborts the bodies it still holds (hostHTTP.stop), this one included when ServeHTTP's finish is
+// the second, as for a task that trapped before its answer, and that abort is the instance's, not the connection's.
+//
+// **Its cost, named** (ADR 0149): this drain comes before net/http writes a chunked response's terminator, where
+// net/http's own comes after it. So a client that sends the rest of a declared body only once it has read the
+// response's end waits for the drain, until it goes or the embedder's server closes the connection; every other body
+// is left to net/http for that reason.
+//
+// NEUTER, run (2026-12-01, darwin/arm64), each alone:
+//   - drain nothing, and TestAnUnreadBodyOnAClosingConnectionIsDrainedSoItEndsCleanly fails 6 of 6, both gate states:
+//     /proxy-post's 225 bytes, /hello's 182 and /trap's 361, each its whole response, "ending in a reset" where it
+//     wants EOF. Both arms of TestADrainLiftsTheDeadlineThatEndedAReadInFlight fail the same way. On the engine before
+//     this repair the first witness failed 200 of 200, plain and under -race;
+//   - drain without the bound (io.Copy), and TestADrainStopsAtNetHTTPsBound fails both gate states, "the server did not
+//     close the connection within 1m0s" with 300 KiB of a declared 2 MiB sent and the rest held;
+//   - drain every body (option (a′): the two conditions dropped), and TestNetHTTPsOwnDrainIsLeftAfterTheResponsesEnd
+//     fails 4 of 4, its keep-alive and closing-chunked rows in both gate states: each read /hello's body and not its
+//     end, an i/o timeout at the client's guard, the drain waiting on a body sent only after that end. The first witness
+//     passes under it.
+func drainUnread(r *http.Request, b *httpIncoming) {
+	if !r.Close || r.ContentLength <= 0 {
+		return // a keep-alive or a chunked body: net/http's to drain, after the response's end
+	}
+	if b != nil {
+		b.liftCut()
+	}
+	_, _ = io.CopyN(io.Discard, r.Body, serveDrainMax+1) //nolint:errcheck // past the bound, or a client gone, the close is what ends it
 }
 
 // respond writes an answer: the page for err(code) or a response this host cannot send, and otherwise the response.
@@ -1113,6 +1189,7 @@ type httpIncoming struct {
 	mu       sync.Mutex
 	closed   bool            // ServeHTTP is returning: no Read touches the body after it
 	aborted  bool            // Close has let the body go: a Read in flight was ended, and none starts after it
+	cut      bool            // a read deadline in the past ended a Read in flight (finish, abort), which liftCut lifts
 	reading  bool            // a Read is in flight
 	idle     chan struct{}   // closed when the Read in flight returns
 	producer *streamProducer // the body's producer, once consume-body has made it
@@ -1153,12 +1230,20 @@ func (b *httpIncoming) Read(p []byte) (int, error) {
 // refuses every Read after it, and ends the body's stream itself (endIncoming), so the guest is told the body's end
 // whatever it is doing, reading or not. The first two are under mu, so it never touches the controller after finish,
 // and so a Read either is in flight when it runs or starts after it and finds it. `until` is Close's deadline, which
-// ends the delivery's wait for the run slot (ADR 0139).
+// ends the delivery's wait for the run slot (ADR 0139). The deadline is recorded (cut), as finish's is, since it stays
+// on the connection after the Read it ended; an instance's stop aborts the bodies it holds too (hostHTTP.stop).
+//
+// NEUTER, run (2026-12-01, darwin/arm64): set the deadline without recording it, and
+// TestADrainLiftsTheDeadlineThatEndedAReadInFlight's by=abort arm fails 5 of 5, its connection "ended in a reset" where
+// the drain reads the body and the close is a FIN; its by=finish arm passes 5 of 5. That witness's premise was first
+// read from the cut record itself, and under this neuter it failed there ("abort ended no Read") rather than at the
+// reset, so it now reads the Read's own error.
 func (b *httpIncoming) abort(until <-chan struct{}) {
 	b.mu.Lock()
 	b.aborted = true
 	if !b.closed && b.reading {
-		_ = b.rc.SetReadDeadline(time.Unix(1, 0)) //nolint:errcheck // a controller that cannot is HTTP/2's, whose body closes at the return
+		// A controller that cannot is HTTP/2's, whose body closes at the return.
+		b.cut = b.rc.SetReadDeadline(time.Unix(1, 0)) == nil
 	}
 	p := b.producer
 	b.mu.Unlock()
@@ -1206,16 +1291,34 @@ func endIncomingLocked(p *streamProducer) {
 	p.finishLocked()
 }
 
-// finish is ServeHTTP's last act on the body: net/http forbids a Read after the handler returns, so none starts after
-// this, and one in flight is ended by a read deadline in the past and waited out.
+// finish is ServeHTTP's last act on the body for the guest: net/http forbids a Read after the handler returns, so none
+// starts after this, and one in flight is ended by a read deadline in the past and waited out. That deadline stays on
+// the connection, and is recorded (cut) so a drain lifts it (liftCut, ADR 0149).
 func (b *httpIncoming) finish() {
 	b.mu.Lock()
 	b.closed = true
 	reading, idle := b.reading, b.idle
 	ended := reading && b.rc.SetReadDeadline(time.Unix(1, 0)) == nil
+	b.cut = b.cut || ended
 	b.mu.Unlock()
 	if ended {
 		<-idle
+	}
+}
+
+// liftCut lifts a read deadline finish or abort left in the past on the connection to end a Read in flight, once
+// finish has run, so drainUnread's read is not refused by it. A ResponseController cannot read the deadline it
+// replaces, so the lift sets none, and an embedder's Server.ReadTimeout does not bound a drain after a cut Read (ADR
+// 0149's named limit).
+//
+// NEUTER, run (2026-12-01, darwin/arm64): lift nothing, and both arms of
+// TestADrainLiftsTheDeadlineThatEndedAReadInFlight fail 5 of 5, by=finish and by=abort: the drain's first read is
+// refused by the deadline, and the connection "ended in a reset" where it wants a FIN.
+func (b *httpIncoming) liftCut() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cut {
+		_ = b.rc.SetReadDeadline(time.Time{}) //nolint:errcheck // a controller that cannot is HTTP/2's, which is never drained
 	}
 }
 
