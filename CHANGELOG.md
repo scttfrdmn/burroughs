@@ -23,6 +23,269 @@ says what it now requires and what it gives up.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-01
+*Implements contract v0.1.*
+
+**What this release is: Go services on Burroughs, usable.** `burroughs serve` makes every instance from one loaded
+form (E1, ADR 0141), its loads, calls and requests cost less (E4, E2 and E5, ADRs 0142–0147), and a served instance can
+take more than one request, up to a ceiling its embedder sets, whose default is one (E3, ADR 0148). The milestone's
+outcome witness is C5 ([#1430](https://github.com/scttfrdmn/burroughs/issues/1430), PR
+[#1465](https://github.com/scttfrdmn/burroughs/pull/1465)): `p3hold`, a Go `net/http` service built by the Phase 4
+fork, under `burroughs serve --max-instance-tasks 8 --scratch STATE:/state`. It holds eight requests in one instance,
+by the guest's own count, streams a response its client reads in pieces, sends and reads trailers, and sees a departed
+client end its request context. Its client's stdout is stock go1.26.9's reading byte for byte in 10 of 10 runs, except
+on five lines, which are wasmtime 49.0.3's: `/trailers-out` without `TE`, which carries no trailers by hyper's rule,
+`/continue`'s `[100]`, since the WIT has no interim response, and `/remote`'s three, since it has no peer address. At
+the default ceiling it is F15's recorded Burroughs reading, one task per instance, 10 of 10. **Against v0.16.0, with
+eight keep-alive clients at the default ceiling, `burroughs serve` answers p3svc's `/` at 622 → 1034 requests a second
+(+66.3%) and p3hold's `/hello` at 549 → 916 (+66.8%)** (task 296, its base v0.16.0's tree with the benchmark added, as
+R1 took its own). p50 falls 38.2% and 38.4%, p99 41.3% and 39.7%, and B/op and allocs/op 93.5–95.2%. p99 is still
+about nine times p50, and its cause is unread. The Go side is the fork's rows F14 (F12-in's slice 2: streamed bodies,
+trailers both ways, the transmission future and cancel) and F15 (slice 3: N tasks on one instance), and the fork is not
+published. No gate flips. The plan and its rulings are on [#1422](https://github.com/scttfrdmn/burroughs/issues/1422).
+**Every measured figure in this block was taken on janus (x86-64, i9-9960X), in pueue's `measured` group with 0
+concurrent tasks at submit, as a benchstat A/B with a null arm. arm64 is unmeasured throughout, because orion did not
+resolve.**
+
+**What changes by default.** With no configuration:
+- **Serve's instances come from one loaded form** ([#1425](https://github.com/scttfrdmn/burroughs/issues/1425), ADR
+  0141). A `Component` decodes and validates its component once, from a clone of the bytes that it owns, and its own
+  instance and every instance `Handler()`'s pool makes are walked from that form, where each pool instance decoded and
+  validated every core module again. A p3svc pool instance falls from 746.36 ms to 16.47 ms (−97.79%), and a pool's
+  first request from 889.3 ms to 125.2 ms (−85.92%) (task 281). What is left is the first load and the Go guest's own
+  first entry. Two things are read at a different time: a write to the slice an embedder passed reaches no instance
+  after the load, and the bare `LoadComponent`'s pool instances decode under the feature set its load read, where each
+  spawn read the environment again.
+- **A served request whose guest leaves a declared-length body unread, on a connection that closes after the reply,
+  is drained to `net/http`'s own bound** ([#1445](https://github.com/scttfrdmn/burroughs/issues/1445), ADR 0149), 256
+  KiB + 1, so the close is a FIN and not a reset. `net/http` drains every other unread body itself, after the
+  response's end, and of this one it reads nothing. Windows discards what a client has not read when a reset arrives,
+  and C4's no-dir control lost all or the end of a 500's body there twice. Nothing is drained once the server is
+  closing. Its cost: every Serve row `~`, geomean −0.08% (task 295).
+- **A served response whose client goes before the body's end is cut, however late the abort the departure starts**,
+  at every ceiling (grave [#1457](https://github.com/scttfrdmn/burroughs/issues/1457), ADR 0148's postscript).
+  `copyBody` left ADR 0137's cut-on-departure rule to the request context's own goroutine, so a guest that ended first
+  had its body read whole, its transmission future resolved `ok`, and its instance reused. It now reads the departure
+  from the abort's stop.
+- **A served fixed-length response that its client reads whole resolves its transmission future `ok`, and its instance
+  is reused**, as on wasmtime 49.0.3 ([#1434](https://github.com/scttfrdmn/burroughs/issues/1434), ADR 0137's
+  postscript of 2026-11-29). The departure's abort was still armed past the last declared byte, so such a response
+  resolved `err(connection-terminated)` and closed its instance, and the next request paid a fresh one.
+- **Every load, call and served request costs less, and the board is unchanged in every lane.** Each mechanism's
+  forecast was registered before its numbers, and the two builds that broke one went back and were repaired, not
+  amended:
+  - **E4** ([#1435](https://github.com/scttfrdmn/burroughs/issues/1435), ADR 0142; task 282, at E4's own base): the
+    validator reads each instruction's signature from a per-opcode table, and a module's import counts are taken once
+    at decode. A p3svc load falls from 753.9 ms to 387.9 ms (−48.55%), with 75.67% fewer allocations. Since E1 it is
+    paid once per load, at serve's readiness, `burroughs run` and `LoadComponent`.
+  - **E2a** ([#1426](https://github.com/scttfrdmn/burroughs/issues/1426), ADR 0143; task 284): a warm call allocates
+    nothing for its control labels, its numeric locals or its frame. p3svc's hello falls from 10.135 ms to 8.554 ms
+    (−15.60%), and its B/op 92.78%; p3serve's hello falls 13.42%, and BigBody 1.71% (p3svc) and 3.36% (p3serve). The
+    first build (task 283) read BigBody p3serve +6.39%, and did not merge.
+  - **E2b** (#1426, ADR 0144; task 285): a warm canon host call allocates no caller, a scoped built-in borrows its
+    arguments, and the host's canon types and serve's body buffer are made once. p3serve's hello falls 14.11% in
+    sec/op, 75.53% in allocs/op and 60.59% in B/op, and p3svc's hello 23.93% in B/op. The largest time rise is +0.93%.
+  - **E5** ([#1436](https://github.com/scttfrdmn/burroughs/issues/1436), ADRs 0145, 0146 and 0147; task 291, against
+    09170b69): a load or store reads its access facts from an array, a block entry calls nothing to find its END or
+    its arity, and an operand guard is a compare. Over the ten Serve rows the geomean falls 17.68%: `/proxy` 21.81%,
+    BigBody 23.11% (p3serve) and 19.12% (p3svc), and hello 16.83% (p3svc) and 7.89% (p3serve). No row rises. Each ADR
+    was measured against the commit before it, in tasks 286, 287 and 290. ADR 0147's first build (task 288) read
+    p3serve's hello +2.67%, and was repaired.
+
+  The costs found and left are filed: validation's per-instruction work
+  ([#1443](https://github.com/scttfrdmn/burroughs/issues/1443)), `call_indirect`'s `Sprintf`
+  ([#1449](https://github.com/scttfrdmn/burroughs/issues/1449)), and the dispatch loop's next costs
+  ([#1451](https://github.com/scttfrdmn/burroughs/issues/1451)).
+- **The engine keeps an exact high-water mark of agents executing guest code** (#1448), two ints kept under the lock
+  each call transition already holds, which v0.12.0's threads witness reads. Its cost: BigBody p3serve +0.87%,
+  p3serve's hello −0.47%, the p3svc rows `~`, geomean −0.32% (task 294). No forecast was registered for that harness
+  repair, so the figure is reported, not judged.
+- **The public surface added is `ComponentConfig.MaxInstanceTasks` and `burroughs serve --max-instance-tasks N`,
+  default 1** (Scott's ruling on [#1429](https://github.com/scttfrdmn/burroughs/issues/1429), ADR 0148). **At the
+  default, nothing a component sees changes**: every rule of the pool is ADR 0137's, so a request runs on an instance
+  no other request is in. The default ceiling's cost: the largest rise +0.35%, the geomean +0.06%, and a pool's first
+  request about one allocation of 13.51k more (task 293). Its null arm flagged −1.03% and +0.27% on two rows, so the
+  floor there is about 1%.
+- **Unchanged:** the toolchain pin, go1.26.11, and every gate's default.
+
+Behind a grant or a setting, each off by default:
+- **`open-at` and `stat-at` answer `no-entry` for an empty path**, as wasmtime 49.0.3 does
+  ([#1403](https://github.com/scttfrdmn/burroughs/issues/1403), ADR 0138), where they answered `other`. This is
+  reached through a preopen.
+- **A TCP `connect` and a name lookup return STARTED from their async lower every time**, as wasmtime 49.0.3's do
+  ([#1416](https://github.com/scttfrdmn/burroughs/issues/1416)). Each started its goroutine inside the impl's host
+  window, so a dial or a hosts-file answer that resolved first made the lower return RETURNED. This is reached through
+  `InheritNetwork` or `AllowNameLookup`.
+- **`MaxInstanceTasks` above one** (E3). A request joins an instance already serving only when every task in it is
+  parked and its entry slot is free, and otherwise takes an idle instance or a new one. Each task holds its place
+  until it exits, ADR 0137's count. A task that ends uncleanly retires its instance, and a trap fails every task
+  sharing it. A park there does not expire at its bound before Close while the instance can take another request, or
+  while another of its tasks is out of a park. Close cancels every task. **Setting the ceiling above one asserts the
+  guest supports concurrent tasks:** a Rust guest on wit-bindgen 0.61.1's no-std `wasm32-wasip3` runtime panics on a
+  second task, on any engine, the fork's Go reactor before F15 traps one by name, and an unknown guest's failure may
+  be silent. At ceiling 8, F15's client reads eight holds parked in one instance, `[1 2 3 4 5 6 7 8]`, as wasmtime
+  does.
+
+Everything else in Added, Changed and Fixed is an instrument, a harness repair, tooling or documentation.
+
+**Public API**, on Scott's ruling on [#1429](https://github.com/scttfrdmn/burroughs/issues/1429) (in session,
+2026-11-30, ADR 0148's option (b), *"Embedder ceiling, default 1"*):
+- **`ComponentConfig.MaxInstanceTasks int`**: the most tasks one instance `Component.Handler` serves on holds at once,
+  each counted from the request's admission to its task's exit. 0, the zero value, is the default of one. A negative
+  value is refused, naming the field, by `ComponentConfig.LoadComponent` and `ComponentConfig.Run` before either loads.
+- **`burroughs serve --max-instance-tasks N`**: N is at least 1, and defaults to 1; below 1 is a usage error. It is not
+  wasmtime's `--max-instance-concurrent-reuse-count`, whose count ends at the response.
+
+The ruling declined wasmtime's default of 16, a capacity the component declares, and both together. No other exported
+name, field, flag or subcommand is added in the root package or in `cmd/burroughs`.
+
+**Instruments:**
+- C5's witness, in `cmd/burroughs/c5hold_test.go`: `TestC5BurroughsServeMatchesTheReadings`, both ceilings against
+  p3hold's committed readings, ten runs an arm, with serve's stop, its stderr, its goroutines and the departing hold's
+  cut body asked, and nine neuters each failing at a named line or place; and `TestC5HostServerMatchesItsReading`, arm
+  N, p3hold built natively from its committed sources;
+- `BenchmarkServeConcurrent` (`cmd/burroughs/servebench_test.go`), C5's cost figure: `req/s`, `p50-ns` and `p99-ns`
+  for eight keep-alive clients. Its row at ceiling 8 has no v0.16.0 base, since v0.16.0 has no ceiling;
+- R1's serve-cost benchmarks ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)), in
+  `componentservebench_test.go`: `BenchmarkServeInstanceCreate`, `BenchmarkServeFirstRequest`,
+  `BenchmarkServeHelloRequest`, `BenchmarkServeBigBody` and `BenchmarkServeP3svcRoute`, the rows every other A/B above
+  reads, with v0.16.0's baseline (task 279), its profiles and its ranked costs on #1423. No workflow passes `-bench`;
+- the fixtures, each read on wasmtime 49.0.3 before its engine code: `p3hold`, F15's service, with its sources, its
+  client and its native and wasmtime readings; `servepark`, a hand-written WAT reactor; `instance-state.wat`; p3serve's
+  `sent-fixed`, `sent-fixed-held`, `sent-empty` and `sent-chunked` rows; `fs-descriptor`'s `open-at-empty` and
+  `stat-at-empty`; `tcp-bind-listen`'s `connect-status` and `name-lookup`'s `run-status`; and `udp-free.wat` with its
+  unshared control, behind `gate:cm-shared-memory` ([#1417](https://github.com/scttfrdmn/burroughs/issues/1417));
+- E3's witnesses, ADR 0148's rows but row 7 ([#1453](https://github.com/scttfrdmn/burroughs/issues/1453)), and E1's
+  four sharing witnesses, `TestTheLoadedFormIsUnchangedByItsInstances` among them;
+- equivalence witnesses that keep the derivation they replaced as their oracle:
+  `TestTheSignatureTableAgreesWithTheDerivationItReplaced`, `TestTheMemopArrayAgreesWithTheMapItWasDerivedFrom`,
+  `TestEveryHeaderTheTableAnswersIsPairedWithItsEND` and `TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined`;
+- places where there were timed samples: v0.12.0's threads witness at a rendezvous and the engine's exact mark
+  ([#1448](https://github.com/scttfrdmn/burroughs/issues/1448)), `TestServeSharesAnInstanceUpToItsCeiling` at the
+  configuration serve loads, and F15's client at a place that counts the pool's tasks
+  ([#1461](https://github.com/scttfrdmn/burroughs/issues/1461)), with its departing hold's body ended by an error
+  ([#1463](https://github.com/scttfrdmn/burroughs/issues/1463));
+- closed-port rows whose port another process took are asked again
+  ([#1410](https://github.com/scttfrdmn/burroughs/issues/1410), and
+  [#1432](https://github.com/scttfrdmn/burroughs/issues/1432)'s `cmd/burroughs` item);
+- tooling: `scripts/ciwatch.sh` reads the Windows triage map at the SHA it judges
+  ([#1419](https://github.com/scttfrdmn/burroughs/issues/1419)), and `scripts/editroute.py`'s route 11
+  ([#1381](https://github.com/scttfrdmn/burroughs/issues/1381)).
+
+**Platforms:** 64-bit Linux and macOS are built and tested. Windows is measured and unsupported, with each recurring
+failure mapped to an open issue in the triage map. This release adds no Windows limit and no triage row. #1445's
+repair ends the reset C4's no-dir control read twice there, and #1464's Windows run passed it. v0.16.0's four Windows
+limits stand.
+
+**The contract:** v0.1, with no text added or amended in this release. It implements v0.1 as of Scott's stamp on
+[#1382](https://github.com/scttfrdmn/burroughs/issues/1382), of 2026-11-24, as v0.16.0 did.
+
+**Board** (`make conformance`, suite pin de54fd27): unchanged from v0.16.0.
+- **Core:** 63769 pass, 0 fail, 0 unsupported, 1368 gated, 0 unimplemented, over 256 files.
+- **All gates on:** 65109 pass, 0 fail, 0 gated.
+- **Threads lane:** 576 pass, 41 fail, 2 bound, over 4 files. All 41 failures are superseded-corpus rows, with 0
+  engine defects.
+
+E4's, E2's and E5's mechanisms are on the board's path, and each left every figure unchanged in every lane. The
+board's harness does not reach component code or serve, so the rest of this release's subject is not on it. C5, the
+fixtures above and the janus A/Bs are its readings.
+
+**Known limits, open on default-on paths, each with its issue:**
+- **Serve:**
+  - **Body accounting:** a response body the guest ends before its declared `Content-Length` reads as whole, and a
+    declared length never reached, such as a HEAD response's, is unread on wasmtime
+    ([#1438](https://github.com/scttfrdmn/burroughs/issues/1438)).
+  - **A response whose body is a stream the host produces**, such as a `client.send` response's body handed straight
+    back, is answered with the 500 page ([#1386](https://github.com/scttfrdmn/burroughs/issues/1386)), since a
+    host-to-host copy is not built ([#1273](https://github.com/scttfrdmn/burroughs/issues/1273)).
+  - **ADR 0149's drain:** a client that withholds the rest of a declared body until it has read the response's end
+    waits on the drain; past `net/http`'s bound the close still resets, as `net/http`'s does; `ReadTimeout` no longer
+    bounds a drain after a cut Read; and Close ends no drain already begun.
+  - **ADR 0137's postscript:** once every declared byte is written, a guest that keeps its stream open is waited on
+    after its client has gone. For a body its client cuts, Burroughs resolves the transmission future
+    `connection-terminated`, and for trailers resolved as an error, their own code, where wasmtime 49.0.3 resolves `ok`
+    for both.
+- **Components:** a nested component's core modules decode with the default feature set, not the configuration's
+  `Features` ([#1440](https://github.com/scttfrdmn/burroughs/issues/1440)).
+- **Tail calls into a canon lower:** a `return_call` to a canon-lowered import would dereference nil, since the
+  tail-call arm for a host import calls a function a canon adapter does not have. Tail calls are on by default, and no
+  fixture reaches it ([#1446](https://github.com/scttfrdmn/burroughs/issues/1446)).
+- **WASI 0.3 gaps:**
+  - **Guest-defined resources:** `resource.new` and `resource.rep` refuse at call ([#1251](https://github.com/scttfrdmn/burroughs/issues/1251)).
+  - **Sync streams:** a sync `stream.read` is refused at instantiate ([#1272](https://github.com/scttfrdmn/burroughs/issues/1272)),
+    and a sync `stream.write` is bound as the async form ([#1389](https://github.com/scttfrdmn/burroughs/issues/1389), item 1).
+  - **Host-to-host copy:** a host-produced stream handed to `write-via-stream` is refused at call (#1273), serve's
+    limit above.
+  - **Async host import results:** the result type isn't checked against the host's declaration ([#1279](https://github.com/scttfrdmn/burroughs/issues/1279)).
+  - **Zero-length reads:** a zero-length read of a host-produced stream diverges from wasmtime ([#1302](https://github.com/scttfrdmn/burroughs/issues/1302)).
+- **Futures and streams** ([#1389](https://github.com/scttfrdmn/burroughs/issues/1389), items 2–4), carried from
+  v0.16.0:
+  - a passed stream handle stays in the guest's table, where the pin's lift removes it;
+  - `future.write`'s `def:GuestBuffer` alignment and range traps aren't modelled;
+  - `waitable.join`'s sync-waiter check covers future ends only, not a waiting sync `subtask.cancel`.
+- **Canonopt validation:** three rules that need flattening at load are unenforced: the post-return type, the lift
+  callee's type, and memory or realloc required by the signature
+  ([#1321](https://github.com/scttfrdmn/burroughs/issues/1321)). The pin's "realloc is required" rule is not enforced
+  at instantiate for any canon, so a string-carrying `stream.read` that declares none fails at the first name it
+  lowers, and `future.read`'s realloc is dropped at decode ([#1393](https://github.com/scttfrdmn/burroughs/issues/1393)).
+- **Error classes:** a `flags` type with no labels or more than 32, and a cross-component handle refusal, reach an
+  embedder unclassified through some doors, so `burroughs run` exits 1 for the first
+  ([#1331](https://github.com/scttfrdmn/burroughs/issues/1331)). `ErrUnsupportedForm`'s doc says it is unreachable
+  from outside, and `burroughs run` reaches it ([#1346](https://github.com/scttfrdmn/burroughs/issues/1346)).
+- **Stdin:** a stdin producer blocked in `Read` at `Close` consumes one more chunk of the reader. A cancellable
+  reader is a public-API question ([#1274](https://github.com/scttfrdmn/burroughs/issues/1274)).
+- **Sockets:** IPv6 and wildcard listeners, the listen backlog, and the remaining accept errors are unmeasured
+  ([#1285](https://github.com/scttfrdmn/burroughs/issues/1285)). Name lookup does no IDNA or percent-decoding
+  ([#1287](https://github.com/scttfrdmn/burroughs/issues/1287)). UDP's named limits are ADR 0140's: a send blocks its
+  agent when the kernel cannot take the datagram at once, wasmtime's Linux and Windows readings are unmeasured, and
+  `disconnect` is `not-supported` on the BSDs but darwin.
+- **`wasi:http`:** the client diverges from wasmtime 49.0.3 in a `DNS-error`'s `rcode`, which is none where wasmtime's
+  is a string, in response header order, which is sorted since Go's `Header` is a map, and in a value carried through
+  a transmission future, whose strings are made none. Several of its error rows are unmeasured
+  ([#1395](https://github.com/scttfrdmn/burroughs/issues/1395)). When the host calls an async export, `task.cancel`
+  resolves the caller at the task's exit, where the pin resolves at the call, and only a top-level own argument
+  crosses (ADR 0136).
+- **`wasi:filesystem`:** an append is not atomic against another process's (ADR 0138), and `wasi:filesystem@0.2`'s
+  `get-directories` still answers an empty list.
+- **Cross-component calls:** borrow, stream, future, nested and async-arm handles are refused by name rather than
+  moved ([#1317](https://github.com/scttfrdmn/burroughs/issues/1317)). A sync cross-component caller waiting for its
+  callee's run slot counts as executing, so a Stop of the caller would wait on it
+  ([#1406](https://github.com/scttfrdmn/burroughs/issues/1406)).
+- **Close:** a stackless park has no Close arm, so a delivery that Close's stop drops would leave its waiter parked
+  until the 30 s park bound. No result store is such a delivery today
+  ([#1405](https://github.com/scttfrdmn/burroughs/issues/1405)).
+- **ADR 0128's limit:** after a guest wait ends, an embedder program that later deadlocks outside any guest wait
+  may hang where it would have died with Go's fatal, because the wait's stopped timer stays in a P's heap for a
+  while.
+- **Carried from earlier releases, still open:**
+  - a Phase 4 fork guest whose goroutine spins without allocating is never preempted ([#1064](https://github.com/scttfrdmn/burroughs/issues/1064));
+  - a Go runtime fatal on CI's arm64 runner in `internal/spec`, specific to that runner's CPU so far as anything has measured ([#1089](https://github.com/scttfrdmn/burroughs/issues/1089)).
+- **Behind `MaxInstanceTasks` above one, which is off by default.** These are not on a default-on path:
+  - **F15's guest-side neuters are not read on Burroughs**, ADR 0148's row 7, deferred by Scott's ruling because the
+    neuter builds were never made ([#1453](https://github.com/scttfrdmn/burroughs/issues/1453)).
+  - **The guest's support is asserted, not checked** (ADR 0148), and serve has no public place for a park, so C5
+    asserts that eight requests share an instance and not that they share it promptly. Tasks of one instance never
+    run in parallel.
+- **Behind `gate:cm-shared-memory`, which is off by default.** These are not on a default-on path, and all are
+  carried from v0.16.0:
+  - **Windows:** a multi-threaded Go component runs out of memory at the 128-page cap
+    ([#1165](https://github.com/scttfrdmn/burroughs/issues/1165); repair [#674](https://github.com/scttfrdmn/burroughs/issues/674)).
+  - **A loop with no call holds off a stop-the-world** in a multi-threaded wasip3 guest until it ends, as in a
+    wasip1 one: Go's wasm `blockGeneric`, hashing one large write, is such a loop, and C3 hashes in 4 KiB writes for
+    that reason ([#1064](https://github.com/scttfrdmn/burroughs/issues/1064)).
+  - **Refused by name, not built** (ADR 0130): a spawned agent's late result store that would need `cabi_realloc`
+    off its own goroutine, and a spawned agent's `thread.new-indirect`, `thread.resume-later`, `thread.suspend` and
+    switching calls.
+  - **The spawn door must be imported by the core module that exports `mstart`**; another shape is refused at link
+    (ADR 0131).
+  - **ADR 0132's named limit:** an agent's exit or trap tears down its own core instance's agents. A run lifted from
+    another core instance and parked inside this one's code is not reached. No committed guest has that shape.
+  - **A host goroutine's list-carrying result store is refused** in an instance whose agents run free: a UDP
+    receive's datagram and a name lookup's address list go through `offAgentHeap`, which refuses a realloc. The
+    receive's refusal is now measured and pinned by `TestAUDPReceiveInAFreeInstanceIsRefusedAtItsStore`, and its
+    repair is not designed. A resolution there can also still land before the lower's status check
+    ([#1417](https://github.com/scttfrdmn/burroughs/issues/1417)).
+
 ### Added
 
 - **A served instance can take more than one request, up to a ceiling its embedder sets**: `ComponentConfig.MaxInstanceTasks`
@@ -142,7 +405,8 @@ says what it now requires and what it gives up.
   - **Read at a different time:** the bare `LoadComponent`'s pool instances read the default feature set at each
     spawn. They now decode under the set its load read, as its own instance did. The `Component`'s own instance decoded
     from the caller's slice, and now decodes from the clone.
-  - **Not measured here.** The instance-creation A/B on janus and orion runs once R1's benchmarks are on main.
+  - **Measured on janus** (task 281, against main with R1's benchmarks): a p3svc pool instance falls from 746.36 ms to
+    16.47 ms (−97.79%), and a pool's first request from 889.3 ms to 125.2 ms (−85.92%).
   - **Left:** the first load still decodes and validates. The Go guest's first entry, about 174 ms per pool instance,
     is guest execution. `validate.signature` is E4 ([#1435](https://github.com/scttfrdmn/burroughs/issues/1435)).
     The default lane's pairing tables are still built per instance. A nested component's core modules still decode
@@ -355,6 +619,14 @@ says what it now requires and what it gives up.
     fleet's reason, a pinned interpreter, which `python3` resolving to the uv-managed one already meets.
 
 ### Fixed
+
+- **`Component.Handler`'s godoc and `burroughs serve`'s usage no longer describe v0.16.0's pool** (in this release's
+  PR).
+  - The godoc said a request's instance is *"made from this component's bytes"*. Since E1 every instance is walked
+    from the component's one loaded form (ADR 0141), and it now says so.
+  - The usage said each request runs *"on an instance of its own"*, with no qualifier. That is the default, and with
+    `--max-instance-tasks` above 1 it is not, so it now says *"by default"*, ahead of the paragraph about the flag.
+  - No behaviour changes but the help text's.
 
 - **F15's client sends each hold at a place that counts the pool's tasks**
   ([#1461](https://github.com/scttfrdmn/burroughs/issues/1461)). macOS CI read
@@ -23037,7 +23309,8 @@ conformance claim is made for this version.*
   different condition (duplicate or misordered sections), now named as such
   and tracked as not-yet-enforced.
 
-[Unreleased]: https://github.com/scttfrdmn/burroughs/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/scttfrdmn/burroughs/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/scttfrdmn/burroughs/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/scttfrdmn/burroughs/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/scttfrdmn/burroughs/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/scttfrdmn/burroughs/compare/v0.13.0...v0.14.0

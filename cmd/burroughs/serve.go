@@ -76,8 +76,8 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 		fmt.Fprintln(stderr, "usage: burroughs serve [--addr HOST:PORT] [--dir HOST[:/GUEST]]... [--scratch HOST[:/GUEST]]... "+
 			"[--inherit-network] [--allow-ip-name-lookup] [--max-instance-tasks N] <file.wasm>")
 		fmt.Fprintln(stderr, "\nServes a component's wasi:http/handler@0.3 export over HTTP, as wasmtime serve does: each "+
-			"request is a call of\nits handle, on an instance of its own. It prints \"Serving HTTP on http://ADDR/\" on "+
-			"stderr once it listens,\nand serves until interrupted. wasi:cli/run is never called.")
+			"request is a call of\nits handle, by default on an instance of its own. It prints \"Serving HTTP on "+
+			"http://ADDR/\" on stderr once it\nlistens, and serves until interrupted. wasi:cli/run is never called.")
 		fmt.Fprintln(stderr, "\nThe component may send outgoing HTTP (wasi:http/client), as under wasmtime serve, so serve "+
 			"takes no --allow-http.\n--dir, --scratch, --inherit-network and --allow-ip-name-lookup are run's, with the "+
 			"same syntax and meaning.")

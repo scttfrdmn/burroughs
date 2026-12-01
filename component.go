@@ -863,13 +863,13 @@ func (c *Component) Close() error {
 //
 // # Instances, and concurrency
 //
-// **At the default, each request runs on an instance of its own**, made from this component's bytes and configuration,
-// never on the instance [Component.Call] reaches. An instance is reused for a later request only once its earlier
-// request's task has exited cleanly, so a request never enters an instance whose last task has returned and not
-// exited, and a trap ends only the instance it happened on. Requests therefore run in parallel, one per instance, as
-// many as the embedder's server admits; a request may see state an earlier one on the same instance left, as under
-// wasmtime's default reuse. Up to 16 idle instances are kept for the next requests. Every instance writes to the
-// configured Stdout and Stderr, one write at a time, and reads an empty stdin.
+// **At the default, each request runs on an instance of its own**, walked from this component's one loaded form with
+// its configuration (ADR 0141), never on the instance [Component.Call] reaches. An instance is reused for a later
+// request only once its earlier request's task has exited cleanly, so a request never enters an instance whose last
+// task has returned and not exited, and a trap ends only the instance it happened on. Requests therefore run in
+// parallel, one per instance, as many as the embedder's server admits; a request may see state an earlier one on the
+// same instance left, as under wasmtime's default reuse. Up to 16 idle instances are kept for the next requests. Every
+// instance writes to the configured Stdout and Stderr, one write at a time, and reads an empty stdin.
 //
 // **With [ComponentConfig.MaxInstanceTasks] above one**, an instance takes up to that many requests at once, each
 // counted until its task exits (ADR 0148). A request joins an instance already serving only when every task in that
