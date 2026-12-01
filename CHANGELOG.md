@@ -329,6 +329,20 @@ says what it now requires and what it gives up.
 
 ### Fixed
 
+- **A served request whose guest never reads its body no longer ends its connection in a reset, when the body has a
+  declared length and the connection closes after the reply** ([#1445](https://github.com/scttfrdmn/burroughs/issues/1445),
+  [ADR 0149](docs/decisions/0149-a-declared-length-request-body-left-unread-on-a-connection-that-closes-after-the-reply-is-drained-to-net-https-own-bound-so-the-close-is-not-a-reset.md)).
+  `net/http` drains every other body a handler leaves unread, up to 256 KiB, after the response's end. Of this one it
+  reads nothing, so the connection closed over the unread bytes, and that close is a reset. Windows discards what a
+  client has not yet read when a reset arrives. C4's no-dir control, whose client sends `Connection: close` and a
+  200,011-byte `/proxy-post` body that p3svc answers 500 without reading, lost that 500's body there twice: once all of
+  it, and once its chunked end. `ServeHTTP` now drains such a body itself, to `net/http`'s bound, once the instance's
+  part of the request has finished, so the close is a FIN; past the bound the close resets, as `net/http`'s does.
+  Every other body is still left to `net/http`, whose drain comes after the response's end, and nothing is drained
+  once the server is closing. `TestAnUnreadBodyOnAClosingConnectionIsDrainedSoItEndsCleanly` reads the connection's
+  end once the server has closed it: without the drain it read a reset after the whole response in every run on
+  macOS.
+
 - **A served response whose client goes before the body's end is cut, however late the abort that the departure
   starts** (grave [#1457](https://github.com/scttfrdmn/burroughs/issues/1457); [ADR 0148](docs/decisions/0148-a-served-instance-takes-more-than-one-task-only-up-to-a-ceiling-its-embedder-sets-whose-default-is-one-admitted-where-every-task-is-parked-and-counted-to-each-tasks-exit.md)'s
   postscript, E3, [#1429](https://github.com/scttfrdmn/burroughs/issues/1429)). The departure is told by the request's
