@@ -441,13 +441,13 @@ func waitHeld(t *testing.T, a *burroughsServe, n, instances int) {
 	t.Helper()
 	waitPlace(t, fmt.Sprintf("%d hold(s) parked on %d instance(s)", n, instances), func() (bool, bool, string) {
 		vs := inService(a.srv.views())
-		tasks, parked := 0, true
+		tasks := 0
 		for _, v := range vs {
 			tasks += v.tasks
-			parked = parked && v.parked
 		}
+		parked := inServiceQuiet(a.srv)
 		reading := bodiesReading(a.srv)
-		now := fmt.Sprintf("%s; %d body Read(s) in flight", viewString(vs), reading)
+		now := fmt.Sprintf("%s; quiet %v; %d body Read(s) in flight", viewString(vs), parked, reading)
 		settled := tasks == n && parked && reading == n
 		return settled && len(vs) == instances, len(vs) > instances || (settled && len(vs) != instances), now
 	})
@@ -590,21 +590,55 @@ func (s *streamed) finish(t *testing.T) string {
 	return fmt.Sprintf("%q, %s", rest, readEnd(err))
 }
 
-// quietState is what makes an instance with answered tasks quiet, read under its table's lock: its HTTP count, which
-// is one for each response body being copied once every delivery of theirs is done, and how many waitable sets a
-// waiter is parked on hold an event. **A parked task whose event has arrived reads parked until its park ends**, and
-// is about to run: a request admitted then takes another instance. p3serve's respond drops its trailers writer unused,
-// so wit-bindgen writes the default, and that write completes at ServeHTTP's setup delivery, after the echo has parked
-// (read under -race, where the hello took a second instance).
-func quietState(h *asyncHandles) (pending, events int) {
+// quietRead is one served instance read in one critical section of its table's lock: the pool's own predicate
+// (servedInstance.parked, as take reads it), its HTTP count, which is one for each response body being copied once
+// every delivery of theirs is done, and how many waitable sets a waiter is parked on hold an event.
+type quietRead struct {
+	parked  bool
+	pending int
+	events  int
+}
+
+// quietState reads si as one snapshot. **One critical section, because a park's start and its end are each told
+// under this lock** (awaitEvent), together with the set counting the task a waiter and the take of what ends the park:
+// so the snapshot never sees the task parked beside an event it did not count, or an event gone beside a task still
+// parked. Read in two sections, as this first was, the event was read before the park (its set had no waiter yet, so
+// it went uncounted) and the predicate after it (the task parked), and a recorder read the place reported quiet 6 µs
+// after the task had taken that event (#1455, about 1 run in 20 under -race). **A parked task whose event has arrived
+// reads parked until it takes it**, which is what the event count is for: p3serve's respond drops its trailers writer
+// unused, so wit-bindgen writes the default, and that write completes at ServeHTTP's setup delivery, after the echo
+// has parked.
+func quietState(si *servedInstance) quietRead {
+	h := si.in.w.async
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	q := quietRead{parked: si.parked(), pending: h.httpPending}
 	for _, e := range h.entries {
 		if s, ok := e.(*waitableSet); ok && s.waiting > 0 && s.hasPendingEventLocked() {
-			events++
+			q.events++
 		}
 	}
-	return h.httpPending, events
+	return q
+}
+
+// inServiceQuiet reports whether every instance in service reads parked with no event waiting, each read in one
+// snapshot (quietState). It is the place a request is sent at, so that request finds every instance it may join
+// admissible, rather than parked by a reading taken apart from the table's lock.
+func inServiceQuiet(srv *HTTPServer) bool {
+	srv.mu.Lock()
+	var sis []*servedInstance
+	for _, si := range srv.live {
+		if si.tasks > 0 {
+			sis = append(sis, si)
+		}
+	}
+	srv.mu.Unlock()
+	for _, si := range sis {
+		if q := quietState(si); !q.parked || q.events != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // waitStreamsQuiet is the place after waitHeld for n answered /streams on instance 1: every delivery of their response
@@ -613,12 +647,13 @@ func quietState(h *asyncHandles) (pending, events int) {
 // waits for, or holds, its run slot, or while the event that delivery completed waits for its task.
 func waitStreamsQuiet(t *testing.T, a *burroughsServe, n int) {
 	t.Helper()
-	h := liveInstance(t, a.srv, 1).in.w.async
+	si := liveInstance(t, a.srv, 1)
 	waitPlace(t, fmt.Sprintf("%d answered /stream(s) quiet", n), func() (bool, bool, string) {
-		pending, events := quietState(h)
+		q := quietState(si)
 		vs := a.srv.views()
-		return len(vs) == 1 && vs[0].parked && bodiesReading(a.srv) == n && pending == n && events == 0, false,
-			fmt.Sprintf("%s; %d HTTP deliveries or copies pending, %d event(s) waiting", viewString(vs), pending, events)
+		return len(vs) == 1 && q.parked && bodiesReading(a.srv) == n && q.pending == n && q.events == 0, false,
+			fmt.Sprintf("%s; parked %v, %d HTTP deliveries or copies pending, %d event(s) waiting", viewString(vs),
+				q.parked, q.pending, q.events)
 	})
 }
 
@@ -751,12 +786,12 @@ func TestABurstOfHoldsStaysWithinTheCeiling(t *testing.T) {
 				var at []servedView
 				waitPlace(t, "every hold of the burst parked", func() (bool, bool, string) {
 					vs := inService(a.srv.views())
-					tasks, parked, over := 0, true, false
+					tasks, over := 0, false
 					for _, v := range vs {
 						tasks += v.tasks
-						parked = parked && v.parked
 						over = over || v.tasks > ceiling
 					}
+					parked := inServiceQuiet(a.srv)
 					at = vs
 					reading := bodiesReading(a.srv)
 					return tasks == n && parked && reading == n, over, fmt.Sprintf("%s; %d body Read(s) in flight",
@@ -799,67 +834,44 @@ func TestP3ServeIsSafeOnlyAtTheDefaultCeiling(t *testing.T) {
 				seen := map[*serveRequest]bool{}
 				held := holdEcho(t, a.serveArm)
 				echo := servedSince(t, a.srv, seen)
-				// **Quiet, not only parked**: the echo answers and reads its body before ServeHTTP's setup delivery of
-				// its response body has run, and that delivery holds the run slot and completes the echo's default
-				// trailers write, whose event wakes it once more (quietState). So a hello sent at a parked view could
-				// still find the instance taking a turn: under -race it took a second instance, 3 of 3. The place: its
-				// response body recorded, its body's Read in flight, its delivery done (httpPending down to the body
-				// copy's own count), no event waiting for it, and the instance parked.
-				h := liveInstance(t, a.srv, 1).in.w.async
-				quiet := func() {
-					waitPlace(t, "the held echo parked and quiet", func() (bool, bool, string) {
-						echo.mu.Lock()
-						recorded := echo.body != nil
-						echo.mu.Unlock()
-						pending, events := quietState(h)
-						vs := a.srv.views()
-						others := true // every other instance idle: a hello placed elsewhere has ended
-						for _, v := range vs[1:] {
-							others = others && v.idle
-						}
-						return vs[0].made == 1 && vs[0].parked && others && bodiesReading(a.srv) == 1 && recorded &&
-								pending == 1 && events == 0, false,
-							fmt.Sprintf("%s; response body recorded %v, %d HTTP deliveries or reads pending, %d event(s) "+
-								"waiting", viewString(vs), recorded, pending, events)
-					})
+				// **Quiet, not only parked, and read in one snapshot** (quietState): the echo answers and reads its
+				// body before ServeHTTP's setup delivery of its response body has run, and that delivery holds the run
+				// slot and completes the echo's default trailers write, whose event wakes it once more. So a hello sent
+				// at a parked view could find the instance taking a turn: under -race it took a second instance, 3 of 3.
+				// The place: its response body recorded, its body's Read in flight (its client has sent no body byte, so
+				// the Read is one blocked on the client), and, in one critical section of the instance's lock, the pool's
+				// predicate true, its delivery done (httpPending down to the body copy's own count) and no event waiting.
+				si := liveInstance(t, a.srv, 1)
+				waitPlace(t, "the held echo parked and quiet", func() (bool, bool, string) {
+					echo.mu.Lock()
+					recorded := echo.body != nil
+					echo.mu.Unlock()
+					q := quietState(si)
+					vs := a.srv.views()
+					return len(vs) == 1 && q.parked && bodiesReading(a.srv) == 1 && recorded && q.pending == 1 &&
+							q.events == 0, false,
+						fmt.Sprintf("%s; parked %v, response body recorded %v, %d HTTP deliveries or reads pending, %d "+
+							"event(s) waiting", viewString(vs), q.parked, recorded, q.pending, q.events)
+				})
+				from := a.stderr.len()
+				ls, err := a.exchange("GET /hello HTTP/1.1\r\nHost: p3serve.test\r\n\r\n")
+				if err != nil || len(ls) == 0 {
+					t.Fatalf("GET /hello beside a held echo: %v, %v", ls, err)
 				}
-				// **A hello placed elsewhere is absorbed at the calibration** (ADR 0148's predicate is racy by design):
-				// under -race, about 1 run in 20 found the echo's task in a callback after this place, by a cause the
-				// probes that print each turn hid (0 of 40 with them in). Such a hello is answered 200, on another
-				// instance, which then goes idle, and the next hello prefers the echo's instance, in service, to it (rule
-				// 1). The calibration's reading is the first hello that enters.
-				const attempts = 4
-				var ls []string
-				var from, misplaced int
-				var placed string
-				for try := 1; ; try++ {
-					quiet()
-					from = a.stderr.len()
-					var err error
-					ls, err = a.exchange("GET /hello HTTP/1.1\r\nHost: p3serve.test\r\n\r\n")
-					if err != nil || len(ls) == 0 {
-						t.Fatalf("GET /hello beside a held echo: %v, %v", ls, err)
+				placed := viewString(a.srv.views())
+				if ceiling == 0 {
+					if vs := a.srv.views(); ls[0] != "status: 200 OK" || len(vs) != 2 {
+						t.Fatalf("at the default ceiling, GET /hello beside a held echo read %v on %s; want 200 on a "+
+							"second instance", ls, placed)
 					}
-					placed = viewString(a.srv.views())
-					if ceiling == 0 {
-						if vs := a.srv.views(); ls[0] != "status: 200 OK" || len(vs) != 2 {
-							t.Fatalf("at the default ceiling, GET /hello beside a held echo read %v on %s; want 200 on a "+
-								"second instance", ls, placed)
-						}
-						held.finish(t, "held")
-						return
-					}
-					if ls[0] != "status: 200 OK" {
-						break // not answered: it entered the echo's instance, which the stderr line below confirms
-					}
-					misplaced++
-					if try == attempts {
-						t.Fatalf("at ceiling 2, %d hellos beside a held echo were each answered 200, placed on another "+
-							"instance (%s); want one to enter the echo's instance", attempts, placed)
-					}
+					held.finish(t, "held")
+					return
 				}
-				if misplaced > 0 {
-					t.Logf("ceiling 2: %d hello(s) placed on another instance and answered 200 before one entered", misplaced)
+				// The calibration: the unsafe outcome, at its place. A hello answered is one placed elsewhere, so it fails
+				// at once rather than at the stderr wait's guard.
+				if made := madeInstances(a.srv); ls[0] == "status: 200 OK" || made != 1 {
+					t.Fatalf("at ceiling 2, GET /hello beside a held echo read %v, the pool having made %d instance(s) (%s); "+
+						"want the page, in the echo's instance", ls, made, placed)
 				}
 				var line string
 				var werr error
@@ -981,8 +993,13 @@ func secondTask(t *testing.T, gate, shape string, ceiling int) {
 	seen := map[*serveRequest]bool{}
 	var first *sent
 	if shape == "proxy-post" {
-		first = send(t, a.serveArm, "POST /proxy-post HTTP/1.1\r\nHost: p3svc.test\r\nTransfer-Encoding: chunked\r\n\r\n"+
-			"5\r\nhello\r\n", showBody)
+		// **The head alone, with no body bytes**: a request body Read in flight is a stable park only when it is blocked
+		// on its client. With a chunk sent beside the head, the Read in flight at the place could be the one returning
+		// that chunk, whose delivery woke the task just after the place: make ci's 2 of 2 lanes and 1 run in 40 alone,
+		// and a recorder's read of one, the place, then 4 µs later a STREAM_READ of the chunk's 5 bytes, then GET /'s
+		// admission finding the task out of its park and holding both slots.
+		first = send(t, a.serveArm, "POST /proxy-post HTTP/1.1\r\nHost: p3svc.test\r\nTransfer-Encoding: chunked\r\n\r\n",
+			showBody)
 	} else {
 		first = send(t, a.serveArm, "GET /proxy HTTP/1.1\r\nHost: p3svc.test\r\n\r\n", showBody)
 	}
@@ -992,21 +1009,29 @@ func secondTask(t *testing.T, gate, shape string, ceiling int) {
 	case <-time.After(p3serveGuard): // a harness hang guard
 		t.Fatalf("%s's request never reached the peer\n%s", shape, servePlaces())
 	}
-	h := liveInstance(t, a.srv, 1).in.w.async
+	si1 := liveInstance(t, a.srv, 1)
+	in1 := si1.in // kept, so its store's lock is read after the pool has closed it
+	h := in1.w.async
 	waitPlace(t, shape+"'s task at its place", func() (bool, bool, string) {
 		vs := a.srv.views()
 		if shape == "proxy-post" {
-			return len(vs) == 1 && vs[0].parked && bodiesReading(a.srv) == 1, false, viewString(vs)
+			// Parked with no event waiting, read in one snapshot (quietState), and its one body Read in flight, which
+			// is blocked on the client, since the client has sent no body byte.
+			q := quietState(si1)
+			return len(vs) == 1 && q.parked && q.events == 0 && bodiesReading(a.srv) == 1, false,
+				fmt.Sprintf("%s; parked %v, %d event(s) waiting", viewString(vs), q.parked, q.events)
 		}
 		// In its callback's blocking wait: the entry slot held, the run slot given up.
 		return len(h.entrySem) == 1 && len(h.runSlot) == 0, false, fmt.Sprintf("%s; entry slot %d, run slot %d",
 			viewString(vs), len(h.entrySem), len(h.runSlot))
 	})
 	root := send(t, a.serveArm, "GET / HTTP/1.1\r\nHost: p3svc.test\r\n\r\n", showBody)
-	q2 := servedSince(t, a.srv, seen)
+	// **Read from its answer and the pool's count, never from its served record**: a second task of /proxy-post's
+	// instance aborts at its entry, and its record can leave the server before a wait for it looks (servedSince waited
+	// out its guard so, 1 run in about 20).
+	got := root.read(t, "GET /")
 	made := madeInstances(a.srv)
 	if shape == "proxy" || ceiling == 0 {
-		got := root.read(t, "GET /")
 		if got != p3svcGreeting || made != 2 {
 			t.Fatalf("%s at ceiling %d: GET / read %s, the pool having made %d instance(s); want the greeting, on a "+
 				"second instance", shape, ceiling, got, made)
@@ -1019,16 +1044,9 @@ func secondTask(t *testing.T, gate, shape string, ceiling int) {
 			first.read(t, shape))
 		return
 	}
-	// The calibration: the unsafe outcome, at its place.
-	got := root.read(t, "GET /")
-	select {
-	case <-q2.ended:
-	case <-time.After(p3serveGuard): // a harness hang guard
-		t.Fatalf("GET /'s task did not end within %s", p3serveGuard)
-	}
-	q2.mu.Lock()
-	terr := q2.taskErr
-	q2.mu.Unlock()
+	// The calibration: the unsafe outcome, at its place. The trap is the one that locked the instance's store: the first,
+	// and GET /'s, since /proxy-post's task is parked and ends only at its next suspension point, with that trap.
+	terr := in1.w.lock.trap()
 	a.stderr.mu.Lock()
 	said := strings.Join(a.stderr.lines, "\n  ")
 	a.stderr.mu.Unlock()
@@ -1037,9 +1055,9 @@ func secondTask(t *testing.T, gate, shape string, ceiling int) {
 	// What places it is the default arm: the same GET / on a second instance is answered.
 	var trap *interp.Trap
 	if made != 1 || !strings.HasPrefix(got, "500,") || !errors.As(terr, &trap) || trap.Reason != "unreachable" {
-		t.Fatalf("proxy-post at ceiling 2: GET / read %s, the pool having made %d instance(s), its task ending with %v; "+
-			"want the page, in /proxy-post's instance, and the guest's abort, an unreachable trap. The guest said:\n  %s",
-			got, made, terr, said)
+		t.Fatalf("proxy-post at ceiling 2: GET / read %s, the pool having made %d instance(s), the store's trap %v; want "+
+			"the page, in /proxy-post's instance, and the guest's abort, an unreachable trap. The guest said:\n  %s", got,
+			made, terr, said)
 	}
 	peer.release()
 	_, _ = io.WriteString(first.c, "0\r\n\r\n") // a write to a connection the trap may have cut

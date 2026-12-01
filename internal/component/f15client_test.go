@@ -96,11 +96,8 @@ func TestF15ClientReadsTheCommittedReadings(t *testing.T) {
 				parked := func(n int) bool {
 					guard := time.Now().Add(p3serveGuard) // a harness hang guard, not a measurement
 					for {
-						vs := inService(a.srv.views())
-						all := true
-						for _, v := range vs {
-							all = all && v.parked
-						}
+						// Every instance in service parked with no event waiting, each read in one snapshot.
+						all := inServiceQuiet(a.srv)
 						if all && bodiesReading(a.srv) == n {
 							return true
 						}
