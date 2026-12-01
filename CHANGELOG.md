@@ -335,6 +335,25 @@ says what it now requires and what it gives up.
   - `connect-status` never read RETURNED in the container, in 1200 runs under `-race` and 1200 plain, so its repair is
     taken by construction. With the window widened by a bounded wait, both rows read RETURNED in every run on darwin
     with the old start, and STARTED in every run with the new one.
+- **v0.12.0's end-to-end witness asserts its parallelism at a place, not a timed sample**
+  ([#1448](https://github.com/scttfrdmn/burroughs/issues/1448), grave
+  [#1360](https://github.com/scttfrdmn/burroughs/issues/1360)'s shape).
+  `TestAForkBuiltGoProgramRunsWithRealThreadsThroughThePublicPath` sampled `ExecutingAgents` every 200 µs and required
+  3 at once, and macOS CI read 2 three times on 2026-11-30, once the engine had got faster.
+  - The guest (`internal/wasi/testdata/threads012`, rebuilt by the fork at `1b80399`, PROVENANCE updated) now meets at a
+    rendezvous first: each of 4 workers counts itself inside a spin that allocates and yields nothing, and the
+    rendezvous is met when one reads 3 inside. Its first line says so,
+    `rendezvous met: 3 of 4 workers spinning at once`, and stock Go natively prints the same stdout. On one P it
+    prints `rendezvous NOT MET` once a spinner's bound of 2^26 iterations runs out, and exits 1.
+  - The engine keeps an exact high-water mark of agents executing guest code at once, raised at the four transitions
+    of a caller mark under the lock each already holds, and the witness reads it once
+    (`interp.Instance.PeakExecutingAgents`, internal). It must be at least 3 and at most the peak of live agents.
+  - Neuters, run: the GOMAXPROCS = 1 rebuild and a one-slot semaphore serialising the engine's agents each fail at the
+    rendezvous, 3 of 3 runs, with the engine's mark at 2 and 1. The mark's raise removed fails at the mark.
+  - On darwin/arm64 the witness passed 800 of 800: 100 plain and 100 under `-race`, each alone and beside a concurrent
+    `go test ./internal/interp/`, and 100 each at `-cpu 1` and `-cpu 2`, alone and beside it. The longest spin was
+    45,543 iterations, at `-cpu 1`, against the bound's 67,108,864. CI's runners were not sampled.
+  - Not repaired here: the torture suite's c1alloc still puts its floor on a sampled gauge (`t406ExecutingFloor`).
 
 ## [0.16.0] - 2026-11-28
 *Implements contract v0.1.*
