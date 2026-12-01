@@ -96,9 +96,16 @@ func TestF15ClientReadsTheCommittedReadings(t *testing.T) {
 				parked := func(n int) bool {
 					guard := time.Now().Add(p3serveGuard) // a harness hang guard, not a measurement
 					for {
-						// Every instance in service parked with no event waiting, each read in one snapshot.
-						all := inServiceQuiet(a.srv)
-						if all && bodiesReading(a.srv) == n {
+						// waitHeld's place across instances (heldPlace): every instance in service parked with no event
+						// waiting, n body Reads in flight, and then n tasks in service and no other.
+						//
+						// **The task count is what the place lacked** (#1461). F15's client sends GET /hello and then its
+						// first hold, as the source does, so the first hold can join the hello's instance while the hello's
+						// task, which has answered, is still counted there between its exit and its release. The instance
+						// reads parked then, and at the release closes the hello's host table under the run slot, so a
+						// second hold sent at a place read before it can find the instance taking that turn, and go to a
+						// new one: markers [1 1 2 3 4 5 6 7], macOS CI's reading.
+						if ok, _, _, _ := heldPlace(a.srv, n); ok {
 							return true
 						}
 						if time.Now().After(guard) {
