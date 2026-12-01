@@ -599,21 +599,49 @@ type burroughsServe struct {
 }
 
 // startBurroughsServe serves p3serve.wasm with gate:async on and gate:cm-threads in the state given, each instance on
-// a host of its own whose stderr is the arm's log and which grants outgoing HTTP, as `burroughs serve` does. Cleanup
-// closes the client connections, then the server, then the HTTPServer.
+// a host of its own whose stderr is the arm's log and which grants outgoing HTTP, as `burroughs serve` does, at the
+// default ceiling of one task an instance. Cleanup closes the client connections, then the server, then the
+// HTTPServer.
 func startBurroughsServe(t *testing.T, gate string) *burroughsServe {
+	t.Helper()
+	return startServed(t, gate, servedFixture{wasm: p3serveWasm})
+}
+
+// servedFixture is what startServed serves: the component at wasm, each instance holding at most ceiling tasks at once
+// (ADR 0148; 0 is the default of one), its host granted preopens. With loadOnce the component is loaded once and each
+// instance walked from that loaded form, as the root package's spawn walks it (ADR 0141): a Go guest is megabytes, and
+// a witness that makes eight instances would otherwise decode it eight times. Without it each instance is made from
+// the bytes, as p3serve's witnesses have made theirs since ADR 0137.
+type servedFixture struct {
+	wasm     string
+	ceiling  int
+	preopens []Preopen
+	loadOnce bool
+}
+
+// startServed is startBurroughsServe for any served fixture.
+func startServed(t *testing.T, gate string, f servedFixture) *burroughsServe {
 	t.Helper()
 	t.Setenv(asyncGateEnv, "1")
 	t.Setenv(cmThreadsGateEnv, gate)
-	wasm, err := os.ReadFile(p3serveWasm)
+	wasm, err := os.ReadFile(f.wasm)
 	if err != nil {
 		t.Fatalf("the committed fixture is missing: %v", err)
+	}
+	instantiate := func(h *Host) (*Instantiated, error) { return InstantiateWithHost(wasm, h) }
+	if f.loadOnce {
+		loaded, lerr := Load(wasm)
+		if lerr != nil {
+			t.Fatalf("load %s: %v", f.wasm, lerr)
+		}
+		instantiate = loaded.Instantiate
 	}
 	log := newLineLog()
 	spawn := func() (*Instantiated, error) {
 		h := NewHost(io.Discard, log, nil)
 		h.AllowHTTP = true
-		return InstantiateWithHost(wasm, h)
+		h.Preopens = f.preopens
+		return instantiate(h)
 	}
 	first, err := spawn()
 	if err != nil {
@@ -624,7 +652,7 @@ func startBurroughsServe(t *testing.T, gate string) *burroughsServe {
 	if export != "wasi:http/handler@0.3.0#handle" {
 		t.Fatalf("HTTPHandlerExport = %q, want wasi:http/handler@0.3.0#handle", export)
 	}
-	srv := NewHTTPServer(spawn, export)
+	srv := NewHTTPServer(spawn, export, f.ceiling)
 	ts := httptest.NewServer(srv)
 	t.Cleanup(func() {
 		ts.CloseClientConnections()

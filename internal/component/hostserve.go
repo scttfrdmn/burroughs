@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
@@ -25,12 +26,17 @@ import (
 // `handle` export through callReturning (ADR 0136), which answers at the guest's `task.return` while its task runs on.
 // That is contract §6 R-5's append on #1382: a host call of an export is a call, not a delivery of readiness.
 //
-// # An instance serves one task at a time
+// # An instance serves one task at a time, unless its embedder sets a ceiling above one
 //
 // The instances requests run on are a pool (HTTPServer), each serving one task at a time and taken back only once
 // that task has exited and its response is finished, both cleanly. wasmtime counts an instance's concurrency to
 // `task.return`; this counts it to the exit, so no task ever enters an instance whose earlier task has returned and
 // not exited (ADR 0137's reading of the wit-bindgen panic, and the fork's one-task staging).
+//
+// **Above a ceiling of one** (ADR 0148), an instance in service takes another request when every task in it is parked,
+// up to the ceiling, each task still counted to its exit. A task that ends uncleanly retires its instance rather than
+// closing it: it takes no new task, and closes when its last task ends. At the default ceiling every rule is ADR
+// 0137's: an instance in service is at its ceiling, so it is never searched, never open and never shared.
 //
 // # Goroutines
 //
@@ -69,24 +75,72 @@ var errServeClosed = errors.New("component: the HTTP server is closed")
 // instances are made by spawn, each from the component's configuration with a host of its own. The root package's
 // spawn walks one loaded form for every instance (ADR 0141), so an instance costs a walk and not a decode.
 type HTTPServer struct {
-	spawn  func() (*Instantiated, error)
-	export string // "" when the component has no handle export: every request is the page
-	ctx    context.Context
-	cancel context.CancelFunc
+	spawn   func() (*Instantiated, error)
+	export  string // "" when the component has no handle export: every request is the page
+	ceiling int    // the most tasks one instance holds at once, counted to each task's exit; at least 1 (ADR 0148)
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	mu     sync.Mutex
 	closed bool
-	idle   []*Instantiated
-	live   map[*Instantiated]struct{} // every instance made and not closed, serving or idle
-	reqs   map[*serveRequest]struct{} // the requests whose task has not ended
+	given  uint64                            // admissions so far: the order rule 1 takes the most recent in
+	made   int                               // instances made so far: each one's place in a witness's view
+	idle   []*servedInstance                 // instances with no task, the most recently returned last
+	live   map[*Instantiated]*servedInstance // every instance made and not closed, serving or idle
+	reqs   map[*serveRequest]struct{}        // the requests whose task has not ended
 }
 
-// NewHTTPServer serves the export named by export, a name HTTPHandlerExport returned, on instances spawn makes.
-func NewHTTPServer(spawn func() (*Instantiated, error), export string) *HTTPServer {
+// servedInstance is one instance the pool holds, and what admission reads of it (ADR 0148). Guarded by HTTPServer.mu,
+// except awake, which its tasks' loops move.
+type servedInstance struct {
+	in      *Instantiated
+	made    int    // its place in the order the pool made instances, from 1
+	tasks   int    // requests admitted whose two parties have not both finished: ADR 0137's count to the exit
+	given   uint64 // the admission it was last given a task at
+	retired bool   // a task of it ended uncleanly: it takes no new task, and is closed when its last task ends
+	idle    bool   // it is on the idle list
+	// awake is how many of its tasks are out of a park: each admitted task until its first WAIT park starts, and
+	// from each park's end to the next park's start, holding or awaiting the run slot (taskWatch), and to its exit. It
+	// is the instance's own asyncHandles.serveAwake, which the park bound reads as a waker (hostWaitPendingLocked).
+	awake *atomic.Int32
+}
+
+// parked is ADR 0148's predicate, Burroughs' analog of wasmtime's `run_concurrent` returning Pending: every task of
+// the instance has reached a park since its admission and none is out of one, so none holds or awaits the run slot,
+// and nothing else holds the slot either. A holder the pool cannot see, a host delivery or a witness's test door,
+// counts as a turn in progress, which only places a request elsewhere.
+//
+// **And the instance's entry slot is free** (`exclusive_thread`), which is wasmtime's third condition,
+// `poll_ready_for_concurrent_call`: a new task's entry would not wait. A callback holds it from its entry to its
+// return, across any blocking `waitable-set.wait` inside it, so a task waiting there has given the run slot up and
+// its instance still cannot take a task: one placed there would wait behind the wait. p3svc's Go reactor waits for an
+// outgoing request's answer so, inside its callback.
+//
+// **It is racy by design**: it decides only where a request goes, never whether a guest is safe. A request placed on
+// an instance whose task has just woken waits for the run slot, as the pin's entry would.
+//
+// NEUTER, run (2026-11-30, darwin/arm64), each half dropped alone:
+//   - the run slot: TestAnInstanceTakingItsTurnTakesNoNewTask's run-slot arm places its second request on instance 1,
+//     "2 task(s)", both gate states, and its entry-slot arm passes; TestTheParkedPredicateReadsAllThree reads the run
+//     slot held alone as parked;
+//   - the entry slot: its entry-slot arm places the second request on instance 1, both gate states, and its run-slot
+//     arm passes; the predicate witness reads the entry slot held alone as parked;
+//   - the first park (awake): only TestTheParkedPredicateReadsAllThree fails, reading a task out of a park alone as
+//     parked. **Every served row passes under it**, rows 1 and 9 included: a Go reactor's first entry holds both
+//     slots, so no request of theirs found an admitted, unparked task with both free. That half is witnessed only
+//     there.
+func (si *servedInstance) parked() bool {
+	h := si.in.w.async
+	return si.awake.Load() == 0 && len(h.runSlot) == 0 && len(h.entrySem) == 0
+}
+
+// NewHTTPServer serves the export named by export, a name HTTPHandlerExport returned, on instances spawn makes, each
+// holding at most ceiling tasks at once (ADR 0148). A ceiling below one is one, the default.
+func NewHTTPServer(spawn func() (*Instantiated, error), export string, ceiling int) *HTTPServer {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &HTTPServer{
-		spawn: spawn, export: export, ctx: ctx, cancel: cancel,
-		live: map[*Instantiated]struct{}{}, reqs: map[*serveRequest]struct{}{},
+		spawn: spawn, export: export, ceiling: max(ceiling, 1), ctx: ctx, cancel: cancel,
+		live: map[*Instantiated]*servedInstance{}, reqs: map[*serveRequest]struct{}{},
 	}
 }
 
@@ -111,18 +165,52 @@ func (in *Instantiated) HTTPHandlerExport() string {
 	return ""
 }
 
-// take is an idle instance, the most recently returned, or a new one.
-func (s *HTTPServer) take() (*Instantiated, error) {
+// take admits a request to an instance (ADR 0148's order), and counts it there until both its parties have finished:
+//
+//  1. above a ceiling of one, an instance in service, below the ceiling and not retired, whose every task is parked,
+//     the one most recently given a task;
+//  2. otherwise an idle instance, the most recently returned;
+//  3. otherwise a new one.
+//
+// At the default ceiling the first is never searched for: every instance in service is at its ceiling, so the order
+// is ADR 0137's, an idle instance or a new one.
+//
+// **The turn rule**: tasks of one instance never run in parallel (ADR 0101), so an instance whose task is computing
+// takes no new task, and a burst that computes is spread across instances while parked tasks are packed.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): skip rule 1, the ceiling ignored so one task an instance, and
+// TestEightHoldsParkInOneInstance's ceiling-8 arms lose their place at hold 2, both gate states: "instance 1: 1
+// task(s), all parked; instance 2: 1 task(s)", where it wants both on instance 1. Its default arms pass, as they should.
+// Drop the `tasks >= ceiling` test, and its ninth hold joins instance 1, "9 task(s), all parked", where it wants a
+// second instance. Drop the parked predicate, and TestAnInstanceTakingItsTurnTakesNoNewTask's (parked's comment).
+func (s *HTTPServer) take() (*servedInstance, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return nil, errServeClosed
 	}
-	if n := len(s.idle); n > 0 {
-		in := s.idle[n-1]
-		s.idle = s.idle[:n-1]
+	var si *servedInstance
+	if s.ceiling > 1 {
+		for _, c := range s.live {
+			if c.idle || c.retired || c.tasks == 0 || c.tasks >= s.ceiling || !c.parked() {
+				continue
+			}
+			if si == nil || c.given > si.given {
+				si = c
+			}
+		}
+	}
+	if si == nil {
+		if n := len(s.idle); n > 0 {
+			si = s.idle[n-1]
+			s.idle = s.idle[:n-1]
+			si.idle = false
+		}
+	}
+	if si != nil {
+		s.admitLocked(si)
 		s.mu.Unlock()
-		return in, nil
+		return si, nil
 	}
 	s.mu.Unlock()
 	in, err := s.spawn()
@@ -135,12 +223,53 @@ func (s *HTTPServer) take() (*Instantiated, error) {
 		in.Close()
 		return nil, errServeClosed
 	}
-	s.live[in] = struct{}{}
+	s.made++
+	si = &servedInstance{in: in, made: s.made, awake: &in.w.async.serveAwake}
+	s.live[in] = si
+	s.admitLocked(si)
 	s.mu.Unlock()
-	return in, nil
+	return si, nil
 }
 
-// release gives an instance back: to the idle list when it served cleanly and there is room, otherwise closed. An
+// admitLocked counts a request in si: a task, out of any park until its loop says it has parked. The caller holds
+// s.mu.
+func (s *HTTPServer) admitLocked(si *servedInstance) {
+	s.given++
+	si.given = s.given
+	si.tasks++
+	si.awake.Add(1)
+	s.openLocked(si)
+}
+
+// openLocked sets si's waker term (asyncHandles.serveOpen, ADR 0148): an instance in service, below its ceiling and
+// not retired, of a server not closed, can take the request a park in it may be waiting for. The caller holds s.mu.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): store false always, and TestTheParkBoundSeesTheNextRequest's first task
+// ends with ErrLiftParkExpired at the shortened bound, "waitable set 1 produced nothing in 20ms", and is answered with
+// the page, both gate states. Its second request, on a new instance, is a first there, and its park expires too.
+func (s *HTTPServer) openLocked(si *servedInstance) {
+	si.in.w.async.serveOpen.Store(!s.closed && !si.retired && si.tasks > 0 && si.tasks < s.ceiling)
+}
+
+// retire marks si as taking no new task (ADR 0148): one of its tasks has ended uncleanly, by either party. It is
+// closed when its last task ends (release), so the healthy tasks beside the one that failed run on. A trap locks the
+// store (ADR 0105), and each co-resident task then ends at its next suspension point with the trap.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): close the instance here instead, at the unclean finish, and
+// TestARetiredInstanceKeepsItsOtherTasks's second /stream, answered and mid-body beside the one whose client went, reads
+// the rest of its body as "" and ended cleanly, both gate states: cut, and silently, as a trap after the answer is.
+func (s *HTTPServer) retire(si *servedInstance) {
+	s.mu.Lock()
+	if s.live[si.in] == si && !si.retired {
+		si.retired = true
+		s.openLocked(si)
+	}
+	s.mu.Unlock()
+}
+
+// release gives a request's place in its instance back, at its second finish (ADR 0137's count to the exit). An
+// instance left with no task goes to the idle list when it served cleanly, is not retired and there is room, and is
+// otherwise closed; one with tasks left stays in service, and a retired one is closed when its last task ends. An
 // instance Close has already taken is Close's.
 //
 // NEUTER, run: always close, and TestAServedInstanceIsReusedOnlyAfterItsTaskExits reads 0 instances after two
@@ -151,20 +280,31 @@ func (s *HTTPServer) take() (*Instantiated, error) {
 // and 3 of 3 under -race, **vacuous there**: its client sends each request only once it has read the last response
 // to its end, and whether any of its requests entered an instance whose task had answered and not exited was not
 // read. The pool witness above is that neuter's place, and failed under it again (#1380).
-func (s *HTTPServer) release(in *Instantiated, reuse bool) {
+func (s *HTTPServer) release(si *servedInstance, reuse bool) {
 	s.mu.Lock()
-	if _, ok := s.live[in]; !ok {
+	if s.live[si.in] != si {
 		s.mu.Unlock()
 		return
 	}
-	if reuse && !s.closed && len(s.idle) < serveIdleMax {
-		s.idle = append(s.idle, in)
+	si.tasks--
+	if !reuse {
+		si.retired = true
+	}
+	if si.tasks > 0 {
+		s.openLocked(si)
 		s.mu.Unlock()
 		return
 	}
-	delete(s.live, in)
+	if !si.retired && !s.closed && len(s.idle) < serveIdleMax {
+		si.idle = true
+		s.idle = append(s.idle, si)
+		s.openLocked(si)
+		s.mu.Unlock()
+		return
+	}
+	delete(s.live, si.in)
 	s.mu.Unlock()
-	in.Close()
+	si.in.Close()
 }
 
 // instances is how many instances the server holds, serving or idle, for a witness.
@@ -174,6 +314,28 @@ func (s *HTTPServer) instances() (live, idle int) {
 	return len(s.live), len(s.idle)
 }
 
+// servedView is one instance as a witness reads the pool (ADR 0148): its place in the order the pool made instances,
+// its tasks, counted to each one's exit, whether every task is parked, whether it is retired and whether it is idle.
+type servedView struct {
+	made    int
+	tasks   int
+	parked  bool
+	retired bool
+	idle    bool
+}
+
+// views is the pool's per-instance view, for a witness: every instance the server holds, in the order it made them.
+func (s *HTTPServer) views() []servedView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	vs := make([]servedView, 0, len(s.live))
+	for _, si := range s.live {
+		vs = append(vs, servedView{made: si.made, tasks: si.tasks, parked: si.parked(), retired: si.retired, idle: si.idle})
+	}
+	sort.Slice(vs, func(i, j int) bool { return vs[i].made < vs[j].made })
+	return vs
+}
+
 // Close cancels every task in flight, lets every body go, waits until deadline for each task to end, and then closes
 // every instance, idle or not. It reports whether every task ended before the deadline. A request after it is
 // answered with the page.
@@ -181,6 +343,12 @@ func (s *HTTPServer) instances() (live, idle int) {
 // **The wait is bounded, and a task past it can outlive Close**, Component.Close's posture: an instance's Close ends
 // a task executing guest code, and does not wake one parked on something no host work will deliver, which then ends
 // at its park's bound. Close then reports false, which Component.Close reports as ErrCloseIncomplete.
+//
+// **Above a ceiling of one** (ADR 0148) the order and the posture are the same, and two of its obligations become
+// visible. Its cancel is per task: every task's own loop sees the server's context end, requests its own cancellation
+// and is told TASK_CANCELLED in its own callback, with its own context slots. And an instance is closed only once its
+// last task has ended or the deadline has passed, since the wait is on requests, not instances. No instance is open
+// once Close has begun, so no park in one is kept past its bound by the next request's term.
 func (s *HTTPServer) Close(deadline time.Time) bool {
 	s.mu.Lock()
 	if s.closed {
@@ -191,6 +359,9 @@ func (s *HTTPServer) Close(deadline time.Time) bool {
 	reqs := make([]*serveRequest, 0, len(s.reqs))
 	for q := range s.reqs {
 		reqs = append(reqs, q)
+	}
+	for _, si := range s.live {
+		s.openLocked(si) // closed: no instance can take the next request, so none is a waker for its parks
 	}
 	s.mu.Unlock()
 	// NEUTER, run: skip the cancel, and TestCloseEndsEveryServedTaskAndItsGoroutine still passes, **vacuous there**:
@@ -225,7 +396,7 @@ func (s *HTTPServer) Close(deadline time.Time) bool {
 	for in := range s.live {
 		ins = append(ins, in)
 	}
-	s.live, s.idle = map[*Instantiated]struct{}{}, nil
+	s.live, s.idle = map[*Instantiated]*servedInstance{}, nil
 	s.mu.Unlock()
 	for _, in := range ins {
 		in.Close()
@@ -252,6 +423,7 @@ func waitEnded(reqs []*serveRequest, expired <-chan struct{}) bool {
 type serveRequest struct {
 	srv      *HTTPServer
 	in       *Instantiated
+	si       *servedInstance // in's place in the pool, which counts this request until its second finish
 	held     *hostResources
 	incoming *httpIncoming // the request's body
 	answer   chan struct{} // closed at task.return, once result is set
@@ -266,6 +438,25 @@ type serveRequest struct {
 	letGo     bool  // Close has let the bodies go: a response body recorded after it is let go at once
 	parts     int   // finishes so far, of two
 	clean     bool  // every finish so far was clean
+	cancelled bool  // the task was told TASK_CANCELLED in its own callback (cancelDelivered)
+}
+
+// parking is the task's loop at a WAIT park's start and end (taskWatch, ADR 0148): a task out of a park holds or
+// awaits its instance's run slot, or has not parked since its admission, so its instance takes no new task.
+func (q *serveRequest) parking(start bool) {
+	if start {
+		q.si.awake.Add(-1)
+		return
+	}
+	q.si.awake.Add(1)
+}
+
+// cancelDelivered records that the task was told TASK_CANCELLED in its own callback (taskWatch): Close's per-task
+// cancel, read by a witness (ADR 0148's row 6). It runs under asyncHandles.mu, and q.mu is a leaf.
+func (q *serveRequest) cancelDelivered() {
+	q.mu.Lock()
+	q.cancelled = true
+	q.mu.Unlock()
 }
 
 // answered is onReturn: the answer recorded for ServeHTTP, or, for a request whose client went away before it, let go
@@ -367,8 +558,18 @@ func (q *serveRequest) abortBodies(until <-chan struct{}) {
 // run is the task's driver, the one goroutine per request ADR 0137 authorises: the call of `handle`, which returns
 // when the task exits. Its context is the server's, so a client going away cancels nothing (p3serve's stall and sleep
 // rows), and Close cancels every task.
+//
+// **Every task's own loop sees that context end** (ADR 0148), so Close's cancel is per task even where tasks share an
+// instance: each requests its own cancellation and is told TASK_CANCELLED in its own callback.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): give every task but its instance's first a context Close does not cancel, so
+// Close cancels only an instance's first task. TestCloseCancelsEveryTaskOfASharedInstance reads "Close told 1 of the
+// 8 tasks sharing one instance TASK_CANCELLED in their own callbacks", both gate states. **Close still ends within its
+// bound under it**, which ADR 0148's row 6 predicted it would not: its let-go ends each hold's body (abortBodies), and
+// the hold then answers and is told its reader has gone.
 func (q *serveRequest) run(arg canon.Value) {
-	err := q.in.callReturning(q.srv.ctx, q.srv.export, q.held, q.answered, arg)
+	err := q.in.callReturning(q.srv.ctx, q.srv.export, q.held, q.answered, q, arg)
+	q.si.awake.Add(-1) // the task has ended: it holds and awaits nothing (admitLocked counted it out of a park)
 	q.mu.Lock()
 	q.taskDone, q.taskErr = true, err
 	b := q.body
@@ -408,6 +609,10 @@ func (q *serveRequest) setBody(b *httpReqBody) {
 // finish is one party's end: the second releases the instance, reused only if both were clean and the store is not
 // locked. The host table is closed first, so an answer nobody took, or a request the call never moved, is destroyed
 // while no task runs on the instance.
+//
+// **An unclean finish retires the instance at once** (ADR 0148), whichever party it is, so no new task enters an
+// instance that will not be reused. At the default ceiling no new task could enter it anyway, its one place being this
+// request's, so the rule is ADR 0137's there.
 func (q *serveRequest) finish(clean bool) {
 	q.mu.Lock()
 	if q.parts == 0 {
@@ -417,11 +622,14 @@ func (q *serveRequest) finish(clean bool) {
 	q.clean = q.clean && clean
 	last, ok := q.parts == 2, q.clean
 	q.mu.Unlock()
+	if !clean {
+		q.srv.retire(q.si)
+	}
 	if !last {
 		return
 	}
 	underRunSlot(q.in.w.async, q.held.closeAll)
-	q.srv.release(q.in, ok && q.in.w.lock.trap() == nil)
+	q.srv.release(q.si, ok && q.in.w.lock.trap() == nil)
 }
 
 // underRunSlot runs f holding the instance's run slot, deliverHTTP's discipline without asyncHandles.mu, for a store a
@@ -446,11 +654,12 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeServePage(w)
 		return
 	}
-	in, err := s.take()
+	si, err := s.take()
 	if err != nil {
 		writeServePage(w)
 		return
 	}
+	in := si.in
 	rc := http.NewResponseController(w)
 	// **Full duplex** (ADR 0137): Go's HTTP/1 server otherwise makes the request body unreadable once the response's
 	// head has gone, and a guest that answers first and reads after (p3serve's echo and concurrent rows) needs it. An
@@ -466,7 +675,8 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer body.finish()
 
 	q := &serveRequest{
-		srv: s, in: in, held: newHostTable(), incoming: body, answer: make(chan struct{}), ended: make(chan struct{}),
+		srv: s, in: in, si: si, held: newHostTable(), incoming: body, answer: make(chan struct{}),
+		ended: make(chan struct{}),
 	}
 	req := incomingRequest(in.w.async, res.http, r, body)
 	idx := q.held.mint(httpRequestResource, req)
@@ -474,7 +684,8 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.closed {
 		s.mu.Unlock()
 		q.held.closeAll()
-		s.release(in, false)
+		si.awake.Add(-1) // admitted, and its task never started
+		s.release(si, false)
 		writeServePage(w)
 		return
 	}
@@ -669,6 +880,12 @@ func closeServedBody(b *httpReqBody, until <-chan struct{}) {
 // TestAServedBodysBufferIsNotMadePerResponse reads 67859 bytes a response on average, where it wants under 32768.
 var servedBodyBufs = sync.Pool{New: func() any { return new([httpBodyBufCap]byte) }}
 
+// servedBodyDeparted is called at the start of a served body's abort (copyBody's), once its request's context has
+// ended, before the abort takes any lock. It is nil in the engine, and a `var` solely so a witness can hold a
+// departure's abort from landing (TestADepartureTheAbortHasNotReachedCutsTheBody): the abort is the context's own
+// goroutine, so its pace is a place no client can show.
+var servedBodyDeparted func()
+
 // copyBody copies the guest's body to the writer, flushing after every Read, and then writes its trailers, only for
 // a request whose TE names trailers (hyper's rule, p3serve's trailers and trailers-te rows). It reports whether the
 // body was sent whole, and the code of trailers resolved as an error. declared is the length the response's head
@@ -699,9 +916,31 @@ func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.R
 	// it, as it should: its client goes before the declared length is reached, so no stop is made for it. Arm the
 	// abort for an empty body too, and the first witness fails 10 of 10 at sent-empty's first request, and
 	// TestP3ServeMatchesWasmtime's sent-empty row 10 of 10, the same way.
-	stop := func() bool { return false }
+	//
+	// **The rule is read from the stop, not left to the abort's pace** (grave #1457; ADR 0148's postscript, macOS run
+	// 46560552625): a stop that finds the abort started is a departure (departed), and the body is cut at the guest's end, where a body
+	// with no length is stopped and a fixed-length body's stop, made before its last bytes, is read. The abort is the
+	// context's own goroutine, and a guest that ends once its client has gone, as p3hold's /stream does when its signal's
+	// read fails, could have its last bytes read and its end reached before that goroutine set the stop the Read checks:
+	// the body then read whole, and the task beside it ended clean, so its instance was neither retired nor closed.
+	//
+	// NEUTER, run (2026-11-30, darwin/arm64): ignore departed at the guest's end, and
+	// TestADepartureTheAbortHasNotReachedCutsTheBody fails 6 of 6, both gate states: "the first /stream's client went
+	// before its body's end and the pool holds instance 1: 1 task(s), all parked, not retired".
+	stopAbort := func() bool { return true }
 	if declared != 0 {
-		stop = context.AfterFunc(r.Context(), b.abort)
+		stopAbort = context.AfterFunc(r.Context(), func() {
+			if f := servedBodyDeparted; f != nil {
+				f()
+			}
+			b.abort()
+		})
+	}
+	departed, stopped := false, false
+	stop := func() {
+		if !stopped {
+			stopped, departed = true, !stopAbort()
+		}
 	}
 	defer stop()
 	var written int64
@@ -736,6 +975,10 @@ func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.R
 		var ce *httpCodeError
 		switch {
 		case errors.Is(err, io.EOF):
+			stop()
+			if departed {
+				return false, "" // the client went before the end: cut, as the abort would have
+			}
 			// NEUTER, run: write the trailers whatever the TE, and TestP3ServeMatchesWasmtime's trailers row reads
 			// x-echo=tail and x-sum=10 where wasmtime, with no TE: trailers, sent neither.
 			if acceptsTrailers(r) {

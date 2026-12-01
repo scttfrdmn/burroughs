@@ -110,6 +110,11 @@ type liftTask struct {
 	// out. Set before the task's goroutine starts and only read after.
 	held *hostResources
 
+	// watch is a host caller's view of this task's loop (ADR 0148): told at each WAIT park's start and end, and when
+	// TASK_CANCELLED is delivered. nil for every caller but a served request. Set before the task's goroutine starts
+	// and only read after.
+	watch taskWatch
+
 	// lifted is the result `task.return` lifted **eagerly**, when its canonopts gave it a result type to
 	// lift against. nil when the export declares no result, or when the type is one the flat lift cannot
 	// carry (in which case `task.return` has already refused).
@@ -455,12 +460,39 @@ func (t *liftTask) requestCancelLocked() error {
 // The report is the whole value: the lift loop delivers TASK_CANCELLED **in place of waiting** when this
 // returns true, so a false is what lets the loop park. One-shot by construction — the state moves, so a
 // second call on the same request returns false.
+//
+// Every caller that sees true delivers TASK_CANCELLED to this task's own callback next, so a watching host caller is
+// told here (ADR 0148): a served task's own record of its cancellation, which no guest needs to print.
 func (t *liftTask) deliverPendingCancelLocked() bool {
 	if t.state != liftPendingCancel {
 		return false
 	}
 	t.state = liftCancelDelivered
+	if t.watch != nil {
+		t.watch.cancelDelivered()
+	}
 	return true
+}
+
+// taskWatch is what a host caller may be told of its task's loop (ADR 0148), as callReturning's watch: a served
+// request's record of whether its task is parked, which is what places the next request, and of whether its task was
+// told TASK_CANCELLED. Each method runs on the task's own goroutine, and cancelDelivered and a park's end taken by a
+// delivery run under asyncHandles.mu, so none may take an engine lock or wait.
+type taskWatch interface {
+	// parking is the start (true) and the end (false) of a WAIT park (awaitEvent), each told in the critical section
+	// that makes it true: the start where the task becomes a waiter on its set, the end where it takes the event or the
+	// cancellation ending the park. Between an end and the next start the task holds or awaits its instance's run slot.
+	// **A blocking wait inside a callback is not told**: the callback holds the instance's entry slot across it
+	// (exclusive_thread), so its instance can take no task then anyway (servedInstance.parked).
+	//
+	// NEUTER, run (2026-11-30, darwin/arm64, -race): tell the start in runLiftTask's WAIT arm, before awaitEvent counts
+	// the task a waiter, as the first build did. TestP3ServeIsSafeOnlyAtTheDefaultCeiling's calibration, then waiting
+	// on its quiet place for one hello, failed 12 of 20 runs: in the gap the task read parked while the event its set
+	// already held went uncounted, since quietState counts only sets with a waiter. A trace read the quiet place 3 µs
+	// before the task took that event, its default trailers write completing.
+	parking(start bool)
+	// cancelDelivered is TASK_CANCELLED's delivery to the task's own callback (deliverPendingCancelLocked).
+	cancelDelivered()
 }
 
 // cancelTransfer is upstream #726's hand-back of control from a cancelled callee to its canceller.
@@ -1098,6 +1130,12 @@ func unpackCallbackResult(packed uint32) (callbackCode, uint32, error) {
 // bound close to real waits would fire on load rather than on a defect.
 var liftParkBound = 30 * time.Second
 
+// liftParkBoundReached is called each time a park's bound is reached, once the park has asked whether a waker keeps it,
+// with that answer (true: the bound re-arms; false: the park expires) and no lock held. It is nil in the engine, and a
+// `var` solely so a witness can read a park's decision at its bound (ADR 0148's row 5, and its arm at the ceiling): a
+// place no guest can show and no duration can stand in for.
+var liftParkBoundReached func(rearmed bool)
+
 // `liftEntryBound` lived here and is DELETED. It bounded how long an async-lift entry waits for the
 // instance's execution slot, trapping on expiry to turn a self-re-entering lift's deadlock into a named
 // refusal. Removed on the chair's review of #882: **its only subject is unreachable** (see enterTask —
@@ -1143,6 +1181,17 @@ var ErrLiftParkExpired = errors.New("component: async-lift park expired with no 
 // The task is a parameter for this reason alone: the readiness predicate is about the TASK's state as
 // much as the set's, and the previous signature could not express that.
 func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration) (event, error) {
+	// **A watching host caller is told the park's start and its end** (ADR 0148), each in the critical section that
+	// makes it true, so whoever reads the instance under its lock finds the task parked exactly while it is a waiter on
+	// its set with nothing taken: the start where the set counts it as a waiter, and the end where it takes the
+	// cancellation or the event that ends the park. Every other way out tells the end on the way out. watched is
+	// whether a start was told and its end is owed.
+	watched := false
+	defer func() {
+		if watched {
+			task.watch.parking(false)
+		}
+	}()
 	deadline := time.NewTimer(bound)
 	defer deadline.Stop()
 
@@ -1158,6 +1207,10 @@ func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration
 			"async-lift WAIT named handle %d, which is not a waitable set", si)}
 	}
 	set0.waiting++
+	if task.watch != nil {
+		watched = true
+		task.watch.parking(true)
+	}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
@@ -1206,10 +1259,18 @@ func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration
 			continue
 		}
 		if task.deliverPendingCancelLocked() {
+			if watched {
+				watched = false
+				task.watch.parking(false)
+			}
 			h.mu.Unlock()
 			return event{code: eventTaskCancelled}, nil
 		}
 		if e, ready := set.pendingEventLocked(); ready {
+			if watched {
+				watched = false
+				task.watch.parking(false)
+			}
 			h.mu.Unlock()
 			return e, nil
 		}
@@ -1281,6 +1342,9 @@ func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration
 			h.mu.Lock()
 			waker := h.hostWaitPendingLocked() || set.hasPendingEventLocked()
 			h.mu.Unlock()
+			if f := liftParkBoundReached; f != nil {
+				f(waker)
+			}
 			if waker {
 				deadline.Reset(bound)
 				continue

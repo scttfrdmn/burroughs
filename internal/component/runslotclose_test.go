@@ -235,7 +235,7 @@ func TestCloseIsBoundedByItsDeadlineWhileAGuestHoldsTheSlot(t *testing.T) {
 	w.conn = re
 	b := &httpReqBody{h: h, reg: newHostHTTP(), reader: re}
 	q := &serveRequest{incoming: &httpIncoming{}, ended: make(chan struct{}), body: b}
-	srv := NewHTTPServer(nil, "handle")
+	srv := NewHTTPServer(nil, "handle", 1)
 	srv.reqs[q] = struct{}{}
 
 	slot := &runChain{} // the computing guest's

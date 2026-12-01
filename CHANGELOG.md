@@ -25,6 +25,36 @@ says what it now requires and what it gives up.
 
 ### Added
 
+- **A served instance can take more than one request, up to a ceiling its embedder sets**: `ComponentConfig.MaxInstanceTasks`
+  and `burroughs serve --max-instance-tasks N` (E3, [#1429](https://github.com/scttfrdmn/burroughs/issues/1429),
+  [ADR 0148](docs/decisions/0148-a-served-instance-takes-more-than-one-task-only-up-to-a-ceiling-its-embedder-sets-whose-default-is-one-admitted-where-every-task-is-parked-and-counted-to-each-tasks-exit.md),
+  on Scott's ruling, option (b)). **The default is one, and nothing served today is served differently**: at one,
+  every rule of the pool is ADR 0137's.
+  - **Above one**, a request joins an instance already serving only when every task in it is parked: none holds or
+    awaits the run slot, every task has parked since its admission, and the entry slot is free, so a callback blocked
+    in a wait inside itself takes no new task. Otherwise the request takes an idle instance or a new one, as before.
+    Each task holds its place until it exits, ADR 0137's count. Tasks of one instance never run in parallel, so a
+    burst that computes is still spread across instances, while requests that wait share one.
+  - **A task that ends uncleanly retires its instance** rather than closing it: the instance takes no new request,
+    and is closed once the requests already in it have ended. A trap still fails every task sharing the instance.
+  - **A park in an instance that can take another request does not expire at the park's bound** before Close, since
+    the next request may be what it waits for. Nor does one while another task of its instance is out of a park:
+    admitted and not yet run, running, or awaiting the run slot, since that task may be what it waits for. A second
+    request admitted at the ceiling made the instance unable to take another before its task had run, and Windows
+    CI's `-race` run read the first's park expire there (`TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun` holds that
+    window open). Close's cancel reaches every task of a shared instance, each in its own callback.
+  - **Setting the ceiling above one asserts the guest supports concurrent tasks.** A Rust guest on wit-bindgen
+    0.61.1's no-std `wasm32-wasip3` runtime panics on a second task, on any engine, and the fork's Go reactor before
+    F15 traps one by name. An unknown guest's failure may be silent. The field's and the flag's documentation say so.
+  - The flag is not wasmtime's `--max-instance-concurrent-reuse-count`, whose count ends at the response.
+  - A negative `MaxInstanceTasks` is refused at load, naming the field; `--max-instance-tasks` below 1 is a usage
+    error.
+
+  The witnesses are ADR 0148's rows, except row 7, deferred with F15's neuter builds
+  ([#1453](https://github.com/scttfrdmn/burroughs/issues/1453)). They use F15's service `p3hold` and its two committed
+  readings, and a hand-written WAT reactor, `internal/component/testdata/servepark`, read on wasmtime 49.0.3. At
+  ceiling 8, F15's client reads eight holds parked in one instance, `[1 2 3 4 5 6 7 8]`, as wasmtime does.
+
 - **Benchmarks of `burroughs serve`'s cost**, instruments for R1
   ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423), on the plan
   [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). They are the baseline that E1
@@ -298,6 +328,33 @@ says what it now requires and what it gives up.
     fleet's reason, a pinned interpreter, which `python3` resolving to the uv-managed one already meets.
 
 ### Fixed
+
+- **A served response whose client goes before the body's end is cut, however late the abort that the departure
+  starts** (grave [#1457](https://github.com/scttfrdmn/burroughs/issues/1457); [ADR 0148](docs/decisions/0148-a-served-instance-takes-more-than-one-task-only-up-to-a-ceiling-its-embedder-sets-whose-default-is-one-admitted-where-every-task-is-parked-and-counted-to-each-tasks-exit.md)'s
+  postscript, E3, [#1429](https://github.com/scttfrdmn/burroughs/issues/1429)). The departure is told by the request's
+  context, whose own goroutine aborts the body's read. A guest that ends once its client has gone, as p3hold's
+  `/stream` does when its signal's read fails, could have its last bytes read and its end reached before that
+  goroutine landed. The body then read whole: its transmission future resolved `ok`, and its instance was reused, or,
+  shared, not retired, which macOS CI read in ADR 0148's row 4. `copyBody` now reads the departure from the abort's
+  stop: a stop that finds the abort started cuts the body at its end, as ADR 0137's rule for a client gone mid-body
+  says. `TestADepartureTheAbortHasNotReachedCutsTheBody` holds the abort at its start through a test door
+  (`servedBodyDeparted`), and fails without the check.
+
+- **`cmd/burroughs`' closed-port rows whose port was taken are asked again rather than failed**, #1410's rule for
+  [#1432](https://github.com/scttfrdmn/burroughs/issues/1432)'s `cmd/burroughs` item, the one it discharges. C4's
+  `burroughs serve` run read `/peer-down` answered 200 on ubuntu-24.04, another process's server on its closed port.
+  A C4 run that differs from the reading at `/peer-down` alone, with its closed port held by a socket, is asked again
+  on a fresh one, up to three attempts, in both of C4's arms. So is arm N's own listen, and the `--inherit-network`
+  p3tcp row's closed-port line. `TestATakenC4ClosedPortIsAskedAgain` takes the port with a server of its own and reads
+  CI's stdout byte for byte; with the re-ask or the shape check neutered it fails. UDP's rows and the root package's
+  tricks stay #1432's.
+
+- **`TestServeSharesAnInstanceUpToItsCeiling` no longer asserts a timed sample** at `--max-instance-tasks 2`. It sent
+  requests until the first was answered, within 8, which ubuntu-24.04-arm's run did not reach. serve's door has no
+  place for a park, since what a guest says comes before it. The arm now reads the flag in the configuration serve
+  loads. `TestAHandlerAtTwoPairsTwoTasksInOneInstance` reads that configuration's reach to the pool at
+  `Component.Handler`, with a door that refuses every instance after the first, so a request admitted before the
+  first's park costs nothing and is asked again, under the hang guard alone.
 
 - **A served fixed-length response that its client reads whole resolves its transmission future `ok`, and its
   instance is reused, as on wasmtime 49.0.3** ([#1434](https://github.com/scttfrdmn/burroughs/issues/1434), ADR

@@ -1,0 +1,206 @@
+// F15's witness (Burroughs #1428, F12-in slice 3): F14's routes, and /hello, /hold and /holdstatus,
+// ordinary net/http handlers on a mux, served natively by stock Go's server and, on the fork, by
+// GOOS=wasip3's reactor through net/http/wasihttp. The routes are the same source in both; only how
+// the mux is served, and where the state directory is, differ (serve_native.go, serve_reactor.go).
+//
+//	/hello         a short body
+//	/hold          records that it waits, then parks until its client releases it through its
+//	               request body; if its client goes instead, writes until its context ends, and
+//	               records how it ended
+//	/holdstatus    the record a gone /hold wrote, waited for
+//	/stream        chunk 1, Flush, then the client's signal through the request body, then chunk 2
+//	/trailers-out  two declared trailers and an http.TrailerPrefix one, set after the body
+//	/trailers-in   the request's trailers, echoed once its body is read
+//	/cancel        a line, Flush, then the request's context: its end is recorded in the state directory
+//	/status        the record /cancel's handler wrote, waited for
+//	/continue      a 103 before the body is read, then the body of an Expect: 100-continue request
+//	/remote        whether RemoteAddr is present
+package main
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// stateDir is where /cancel and /hold record what happened to them. It is outside the instance
+// because on Burroughs, and on wasmtime for F14's routes at reuse 1, the request that reads a record
+// runs on another one.
+var stateDir string
+
+// parked counts the /hold handlers waiting in this instance (natively, in this process): the place
+// the client waits for is eight markers, and a marker's count says how many were waiting at once.
+var parked atomic.Int32
+
+func sum(b []byte) string { h := sha256.Sum256(b); return fmt.Sprintf("%x", h[:8]) }
+
+// kind prints an error by what it is.
+func kind(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "unexpected-EOF"
+	case errors.Is(err, io.EOF):
+		return "EOF"
+	}
+	return "other"
+}
+
+func keys(h http.Header) []string {
+	ks := []string{}
+	for k := range h {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+func pairs(h http.Header) string {
+	var ps []string
+	for _, k := range keys(h) {
+		ps = append(ps, k+"="+strings.Join(h[k], ","))
+	}
+	return "[" + strings.Join(ps, " ") + "]"
+}
+
+// record writes one line to the state directory.
+func record(name, line string) {
+	if err := os.WriteFile(filepath.Join(stateDir, name), []byte(line+"\n"), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "f15witness: record", name+":", err)
+	}
+}
+
+// awaitRecord writes the record name holds once it is whole, polling every 20 ms for up to 10 s; the
+// bound ends only the path on which it never comes.
+func awaitRecord(w http.ResponseWriter, label, name string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	for range 500 {
+		b, err := os.ReadFile(filepath.Join(stateDir, name))
+		if err == nil && strings.HasSuffix(string(b), "\n") {
+			fmt.Fprintf(w, "%s: %s", label, b)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	fmt.Fprintf(w, "%s: no record within 10s\n", label)
+}
+
+func mux() *http.ServeMux {
+	m := http.NewServeMux()
+	m.HandleFunc("/hello", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(os.Stderr, "hello: instance %q\n", os.Getenv("INSTANCE_ID"))
+		io.WriteString(w, "hello, world\n")
+	})
+	m.HandleFunc("/hold", func(w http.ResponseWriter, r *http.Request) {
+		k := r.URL.Query().Get("k")
+		n := parked.Add(1)
+		record("hold-"+k, fmt.Sprintf("hold: waiting %d", n))
+		fmt.Fprintf(os.Stderr, "hold: waiting %d (k %s, instance %q)\n", n, k, os.Getenv("INSTANCE_ID"))
+		// The park: the client releases this handler by a line of its request body.
+		line, err := bufio.NewReader(r.Body).ReadString('\n')
+		parked.Add(-1)
+		if err == nil {
+			fmt.Fprintf(os.Stderr, "hold: released (k %s)\n", k)
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			fmt.Fprintf(w, "hold released by %q; context alive %v\n", line, r.Context().Err() == nil)
+			return
+		}
+		// The client went. Its request's context ends where the host says the client went: natively
+		// at once; on an engine at the first write the host refuses, or at the transmission's end.
+		writes := 0
+		for writes < 50 && r.Context().Err() == nil {
+			io.WriteString(w, "still holding\n")
+			http.NewResponseController(w).Flush()
+			writes++
+			select {
+			case <-r.Context().Done():
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		ended := "context not ended after 50 writes"
+		if cerr := r.Context().Err(); cerr != nil {
+			ended = "context ended: " + cerr.Error()
+		}
+		// How the body ended is the host's, and wasmtime 49.0.3 answers it either way from run to run
+		// (phase4/wasip3-f15.md), so it goes to stderr, and the record is the context's end.
+		fmt.Fprintf(os.Stderr, "hold: gone (k %s) after %d writes, body %s (%v); %s\n", k, writes, kind(err), err, ended)
+		record("hold-gone", ended)
+	})
+	m.HandleFunc("/holdstatus", func(w http.ResponseWriter, r *http.Request) {
+		awaitRecord(w, "gone", "hold-gone")
+	})
+	m.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		dup := rc.EnableFullDuplex()
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, "chunk 1\n")
+		ferr := rc.Flush()
+		// The place: the client says, through the request body, that it has read chunk 1.
+		line, err := bufio.NewReader(r.Body).ReadString('\n')
+		fmt.Fprintf(w, "chunk 2, after the signal %q (%s); full duplex %s, flush %s\n", line, kind(err), kind(dup), kind(ferr))
+	})
+	m.HandleFunc("/trailers-out", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Trailer", "X-Sum, X-Count")
+		h := sha256.New()
+		for i := 1; i <= 3; i++ {
+			chunk := fmt.Sprintf("part %d of 3\n", i)
+			h.Write([]byte(chunk))
+			io.WriteString(w, chunk)
+			w.(http.Flusher).Flush()
+		}
+		w.Header().Set("X-Sum", fmt.Sprintf("%x", h.Sum(nil)[:8]))
+		w.Header().Set("X-Count", "3")
+		w.Header().Set(http.TrailerPrefix+"X-Late", "undeclared")
+	})
+	m.HandleFunc("/trailers-in", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "trailer header %q\n", r.Header.Values("Trailer"))
+		fmt.Fprintf(w, "trailer keys before the body %q\n", keys(r.Trailer))
+		b, err := io.ReadAll(r.Body)
+		fmt.Fprintf(w, "body %d bytes sha %s, %s\n", len(b), sum(b), kind(err))
+		fmt.Fprintf(w, "trailers after the body %s\n", pairs(r.Trailer))
+	})
+	m.HandleFunc("/cancel", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, "waiting for the context\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		record("cancel", "context ended: "+r.Context().Err().Error())
+	})
+	m.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		// The place is the record; the bound ends only the path on which it never comes.
+		for range 250 {
+			b, err := os.ReadFile(filepath.Join(stateDir, "cancel"))
+			if err == nil && strings.HasSuffix(string(b), "\n") {
+				fmt.Fprintf(w, "cancel: %s", b)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		io.WriteString(w, "cancel: no record within 5s\n")
+	})
+	m.HandleFunc("/continue", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", "</hint.css>; rel=preload")
+		w.WriteHeader(http.StatusEarlyHints)
+		b, err := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "expect %q; body %d bytes sha %s, %s\n", r.Header.Values("Expect"), len(b), sum(b), kind(err))
+	})
+	m.HandleFunc("/remote", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "remote address present: %v\n", r.RemoteAddr != "")
+	})
+	return m
+}

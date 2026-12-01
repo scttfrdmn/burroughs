@@ -33,6 +33,13 @@ const serveShutdownBound = 5 * time.Second
 // The body and the response are the guest's to take as long as they take, as under wasmtime serve.
 const serveReadHeaderTimeout = 30 * time.Second
 
+// serveLoad loads the component serve serves: ComponentConfig.LoadComponent, and a `var` solely so a witness can read
+// the configuration serve builds from its flags (TestServeSharesAnInstanceUpToItsCeiling). Whether
+// --max-instance-tasks reached the pool has no place at serve's door, since what a guest can say comes before its park
+// and the pool's admission reads the park, so the flag is read here, in the configuration, and the configuration's
+// reach to the pool at Component.Handler's own witness (TestAHandlerAtTwoPairsTwoTasksInOneInstance).
+var serveLoad = burroughs.ComponentConfig.LoadComponent
+
 // serveCmd implements `burroughs serve`, including the reporting of its own failure, runCmd's shape. It serves until
 // stop delivers, then shuts the server down and closes the component.
 func serveCmd(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error {
@@ -60,15 +67,24 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 		"as for run")
 	allowNameLookup := fs.Bool("allow-ip-name-lookup", false, "grant the component wasi:sockets/ip-name-lookup, as "+
 		"for run")
+	// ADR 0148, Scott's ruling on #1429: ComponentConfig.MaxInstanceTasks. **Not wasmtime's flag name**,
+	// --max-instance-concurrent-reuse-count, because the counts differ: wasmtime's ends at the response, and this one
+	// at the task's exit (ADR 0137's divergence, kept).
+	maxTasks := fs.Int("max-instance-tasks", 1, "the most requests one instance serves at once, each counted until "+
+		"its task exits; at least 1")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: burroughs serve [--addr HOST:PORT] [--dir HOST[:/GUEST]]... [--scratch HOST[:/GUEST]]... "+
-			"[--inherit-network] [--allow-ip-name-lookup] <file.wasm>")
+			"[--inherit-network] [--allow-ip-name-lookup] [--max-instance-tasks N] <file.wasm>")
 		fmt.Fprintln(stderr, "\nServes a component's wasi:http/handler@0.3 export over HTTP, as wasmtime serve does: each "+
 			"request is a call of\nits handle, on an instance of its own. It prints \"Serving HTTP on http://ADDR/\" on "+
 			"stderr once it listens,\nand serves until interrupted. wasi:cli/run is never called.")
 		fmt.Fprintln(stderr, "\nThe component may send outgoing HTTP (wasi:http/client), as under wasmtime serve, so serve "+
 			"takes no --allow-http.\n--dir, --scratch, --inherit-network and --allow-ip-name-lookup are run's, with the "+
 			"same syntax and meaning.")
+		fmt.Fprintln(stderr, "\nWith --max-instance-tasks above 1, a request joins an instance already serving only when "+
+			"every task in it is parked,\nand a task that fails retires its instance. Setting it asserts the component "+
+			"supports concurrent tasks:\na Rust guest on wit-bindgen 0.61.1's no-std wasip3 runtime panics on a second "+
+			"task, the fork's Go reactor\nbefore F15 traps one by name, and an unknown guest's failure may be silent.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(argv); err != nil {
@@ -76,6 +92,14 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 	}
 	if fs.NArg() != 1 {
 		fs.Usage()
+		return errUsage
+	}
+	// NEUTER, run (2026-11-30, darwin/arm64): drop this refusal, and TestServeRefusesAMaxInstanceTasksBelowOne's
+	// --max-instance-tasks 0 is served, "Serving HTTP on ..." and exit 0 at the stop, where it wants 2: 0 is
+	// ComponentConfig's default, so nothing after this refuses it.
+	if *maxTasks < 1 {
+		fmt.Fprintf(stderr, "%s--max-instance-tasks is %d; it is the most requests one instance serves at once, so it "+
+			"is at least 1\n", prefix, *maxTasks)
 		return errUsage
 	}
 	file := fs.Arg(0)
@@ -87,7 +111,7 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 		fmt.Fprintf(stderr, "%sserve serves a component's wasi:http/handler; %s is not a component\n", prefix, file)
 		return errUsage
 	}
-	c, err := burroughs.ComponentConfig{
+	c, err := serveLoad(burroughs.ComponentConfig{
 		Args:   []string{filepath.Base(file)},
 		Stdout: stdout,
 		Stderr: stderr,
@@ -106,7 +130,11 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 		// status 500 "500 Internal Server Error"` where the reading has 200, and every route that reads /config
 		// answers "config: not-exist" (#1380).
 		Preopens: append(dirs.preopens(), scratch.preopens()...),
-	}.LoadComponent(wasm)
+		// NEUTER, run (2026-11-30, darwin/arm64): pass no MaxInstanceTasks, and TestServeSharesAnInstanceUpToItsCeiling's
+		// arm at 2 fails at the configuration serve loads, "serve loaded MaxInstanceTasks [0], where
+		// --max-instance-tasks 2 asks [2]", while its default arm passes.
+		MaxInstanceTasks: *maxTasks,
+	}, wasm)
 	if err != nil {
 		return err
 	}

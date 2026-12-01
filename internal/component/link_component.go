@@ -675,6 +675,9 @@ func (f *compFunc) runLiftTask(task *liftTask, params []interp.Value, pend []pen
 			// RETURNED on `cancel-wat-parent`, where the reference reads 20.
 			task.endFirstSegment()
 			fenceRelease(owner)
+			// A served request is told where its task parks (ADR 0148), by awaitEvent: while parked the task neither
+			// holds nor awaits the run slot, which is what admits a second request to its instance above a ceiling of
+			// one. The first park's start is the first-park signal. A YIELD is not a park: the task stays ready.
 			ev, aerr := f.h.awaitEvent(task, si, liftParkBound)
 			if aerr != nil {
 				return liftResult{}, aerr

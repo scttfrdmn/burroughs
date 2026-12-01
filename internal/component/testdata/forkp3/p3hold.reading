@@ -1,0 +1,199 @@
+GET /hello, before the holds: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 13
+  trailer keys before the body: []
+  body 13 bytes sha 853ff93762a06ddb, ok
+  body "hello, world\n"
+  trailers after the body: []
+POST /hold x8, one at a time: parked, markers [1 2 3 4 5 6 7 8]
+GET /hello, while the holds are parked: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 13
+  trailer keys before the body: []
+  body 13 bytes sha 853ff93762a06ddb, ok
+  body "hello, world\n"
+  trailers after the body: []
+POST /stream, while the holds are parked: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length -1
+  trailer keys before the body: []
+  read "chunk 1\n", then signalled
+  then "chunk 2, after the signal \"read chunk 1\\n\" (ok); full duplex ok, flush ok\n", ok
+the last hold to park: its client goes
+  its response: error other
+GET /holdstatus: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 38
+  trailer keys before the body: []
+  body 38 bytes sha 3efcaee470b03e00, ok
+  body "gone: context ended: context canceled\n"
+  trailers after the body: []
+the first hold to park, released
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+the other 6, released
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+POST /hold x8, at once: all parked true
+the 8, released
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+  its response: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 49
+  trailer keys before the body: []
+  body 49 bytes sha 032ab7e6cf1015be, ok
+  body "hold released by \"release\\n\"; context alive true\n"
+  trailers after the body: []
+POST /stream: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length -1
+  trailer keys before the body: []
+  read "chunk 1\n", then signalled
+  then "chunk 2, after the signal \"read chunk 1\\n\" (ok); full duplex ok, flush ok\n", ok
+GET /trailers-out with TE: trailers: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  header Trailer: []
+  content-length -1
+  trailer keys before the body: ["X-Count" "X-Sum"]
+  body 36 bytes sha f2aa5417cc3b75ea, ok
+  body "part 1 of 3\npart 2 of 3\npart 3 of 3\n"
+  trailers after the body: [X-Count=3 X-Late=undeclared X-Sum=f2aa5417cc3b75ea]
+GET /trailers-out without TE: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  header Trailer: []
+  content-length -1
+  trailer keys before the body: ["X-Count" "X-Sum"]
+  body 36 bytes sha f2aa5417cc3b75ea, ok
+  body "part 1 of 3\npart 2 of 3\npart 3 of 3\n"
+  trailers after the body: [X-Count=3 X-Late=undeclared X-Sum=f2aa5417cc3b75ea]
+POST /trailers-in: sending 100007 bytes sha 25510e331abfaaa3
+POST /trailers-in: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 186
+  trailer keys before the body: []
+  body 186 bytes sha a9b2ac5088ec6d04, ok
+  body "trailer header []\ntrailer keys before the body [\"X-Up-Count\" \"X-Up-Sum\"]\nbody 100007 bytes sha 25510e331abfaaa3, ok\ntrailers after the body [X-Up-Count=100007 X-Up-Sum=25510e331abfaaa3]\n"
+  trailers after the body: []
+GET /cancel: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length -1
+  trailer keys before the body: []
+  read "waiting for the context\n" (ok), then the client goes
+GET /status: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 40
+  trailer keys before the body: []
+  body 40 bytes sha cc386f96a6734577, ok
+  body "cancel: context ended: context canceled\n"
+  trailers after the body: []
+POST /continue: sending 70000 bytes sha 541d5a7b62461870
+POST /continue: informational [103 100], 100 Continue true
+POST /continue: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  header Link: ["</hint.css>; rel=preload"]
+  content-length 67
+  trailer keys before the body: []
+  body 67 bytes sha 02e034fa13553c2d, ok
+  body "expect [\"100-continue\"]; body 70000 bytes sha 541d5a7b62461870, ok\n"
+  trailers after the body: []
+GET /remote: status 200 "200 OK"
+  header Content-Type: ["text/plain; charset=utf-8"]
+  content-length 29
+  trailer keys before the body: []
+  body 29 bytes sha 74c58057535a08d7, ok
+  body "remote address present: true\n"
+  trailers after the body: []
+done

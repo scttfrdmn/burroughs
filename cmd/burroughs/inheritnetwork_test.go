@@ -62,7 +62,8 @@ func echoPeer(t *testing.T) (port, closed string) {
 
 // TestRunAComponentWithInheritNetworkConnects is `--inherit-network` at the CLI (ADR 0123): `burroughs run
 // --inherit-network p3tcp.wasm -- <port> <closed>` exits 0 with wasmtime 49.0.3's `-S inherit-network` reading,
-// and without the flag with its no-flag reading, both connects PermissionDenied.
+// and without the flag with its no-flag reading, both connects PermissionDenied. A granted run whose closed port another
+// process took is asked again on a fresh one (askClosedPortAgain, #1432).
 //
 // Neutered, run: runComponent not passing the flag to ComponentConfig.InheritNetwork, and the granted row prints the
 // denied reading.
@@ -78,14 +79,28 @@ func TestRunAComponentWithInheritNetworkConnects(t *testing.T) {
 		{"denied", nil, "../../internal/component/testdata/p3tcp-denied.reading"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			port, closed := echoPeer(t)
-			var out, errBuf bytes.Buffer
-			argv := append(append([]string{"run"}, c.flags...), p3tcp, "--", port, closed)
-			if code := dispatch(&out, &errBuf, argv); code != exitOK {
-				t.Fatalf("exited %d, want 0\nstderr: %q", code, errBuf.String())
-			}
-			if want := readingStdout(t, c.reading); out.String() != want {
-				t.Errorf("stdout = %q, want wasmtime's %q", out.String(), want)
+			want := readingStdout(t, c.reading)
+			for attempt := 1; ; attempt++ {
+				port, closed := echoPeer(t)
+				var out, errBuf bytes.Buffer
+				argv := append(append([]string{"run"}, c.flags...), p3tcp, "--", port, closed)
+				if code := dispatch(&out, &errBuf, argv); code != exitOK {
+					t.Fatalf("exited %d, want 0\nstderr: %q", code, errBuf.String())
+				}
+				got := out.String()
+				if got == want {
+					return
+				}
+				// The closed port's connect succeeding, and nothing else differing, is a taken port's shape: it is asked
+				// again on a fresh one (#1410's rule, for #1432's `cmd/burroughs` closed-port tricks). The denied row's
+				// connects are refused their permission, so its closed port is never dialled.
+				cp, _ := strconv.Atoi(closed) // echoPeer's strconv.Itoa
+				if c.flags != nil && strings.Replace(got, "closed port: connected", "closed port: ConnectionRefused", 1) == want &&
+					askClosedPortAgain(t, attempt, cp, "p3tcp's closed-port line") {
+					continue
+				}
+				t.Errorf("stdout = %q, want wasmtime's %q", got, want)
+				return
 			}
 		})
 	}

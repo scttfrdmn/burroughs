@@ -1,0 +1,380 @@
+// F15's client (Burroughs #1428), built natively with stock Go. argv[1] is the server
+// ("http://127.0.0.1:PORT") and argv[2] the state directory the server records in.
+//
+// It first puts eight /hold requests in flight one at a time, each once the one before has recorded
+// that it waits, and then waits, at a place, for all eight handlers' records; then sends /hello and
+// /stream while they are parked; then lets one hold's client go and reads what its handler recorded;
+// then releases the first hold to park, and then the other six, through their request bodies. Then
+// it puts eight more in flight at once, waits for their records, and releases them. Then it requests
+// F14's routes, as F14's client does.
+//
+// Why both shapes: wasmtime 49.0.3 serve sends a request to an instance already serving one only if
+// it arrives once the instance's guest call has returned, so a burst of eight lands on eight
+// instances, and eight opened one at a time land on one (phase4/wasip3-f15.md, the dispatch probe).
+// The first shape is the one that puts N tasks on one instance there; the second is the burst. Each
+// record's count says how many handlers waited in one instance at once. It prints, per
+// request, the status, the selected response headers (never Date), the Content-Length, the trailer
+// names the head declared, the body's length and sha (the body quoted when it is 512 bytes or fewer),
+// how it ended, and the trailers after it. stdout is what is compared between arms, so it carries no
+// port, address, time or arrival order, and an error prints as what it is.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptrace"
+	"net/textproto"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func say(format string, args ...any) { fmt.Printf(format+"\n", args...) }
+
+func sum(b []byte) string { h := sha256.Sum256(b); return fmt.Sprintf("%x", h[:8]) }
+
+func pattern(n int, seed byte) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i*7+i>>11) ^ seed
+	}
+	return b
+}
+
+// kind prints an error by what it is.
+func kind(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "unexpected-EOF"
+	case errors.Is(err, io.EOF):
+		return "EOF"
+	case strings.Contains(err.Error(), "connection reset"):
+		return "reset"
+	}
+	return "other"
+}
+
+func keys(h http.Header) []string {
+	ks := []string{}
+	for k := range h {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+func pairs(h http.Header) string {
+	var ps []string
+	for _, k := range keys(h) {
+		ps = append(ps, k+"="+strings.Join(h[k], ","))
+	}
+	return "[" + strings.Join(ps, " ") + "]"
+}
+
+// head prints a response's status, the named headers, its Content-Length and the trailer keys its
+// head declared.
+func head(w io.Writer, label string, resp *http.Response, headers ...string) {
+	fmt.Fprintf(w, "%s: status %d %q\n", label, resp.StatusCode, resp.Status)
+	for _, h := range headers {
+		fmt.Fprintf(w, "  header %s: %q\n", h, resp.Header.Values(h))
+	}
+	fmt.Fprintf(w, "  content-length %d\n", resp.ContentLength)
+	fmt.Fprintf(w, "  trailer keys before the body: %q\n", keys(resp.Trailer))
+}
+
+// show prints a whole response: its head, its body and how it ended, and the trailers after it.
+func show(w io.Writer, label string, resp *http.Response, err error, headers ...string) {
+	if err != nil {
+		fmt.Fprintf(w, "%s: error %s\n", label, kind(err))
+		return
+	}
+	defer resp.Body.Close()
+	head(w, label, resp, headers...)
+	b, err := io.ReadAll(resp.Body)
+	fmt.Fprintf(w, "  body %d bytes sha %s, %s\n", len(b), sum(b), kind(err))
+	if len(b) <= 512 {
+		fmt.Fprintf(w, "  body %q\n", b)
+	}
+	fmt.Fprintf(w, "  trailers after the body: %s\n", pairs(resp.Trailer))
+}
+
+// stream is /stream: the head and chunk 1 arrive at the handler's Flush; the client says it read
+// chunk 1, through the request body, and only then does the handler write chunk 2.
+func stream(c *http.Client, base, label string) {
+	pr, pw := io.Pipe()
+	req, _ := http.NewRequest("POST", base+"/stream", pr)
+	resp, err := c.Do(req)
+	if err != nil {
+		say("%s: error %s", label, kind(err))
+		pw.Close()
+		return
+	}
+	head(os.Stdout, label, resp, "Content-Type")
+	first := make(chan []byte, 1)
+	go func() {
+		b := make([]byte, len("chunk 1\n"))
+		n, _ := io.ReadFull(resp.Body, b)
+		first <- b[:n]
+	}()
+	select {
+	case got := <-first:
+		say("  read %q, then signalled", got)
+		io.WriteString(pw, "read chunk 1\n")
+		pw.Close()
+	case <-time.After(10 * time.Second):
+		say("  chunk 1 not read within 10s of the head; the client ends its body")
+		pw.Close()
+		say("  then read %q", <-first)
+	}
+	rest, err := io.ReadAll(resp.Body)
+	say("  then %q, %s", rest, kind(err))
+	resp.Body.Close()
+}
+
+// A hold is one /hold request in flight: its body's writable end, its client's cancel, and its
+// response as printed once it has come.
+type hold struct {
+	k      int
+	pw     *io.PipeWriter
+	cancel context.CancelFunc
+	out    chan string
+}
+
+func (h *hold) release() {
+	io.WriteString(h.pw, "release\n")
+	h.pw.Close()
+}
+
+// await is h's response as printed, or a line saying it had not come by the deadline, which ends only
+// the path on which it never comes.
+func (h *hold) await(deadline time.Time) string {
+	select {
+	case s := <-h.out:
+		return s
+	case <-time.After(time.Until(deadline)):
+		return "  its response: not come within 10s of its release\n"
+	}
+}
+
+// open puts hold k in flight: a POST of /hold?k=k whose body the client holds open.
+func open(c *http.Client, base string, k int) *hold {
+	pr, pw := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("%s/hold?k=%d", base, k), pr)
+	h := &hold{k: k, pw: pw, cancel: cancel, out: make(chan string, 1)}
+	go func() {
+		var b strings.Builder
+		resp, err := c.Do(req)
+		show(&b, "  its response", resp, err, "Content-Type")
+		h.out <- b.String()
+	}()
+	return h
+}
+
+// markers waits for the records in dir of the n holds from k0, "hold: waiting N", and returns each
+// one's N in k order (0 where none came), and whether all came. It polls every 20 ms for up to 10 s:
+// the place is the records, and the bound ends only the path on which one never comes.
+func markers(dir string, k0, n int) ([]int, bool) {
+	got := make([]int, n)
+	for range 500 {
+		all := true
+		for i := range got {
+			if got[i] != 0 {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "hold-"+strconv.Itoa(k0+i)))
+			s, ok := strings.CutPrefix(string(b), "hold: waiting ")
+			if err != nil || !ok || !strings.HasSuffix(s, "\n") {
+				all = false
+				continue
+			}
+			v, err := strconv.Atoi(strings.TrimSuffix(s, "\n"))
+			if err != nil || v <= 0 {
+				all = false
+				continue
+			}
+			got[i] = v
+		}
+		if all {
+			return got, true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return got, false
+}
+
+func main() {
+	if len(os.Args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: f15client <base-url> <state-dir>")
+		os.Exit(2)
+	}
+	base, stateDir := os.Args[1], os.Args[2]
+	// A connection per request, so no request is retried on a reused connection. The continue
+	// timeout bounds only the path on which no 100 Continue comes.
+	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, ExpectContinueTimeout: 10 * time.Second}}
+
+	// N tasks on one instance. A request first, so the holds find an instance made.
+	resp, err := c.Get(base + "/hello")
+	show(os.Stdout, "GET /hello, before the holds", resp, err, "Content-Type")
+
+	// Eight /hold requests, each opened once the one before has recorded that it waits.
+	const n = 8
+	holds := make([]*hold, n)
+	for i := range holds {
+		holds[i] = open(c, base, i+1)
+		markers(stateDir, i+1, 1)
+	}
+	// The place: every handler has recorded that it waits, and how many waited with it.
+	got, all := markers(stateDir, 1, n)
+	if !all {
+		say("POST /hold x%d: not every handler recorded within 10s: %v", n, got)
+	}
+	say("POST /hold x%d, one at a time: parked, markers %v", n, slices.Sorted(slices.Values(got)))
+	// The first to park and the last, by their markers; ties go to the lower k and the higher.
+	first, last := 0, 0
+	for i := range got {
+		if got[i] < got[first] {
+			first = i
+		}
+		if got[i] >= got[last] {
+			last = i
+		}
+	}
+	if first == last {
+		last = (first + 1) % n
+	}
+
+	// While they are parked: /hello, and /stream with its signal.
+	resp, err = c.Get(base + "/hello")
+	show(os.Stdout, "GET /hello, while the holds are parked", resp, err, "Content-Type")
+	stream(c, base, "POST /stream, while the holds are parked")
+
+	// The last to park: its client goes, and its handler records how its context ended.
+	holds[last].cancel()
+	holds[last].pw.Close()
+	say("the last hold to park: its client goes")
+	fmt.Print(holds[last].await(time.Now().Add(10 * time.Second)))
+	resp, err = c.Get(base + "/holdstatus")
+	show(os.Stdout, "GET /holdstatus", resp, err, "Content-Type")
+
+	// The first to park, released alone, and then the other six.
+	holds[first].release()
+	say("the first hold to park, released")
+	fmt.Print(holds[first].await(time.Now().Add(10 * time.Second)))
+	var rest []*hold
+	for i, h := range holds {
+		if i != first && i != last {
+			rest = append(rest, h)
+		}
+	}
+	for _, h := range rest {
+		h.release()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	say("the other %d, released", len(rest))
+	for _, h := range rest {
+		fmt.Print(h.await(deadline))
+	}
+
+	// Eight more at once, k 9 to 16: their records, then all released.
+	burst := make([]*hold, n)
+	for i := range burst {
+		burst[i] = open(c, base, n+1+i)
+	}
+	got, all = markers(stateDir, n+1, n)
+	if !all {
+		say("POST /hold x%d at once: not every handler recorded within 10s: %v", n, got)
+	}
+	// Where a burst lands is the host's dispatch, which wasmtime 49.0.3 decides by arrival and so
+	// differently from run to run: the counts go to a file of their own in the state directory, and
+	// stdout says that all eight parked.
+	os.WriteFile(filepath.Join(stateDir, "burst-markers"), fmt.Appendf(nil, "%v\n", slices.Sorted(slices.Values(got))), 0o644)
+	say("POST /hold x%d, at once: all parked %v", n, all)
+	for _, h := range burst {
+		h.release()
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	say("the %d, released", n)
+	for _, h := range burst {
+		fmt.Print(h.await(deadline))
+	}
+
+	// F14's routes.
+	stream(c, base, "POST /stream")
+
+	// /trailers-out, with TE: trailers and without it.
+	for _, te := range []bool{true, false} {
+		req, _ := http.NewRequest("GET", base+"/trailers-out", nil)
+		label := "GET /trailers-out without TE"
+		if te {
+			req.Header.Set("TE", "trailers")
+			label = "GET /trailers-out with TE: trailers"
+		}
+		resp, err = c.Do(req)
+		show(os.Stdout, label, resp, err, "Content-Type", "Trailer")
+	}
+
+	// /trailers-in: a body of unknown length (chunked) with two trailers.
+	up := pattern(100_000+7, 0x5a)
+	req, _ := http.NewRequest("POST", base+"/trailers-in", io.MultiReader(bytes.NewReader(up)))
+	req.Trailer = http.Header{"X-Up-Sum": {sum(up)}, "X-Up-Count": {fmt.Sprint(len(up))}}
+	say("POST /trailers-in: sending %d bytes sha %s", len(up), sum(up))
+	resp, err = c.Do(req)
+	show(os.Stdout, "POST /trailers-in", resp, err, "Content-Type")
+
+	// /cancel: the client reads the handler's first line, the place at which the handler waits on
+	// its context, and goes; /status then reports what the handler recorded.
+	resp, err = c.Get(base + "/cancel")
+	if err != nil {
+		say("GET /cancel: error %s", kind(err))
+	} else {
+		head(os.Stdout, "GET /cancel", resp, "Content-Type")
+		read := make(chan string, 1)
+		go func() {
+			line := make([]byte, len("waiting for the context\n"))
+			n, err := io.ReadFull(resp.Body, line)
+			read <- fmt.Sprintf("%q (%s)", line[:n], kind(err))
+		}()
+		select {
+		case got := <-read:
+			say("  read %s, then the client goes", got)
+		case <-time.After(10 * time.Second):
+			say("  the line not read within 10s of the head; the client goes")
+		}
+		resp.Body.Close()
+	}
+	resp, err = c.Get(base + "/status")
+	show(os.Stdout, "GET /status", resp, err, "Content-Type")
+
+	// /continue: Expect: 100-continue, and the informational responses the client is sent.
+	var got1xx []int
+	got100 := false
+	trace := &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error { got1xx = append(got1xx, code); return nil },
+		Got100Continue: func() { got100 = true },
+	}
+	body := pattern(70_000, 0xa5)
+	req, _ = http.NewRequestWithContext(httptrace.WithClientTrace(context.Background(), trace), "POST", base+"/continue", bytes.NewReader(body))
+	req.Header.Set("Expect", "100-continue")
+	say("POST /continue: sending %d bytes sha %s", len(body), sum(body))
+	resp, err = c.Do(req)
+	say("POST /continue: informational %v, 100 Continue %v", got1xx, got100)
+	show(os.Stdout, "POST /continue", resp, err, "Content-Type", "Link")
+
+	// /remote: whether the handler sees a peer address, never the address.
+	resp, err = c.Get(base + "/remote")
+	show(os.Stdout, "GET /remote", resp, err, "Content-Type")
+
+	say("done")
+}
