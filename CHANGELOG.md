@@ -330,7 +330,7 @@ says what it now requires and what it gives up.
 ### Fixed
 
 - **A served response whose client goes before the body's end is cut, however late the abort that the departure
-  starts** ([ADR 0148](docs/decisions/0148-a-served-instance-takes-more-than-one-task-only-up-to-a-ceiling-its-embedder-sets-whose-default-is-one-admitted-where-every-task-is-parked-and-counted-to-each-tasks-exit.md)'s
+  starts** (grave [#1457](https://github.com/scttfrdmn/burroughs/issues/1457); [ADR 0148](docs/decisions/0148-a-served-instance-takes-more-than-one-task-only-up-to-a-ceiling-its-embedder-sets-whose-default-is-one-admitted-where-every-task-is-parked-and-counted-to-each-tasks-exit.md)'s
   postscript, E3, [#1429](https://github.com/scttfrdmn/burroughs/issues/1429)). The departure is told by the request's
   context, whose own goroutine aborts the body's read. A guest that ends once its client has gone, as p3hold's
   `/stream` does when its signal's read fails, could have its last bytes read and its end reached before that

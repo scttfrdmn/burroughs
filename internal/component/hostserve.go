@@ -917,8 +917,8 @@ func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.R
 	// abort for an empty body too, and the first witness fails 10 of 10 at sent-empty's first request, and
 	// TestP3ServeMatchesWasmtime's sent-empty row 10 of 10, the same way.
 	//
-	// **The rule is read from the stop, not left to the abort's pace** (ADR 0148's postscript, macOS run 46560552625): a
-	// stop that finds the abort started is a departure (departed), and the body is cut at the guest's end, where a body
+	// **The rule is read from the stop, not left to the abort's pace** (grave #1457; ADR 0148's postscript, macOS run
+	// 46560552625): a stop that finds the abort started is a departure (departed), and the body is cut at the guest's end, where a body
 	// with no length is stopped and a fixed-length body's stop, made before its last bytes, is read. The abort is the
 	// context's own goroutine, and a guest that ends once its client has gone, as p3hold's /stream does when its signal's
 	// read fails, could have its last bytes read and its end reached before that goroutine set the stop the Read checks:
