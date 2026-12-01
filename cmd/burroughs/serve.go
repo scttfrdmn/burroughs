@@ -33,6 +33,13 @@ const serveShutdownBound = 5 * time.Second
 // The body and the response are the guest's to take as long as they take, as under wasmtime serve.
 const serveReadHeaderTimeout = 30 * time.Second
 
+// serveLoad loads the component serve serves: ComponentConfig.LoadComponent, and a `var` solely so a witness can read
+// the configuration serve builds from its flags (TestServeSharesAnInstanceUpToItsCeiling). Whether
+// --max-instance-tasks reached the pool has no place at serve's door, since what a guest can say comes before its park
+// and the pool's admission reads the park, so the flag is read here, in the configuration, and the configuration's
+// reach to the pool at Component.Handler's own witness (TestAHandlerAtTwoPairsTwoTasksInOneInstance).
+var serveLoad = burroughs.ComponentConfig.LoadComponent
+
 // serveCmd implements `burroughs serve`, including the reporting of its own failure, runCmd's shape. It serves until
 // stop delivers, then shuts the server down and closes the component.
 func serveCmd(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error {
@@ -104,7 +111,7 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 		fmt.Fprintf(stderr, "%sserve serves a component's wasi:http/handler; %s is not a component\n", prefix, file)
 		return errUsage
 	}
-	c, err := burroughs.ComponentConfig{
+	c, err := serveLoad(burroughs.ComponentConfig{
 		Args:   []string{filepath.Base(file)},
 		Stdout: stdout,
 		Stderr: stderr,
@@ -124,10 +131,10 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 		// answers "config: not-exist" (#1380).
 		Preopens: append(dirs.preopens(), scratch.preopens()...),
 		// NEUTER, run (2026-11-30, darwin/arm64): pass no MaxInstanceTasks, and TestServeSharesAnInstanceUpToItsCeiling's
-		// arm at 2 fails at its bound, "8 requests sent, 8 parked as firsts, and the first never answered", while its
-		// default arm passes.
+		// arm at 2 fails at the configuration serve loads, "serve loaded MaxInstanceTasks [0], where
+		// --max-instance-tasks 2 asks [2]", while its default arm passes.
 		MaxInstanceTasks: *maxTasks,
-	}.LoadComponent(wasm)
+	}, wasm)
 	if err != nil {
 		return err
 	}

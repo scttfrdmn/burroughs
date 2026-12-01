@@ -4,6 +4,7 @@ package burroughs
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,7 +21,8 @@ import (
 
 // ADR 0141's witnesses at the root package's own spawn, the door Handler's pool makes its instances through: a
 // Component's instances share one loaded form and own their state, and concurrent spawns and requests on one Component
-// race on nothing. They are in this package, not burroughs_test, because spawn is unexported. internal/component's
+// race on nothing. ADR 0148's ceiling is read at Handler here too, with a door at that spawn. They are in this package,
+// not burroughs_test, because spawn is unexported. internal/component's
 // TestInstancesOfOneLoadedFormShareItAndOwnTheirState holds the per-part identities the walk keeps.
 
 const (
@@ -271,4 +273,139 @@ func exportedFieldDiff(a, b *component.Component) string {
 		}
 	}
 	return ""
+}
+
+// servepark is ADR 0148's WAT reactor: its first task in an instance parks on a wake only the instance's next task
+// delivers, and says so on stderr just before it parks; a second answers both, each with an x-task header naming it.
+const (
+	serveParkFixture = "internal/component/testdata/servepark/servepark.wasm"
+	serveParkLine    = "servepark: the first task is parked"
+)
+
+// parkLines is a Component's Stderr that counts servepark's parked lines.
+type parkLines struct {
+	mu   sync.Mutex
+	buf  []byte
+	n    int
+	more chan struct{} // closed and replaced at each parked line
+}
+
+func (p *parkLines) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.buf = append(p.buf, b...)
+	for {
+		i := bytes.IndexByte(p.buf, '\n')
+		if i < 0 {
+			return len(b), nil
+		}
+		if bytes.HasPrefix(p.buf[:i], []byte(serveParkLine)) {
+			p.n++
+			close(p.more)
+			p.more = make(chan struct{})
+		}
+		p.buf = p.buf[i+1:]
+	}
+}
+
+func (p *parkLines) lines() (int, <-chan struct{}) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.n, p.more
+}
+
+// TestAHandlerAtTwoPairsTwoTasksInOneInstance is ComponentConfig.MaxInstanceTasks' reach to the pool at
+// Component.Handler (ADR 0148), with a door at this package's spawn: its first call makes an instance, and every later
+// one is refused, so a request the pool would place on a new instance is answered with the 500 page and makes
+// nothing. At MaxInstanceTasks 2, servepark's first request is a first, parked, and requests are then sent one at a
+// time until one joins its instance, which answers both: the joiner "second", and the first "first".
+//
+// **A request refused at the door is asked again, under the hang guard alone, and no count of them is a verdict.**
+// servepark's parked line comes before its park, so a request sent after the line may be admitted while the first's
+// task still runs, and the turn rule then rightly refuses it the instance, which the door makes cost nothing. From the
+// first's park on, its instance is parked, below its ceiling and the only one, so the next request admitted joins it.
+// At the default no request can join it, and every one is refused at the door until the guard. cmd/burroughs'
+// TestServeSharesAnInstanceUpToItsCeiling reads --max-instance-tasks into this configuration; serve's door has no
+// such door, and no place for the park.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): Handler passing 1 for the ceiling, and this witness fails at its guard: "no
+// request joined the first's instance within 1m0s: 883440 refused at the door".
+func TestAHandlerAtTwoPairsTwoTasksInOneInstance(t *testing.T) {
+	t.Setenv("BURROUGHS_ASYNC", "1")
+	stderr := &parkLines{more: make(chan struct{})}
+	c, err := ComponentConfig{Stderr: stderr, MaxInstanceTasks: 2}.LoadComponent(readRootFixture(t, serveParkFixture))
+	if err != nil {
+		t.Fatalf("LoadComponent servepark: %v", err)
+	}
+	defer c.Close()
+	// The door, set before Handler makes its pool, which takes spawn then.
+	spawn := c.spawn
+	var spawnMu sync.Mutex
+	spawns := 0
+	c.spawn = func() (*component.Instantiated, error) {
+		spawnMu.Lock()
+		spawns++
+		n := spawns
+		spawnMu.Unlock()
+		if n > 1 {
+			return nil, errors.New("the witness's door: no instance after the first")
+		}
+		return spawn()
+	}
+	ts := httptest.NewServer(c.Handler())
+	defer ts.Close()
+	client := &http.Client{Timeout: loadedFormGuard}
+	get := func() <-chan string {
+		out := make(chan string, 1)
+		go func() {
+			resp, err := client.Get(ts.URL + "/")
+			if err != nil {
+				out <- "error: " + err.Error()
+				return
+			}
+			_, _ = io.Copy(io.Discard, resp.Body) // what it ends with is not this row's
+			resp.Body.Close()
+			out <- fmt.Sprintf("%d %s", resp.StatusCode, resp.Header.Get("X-Task"))
+		}()
+		return out
+	}
+
+	guard := time.After(loadedFormGuard) // a harness hang guard for the whole row, not a measurement
+	r1 := get()
+	// The place a request is first sent at: the first's line, so its instance is the door's one.
+	for n, more := stderr.lines(); n < 1; n, more = stderr.lines() {
+		select {
+		case <-more:
+		case <-guard:
+			t.Fatalf("servepark's first request said nothing within %s", loadedFormGuard)
+		}
+	}
+	refused := 0
+	for {
+		ri := get()
+		var got string
+		select {
+		case got = <-ri:
+		case <-guard:
+			t.Fatalf("no request joined the first's instance within %s: %d refused at the door", loadedFormGuard,
+				refused)
+		}
+		if got == "500 " {
+			refused++ // admitted while the first's task ran: the door refused it a new instance
+			continue
+		}
+		if got != "200 second" {
+			t.Fatalf("a request sent while the first was parked read %s; want 200, x-task second, or the door's 500", got)
+		}
+		select {
+		case got = <-r1:
+		case <-guard:
+			t.Fatalf("a second joined the first's instance and the first was not answered within %s", loadedFormGuard)
+		}
+		if got != "200 first" {
+			t.Fatalf("the first request, joined by a second, read %s; want 200, x-task first", got)
+		}
+		t.Logf("a request joined the first's instance after %d refused at the door (logged, not asserted)", refused)
+		return
+	}
 }

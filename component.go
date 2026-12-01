@@ -896,9 +896,9 @@ func (c *Component) Handler() http.Handler {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.srv == nil {
-		// NEUTER, run (2026-11-30, darwin/arm64): pass 1 for the ceiling, and cmd/burroughs'
-		// TestServeSharesAnInstanceUpToItsCeiling's arm at --max-instance-tasks 2 fails at its bound, "8 requests sent, 8
-		// parked as firsts, and the first never answered", while its default arm passes.
+		// NEUTER, run (2026-11-30, darwin/arm64): pass 1 for the ceiling, and TestAHandlerAtTwoPairsTwoTasksInOneInstance
+		// fails at its hang guard, "no request joined the first's instance within 1m0s: 883440 refused at the door".
+		// (cmd/burroughs' TestServeSharesAnInstanceUpToItsCeiling was this neuter's witness, through a timed sample.)
 		c.srv = component.NewHTTPServer(c.spawn, c.in.HTTPHandlerExport(), c.ceiling)
 		if c.closed {
 			c.srv.Close(time.Now())

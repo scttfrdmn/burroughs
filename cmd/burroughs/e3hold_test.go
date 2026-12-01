@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/scttfrdmn/burroughs"
 )
 
 // serve's --max-instance-tasks (#1429, ADR 0148, Scott's ruling): ComponentConfig.MaxInstanceTasks at the CLI. The
@@ -135,19 +137,23 @@ func (s *parkServe) park() <-chan string {
 	return out
 }
 
-// TestServeSharesAnInstanceUpToItsCeiling reads that --max-instance-tasks reaches the pool (ADR 0148), through
-// servepark. **At the default**, a second request cannot join the first's instance, so it is a first of a second
-// instance, and says so: the place is its own parked line, and neither is answered. **At 2**, the first is answered,
-// as "first", once a later request joins its instance and wakes it.
+// TestServeSharesAnInstanceUpToItsCeiling reads that --max-instance-tasks reaches the pool's configuration (ADR 0148).
+// **At the default**, through servepark: a second request cannot join the first's instance, so it is a first of a
+// second instance, and says so: the place is its own parked line, and neither is answered. **At 2**, the configuration
+// serve loads holds MaxInstanceTasks 2, read at serveLoad, and serve serves with it.
 //
-// **The reactor's line comes before its park**, as anything a guest prints must, so the request sent after it may
-// find the instance's one task still running, and the turn rule then places it on another instance, where it is a
-// first. The arm at 2 absorbs that: it sends requests one at a time, each once the one before has parked or been
-// answered, and the next request pairs with whichever first is parked, so the first is answered within a few. At the
-// default no request can pair with any, and the arm fails at its bound, every request a first of its own instance.
+// **The arm at 2 asks no request to join the first's instance, because serve's door has no place for it.** What a
+// guest can say comes before its park, as servepark's parked line does, and nothing anyone can see follows the park, so
+// a request sent after the line may find the first's task still running, and the turn rule then places it on another
+// instance, rightly. The arm read that as sharing, sending requests until the first was answered, within 8: a timed
+// sample (#1448's shape, grave #1360's), and ubuntu-24.04-arm's burroughs_endtable run 46560552625 read 8 sent, 4
+// parked as firsts, and the first not answered, in 10 ms. A run of such requests cannot be told from a ceiling that
+// did not reach the pool, so no count of them is a verdict. The configuration's reach to the pool is
+// TestAHandlerAtTwoPairsTwoTasksInOneInstance's, at Component.Handler, where a door refuses every new instance, so a
+// request admitted before the park costs nothing and is asked again, under the hang guard alone.
 //
-// NEUTER, run: serve passing no MaxInstanceTasks, so the pool's ceiling is the default. The arm at 2 fails at its
-// bound, "8 requests sent, 8 parked as firsts, and the first never answered", and the default arm passes.
+// NEUTER, run (2026-11-30, darwin/arm64): serve passing no MaxInstanceTasks. The arm at 2 fails at the configuration,
+// "serve loaded MaxInstanceTasks [0], where --max-instance-tasks 2 asks [2]", and the default arm passes.
 func TestServeSharesAnInstanceUpToItsCeiling(t *testing.T) {
 	t.Setenv("BURROUGHS_ASYNC", "1")
 	t.Run("default", func(t *testing.T) {
@@ -165,30 +171,29 @@ func TestServeSharesAnInstanceUpToItsCeiling(t *testing.T) {
 		}
 	})
 	t.Run("max-instance-tasks=2", func(t *testing.T) {
+		var mu sync.Mutex
+		var loaded []int
+		prev := serveLoad
+		serveLoad = func(cfg burroughs.ComponentConfig, wasm []byte) (*burroughs.Component, error) {
+			mu.Lock()
+			loaded = append(loaded, cfg.MaxInstanceTasks)
+			mu.Unlock()
+			return prev(cfg, wasm)
+		}
+		t.Cleanup(func() { serveLoad = prev }) // registered first, so it runs after serve's stop
 		s := startParkServe(t, "--max-instance-tasks", "2", "--addr", "127.0.0.1:0", serveParkWasm)
 		r1 := s.park()
-		waitParkedLines(t, s, 1)
-		const bound = 8
-		for sent := 2; ; sent++ {
-			if sent > bound {
-				n, _ := s.lines()
-				t.Fatalf("%d requests sent, %d parked as firsts, and the first never answered: no request joined a "+
-					"parked first's instance", bound, n)
-			}
-			_, more := s.lines() // before the send, so the line its task may say is not missed
-			ri := s.park()
-			select {
-			case got := <-r1:
-				if got != "200 first" {
-					t.Fatalf("the first request was answered %s; want 200, x-task first", got)
-				}
-				t.Logf("the first was answered once %d request(s) had been sent", sent)
-				return
-			case <-ri: // a second, which woke a first that was not the first request's
-			case <-more: // a first of its own instance: it found no parked instance below the ceiling
-			case <-time.After(serveGuard): // a harness hang guard
-				t.Fatalf("request %d was neither answered nor parked within %v", sent, serveGuard)
-			}
+		waitParkedLines(t, s, 1) // and serve serves with it: its first request is a first, parked
+		mu.Lock()
+		got := fmt.Sprint(loaded)
+		mu.Unlock()
+		if got != "[2]" {
+			t.Fatalf("serve loaded MaxInstanceTasks %s, where --max-instance-tasks 2 asks [2]", got)
+		}
+		select {
+		case got := <-r1:
+			t.Fatalf("at 2, the first request was answered %s, with no second sent", got)
+		default:
 		}
 	})
 }
