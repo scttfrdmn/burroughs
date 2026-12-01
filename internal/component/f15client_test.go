@@ -114,6 +114,7 @@ func TestF15ClientReadsTheCommittedReadings(t *testing.T) {
 						runtime.Gosched()
 					}
 				}
+				logFrom := a.stderr.len()
 				got := f15Lines(f15Client("http://"+a.addr, state, parked))
 				var diffs []string
 				for i := range max(len(got), len(nl)) {
@@ -141,8 +142,24 @@ func TestF15ClientReadsTheCommittedReadings(t *testing.T) {
 						strings.Join(diffs, "\n"))
 				}
 				burst, _ := os.ReadFile(filepath.Join(state, "burst-markers"))
-				t.Logf("ceiling %d: line 8 %q; the burst's markers %q (logged, not asserted)", ceiling, got[7],
-					strings.TrimSpace(string(burst)))
+				// **The last hold's own account of its departure is the step's premise** (#1463), which the readings leave
+				// to stderr. It came before the record /holdstatus answered with, so it is in the log already. Its body
+				// must read as cut, never as a clean end: a clean end is a client still there, which the step's race let
+				// through (f15Client).
+				//
+				// NEUTER, run (2026-12-01, darwin/arm64): the source's pw.Close for the body's error, and every arm
+				// fails here, 40 of 40 at -count 10: "the last hold read its body's clean end, so its client was still
+				// there when it wrote", its line "hold: gone (k 8) after 1 writes, body EOF (EOF); context ended: context
+				// canceled". Its stdout matched the readings in all 40, so the comparison alone could not see it.
+				gone, _, gerr := a.stderr.waitPrefix(logFrom, "hold: gone")
+				switch {
+				case gerr != nil:
+					t.Fatalf("the last hold logged no departure: %v", gerr)
+				case strings.Contains(gone, "body EOF "):
+					t.Fatalf("the last hold read its body's clean end, so its client was still there when it wrote: %q", gone)
+				}
+				t.Logf("ceiling %d: line 8 %q; the burst's markers %q; the last hold's %q (logged, not asserted)", ceiling,
+					got[7], strings.TrimSpace(string(burst)), gone)
 			})
 		}
 	}
@@ -152,7 +169,8 @@ func TestF15ClientReadsTheCommittedReadings(t *testing.T) {
 // same requests in the same order, and its stdout the source's byte for byte on every path that matches a reading.
 // What it changes is where it waits: **a hold is sent at the pool's place** (f15Markers), never by the source's 20 ms
 // poll of the state directory, and every bound is p3serveGuard, a hang guard, where the source bounds at 10 s. A bound
-// reached prints what the source prints, with its bound named.
+// reached prints what the source prints, with its bound named. **And the last hold's body is ended with an error**
+// where the source closes it, so its server never reads a clean end (#1463, at the step).
 
 func f15Say(out io.Writer, format string, args ...any) { fmt.Fprintf(out, format+"\n", args...) }
 
@@ -253,6 +271,11 @@ func f15Stream(out io.Writer, c *http.Client, base, label string) {
 	resp.Body.Close()
 }
 
+// errF15ClientGone ends the last hold's request body (#1463): a body read that fails, so the transport writes no last
+// chunk. Its text is no kind f15Kind names, so Do's error, whichever of it and the cancel's the transport returns, reads
+// "other", as the readings have it.
+var errF15ClientGone = errors.New("f15: the hold's client went")
+
 type f15Hold struct {
 	k      int
 	pw     *io.PipeWriter
@@ -351,8 +374,22 @@ func f15Client(base, stateDir string, parked func(n int) bool) []byte {
 	f15Show(&out, "GET /hello, while the holds are parked", resp, err, "Content-Type")
 	f15Stream(&out, c, base, "POST /stream, while the holds are parked")
 
+	// **The body is ended with an error, not closed** (#1463). The source cancels and then closes the body, and the two
+	// race in Go's transport (go1.26's persistConn): the close lets the write loop send the chunked body's last chunk,
+	// and if that runs before roundTrip has seen the cancel and closed the connection, the server reads a clean end with
+	// its client still there. The hold then writes "still holding", as for a client gone, and Do returns that response
+	// if its head arrives first, which macOS CI read at line 23: status 200 where the readings have an error. Neither
+	// cancelling alone nor closing the body after Do returns can take the race away, since Do waits for the write loop
+	// (mapRoundTripError's writeLoopDone) and the write loop waits on the body: under either, the request hung until
+	// the guard. A body read that fails ends the write loop with no last chunk written and the connection closed by the
+	// client (writeLoop's pc.close), so whichever runs first, the server never reads a clean end: it learns of the
+	// departure from the connection alone, after which no response can reach Do. The handler reads its body cut,
+	// writes once, and its context ends at the refused write, "context canceled", the record the readings have. Under
+	// the source's close it read a clean end, 40 of 40 locally, and wrote once to a client still connected. How the body
+	// ended is not in the readings: the guest prints it to stderr, since wasmtime 49.0.3 answered it either way from run
+	// to run (p3hold.go.txt's /hold).
 	holds[last].cancel()
-	holds[last].pw.Close()
+	holds[last].pw.CloseWithError(errF15ClientGone)
 	f15Say(&out, "the last hold to park: its client goes")
 	fmt.Fprint(&out, holds[last].await(time.Now().Add(p3serveGuard)))
 	resp, err = c.Get(base + "/holdstatus") //nolint:bodyclose // f15Show closes it
