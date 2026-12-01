@@ -100,8 +100,9 @@ type servedInstance struct {
 	retired bool   // a task of it ended uncleanly: it takes no new task, and is closed when its last task ends
 	idle    bool   // it is on the idle list
 	// awake is how many of its tasks are out of a park: each admitted task until its first WAIT park starts, and
-	// from each park's end to the next park's start, holding or awaiting the run slot (taskWatch), and to its exit.
-	awake atomic.Int32
+	// from each park's end to the next park's start, holding or awaiting the run slot (taskWatch), and to its exit. It
+	// is the instance's own asyncHandles.serveAwake, which the park bound reads as a waker (hostWaitPendingLocked).
+	awake *atomic.Int32
 }
 
 // parked is ADR 0148's predicate, Burroughs' analog of wasmtime's `run_concurrent` returning Pending: every task of
@@ -223,7 +224,7 @@ func (s *HTTPServer) take() (*servedInstance, error) {
 		return nil, errServeClosed
 	}
 	s.made++
-	si = &servedInstance{in: in, made: s.made}
+	si = &servedInstance{in: in, made: s.made, awake: &in.w.async.serveAwake}
 	s.live[in] = si
 	s.admitLocked(si)
 	s.mu.Unlock()
@@ -879,6 +880,12 @@ func closeServedBody(b *httpReqBody, until <-chan struct{}) {
 // TestAServedBodysBufferIsNotMadePerResponse reads 67859 bytes a response on average, where it wants under 32768.
 var servedBodyBufs = sync.Pool{New: func() any { return new([httpBodyBufCap]byte) }}
 
+// servedBodyDeparted is called at the start of a served body's abort (copyBody's), once its request's context has
+// ended, before the abort takes any lock. It is nil in the engine, and a `var` solely so a witness can hold a
+// departure's abort from landing (TestADepartureTheAbortHasNotReachedCutsTheBody): the abort is the context's own
+// goroutine, so its pace is a place no client can show.
+var servedBodyDeparted func()
+
 // copyBody copies the guest's body to the writer, flushing after every Read, and then writes its trailers, only for
 // a request whose TE names trailers (hyper's rule, p3serve's trailers and trailers-te rows). It reports whether the
 // body was sent whole, and the code of trailers resolved as an error. declared is the length the response's head
@@ -909,9 +916,31 @@ func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.R
 	// it, as it should: its client goes before the declared length is reached, so no stop is made for it. Arm the
 	// abort for an empty body too, and the first witness fails 10 of 10 at sent-empty's first request, and
 	// TestP3ServeMatchesWasmtime's sent-empty row 10 of 10, the same way.
-	stop := func() bool { return false }
+	//
+	// **The rule is read from the stop, not left to the abort's pace** (ADR 0148's postscript, macOS run 46560552625): a
+	// stop that finds the abort started is a departure (departed), and the body is cut at the guest's end, where a body
+	// with no length is stopped and a fixed-length body's stop, made before its last bytes, is read. The abort is the
+	// context's own goroutine, and a guest that ends once its client has gone, as p3hold's /stream does when its signal's
+	// read fails, could have its last bytes read and its end reached before that goroutine set the stop the Read checks:
+	// the body then read whole, and the task beside it ended clean, so its instance was neither retired nor closed.
+	//
+	// NEUTER, run (2026-11-30, darwin/arm64): ignore departed at the guest's end, and
+	// TestADepartureTheAbortHasNotReachedCutsTheBody fails 6 of 6, both gate states: "the first /stream's client went
+	// before its body's end and the pool holds instance 1: 1 task(s), all parked, not retired".
+	stopAbort := func() bool { return true }
 	if declared != 0 {
-		stop = context.AfterFunc(r.Context(), b.abort)
+		stopAbort = context.AfterFunc(r.Context(), func() {
+			if f := servedBodyDeparted; f != nil {
+				f()
+			}
+			b.abort()
+		})
+	}
+	departed, stopped := false, false
+	stop := func() {
+		if !stopped {
+			stopped, departed = true, !stopAbort()
+		}
 	}
 	defer stop()
 	var written int64
@@ -946,6 +975,10 @@ func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.R
 		var ce *httpCodeError
 		switch {
 		case errors.Is(err, io.EOF):
+			stop()
+			if departed {
+				return false, "" // the client went before the end: cut, as the abort would have
+			}
 			// NEUTER, run: write the trailers whatever the TE, and TestP3ServeMatchesWasmtime's trailers row reads
 			// x-echo=tail and x-sum=10 where wasmtime, with no TE: trailers, sent neither.
 			if acceptsTrailers(r) {

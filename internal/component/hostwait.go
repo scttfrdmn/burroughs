@@ -167,7 +167,18 @@ func (h *asyncHandles) waitHostWaits() { h.hostWaitsFiring.Wait() }
 //
 // NEUTER, run (2026-11-30, darwin/arm64): drop the serve term, and TestTheParkBoundSeesTheNextRequest's first task
 // ends with ErrLiftParkExpired at the shortened bound and is answered with the page, both gate states.
+//
+// **And so does a served task of the instance out of a park** (ADR 0148, serveAwake): one admitted and not yet
+// parked, running, or awaiting the run slot can still write what a park waits for. The serve term alone missed it: a
+// second task admitted at the ceiling closes the instance (serveOpen false) before it has run, so the first's park
+// could reach its bound with its wake admitted and unrun, and expire — the Windows -race reading of
+// TestTheParkBoundSeesTheNextRequest. A parked task is not in the count, so a lone task's park reads zero here.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): drop the awake term, and TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun
+// fails: "the first task's park expired at its 20ms bound with the second request admitted to its instance and not
+// yet run: the instance, at its ceiling, counted no waker", both gate states.
 func (h *asyncHandles) hostWaitPendingLocked() bool {
 	return len(h.hostWaits) > 0 || h.hostWaitsResolving > 0 || h.producerReads > 0 || h.sockPending > 0 ||
-		h.filePending > 0 || h.httpPending > 0 || len(h.syncLowerCalls) > 0 || h.serveOpen.Load()
+		h.filePending > 0 || h.httpPending > 0 || len(h.syncLowerCalls) > 0 || h.serveOpen.Load() ||
+		h.serveAwake.Load() > 0
 }

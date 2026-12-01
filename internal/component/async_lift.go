@@ -1130,10 +1130,11 @@ func unpackCallbackResult(packed uint32) (callbackCode, uint32, error) {
 // bound close to real waits would fire on load rather than on a defect.
 var liftParkBound = 30 * time.Second
 
-// liftParkBoundReached is called each time a park's bound is reached, before the park asks whether a waker keeps it,
-// with no lock held. It is nil in the engine, and a `var` solely so a witness can learn that a park has outlived its
-// bound (ADR 0148's row 5): a place no guest can show and no duration can stand in for.
-var liftParkBoundReached func()
+// liftParkBoundReached is called each time a park's bound is reached, once the park has asked whether a waker keeps it,
+// with that answer (true: the bound re-arms; false: the park expires) and no lock held. It is nil in the engine, and a
+// `var` solely so a witness can read a park's decision at its bound (ADR 0148's row 5, and its arm at the ceiling): a
+// place no guest can show and no duration can stand in for.
+var liftParkBoundReached func(rearmed bool)
 
 // `liftEntryBound` lived here and is DELETED. It bounded how long an async-lift entry waits for the
 // instance's execution slot, trapping on expiry to turn a self-re-entering lift's deadlock into a named
@@ -1338,12 +1339,12 @@ func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration
 			//
 			// NEUTER: return the expiry unconditionally, and TestALongWaitOutlivesTheParkBound reads
 			// ErrLiftParkExpired.
-			if f := liftParkBoundReached; f != nil {
-				f()
-			}
 			h.mu.Lock()
 			waker := h.hostWaitPendingLocked() || set.hasPendingEventLocked()
 			h.mu.Unlock()
+			if f := liftParkBoundReached; f != nil {
+				f(waker)
+			}
 			if waker {
 				deadline.Reset(bound)
 				continue

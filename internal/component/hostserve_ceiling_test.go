@@ -237,7 +237,7 @@ func TestTheParkedPredicateReadsAllThree(t *testing.T) {
 		for _, run := range []bool{false, true} {
 			for _, entry := range []bool{false, true} {
 				h := newAsyncHandles()
-				si := &servedInstance{in: &Instantiated{w: &walker{async: h}}}
+				si := &servedInstance{in: &Instantiated{w: &walker{async: h}}, awake: &h.serveAwake}
 				if awake {
 					si.awake.Add(1)
 				}
@@ -326,8 +326,8 @@ func turnRule(t *testing.T, gate, door string) {
 //
 // NEUTER, run: the waker term dropped (hostWaitPendingLocked without serveOpen, and separately openLocked storing
 // false). Under each, the first task ends with ErrLiftParkExpired at the 20 ms bound and is answered with the page,
-// both gate states. Under the second, the second request, a first on a new instance since the first's is retired,
-// read the page too.
+// both gate states, and the second request, a first on a new instance since the first's is retired, reads the page
+// too. Re-run (2026-11-30, darwin/arm64) with the serveAwake term in place, which a lone parked task does not count.
 func TestTheParkBoundSeesTheNextRequest(t *testing.T) {
 	for _, gate := range cmThreadsStates {
 		t.Run("cm-threads="+gate, func(t *testing.T) {
@@ -335,7 +335,7 @@ func TestTheParkBoundSeesTheNextRequest(t *testing.T) {
 			prev := liftParkBound
 			liftParkBound = 20 * time.Millisecond
 			reached := make(chan struct{}, 1)
-			liftParkBoundReached = func() {
+			liftParkBoundReached = func(bool) {
 				select {
 				case reached <- struct{}{}:
 				default:
@@ -370,6 +370,83 @@ func TestTheParkBoundSeesTheNextRequest(t *testing.T) {
 			}
 			if vs := a.srv.views(); len(vs) != 1 {
 				t.Fatalf("the two requests ran on %s; want one instance", viewString(vs))
+			}
+		})
+	}
+}
+
+// TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun is row 5 at the ceiling: servepark at ceiling 2, the park bound
+// shortened, its first task parked on a wake only the second delivers, and the second request admitted to its
+// instance, which is then at its ceiling, while a test door holds the instance's Thread table, so the second task
+// cannot run yet. **The admitted task is a waker for the first's park** (hostWaitPendingLocked's serveAwake term): it
+// is out of a park, and its execution is what will resolve it. So the first's park outlives its bound, read at the
+// bound itself twice with the second held, and once the door is released both are answered.
+//
+// This is the window Windows CI's -race run of row 5 read naturally, and a ring recorder read on darwin/arm64 under
+// this door: the second request admitted, the instance at its ceiling and so closed (serveOpen false), and its task not
+// yet run when the first's bound fired, which then counted no waker and expired.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): hostWaitPendingLocked without the serveAwake term, and this witness fails
+// at its first decision, "the first task's park expired at its 20ms bound with the second request admitted to its
+// instance and not yet run", both gate states; row 5 passes beside it, since its door does not hold the window open.
+func TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun(t *testing.T) {
+	for _, gate := range cmThreadsStates {
+		t.Run("cm-threads="+gate, func(t *testing.T) {
+			prev := liftParkBound
+			liftParkBound = 20 * time.Millisecond
+			// Each decision at the bound: a re-arm, or an expiry, which is this witness's failure.
+			rearmed, expired := make(chan struct{}, 1), make(chan struct{})
+			expire := sync.OnceFunc(func() { close(expired) })
+			liftParkBoundReached = func(kept bool) {
+				if !kept {
+					expire()
+					return
+				}
+				select {
+				case rearmed <- struct{}{}:
+				default:
+				}
+			}
+			t.Cleanup(func() { liftParkBound, liftParkBoundReached = prev, nil })
+			a := startServed(t, gate, servedFixture{wasm: serveParkWasm, ceiling: 2})
+			r1 := sendPark(t, a.serveArm)
+			waitParkedFirsts(t, a, 1)
+			// The test door: the instance's Thread table, whose lock a task's implicit Thread is registered under before
+			// its first entry (newLiftTask). Held, it lets the second request be admitted, since the predicate reads
+			// neither it nor anything it guards, and stops the second task before it runs, while the first's park and
+			// its bound, which take only the instance's table lock, go on.
+			tt := liveInstance(t, a.srv, 1).in.w.threads
+			tt.mu.Lock()
+			release := sync.OnceFunc(tt.mu.Unlock)
+			t.Cleanup(release)
+			r2 := sendPark(t, a.serveArm)
+			waitPlace(t, "the second request admitted to the first's instance", func() (bool, bool, string) {
+				vs := a.srv.views()
+				return servedReqs(a.srv) == 2 && len(vs) == 1 && vs[0].tasks == 2, len(vs) > 1, viewString(vs)
+			})
+			// The place: the first's park decides at its bound twice, each a re-arm. A re-arm buffered from before the
+			// admission is dropped first. One decided before it may still be told after the drop, but the next is decided
+			// only after that re-arm, so the second at least is made with the second request admitted and held.
+			select {
+			case <-rearmed:
+			default:
+			}
+			for range 2 {
+				select {
+				case <-rearmed:
+				case <-expired:
+					release() // the expired task ends, through the door it is held at
+					t.Fatalf("the first task's park expired at its %s bound with the second request admitted to its "+
+						"instance and not yet run: the instance, at its ceiling, counted no waker", liftParkBound)
+				case <-time.After(p3serveGuard): // a harness hang guard
+					t.Fatalf("the first task's park decided nothing at its %s bound within %s", liftParkBound, p3serveGuard)
+				}
+			}
+			release()
+			got1, got2 := r1.read(t, "the first request"), r2.read(t, "the second request")
+			if got1 != parkFirst || got2 != parkSecond {
+				t.Fatalf("a first task parked past its bound beside an admitted second that had not run:\n  first:  %s\n"+
+					"  second: %s\nwant:\n  first:  %s\n  second: %s", got1, got2, parkFirst, parkSecond)
 			}
 		})
 	}
@@ -697,6 +774,76 @@ func TestARetiredInstanceKeepsItsOtherTasks(t *testing.T) {
 				vs := a.srv.views()
 				return len(vs) == 1 && vs[0].made == 2 && vs[0].idle, false, viewString(vs)
 			})
+		})
+	}
+}
+
+// TestADepartureTheAbortHasNotReachedCutsTheBody is row 4 with its departure's abort held from landing: two /stream
+// tasks of p3hold share one instance at ceiling 2, the first's client goes mid-body, and a test door
+// (servedBodyDeparted) holds that departure's abort, the request context's own goroutine, at its start. The first's
+// guest then reads its signal's failure, writes chunk 2 and ends, so its body reaches its end with the abort started
+// and not landed. **The body is cut there, and the instance retired**, read at the place both of the first's parts have
+// finished, with the door still held; then the door opens, and the second's response arrives whole.
+//
+// This is the order macOS CI's run of row 4 read naturally (run 46560552625), and a ring recorder read on darwin/arm64
+// under -race beside a load, 1 run in 115: the abort entered 34 ms after the client's close, the body's last Read and
+// its end came 8 ms after that with the context done, and the body read whole, both of the first's finishes clean.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): copyBody's end ignoring departed, and this witness fails at its place 6 of 6
+// (3 counts, both gate states): "the first /stream's client went before its body's end and the pool holds instance 1:
+// 1 task(s), all parked, not retired" (cm-threads=1 reading the second "not all parked").
+func TestADepartureTheAbortHasNotReachedCutsTheBody(t *testing.T) {
+	for _, gate := range cmThreadsStates {
+		t.Run("cm-threads="+gate, func(t *testing.T) {
+			// The door: each departure's abort records its start and waits for the door. Registered before the server, so
+			// it is undone after its Close.
+			door, entered := make(chan struct{}), make(chan struct{}, 1)
+			open := sync.OnceFunc(func() { close(door) })
+			servedBodyDeparted = func() {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-door
+			}
+			t.Cleanup(func() { open(); servedBodyDeparted = nil })
+			a, _ := startHold(t, gate, 2)
+			t.Cleanup(open) // and opened before the server's Close too, so no abort is held past it
+			first := openStream(t, a.serveArm)
+			waitHeld(t, a, 1, 1)
+			waitStreamsQuiet(t, a, 1)
+			q1 := servedSince(t, a.srv, map[*serveRequest]bool{})
+			second := openStream(t, a.serveArm)
+			waitHeld(t, a, 2, 1)
+			waitStreamsQuiet(t, a, 2)
+
+			first.c.Close() // the first's client goes away, mid-body
+			select {
+			case <-entered:
+			case <-time.After(p3serveGuard): // a harness hang guard
+				t.Fatalf("the first /stream's client went and its abort did not start within %s", p3serveGuard)
+			}
+			// The place: both of the first's parts finished, its task's and its response's, and the second of them has
+			// released its place in the instance, with its abort held. An unclean finish retires the instance before that
+			// release, whichever part it is, and the release itself retires it for a request not clean.
+			waitPlace(t, "the first /stream's task and response both finished, and its place released", func() (bool, bool, string) {
+				q1.mu.Lock()
+				parts := q1.parts
+				q1.mu.Unlock()
+				vs := a.srv.views()
+				return parts == 2 && len(vs) == 1 && vs[0].tasks == 1, len(vs) != 1,
+					fmt.Sprintf("%d of its part(s) finished; %s", parts, viewString(vs))
+			})
+			if vs := a.srv.views(); !vs[0].retired {
+				open()
+				t.Fatalf("the first /stream's client went before its body's end and the pool holds %s, not retired",
+					viewString(vs))
+			}
+			open()
+			if got := second.finish(t); got != p3holdStreamRest {
+				t.Fatalf("the second /stream, beside the one whose client went, read the rest of its body as %s; want "+
+					"%s, whole", got, p3holdStreamRest)
+			}
 		})
 	}
 }
