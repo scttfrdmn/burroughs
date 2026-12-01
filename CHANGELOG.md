@@ -55,6 +55,33 @@ says what it now requires and what it gives up.
   readings, and a hand-written WAT reactor, `internal/component/testdata/servepark`, read on wasmtime 49.0.3. At
   ceiling 8, F15's client reads eight holds parked in one instance, `[1 2 3 4 5 6 7 8]`, as wasmtime does.
 
+- **C5, v0.17.0's witness: a fork-built Go `net/http` service under `burroughs serve` holds eight requests in one
+  instance, streams a response its client reads in pieces, sends and reads trailers, and sees a departed client end
+  its request context, matching stock Go byte for byte** ([#1430](https://github.com/scttfrdmn/burroughs/issues/1430),
+  on the plan [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). `TestC5BurroughsServeMatchesTheReadings`
+  (`cmd/burroughs/c5hold_test.go`) serves F15's `p3hold` by `burroughs serve [--max-instance-tasks 8] --scratch
+  STATE:/state`, with F15's client outside the instance, ten runs an arm.
+  - **Eight co-resident holds are read as the guest's own count.** The guest records `hold: waiting N` before it
+    parks, and nothing a client can see says it has parked, so a hold sent then can rightly land on another instance.
+    At 8, such a hold reads `waiting 1`, and is released by its body's own line and sent again, under the hang guard
+    alone. The verdict is the eighth hold's `waiting 8`, which a ceiling that never reached the pool cannot produce:
+    with serve's flag not passed through, hold 2 was a first on every one of 10127 attempts until the guard.
+  - **Its stdout is `p3hold.reading`'s, stock Go's, byte for byte** on every line but F14's five, which are wasmtime
+    49.0.3's (`p3hold-wasmtime.reading`), and, at the default ceiling, line 8's `[1 1 1 1 1 1 1 1]`, F15's Burroughs
+    reading of one task per instance. Each run also asks serve's stop, its stderr and its goroutines, and the
+    departing hold's body read as cut ([#1463](https://github.com/scttfrdmn/burroughs/issues/1463)'s premise). Every
+    neuter fails at a named line or place: the flag dropped, a chunk left unflushed, either way's trailers, the
+    departure's abort, and the client's own premises.
+  - `TestC5HostServerMatchesItsReading` builds `p3hold` from its committed sources with the test's Go, and its client's
+    stdout is `p3hold.reading` byte for byte.
+- **`BenchmarkServeConcurrent`, C5's cost figure** ([#1430](https://github.com/scttfrdmn/burroughs/issues/1430)):
+  requests per second and p50/p99 latency (`req/s`, `p50-ns` and `p99-ns`, which benchstat compares) for
+  `burroughs serve` under eight concurrent clients, over `p3svc`'s `/` at the default ceiling and `p3hold`'s `/hello`
+  at the default and at 8. It gates nothing. It builds on v0.16.0's tree too, so its baseline is taken R1's way:
+  v0.16.0 with the benchmark and `p3hold.wasm` added, and the A/B selects the default rows, since that serve has no
+  `--max-instance-tasks` and the row at 8 fails there, naming why. `p3svc` has no row at 8: it is F12-in slice 1's
+  reactor, which traps a second task, and its warm-up read the 500 page there. No engine code changes.
+
 - **Benchmarks of `burroughs serve`'s cost**, instruments for R1
   ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423), on the plan
   [#1422](https://github.com/scttfrdmn/burroughs/issues/1422)). They are the baseline that E1
