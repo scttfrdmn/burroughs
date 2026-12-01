@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -150,6 +151,77 @@ func c4ClosedPort(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return port
+}
+
+// closedPortTaken reports whether a closed port is held by a socket now, by listening on it: a listen that fails means
+// another process took the port after this package gave it back, so a connect there no longer reads refused and the
+// row cannot tell the engine's answer from that process's. It connects to nothing, so the probe cannot be the next
+// stray connection to someone else's server. The error is the listen's, or nil when it was free. It is #1410's probe
+// (internal/component's p3tcp_test.go), here for this package's own closed-port tricks (#1432).
+func closedPortTaken(port int) (bool, error) {
+	ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return true, err
+	}
+	_ = ln.Close() // the probe's own listener; nobody reads the close's error
+	return false, nil
+}
+
+// closedPortAttempts bounds how often a closed-port row is asked. **An inconclusive attempt is never a pass and never a
+// skip** (a skip is not a verdict, and CI runs under BURROUGHS_NO_SKIP=1): it is asked again on a fresh closed port,
+// and a row whose every attempt is inconclusive fails. #1410's bound.
+const closedPortAttempts = 3
+
+// askClosedPortAgain reports whether attempt (from 1) of a closed-port row that did not read its reading is to be
+// asked again: its port is held by a socket now, and attempts remain. Either way it logs why; a false answer leaves
+// the failure to its caller, which reports it as the row's. #1410's rule.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): answer false for a taken port, and TestATakenC4ClosedPortIsAskedAgain
+// fails: its run on the taken port is matched against p3svc.reading and differs, the stdout ubuntu-24.04's run
+// 46560552625 read byte for byte (2620 bytes, sha256 d2280b13...), "a run on a taken closed port was asked 1 time(s);
+// want 2", and "the first attempt on a taken port is not asked again".
+func askClosedPortAgain(t *testing.T, attempt, port int, row string) bool {
+	t.Helper()
+	taken, err := closedPortTaken(port)
+	if !taken {
+		return false
+	}
+	why := fmt.Sprintf("inconclusive: %s did not read its reading, and its closed port %d is held by a socket now "+
+		"(listen: %v), so another process took it after it was given back (#1410, #1432)", row, port, err)
+	if attempt >= closedPortAttempts {
+		t.Logf("attempt %d of %d: %s; no attempt was conclusive, so the row fails", attempt, closedPortAttempts, why)
+		return false
+	}
+	t.Logf("attempt %d of %d: %s; asking again on a fresh closed port", attempt, closedPortAttempts, why)
+	return true
+}
+
+// c4WithoutPeerDown is a client stdout with /peer-down's response cut out, its status line and the indented lines
+// after it: the one route that dials app.conf's closed port.
+func c4WithoutPeerDown(b []byte) []string {
+	var out []string
+	in := false
+	for _, ln := range c4Lines(b) {
+		switch {
+		case c4StatusLine.MatchString(ln):
+			in = strings.HasPrefix(ln, "GET /peer-down: ")
+		case !strings.HasPrefix(ln, "  "):
+			in = false
+		}
+		if !in {
+			out = append(out, ln)
+		}
+	}
+	return out
+}
+
+// c4PeerDownAlone reports whether got differs from want at /peer-down's response alone, a taken closed port's shape:
+// another process's socket on it answers /peer-down's GET, or cuts it, where a refused connect is the reading's.
+//
+// NEUTER, run (2026-11-30, darwin/arm64): compare the whole stdout (bytes.Equal's negation alone, the cut ignored), and
+// TestATakenC4ClosedPortIsAskedAgain fails: "a stdout that differs at GET / as well reads as /peer-down's alone".
+func c4PeerDownAlone(got, want []byte) bool {
+	return !bytes.Equal(got, want) && slices.Equal(c4WithoutPeerDown(got), c4WithoutPeerDown(want))
 }
 
 // writeC4Config is p3svcrun.go.txt's writeConfig: app.conf (the greeting, the peer's base URL, and the closed port's),
@@ -483,36 +555,56 @@ func waitAccepting(addr string, exited <-chan struct{}) error {
 // with go1.26.9, by the fork step's scratch harness, and `-update-c4svc` regenerates it here; the arms that serve the
 // fork's build (wasmtime 49.0.3 offline, `burroughs serve` in TestC4BurroughsServeMatchesTheHostReading) are compared
 // with what Go's own net/http answers, and this arm keeps that reading honest wherever CI runs.
+//
+// **Both of its closed-port tricks are asked again when taken** (#1410's rule, #1432): app.conf's down port, by
+// matchC4ReadingAsking, and the server's own, below.
 func TestC4HostServerMatchesItsReading(t *testing.T) {
 	bin, goVersion := buildForkModuleForHost(t, c4Sources, c4GoMod, "p3svc")
-	before := c4LiveGoroutines()
-	peer, stopPeer := startC4Peer(t)
-	dir := t.TempDir()
-	writeC4Config(t, dir, peer, c4ClosedPort(t))
-	// The server's port is taken as the harness took it, from a listener closed at once: the host build cannot be told
-	// to listen on port 0 and print the port. Another process could take it in between, and then the server exits
-	// with its listen's error before it accepts, which waitAccepting names.
-	addr := "127.0.0.1:" + strconv.Itoa(c4ClosedPort(t))
-	n := startC4Native(t, bin, addr, dir)
-	if err := waitAccepting(addr, n.exited); err != nil {
-		n.stop()
-		t.Fatalf("arm N (%s): %v; its output %q", goVersion, err, n.out.String())
+	arm := "arm N (" + goVersion + ")"
+	run := func() ([]byte, int) {
+		for attempt := 1; ; attempt++ {
+			before := c4LiveGoroutines()
+			peer, stopPeer := startC4Peer(t)
+			dir := t.TempDir()
+			down := c4ClosedPort(t)
+			writeC4Config(t, dir, peer, down)
+			// The server's port is taken as the harness took it, from a listener closed at once: the host build cannot
+			// be told to listen on port 0 and print the port. Another process could take it in between, and then the
+			// server exits with its listen's error, before waitAccepting is answered or after it was answered by that
+			// process. Either way the port is held by a socket once this server has stopped, and the run is asked again.
+			port := c4ClosedPort(t)
+			addr := "127.0.0.1:" + strconv.Itoa(port)
+			n := startC4Native(t, bin, addr, dir)
+			if err := waitAccepting(addr, n.exited); err != nil {
+				n.stop()
+				stopPeer()
+				if askClosedPortAgain(t, attempt, port, arm+"'s own listen") {
+					continue
+				}
+				t.Fatalf("%s: %v; its output %q", arm, err, n.out.String())
+			}
+			got, err := c4Client("http://"+addr, dir)
+			alive := n.stop()
+			stopPeer()
+			if !alive && askClosedPortAgain(t, attempt, port, arm+"'s own listen") {
+				continue
+			}
+			if err != nil {
+				t.Fatalf("%s: %v; stdout so far:\n%s", arm, err, got)
+			}
+			if !alive {
+				t.Errorf("arm N's server had exited before the client finished: %q", n.out.String())
+			}
+			if n.out.Len() != 0 {
+				t.Errorf("arm N's server printed %q, where it prints nothing until it fails", n.out.String())
+			}
+			requireNoC4Goroutines(t, before)
+			t.Logf("arm N (%s %s/%s): %s", goVersion, runtime.GOOS, runtime.GOARCH, c4Describe(got))
+			return got, down
+		}
 	}
-	got, err := c4Client("http://"+addr, dir)
-	alive := n.stop()
-	stopPeer()
-	if err != nil {
-		t.Fatalf("arm N (%s): %v; stdout so far:\n%s", goVersion, err, got)
-	}
-	if !alive {
-		t.Errorf("arm N's server had exited before the client finished: %q", n.out.String())
-	}
-	if n.out.Len() != 0 {
-		t.Errorf("arm N's server printed %q, where it prints nothing until it fails", n.out.String())
-	}
-	requireNoC4Goroutines(t, before)
-	t.Logf("arm N (%s %s/%s): %s", goVersion, runtime.GOOS, runtime.GOARCH, c4Describe(got))
 	if *updateC4 {
+		got, _ := run()
 		// The reading is the client's stdout byte for byte, with no header: its sha256 is the one PROVENANCE names.
 		if err := os.WriteFile(c4Reading, got, 0o644); err != nil {
 			t.Fatal(err)
@@ -520,7 +612,7 @@ func TestC4HostServerMatchesItsReading(t *testing.T) {
 		t.Logf("wrote %s: %d lines", c4Reading, len(c4Lines(got)))
 		return
 	}
-	matchC4Reading(t, "arm N ("+goVersion+")", got)
+	matchC4ReadingAsking(t, arm, run)
 }
 
 // c4Serve is `burroughs serve` run in-process, through serveCmd in a goroutine, as TestServeAComponent runs it: its
@@ -619,10 +711,22 @@ func (s *c4Serve) close(t *testing.T) (rest string, err error) {
 // its address line alone, as the fork step read for both engines. After the run no goroutine it started is left.
 func runC4Serve(t *testing.T, grant bool) []byte {
 	t.Helper()
+	got, _ := runC4ServeOn(t, grant, 0)
+	return got
+}
+
+// runC4ServeOn is runC4Serve with app.conf's down port given, a port a witness has taken, or 0 for a fresh closed port
+// taken at the harness's place, after the peer's listen; it returns the port too, which a run that did not read its
+// reading is asked about (#1432).
+func runC4ServeOn(t *testing.T, grant bool, down int) ([]byte, int) {
+	t.Helper()
 	before := c4LiveGoroutines()
 	peer, stopPeer := startC4Peer(t)
 	dir := t.TempDir()
-	writeC4Config(t, dir, peer, c4ClosedPort(t))
+	if down == 0 {
+		down = c4ClosedPort(t)
+	}
+	writeC4Config(t, dir, peer, down)
 	args := []string{"--addr", "127.0.0.1:0", c4Wasm}
 	if grant {
 		args = append([]string{"--dir", dir + ":/config"}, args...)
@@ -650,7 +754,26 @@ func runC4Serve(t *testing.T, grant bool) []byte {
 	requireNoC4Goroutines(t, before)
 	t.Logf("burroughs serve %q: %s; ready %.2fs, client %.2fs (logged, not asserted)", args[:len(args)-1],
 		c4Describe(got), ready.Seconds(), client.Seconds())
-	return got
+	return got, down
+}
+
+// matchC4ReadingAsking is matchC4Reading for a run of one arm, asked again on a fresh closed port while a run's
+// stdout differs from the reading at /peer-down alone and its closed port is held by a socket now (#1410's rule, for
+// #1432's `cmd/burroughs` closed-port tricks): another process took the port, and the attempt read that process.
+func matchC4ReadingAsking(t *testing.T, arm string, run func() ([]byte, int)) {
+	t.Helper()
+	want, err := os.ReadFile(c4Reading)
+	if err != nil {
+		t.Fatalf("the committed reading is missing: %v", err)
+	}
+	for attempt := 1; ; attempt++ {
+		got, down := run()
+		if c4PeerDownAlone(got, want) && askClosedPortAgain(t, attempt, down, arm+"'s GET /peer-down") {
+			continue
+		}
+		matchC4Reading(t, arm, got)
+		return
+	}
 }
 
 // TestC4BurroughsServeMatchesTheHostReading is C4's arm B (#1380), v0.16.0's outcome witness: p3svc.wasm, the fork's
@@ -665,6 +788,10 @@ func runC4Serve(t *testing.T, grant bool) []byte {
 // wasmtime 49.0.3's serve and Burroughs daed9435's gave 10 of 10 each (PROVENANCE). serve grants outgoing HTTP itself
 // (ADR 0137), so --dir is its one flag. Each run also asks serve's own record: nil at its stop, nothing on stdout, its
 // address line alone on stderr, and no goroutine left.
+//
+// **A run whose closed port another process took is asked again** (matchC4ReadingAsking, #1432): ubuntu-24.04's
+// burroughs_endtable run 46560552625 read /peer-down's GET answered 200, which is that process's server and not
+// p3svc's refused connect. TestATakenC4ClosedPortIsAskedAgain is the rule's witness.
 //
 // The neuters, each made with the editor, run, and reverted, and each recorded at its site as a `NEUTER, run:` comment:
 //
@@ -693,8 +820,89 @@ func TestC4BurroughsServeMatchesTheHostReading(t *testing.T) {
 	t.Setenv("BURROUGHS_ASYNC", "1")
 	for i := range c4Runs {
 		t.Run(fmt.Sprintf("run=%d", i+1), func(t *testing.T) {
-			matchC4Reading(t, "burroughs serve", runC4Serve(t, true))
+			matchC4ReadingAsking(t, "burroughs serve", func() ([]byte, int) { return runC4ServeOn(t, true, 0) })
 		})
+	}
+}
+
+// TestATakenC4ClosedPortIsAskedAgain is #1432's verdict at this package's closed-port tricks, #1410's
+// TestATakenClosedPortIsInconclusive for C4. app.conf's down port taken by another server, simulated by a stock-Go
+// server listening on it here, makes `burroughs serve`'s run of p3svc differ from the reading at /peer-down alone, its
+// GET answered 200 ("the closed port answered 200"), as ubuntu-24.04's run 46560552625 read; c4PeerDownAlone reads
+// that shape, and the same stdout differing at GET / as well is not read as it. matchC4ReadingAsking, as the arms
+// call it, asks that run again on a fresh closed port, where it reads the reading. With the port taken,
+// askClosedPortAgain asks again while attempts remain, and not at the last; with it free, before it is taken, not at
+// all. It costs two runs of serve.
+func TestATakenC4ClosedPortIsAskedAgain(t *testing.T) {
+	t.Setenv("BURROUGHS_COMPONENTS", "")
+	t.Setenv("BURROUGHS_ASYNC", "1")
+	want, err := os.ReadFile(c4Reading)
+	if err != nil {
+		t.Fatalf("the committed reading is missing: %v", err)
+	}
+	// The witness's own premise is a free closed port, so it takes a fresh one until it has one, within the bound.
+	port := 0
+	for attempt := 1; port == 0; attempt++ {
+		p := c4ClosedPort(t)
+		if taken, _ := closedPortTaken(p); !taken {
+			port = p
+		} else if attempt >= closedPortAttempts {
+			t.Fatalf("every one of %d closed ports was taken before the witness took one", closedPortAttempts)
+		}
+	}
+	if askClosedPortAgain(t, 1, port, "the witness's free closed port") {
+		t.Errorf("a free closed port is asked again")
+	}
+	ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("the closed port %d, free a moment ago, could not be taken here: %v", port, err)
+	}
+	thief := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "another process's server\n") // what p3svc reads of it is its status alone
+	})}
+	thief.SetKeepAlivesEnabled(false) // so no connection of its outlives the run's goroutine check
+	served := make(chan error, 1)
+	go func() { served <- thief.Serve(ln) }()
+	defer func() {
+		_ = thief.Close() // what it reports is Serve's to return
+		<-served
+	}()
+
+	// The rule as the arms run it: the first attempt on the taken port, and any later one on a fresh closed port.
+	var got []byte
+	attempts := 0
+	matchC4ReadingAsking(t, "burroughs serve", func() ([]byte, int) {
+		attempts++
+		if attempts == 1 {
+			got, _ = runC4ServeOn(t, true, port)
+			return got, port
+		}
+		return runC4ServeOn(t, true, 0)
+	})
+	if attempts != 2 {
+		t.Errorf("a run on a taken closed port was asked %d time(s); want 2, once on it and once on a fresh port",
+			attempts)
+	}
+	if bytes.Equal(got, want) {
+		t.Fatalf("with its closed port taken by a server, serve's run read p3svc.reading: the witness's premise does " +
+			"not hold")
+	}
+	if !c4PeerDownAlone(got, want) {
+		t.Errorf("with its closed port taken by a server, serve's run differs from p3svc.reading beyond /peer-down:\n%s",
+			c4FirstDiffs("burroughs serve", c4Lines(got), c4Lines(want)))
+	}
+	other := bytes.Replace(got, []byte("GET /: status 200 "), []byte("GET /: status 201 "), 1)
+	if bytes.Equal(other, got) {
+		t.Fatalf("serve's run has no `GET /: status 200` line to change:\n%s", got)
+	}
+	if c4PeerDownAlone(other, want) {
+		t.Errorf("a stdout that differs at GET / as well reads as /peer-down's alone")
+	}
+	if !askClosedPortAgain(t, 1, port, "the witness's taken closed port") {
+		t.Errorf("the first attempt on a taken port is not asked again")
+	}
+	if askClosedPortAgain(t, closedPortAttempts, port, "the witness's taken closed port") {
+		t.Errorf("the last of %d attempts on a taken port is asked again, past the bound", closedPortAttempts)
 	}
 }
 
