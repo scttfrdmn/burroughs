@@ -322,7 +322,9 @@ func turnRule(t *testing.T, gate, door string) {
 // first task parks on a wake only the next request's task delivers. Its instance is in service and below its ceiling,
 // so the next request is a waker for the park (hostWaitPendingLocked's serveOpen term): the park outlives its bound,
 // read at the bound itself, twice (liftParkBoundReached), and the first task is answered once the second request
-// arrives and wakes it.
+// arrives and wakes it. Between the second's admission, which puts the instance at its ceiling, and its task's run,
+// the waker is that task (the serveAwake term): Windows CI's -race run read the bound fire there, before the term,
+// and TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun holds that window open.
 //
 // NEUTER, run: the waker term dropped (hostWaitPendingLocked without serveOpen, and separately openLocked storing
 // false). Under each, the first task ends with ErrLiftParkExpired at the 20 ms bound and is answered with the page,
