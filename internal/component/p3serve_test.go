@@ -611,12 +611,15 @@ func startBurroughsServe(t *testing.T, gate string) *burroughsServe {
 // (ADR 0148; 0 is the default of one), its host granted preopens. With loadOnce the component is loaded once and each
 // instance walked from that loaded form, as the root package's spawn walks it (ADR 0141): a Go guest is megabytes, and
 // a witness that makes eight instances would otherwise decode it eight times. Without it each instance is made from
-// the bytes, as p3serve's witnesses have made theirs since ADR 0137.
+// the bytes, as p3serve's witnesses have made theirs since ADR 0137. connState, if set, is the server's ConnState hook,
+// for a witness that reads a connection's end once the server has closed it (ADR 0149); nil leaves the server as
+// httptest.NewServer makes it.
 type servedFixture struct {
-	wasm     string
-	ceiling  int
-	preopens []Preopen
-	loadOnce bool
+	wasm      string
+	ceiling   int
+	preopens  []Preopen
+	loadOnce  bool
+	connState func(net.Conn, http.ConnState)
 }
 
 // startServed is startBurroughsServe for any served fixture.
@@ -653,7 +656,9 @@ func startServed(t *testing.T, gate string, f servedFixture) *burroughsServe {
 		t.Fatalf("HTTPHandlerExport = %q, want wasi:http/handler@0.3.0#handle", export)
 	}
 	srv := NewHTTPServer(spawn, export, f.ceiling)
-	ts := httptest.NewServer(srv)
+	ts := httptest.NewUnstartedServer(srv)
+	ts.Config.ConnState = f.connState // httptest's own hook calls it holding the server's lock, so it must not block
+	ts.Start()
 	t.Cleanup(func() {
 		ts.CloseClientConnections()
 		ts.Close()
