@@ -39,6 +39,13 @@ issues. Do not reach ahead of the phase without a decision doc approving it. The
 ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the
 generated tables are how those artifacts are known to be right; they are never the deliverable.
 
+**v3's artifacts ran ahead of the phase line, by decision doc, while the phase stayed v1.**
+[0086](docs/decisions/0086-the-async-canonical-abi-behind-gate-async-opens-phase-3.md) opened phase 3's work behind a
+gate, and [0099](docs/decisions/0099-the-project-is-in-the-threads-phase-recorded-outside-the-agent-brief-because-a-phase-claim-needs-a-citable-home.md)
+records that the phase is still v1. Since `v0.14.0` a component is served WASI 0.3, and since `v0.17.0`
+`burroughs serve` runs a Go `net/http` service with concurrent requests. Neither moved the phase line, which is
+Scott's to move.
+
 **v1's artifacts have started, and this paragraph said they had not for as long as that was false.** It
 read *"the §§2–5 boundary work … has not started"* — true when written, and left standing across the
 work that falsified it, which is the foreclosing-words shape the ladder above names one level up: a
@@ -63,16 +70,17 @@ and SP-1's arrival protocol replaced by the predicate the marks already express,
 *"the arrival-protocol repair `Stop` needs before the flip"* until the slice that landed it
 ([#656](https://github.com/scttfrdmn/burroughs/issues/656),
 [0074](docs/decisions/0074-stop-waits-on-sp-1s-own-predicate-over-the-caller-marks-because-an-arrival-is-a-caller-and-the-protocol-named-neither-end-of-it.md)).
-What is not: §4's litmus battery past what spawn needed
-([#10](https://github.com/scttfrdmn/burroughs/issues/10)), which is now the **only** outstanding half of
-the flip's condition — two graves in this paragraph's *"what is not"* list have been discharged one slice
-apart, so the list is repaired each time rather than annotated. **That half is outstanding and no longer
-scheduled**, by Scott's #670 ruling below, and the two facts are separate: the condition is unmet, and
-nobody is working on meeting it. What is on main instead is §8 M-1's address-space reservation
+§4's litmus battery past what spawn needed
+([#10](https://github.com/scttfrdmn/burroughs/issues/10)) was the last entry this list called *"what is
+not"*: the flip's last outstanding half, then *"outstanding and no longer scheduled"* by Scott's #670 ruling.
+It was rescheduled and completed in [#1114](https://github.com/scttfrdmn/burroughs/pull/1114), as the paragraph
+below records. This paragraph went on saying it was outstanding after that, which is the shape it names. So the
+list's *"what is not"* holds none of the flip's condition, and what v1 still lacks is its public surface, below.
+§8 M-1's address-space reservation is on main too
 ([#672](https://github.com/scttfrdmn/burroughs/issues/672),
-[0076](docs/decisions/0076-a-memory-reserves-address-space-through-an-anonymous-mapping-and-the-go-allocator-becomes-the-fallback-rather-than-the-mechanism.md)),
-which is not a §§2–5 artifact and is on this list only to say why the list did not shrink: Scott named it
-himself when he unscheduled the battery, as *"the dissolving move at platform level"*. `v0.4.0`'s release note — *"it is not v1 …
+[0076](docs/decisions/0076-a-memory-reserves-address-space-through-an-anonymous-mapping-and-the-go-allocator-becomes-the-fallback-rather-than-the-mechanism.md)).
+It is not a §§2–5 artifact, and Scott named it, when he unscheduled the battery, *"the dissolving move at
+platform level"*. `v0.4.0`'s release note — *"it is not v1 …
 v0 closing means v0's conditions are discharged, not that the next phase has begun"* — was likewise
 true about the artifacts when written and is overtaken rather than wrong. What advanced the phase line
 was neither: v0's conditions are discharged and its milestone is closed, so *no* value naming v0 is
@@ -92,10 +100,21 @@ each by a recorded event:**
 - the battery he unscheduled on the #670 review was rescheduled with the end point below, and completed in
   [#1114](https://github.com/scttfrdmn/burroughs/pull/1114).
 
-The flip was its own stamp-tier event (behaviour 4). **What it opened is the threads grammar, not threads.**
-No public path can start a second agent over a shared memory
-([#1121](https://github.com/scttfrdmn/burroughs/pull/1121)'s witnesses, one per entry point). Guest-started
-threads are the next milestone's work, decided by Scott; host-started threads are not built.
+The flip was its own stamp-tier event (behaviour 4). It opened the threads grammar, not threads: at the flip,
+no public path could start a second agent over a shared memory
+([#1121](https://github.com/scttfrdmn/burroughs/pull/1121)'s witnesses, one per entry point).
+**Guest-started threads followed in `v0.12.0`**
+([#1122](https://github.com/scttfrdmn/burroughs/issues/1122)): a WASI preview-1 module that imports
+`"burroughs" "spawn"` and exports `mstart` starts agents on OS threads over its shared memory, through
+`WASIP1Config.Run` and `burroughs run`. Since [#1448](https://github.com/scttfrdmn/burroughs/issues/1448), its
+end-to-end witness asserts that parallelism at a rendezvous. This paragraph called them *"the next milestone's
+work"* for five releases after they landed. **What v1 still lacks is its public surface for hosts:**
+- §2's thread surface, and with it the host-side join T-5.2 requires, exists only on the internal
+  `interp.Instance`, so no embedder can reach it ([#657](https://github.com/scttfrdmn/burroughs/issues/657));
+- §8 M-1's gap on Windows, which needs `VirtualAlloc`/`MEM_RESERVE`
+  ([#674](https://github.com/scttfrdmn/burroughs/issues/674)).
+
+Closing them is the next milestone's work, by Scott's choice in session on 2026-12-03.
 
 ## Where the work is tracked
 
