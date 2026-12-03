@@ -316,6 +316,15 @@ reach is a law out of context.
     `gh run view "$RUN" --json conclusion`. No control can reach this — it is
     composition at the moment of writing, upstream of every gate in the repo,
     which is the reason it is index-resident rather than a test.
+  - **A surprising number is this entry's other trigger.** It is the moment to ask what produced each side before
+    forming a hypothesis about the code.
+    - #521's *"13 findings, 0 stale entries"* cost an hour of suspecting `foreclosingSite.key()` before a re-run
+      with both streams captured paired the arms 13 against 13.
+    - The log had been written `2>&1 > file`, which points stderr at the old stdout before stdout moves. So one
+      arm's lines were never in the file being counted.
+    - Stream order is one more thing standing between a command and its status. An anomaly is a claim about the
+      tree and gets a finding's sourcing ([#528](https://github.com/scttfrdmn/burroughs/issues/528): a search key
+      for this shape, not a fourth law).
 
 ### Second-order honesty: apply the discipline to its own output.
 
