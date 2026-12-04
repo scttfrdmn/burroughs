@@ -161,7 +161,8 @@ func (tt *threadTable) agentEnded(h *asyncHandles, rec *cmThread, free bool, err
 // agentEndsInstance is an agent's end that agentEnded routed as a fault, as the error its `interp` thread retires
 // with (#1357, ADR 0132). It declares interp.InstanceEnder, which is what `world.retire` reads to request the
 // teardown, so the declaration is this package's and `interp` infers nothing from a trap: a core instance outside a
-// component keeps ADR 0071's answer to a spawned thread's trap.
+// component keeps ADR 0071's answer to a spawned thread's trap unless its embedder declares otherwise, as
+// `internal/wasi`'s `Run` does (ADR 0156).
 //
 // Its text is the routed error's and it unwraps to it, so the fault `interp.Instance.Fault` reports, and the error
 // a call the teardown ended returns (`world.guestExitCause`), keep their chains: errors.As still finds the exitError

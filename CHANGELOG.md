@@ -88,7 +88,7 @@ cut only on Scott's separate word.
     nothing, a second `Close` returns nil, and `Wait` and `Fault` answer as before. A join already waiting when
     `Close` ran answers its thread's own status.
   - **A host trap is a `*Trap` on the handle**, such as a door spawn over an unshared memory, with the engine's
-    host-trap text as its reason. `Run` does not change: its host traps still cross unclassified.
+    host-trap text as its reason. `Run` answers the same way, by row B's entry under Changed.
   - **Fixed in the engine:** `Close` could drop a thread's status between waking a waiting join and that join reading
     it, so the join answered *"taken by a concurrent join"* about a join that never happened. A spawned thread's
     id was written after the thread was visible to readers under the world's lock, which `-race` reports against
@@ -146,6 +146,24 @@ cut only on Scott's separate word.
   - **The refusal's identity:** `Stop`'s refusal of a second concurrent round now wraps `ErrStopInProgress`, whose
     message is *"a stop round is in progress"*.
   - No public API changes.
+- **`WASIP1Config.Run` ends on the first trap of a thread its guest started, and returns it**
+  ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474), ADR 0156, on Scott's ruling there, *"End the run"*,
+  and his stamp on ADR 0156's citation of it, in session on 2026-12-04), row B of the v0.18.0 plan. This reverses ADR 0071 for `Run` only. A trap in a thread started through the spawn door
+  was recorded and reported to nobody: `Run` returned success if `_start` returned, and never returned if `_start`
+  waited for the thread. Now the trap ends `_start` and every other thread, and `Run` returns `(0, err)`, where `err`
+  is `ErrThreadFault` wrapping the thread's `*Trap`. `burroughs run` exits 4. A trap recorded as `_start` returns is
+  reported the same way, in place of `_start`'s own outcome. A thread that returns still ends only itself.
+  - **The handle is unchanged:** on a `WASIP1Process` a thread's trap is recorded, read through `Fault` and `Join`,
+    and the run goes on (ADR 0071).
+  - **A host trap from `Run` is a `*Trap`**, as from the handle, with the engine's host-trap text as its reason. A door
+    spawn over an unshared memory exits 4, where it exited 1.
+  - **The mechanism:** `Run`'s spawn door gives each agent an Exit hook that declares its fault an
+    `interp.InstanceEnder`, so `world.retire` requests ADR 0090's teardown, as ADR 0132's component agents do.
+    `Start`'s door gives none. A backstop reads `Fault` once `_start` ends.
+  - **Witnesses:** `TestRunEndsWhenAGuestStartedThreadTraps` (`_start` parked in a futex join, and spinning),
+    `TestRunReportsAThreadsTrapRecordedAfterStartReturned`, `TestRunStillReturnsASpawnedAgentsExitCode`,
+    `TestWASIP1ConfigRunReportsAThreadsTrapAndAHostTrap`, and `cmd/burroughs`'s
+    `TestRunExitsFourWhenAGuestStartedThreadTraps`. Each was watched failing under its neuter.
 
 ### Fixed
 

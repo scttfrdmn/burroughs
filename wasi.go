@@ -93,6 +93,23 @@ type Preopen struct {
 // [ErrUnlinkable], and a [*Trap] for a trap at instantiation or in `_start`. A decline is fatal here, as
 // under [Config.Strict], because a run has no instance to report it on. An unrecognized [Feature] is
 // ErrUnsupported, and a preopen that cannot be opened carries no sentinel: it is the caller's own failure.
+//
+// **A host trap is a [*Trap] too**, as on [WASIP1Process]: a host function's failure, which the guest sees as a
+// trap, such as a spawn through the spawn door over an unshared memory. Its Reason is the engine's host-trap text.
+//
+// # A thread the guest started that traps ends the run
+//
+// The first trap that ends a thread the guest started through the spawn door (`"burroughs" "spawn"`) ends the
+// run: `_start` and every other thread are ended, at their next safepoint or out of their wait, and Run returns
+// `(0, err)`, where err is [ErrThreadFault] wrapping the thread's [*Trap]. That is wasi-threads' semantics, and the
+// component path's ([ADR 0156], on Scott's ruling on #1474). A trap recorded as `_start` returns is reported the same
+// way, in place of `_start`'s own outcome. A thread that returns ends only itself.
+//
+// [WASIP1Process] does not do this: a thread's trap is recorded there, read through its Fault and Join, and the run
+// goes on ([ADR 0071]).
+//
+// [ADR 0071]: docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
+// [ADR 0156]: docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
 func (c WASIP1Config) Run(wasm []byte) (exitCode int, err error) {
 	cfg, ferr := c.wasiConfig(wasm)
 	if ferr != nil {
@@ -102,7 +119,11 @@ func (c WASIP1Config) Run(wasm []byte) (exitCode int, err error) {
 	if rerr != nil {
 		// NEUTER, run: return rerr unclassified, and every live row of TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap
 		// fails by its class's name, and cmd/burroughs's TestRunAWASIP1TrapExitsFour reads exit 1.
-		return 0, publicWASIError(rerr)
+		//
+		// NEUTER, run (2026-12-04, darwin/arm64): publicWASIError(rerr), as before ADR 0156, and
+		// TestWASIP1ConfigRunReportsAThreadsTrapAndAHostTrap's host-trap row fails with "Run's error is not a *Trap: (0,
+		// wasi: _start: host function trapped: burroughs: spawn needs a shared memory: …)".
+		return 0, publicProcessError(rerr)
 	}
 	return code, nil
 }
