@@ -1,6 +1,6 @@
 # 0104 — SP-1, engine-native preemption: what `Stop` already guarantees, the two readings of what it owes, and the order to build them
 
-Date: 2026-10-18 · Status: **accepted, with three rulings**: the chair's ruling, in session, 2026-10-18 (the second of the day): *"ADR 0104, the SP-1 recon: accepted, with three rulings … Merge … as accepted, with these three rulings appended to the ADR."* The rulings are in the section at the end, and they answer *Decisions this draft needs*. Drafted under the first ruling of that day, item 5: *"the SP-1 recon as an ADR draft held for review"*. **A recon: no engine code.** Every figure below is either a record cited by date or marked **unmeasured**. The facts were gathered read-only at Burroughs 82d722a and fork `wasmpreempt/phase4` d147ddc568.
+Date: 2026-10-18 · Status: **accepted, with three rulings**: the chair's ruling, in session, 2026-10-18 (the second of the day): *"ADR 0104, the SP-1 recon: accepted, with three rulings … Merge … as accepted, with these three rulings appended to the ADR."* The rulings are in the section at the end, and they answer *Decisions this draft needs*. **Amended 2026-12-03:** reading (a) is complete, by Scott's ruling on #515, and reading (b) is a named gap (#1064). See the last section. Drafted under the first ruling of that day, item 5: *"the SP-1 recon as an ADR draft held for review"*. **A recon: no engine code.** Every figure below is either a record cited by date or marked **unmeasured**. The facts were gathered read-only at Burroughs 82d722a and fork `wasmpreempt/phase4` d147ddc568.
 
 ## Context
 
@@ -411,3 +411,15 @@ The chair's second ruling of 2026-10-19 made a spike (b)'s build order, recorded
   ruled, and the results go to the chair before step 4.
 - **The decided state of (b) is unchanged.** It is decided unless Scott objects, with no objection as of
   2026-10-20. Nothing in the tree depends on it, because the fork's existing loop checks keep Go guests stoppable.
+
+## Amendment, 2026-12-03: reading (a) is complete, and reading (b) is a named gap (Scott's rulings)
+
+**Scott, in session, 2026-12-03,** with v0.18.0's direction (close v1, [#1480](https://github.com/scttfrdmn/burroughs/issues/1480)). Both rulings are recorded on their issues. The record is the actor's own, so the commit is `Ratio-Class: carried`.
+
+- **Reading (a) is complete** (recorded on [#515](https://github.com/scttfrdmn/burroughs/issues/515)). This answers *"This section does not call the reading complete"* under *"What reading (a) still names as not reached"*. That sentence stays, because it was true when written, and this amendment is the call it left open.
+  - The measured state Scott judged is 2026-10-19's: every class meets p99 ≤ 100 µs and max ≤ 1 ms, except `array.new*`.
+  - **`array.new*` stays a named known limit:** [#1138](https://github.com/scttfrdmn/burroughs/issues/1138), reachable only with `gate:gc` on, which is off by default. The 2026-10-19 section above names its trigger to revisit, and what a repair would cost.
+- **Reading (b) is not a condition of closing v1** (recorded on [#1064](https://github.com/scttfrdmn/burroughs/issues/1064)). It is a named gap: SP-1's last sentence is unmet for a guest runtime that self-instruments.
+  - It is listed under Known limits by #1064's number, and in `c1stw`'s pin in the torture suite.
+  - Reading (b)'s design (#1064's proposed §3 clause and its imports) stays decided-unless-objection, and unmerged. Its trigger to revisit is that the fork-side export exists, which is fork work by a person, as the 2026-10-20 section says.
+- **What stands:** reading (a)'s mechanism and witnesses as built, and the 2026-10-18 rulings.
