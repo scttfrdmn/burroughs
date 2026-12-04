@@ -71,6 +71,11 @@ func (s *lineSignal) Write(p []byte) (int, error) {
 // on the thread's futex, which a thread that trapped never notifies (ADR 0090's hang, #1474)", and running with
 // "`_start` is still spinning in its join on the word the thread would set, which a thread that trapped never sets".
 // TestRunReportsAThreadsTrapRecordedAfterStartReturned passes under it, so the two witnesses are independent.
+// Re-run after grave #1512's repair, with the same result.
+//
+// RACE, run (2026-12-04, darwin/arm64; grave #1512): the first wait held until Run had returned, so both of its cases
+// were ready. 22 of 40 rows failed with "Run returned … before the thread wrote its trapping line" before the repair,
+// and 0 of 40 after.
 func TestRunEndsWhenAGuestStartedThreadTraps(t *testing.T) {
 	for _, row := range []struct {
 		fixture, waiting string
@@ -106,8 +111,16 @@ func TestRunEndsWhenAGuestStartedThreadTraps(t *testing.T) {
 			select {
 			case <-trapping.seen:
 			case r := <-ran:
-				t.Fatalf("Run returned (%d, %v) before the thread wrote its trapping line, so the row's subject was "+
-					"never reached", r.code, r.err)
+				// Both cases are ready when Run returns before this select is reached, since the line is written on
+				// the thread's goroutine before its trap, and select picks either at random (grave #1512). So the
+				// return arriving first fails the row only if the line was never written.
+				select {
+				case <-trapping.seen:
+					ran <- r // the second wait reads it; ran was just drained, so this cannot block
+				default:
+					t.Fatalf("Run returned (%d, %v) before the thread wrote its trapping line, so the row's subject "+
+						"was never reached", r.code, r.err)
+				}
 			case <-time.After(spawnTrapGuard):
 				t.Fatalf("the thread did not write its trapping line within %s, so the row's subject was never reached",
 					spawnTrapGuard)
