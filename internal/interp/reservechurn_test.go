@@ -88,8 +88,9 @@ func TestMappedMemoriesSurviveChurn(t *testing.T) {
 		t.Error(e)
 	}
 	// A run on the Go-allocator path, under burroughs_noreserve or a port with no mappings, asks nothing of ADR
-	// 0076. Say so rather than pass.
-	if runtime.GOOS != "windows" && reservationPeak.Load() <= before && reservationLive.Load() == 0 {
+	// 0076. Say so rather than pass. It excluded `windows` until decision 0153, when every Windows run was on that
+	// path; now a Windows run maps, and one on the fallback is the same finding there as anywhere.
+	if reservationPeak.Load() <= before && reservationLive.Load() == 0 {
 		t.Logf("no mapping was made (reservation gauge unchanged), so this run exercised the Go-allocator path")
 	}
 }

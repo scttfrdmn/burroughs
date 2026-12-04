@@ -127,6 +127,20 @@ type memory struct {
 	// written before any second thread starts is what decision 0056 rejects option (C) for not being.
 	noMove bool
 
+	// mapped records that the backing array is a reservation (decision 0076) rather than Go heap, which is
+	// what `grow`'s reslicing arm has to know on `windows`: there a reserved page faults until
+	// `commitReservation` names it, so the grown range is committed before it is published
+	// ([decision 0153][0153]). On every other port the commit is a constant `true` and this field is read by
+	// nothing the compiler keeps.
+	//
+	// **Not `noMove`, which answers a different question.** A shared memory on the fallback is marked too,
+	// and its capacity is a `make`'s, already committed and already zero. Written once, by `newMemory` from
+	// `allocate`'s `mapped` return, before the memory is reachable, so it is never read racily, for `noMove`'s
+	// reason.
+	//
+	// [0153]: ../../docs/decisions/0153-a-windows-memory-reserves-address-space-through-virtualalloc-and-commits-each-range-before-the-image-naming-it-is-published-because-a-reserved-page-faults-until-a-commit-names-it.md
+	mapped bool
+
 	// ws is every world whose index space holds this memory — one entry per instance that defines or
 	// imports it, deduplicated by identity, and empty until an instance installs it.
 	//
@@ -256,7 +270,7 @@ func newMemory(m binary.Memory) (*memory, error) {
 	if err := checkBaseAlignment(bs); err != nil {
 		return nil, err
 	}
-	mem := &memory{limits: lim, noMove: noMove}
+	mem := &memory{limits: lim, noMove: noMove, mapped: mapped}
 	if mapped {
 		// **A mapping is not garbage, so something has to unmap it, and reachability is the only
 		// lifetime that is already correct** (decision 0076, cited on `allocate` below).
@@ -306,7 +320,8 @@ func (m *memory) view() []byte { return m.img.Load().bytes }
 // because `newMemory` owes a mapping a `runtime.AddCleanup` and owes an allocator array nothing.
 //
 // **Everything below this line describes the fallback**, kept in full rather than trimmed: it is the
-// live path on the `!unix` ports and on any host that refuses a mapping, and it carries two measured
+// live path on the ports with no primitive (`plan9` and the wasm ports) and on any host that refuses a
+// mapping, and it carries two measured
 // results — #556's safety argument and ADR 0051's fired rollback — that deleting the prose would delete.
 // This paragraph read *"and for a **shared** memory it reserves the declared maximum as capacity so that
 // `grow` never has to move the array (#556)"* until 0076, which was true of the whole function and is now
@@ -391,11 +406,30 @@ func allocate(lim binary.Limits, n uint64) (bs []byte, noMove, mapped bool, err 
 		// the memory took the fallback, which is what `reservationUnavailable` records.
 		if reserve <= math.MaxInt {
 			if full, ok := reserveMapping(int(reserve)); ok {
-				// Length is the guest's current size and capacity is the reservation, which
-				// is exactly the shape `grow`'s reslicing arm already expects. `noMove` is
-				// set because the array must not be replaced: `releaseMapping` unmaps this
-				// base, and 0073's refusal is what keeps a relocation from orphaning it.
-				return full[:n:reserve], true, true, nil
+				// **The minimum is committed before anything can see it** (decision 0153). On
+				// `windows` a reserved page faults until a commit names it, and `newMemory` publishes
+				// this slice's length the moment this returns, so the commit has to come first. On
+				// every other port `commitReservation` is a constant `true` and this `if` folds away.
+				//
+				// NEUTER, to be run on the Windows lane: return `full[:n:reserve]` without this commit,
+				// and TestAReservationsMinimumIsCommittedAtAllocate fails with `the child died with an
+				// access violation (0xC0000005) at step "read the minimum's first byte"`. It has not
+				// been run yet: no host this project runs on is windows, and the chair runs it there.
+				if commitReservation(full, 0, n) {
+					// Length is the guest's current size and capacity is the reservation, which
+					// is exactly the shape `grow`'s reslicing arm already expects. `noMove` is
+					// set because the array must not be replaced: `releaseMapping` unmaps this
+					// base, and 0073's refusal is what keeps a relocation from orphaning it.
+					return full[:n:reserve], true, true, nil
+				}
+				// The host reserved the address space and would not make the minimum real. The
+				// reservation is released here rather than by `releaseMapping`, because no
+				// cleanup or gauge was ever attached to it, and the memory takes the fallback
+				// like any other refused reservation.
+				reservationCommitRefused.Add(1)
+				if err := unmapReservation(full); err != nil {
+					reservationReleaseFailed.Add(1)
+				}
 			}
 		}
 		reservationUnavailable.Add(1)
@@ -440,7 +474,7 @@ func allocate(lim binary.Limits, n uint64) (bs []byte, noMove, mapped bool, err 
 // **The excluded programs, stated because the limit changes which programs run.** Decision 0076 changed
 // this set on both sides, so it is stated as two populations rather than one:
 //
-//   - **On the fallback path** — the `!unix` ports and any host that refuses a mapping — a memory carrying
+//   - **On the fallback path** — `plan9`, the wasm ports and any host that refuses a mapping — a memory carrying
 //     `noMove` whose declared max exceeds `sharedReservePages` cannot grow past that cap. That is a shared
 //     memory declaring more than 128 pages, and nothing in either corpus reaches it, since no vector grows
 //     a shared memory at all. This was the *whole* set before 0076.
@@ -498,7 +532,7 @@ var growthRefusedPastReservation atomic.Uint64
 //
 // **Decision 0076 emptied this arm on the mapping path, and the sentence above is why that is not a
 // deletion.** The refusal only fires where a grow would *relocate*, and a memory reserved to its ceiling
-// never relocates — so on `unix` with a mapping available, ADR 0073's refusal for memories has no
+// never relocates — so on `unix` or `windows` with a mapping available, ADR 0073's refusal for memories has no
 // population. It keeps the whole of its mechanism and both of its witnesses because the fallback path
 // reaches it, and because the analogous refusal for *tables* (ADR 0075) is not affected by 0076 at all: a
 // table slot is a `ref` and a mapping is `[]byte`.
@@ -534,8 +568,9 @@ func (m *memory) attachWorld(w *world) {
 //
 // **It survives the demotion because the table below is the reason 0076 exists.** Deleting the cap would
 // delete a measured result: this is what asking the Go allocator to reserve costs, and it is the control
-// arm every figure in 0076 is compared against. The population it now bounds is the `!unix` ports and any
-// host that refuses a mapping.
+// arm every figure in 0076 is compared against. The population it now bounds is `plan9`, the wasm ports and
+// any host that refuses a mapping — and `windows` until decision 0153 gave it a reservation, where a threaded
+// Go guest reached this cap (#1165).
 //
 // **The value comes from the measurement that falsified ADR 0051's forecast, not from taste.** Best
 // and worst of five `newMemory` calls per size, this host:
@@ -922,6 +957,27 @@ func (m *memory) grow(delta uint64, self *thread) int64 {
 		// The same array at a greater length. The old descriptor stays valid *and in bounds* — it
 		// names the identical pointer with a smaller length — so a thread still holding it is
 		// reading its own memory, not somebody's freed array.
+		//
+		// **A reservation's grown range is committed before the longer image is published**
+		// (decision 0153). On `windows` a reserved page faults until a commit names it, and an agent
+		// that loads the image below may index every byte of it at its next instruction, so the commit
+		// has to precede the store: the loader synchronises with the store, and the store follows the
+		// commit in this goroutine's program order. It is inside `growMu`, so a concurrent grow cannot
+		// publish past a range this one has not committed. A refused commit is `-1` with nothing
+		// published, which the spec's failure value allows and `reservationCommitRefused` names. On
+		// every other port `commitReservation` is a constant `true` and this `if` folds away.
+		//
+		// NEUTER, to be run on the Windows lane: delete this `if`, and
+		// TestAGrownReservationIsCommittedBeforeItIsPublished fails with `the child died with an access
+		// violation (0xC0000005) at step "write page 1, the first page grown into"`. NEUTER, to be run on
+		// the Windows lane: move the commit after the `Store`, and the same test fails with
+		// `commit-witness: FAIL: the range [65536, 131072) was committed while the published image was
+		// already 131072 bytes long`. Neither has been run yet: no host this project runs on is windows,
+		// and the chair runs them there.
+		if m.mapped && !commitReservation(cur, uint64(len(cur)), n) {
+			reservationCommitRefused.Add(1)
+			return -1
+		}
 		m.img.Store(&memImage{bytes: cur[:n]})
 	case m.noMove:
 		// **Above the reservation a no-move memory refuses to grow, and this is a

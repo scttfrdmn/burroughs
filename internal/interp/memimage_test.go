@@ -38,7 +38,7 @@ import (
 func TestGrowPublishesAFreshImageRatherThanMutatingTheHeldOne(t *testing.T) {
 	// **The relocating arm lives on decision 0076's fallback path, so this test runs there.** A memory
 	// reserved through an anonymous mapping is reserved to its ceiling and never relocates, which is
-	// what M-1 buys; the arm this test is about is still real on the `!unix` ports and on any host that
+	// what M-1 buys; the arm this test is about is still real on the ports with no primitive and on any host that
 	// refuses a mapping, and it is still the arm ADR 0058's publication exists for. The `cap == len`
 	// guard below is what said so, unprompted, when the mapping landed.
 	withoutReservation(t)
@@ -273,7 +273,7 @@ func TestAPublishingGrowDoesNotRaceAConcurrentReader(t *testing.T) {
 func TestARelocatingGrowRefusesWhileASiblingAgentCouldHoldTheImage(t *testing.T) {
 	// **The relocating arm lives on decision 0076's fallback path, so this test runs there.** A memory
 	// reserved through an anonymous mapping is reserved to its ceiling and never relocates, which is
-	// what M-1 buys; the arm this test is about is still real on the `!unix` ports and on any host that
+	// what M-1 buys; the arm this test is about is still real on the ports with no primitive and on any host that
 	// refuses a mapping, and it is still the arm ADR 0058's publication exists for. The `cap == len`
 	// guard below is what said so, unprompted, when the mapping landed.
 	withoutReservation(t)
@@ -441,7 +441,7 @@ func TestARelocatingGrowRefusesWhileASiblingAgentCouldHoldTheImage(t *testing.T)
 func TestAMemoryInTwoIndexSpacesRelocatesOnlyWhenEveryWorldIsIdle(t *testing.T) {
 	// **The relocating arm lives on decision 0076's fallback path, so this test runs there.** A memory
 	// reserved through an anonymous mapping is reserved to its ceiling and never relocates, which is
-	// what M-1 buys; the arm this test is about is still real on the `!unix` ports and on any host that
+	// what M-1 buys; the arm this test is about is still real on the ports with no primitive and on any host that
 	// refuses a mapping, and it is still the arm ADR 0058's publication exists for. The `cap == len`
 	// guard below is what said so, unprompted, when the mapping landed.
 	withoutReservation(t)

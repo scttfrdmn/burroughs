@@ -26,12 +26,27 @@
 #
 # **This is the only race job that sees guest memory for a fixture that is not heap-backed.** On unix,
 # `interp.allocate` maps a linear memory in an mmap reservation, outside the race detector's shadow, unless
-# its max equals its initial size. On Windows `reserve_other.go:mapReservation` always fails, so every
-# linear memory is on the Go heap and the detector sees it.
+# its max equals its initial size. The race job here builds with `-tags burroughs_noreserve`, so
+# `reserve_other.go:mapReservation` always fails, every linear memory is on the Go heap, and the detector
+# sees it.
 #
 # **A guest-memory race reported here may be real everywhere and invisible on unix.** Two engine defects
 # were found that way: #975, and #983 after #976. Each was then rebuilt heap-backed on darwin and
 # reproduced.
+#
+# ## Two jobs since ADR 0153, and the tag is what keeps them apart
+#
+# Until ADR 0153 the tag was not needed: Windows had no reservation, so `reserve_other.go` was its default
+# and the race job was on the Go heap by construction. Now Windows reserves through `VirtualAlloc` and
+# commits each range before publishing it (`reserve_windows.go`). So:
+#
+# - **`windows`**, the race job, keeps the Go heap with `-tags burroughs_noreserve` on every `go test`
+#   step. It is the only lane with that property, which is why it found #975 and #983. On the heap a
+#   shared memory still cannot grow past 128 pages (`sharedReservePages`), so the guests that need more
+#   (#1165's three rows in `.github/windows-triage.tsv`) are expected to keep failing here.
+# - **`windows-reserve`**, without `-race`, runs the default build, which is the reservation and what ships.
+#   Its subject is the commit: a missing one is an access violation that kills a test binary rather than
+#   failing a test, which is why the commit's own witnesses run their engine in a child process.
 #
 # **Triage is a lookup.** Every recurring report maps to an issue number (#982 while it is parked), and a
 # report that maps to none is new and is classified before anything merges (chair's order, 2026-10-12).
@@ -201,7 +216,10 @@ jobs:
         # So the slowest package no longer shares the runner. It runs alone in the next step, and the
         # rule above holds again for every package left in this one: the slowest here was `internal/component`
         # at 837 s on #1366, against 30m.
-        run: go test -race -timeout 30m $(go list ./... | grep -v '/internal/spec$')
+        #
+        # `-tags burroughs_noreserve` keeps guest memory on the Go heap, where the detector sees it (the header,
+        # and ADR 0153). The other two steps of this job carry it too, so all three share one build.
+        run: go test -race -tags burroughs_noreserve -timeout 30m $(go list ./... | grep -v '/internal/spec$')
 
       - name: go test -race (internal/spec, alone)
         # **`if: always()`**, so a failure in the step above does not hide this package's result, which is the
@@ -212,7 +230,7 @@ jobs:
         # run 45299544136, it took 1324.7 s, so contention was never most of its time and the runner's speed is.
         # 60m is 2.7x that reading. If it ever reaches 60m, that is a hang to diagnose, not a bound to raise.
         if: always()
-        run: go test -race -timeout 60m ./internal/spec/
+        run: go test -race -tags burroughs_noreserve -timeout 60m ./internal/spec/
 
       - name: the confinement witness — a scratch grant is not escapable through a junction
         id: witness
@@ -246,7 +264,7 @@ jobs:
           # `set +e` around the run so the status can be reported before it is re-raised. PIPESTATUS[0]
           # is `go test`'s own, not `tee`'s — the distinction this repo has paid for twice.
           set +e
-          go test -race -run TestAScratchGrantIsNotEscapableThroughAJunction -v ./internal/wasi/ 2>&1 | tee witness.log
+          go test -race -tags burroughs_noreserve -run TestAScratchGrantIsNotEscapableThroughAJunction -v ./internal/wasi/ 2>&1 | tee witness.log
           status=${PIPESTATUS[0]}
           set -e
           # **The verdict goes in the job summary, separately from the suite's.** A reader scanning a red
@@ -274,6 +292,81 @@ jobs:
             echo
             echo '```'
             grep -E "WINDOWS-CONFINEMENT|ESCAPE PERMITTED|could not create the junction|symlink arm|^--- (PASS|FAIL|SKIP)|^(ok|FAIL)" witness.log | head -20 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  windows-reserve:
+    name: windows, the reservation path (no race; measured, not a gate)
+    # **The default build, which is what ships on Windows since ADR 0153.** Guest memory is a `VirtualAlloc`
+    # reservation, and every range is committed before an image naming it is published. The race job above
+    # cannot see this path, because it builds with `burroughs_noreserve`, and `-race` with reservations is not
+    # run on Windows at all: ADR 0113's race-heap hazard is unmeasured here (ADR 0153, *Not decided here*).
+    #
+    # The tree is this job's subject, and editing a PR body cannot change the tree.
+    if: github.event.action != 'edited'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          # From `go.mod`, for the reason the race job gives.
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-python@v5
+        with:
+          # A real Python, so the WindowsApps stub is never reached (the race job's comment has the measurement).
+          python-version: '3.13'
+
+      - name: versions, so any failure below is readable against what produced it
+        run: |
+          go version
+          git --version
+          python3 --version
+          python3 -c "print('python3 -c works, stdout non-empty')"
+
+      - name: the toolchain is the one go.mod names
+        run: make toolchain-check
+
+      - name: vendor the pinned corpora
+        # Every corpus, one `make` invocation each, for `TestEveryPinnedCorpusIsFetchedByEveryUnitTestJob` and for
+        # the race job's reason: a job that runs without them skips rather than fails, and measures less.
+        run: |
+          make spec-tests
+          make spec-ref
+          make threads-ref
+
+      - name: go test (the reservation path)
+        # The whole module, so a defect in the commit shows wherever a guest touches memory, not only in the
+        # witnesses. `-timeout 30m` is the race job's bound for the same reason, on a job without `-race`'s cost.
+        run: go test -timeout 30m ./...
+
+      - name: the commit witnesses — a reserved range is committed before it is published
+        id: commitwitness
+        if: always()
+        # **`if: always()`, so their verdict is readable whatever else failed above.** They already ran in the step
+        # above. This step runs them alone with `-v`, so the job summary says whether the commit held.
+        #
+        # The first two run their engine in a child process, because a missing commit is an access violation
+        # (`0xC0000005`) that the Go runtime does not recover from. The parent reports the step the child had
+        # begun when it died, so the verdict names what failed. Their neuters are pre-registered at the commit
+        # sites in `internal/interp/memory.go` and have not been run: this lane is where they run.
+        run: |
+          set +e
+          go test -run 'TestAReservationsMinimumIsCommittedAtAllocate|TestAGrownReservationIsCommittedBeforeItIsPublished|TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback|TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath' -count=1 -v ./internal/interp/ 2>&1 | tee commitwitness.log
+          status=${PIPESTATUS[0]}
+          set -e
+          {
+            if [ "$status" -eq 0 ]; then
+              echo "## Commit witnesses: **PASS**"
+              echo "A reservation's minimum and each grown range were committed before an image naming them was published."
+            else
+              echo "## Commit witnesses: **FAIL** (exit $status)"
+              echo "A reserved range may be published uncommitted on this runner. The lines below name the step."
+            fi
+            echo
+            echo '```'
+            grep -E "access violation|commit-witness|^--- (PASS|FAIL|SKIP)|^(ok|FAIL)" commitwitness.log | head -30 || true
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$status"

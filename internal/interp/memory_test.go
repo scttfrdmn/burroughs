@@ -647,7 +647,7 @@ func TestMemoryIndexSpaceCountsImportsFirst(t *testing.T) {
 // reservation this test is about is `sharedReservePages`', which 0076 demoted from the mechanism to the
 // fallback: where a mapping is available, arm 1's memory is reserved to its declared max rather than to the
 // cap, arm 2's unshared memory does not move at all, and arm 3's refusal has no population. That does not
-// weaken the test — it names where its subject lives, which is the `!unix` ports and any host that refuses
+// weaken the test — it names where its subject lives, which is the ports with no primitive and any host that refuses
 // a mapping. Arms 2 and 3 are the ones that said so: both are asked in the failing direction, and both
 // failed the moment the mapping landed.
 func TestSharedMemoryGrowthKeepsItsBackingArray(t *testing.T) {

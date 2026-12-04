@@ -357,7 +357,6 @@ So **§8 is not amended.** M-1's MUST stays unconditional, and the following por
 js
 plan9
 wasip1
-windows
 ```
 
 **That list is derived, not maintained.** `internal/testenv:TestTheNonConformantPortsAreTheOnesWithoutAMapping`

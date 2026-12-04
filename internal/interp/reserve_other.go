@@ -1,10 +1,10 @@
 // Copyright 2026 Scott Friedman. SPDX-License-Identifier: Apache-2.0
 
-//go:build !unix || burroughs_noreserve
+//go:build !(unix || windows) || burroughs_noreserve
 
 // `burroughs_noreserve` is #1089's test-only fallback tag (the chair's ruling of 2026-11-01, item 1). It selects
-// this file on a unix port too, so every memory is a Go allocation instead of an anonymous mapping (ADR 0076).
-// That is the bisection's ADR 0076 arm, and nothing ships with it.
+// this file on a unix or windows port too, so every memory is a Go allocation instead of a reservation (ADR 0076,
+// ADR 0153). That is the bisection's ADR 0076 arm, and the Windows race job's build, and nothing ships with it.
 
 package interp
 
@@ -18,10 +18,10 @@ import "errors"
 // no, so `internal/interp/reserve.go:reservationUnavailable` is the counter that moves, which is what makes
 // the port's non-conformance a figure rather than an inference.
 //
-// **The ports this file is compiled for are `windows`, `plan9`, `js/wasm` and `wasip1/wasm`**, measured by
-// the compile probe recorded on `internal/interp/reserve_unix.go:mapReservation`. Two of them are
-// 32-bit, so they could not host the reservation even with the syscall; `windows` has the primitive
-// behind `syscall.NewLazyDLL` and is a later slice; `plan9` has nothing.
+// **The ports this file is compiled for are `plan9`, `js/wasm` and `wasip1/wasm`**, measured by the compile
+// probe recorded on `internal/interp/reserve_unix.go:mapReservation`. The two wasm ports are 32-bit, so they
+// could not host the reservation even with a primitive; `plan9` has nothing. This list named `windows` too
+// until [decision 0153][0153] gave it `VirtualAlloc` in `internal/interp/reserve_windows.go`.
 //
 // **So contract §8 M-1 is not met on these ports, and that is a stated non-conformance rather than a
 // silent one.** Which sentence §9 and a release note may then contain about M-1 is
@@ -31,11 +31,12 @@ import "errors"
 // read rather than a property somebody has to infer.
 //
 // **Nothing in this tree compiles this file except a cross-compile that exists for it.** `make check` runs
-// on the dev box and CI runs on linux, both `unix`, so the `build` target cross-compiles one non-`unix`
-// port — the same argument it already makes for building the `burroughs_endtable` arm, which is that an
-// arm the gate never builds rots without a signal.
+// on the dev box and CI runs on linux, both `unix`, and `windows` now selects its own file, so the `build`
+// target cross-compiles `windows/amd64` with `burroughs_noreserve` — the same argument it already makes for
+// building the `burroughs_endtable` arm, which is that an arm the gate never builds rots without a signal.
 //
 // [0076]: ../../docs/decisions/0076-a-memory-reserves-address-space-through-an-anonymous-mapping-and-the-go-allocator-becomes-the-fallback-rather-than-the-mechanism.md
+// [0153]: ../../docs/decisions/0153-a-windows-memory-reserves-address-space-through-virtualalloc-and-commits-each-range-before-the-image-naming-it-is-published-because-a-reserved-page-faults-until-a-commit-names-it.md
 func mapReservation(int) ([]byte, bool) { return nil, false }
 
 // unmapReservation cannot be reached on these ports, because nothing here maps anything — and it is a
@@ -45,3 +46,8 @@ func mapReservation(int) ([]byte, bool) { return nil, false }
 func unmapReservation([]byte) error {
 	return errors.New("no address-space reservation on this port, so nothing was mapped to release")
 }
+
+// commitReservation has nothing to commit on these ports, because nothing here is a reservation: `allocate`
+// never reaches its mapping arm, and `grow` asks only for a memory marked `mapped`. A constant `true`, inlined, as
+// on unix ([decision 0153][0153]).
+func commitReservation([]byte, uint64, uint64) bool { return true }

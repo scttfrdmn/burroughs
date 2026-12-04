@@ -97,6 +97,34 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **On Windows a linear memory reserves address space through `VirtualAlloc`, so `memory.grow` no longer copies and a
+  shared memory is no longer capped at 128 pages** ([#674](https://github.com/scttfrdmn/burroughs/issues/674),
+  [#1165](https://github.com/scttfrdmn/burroughs/issues/1165), ADR 0153), X1 and X2 of the v0.18.0 plan
+  ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)).
+  - **The defect:** Windows had no reservation, so every memory took ADR 0076's Go-allocator fallback. A grow past
+    a memory's capacity was a full copy, which is contract §8 M-1 unmet, and a shared memory could not grow past
+    `sharedReservePages`, 128 pages (8 MiB). A threaded Go guest reached that cap and reported *"out of memory"*:
+    `TestGoRuntimeTortureSuite`'s `c1alloc` and the two C3 multi-M tests, on the Windows lane.
+  - **The repair:** `internal/interp/reserve_windows.go` reserves with `VirtualAlloc(MEM_RESERVE, PAGE_NOACCESS)`
+    and releases with `VirtualFree(MEM_RELEASE)`, through `syscall.NewLazyDLL("kernel32.dll")`, with no cgo and no
+    dependency. A reserved page faults until it is committed, so `allocate` commits the minimum and `grow` commits
+    the grown range **before** the image naming it is published, under the growth lock. A refused commit sends
+    `allocate` to the fallback and makes `grow` return -1, counted by `reservationCommitRefused`. On unix the commit
+    is a constant `true`, and `allocate` and `grow` compile to the same instructions as before.
+  - **The record:** ADR 0076's non-conformant ports are now `js`, `plan9` and `wasip1`, with a postscript pointing
+    at ADR 0153. `reserve_other.go` is built for those and for `burroughs_noreserve`, and `make build` keeps
+    compiling it as `windows/amd64` with that tag.
+  - **The Windows lane:** the race job builds with `-tags burroughs_noreserve`, so its guest memory stays on the Go
+    heap where the detector sees it, and the 128-page cap still binds there. A new non-race job,
+    `windows-reserve`, runs the default build.
+  - **Witnesses:** `TestAReservationsMinimumIsCommittedAtAllocate` and
+    `TestAGrownReservationIsCommittedBeforeItIsPublished` run their engine in a child process, so a missing commit
+    is a reported access violation at a named step. `TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback`
+    covers the refusals. Their neuters are pre-registered and have not been run, because no host this project runs
+    on is Windows. `TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath` grows a shared memory past 128 pages
+    on every port with a reservation, with the fallback's refusal asserted beside it.
+  - `reserve_unix_test.go` is now `reserve_mapped_test.go`, built on unix and Windows without `burroughs_noreserve`.
+
 - **`WASIP1Config.Run` classifies its refusals and traps as `Config.Instantiate` does, so `burroughs run` exits a
   preview-1 trap with 4, not 1** (grave [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)).
   - **The defect:** `Run` returned `internal/wasi`'s error as it came. A trap in `_start` or at instantiation was
