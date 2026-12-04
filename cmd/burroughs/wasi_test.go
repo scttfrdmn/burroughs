@@ -40,6 +40,37 @@ func TestExitCodeCarriesAWASIGuestsOwnCode(t *testing.T) {
 	}
 }
 
+// TestRunAWASIP1TrapExitsFour: a wasip1 command whose `_start` traps exits 4, the code a core module's trap and a
+// component's trap get (grave #1475). `WASIP1Config.Run` returned the engine's own trap type inside `wasi: _start:`,
+// which matched no arm of exitCode, so the run exited 1, "this invocation's own failure". A refused command is
+// exitRefused for the same repair, and its row is here so the two codes are told apart on one path.
+//
+// NEUTER, run: `WASIP1Config.Run` returns `wasi.Run`'s error unclassified, and both rows read exit 1.
+func TestRunAWASIP1TrapExitsFour(t *testing.T) {
+	const procExit = `(import "wasi_snapshot_preview1" "proc_exit" (func (param i32)))`
+	for _, c := range []struct {
+		name, src, stderr string
+		code              int
+	}{
+		{"a trap in _start", `(module ` + procExit + ` (func (export "_start") unreachable))`, "unreachable", exitTrap},
+		{"a spawn door with no mstart", `(module (import "burroughs" "spawn" (func (param i32))) ` + procExit +
+			` (memory (export "memory") 1 1 shared) (func (export "_start")))`, `exports no function "mstart"`, exitRefused},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := writeModule(t, "cmd.wasm", c.src)
+			var out, errBuf bytes.Buffer
+			code := dispatch(&out, &errBuf, []string{"run", path})
+			if code != c.code {
+				t.Fatalf("`run` of a wasip1 command with %s exited %d, want %d\nstderr: %q", c.name, code, c.code,
+					errBuf.String())
+			}
+			if !strings.Contains(errBuf.String(), c.stderr) {
+				t.Errorf("stderr = %q, want it to name %q", errBuf.String(), c.stderr)
+			}
+		})
+	}
+}
+
 // TestRunGrantsAndDeniesFilesystemAccess is decision 0083's capability model at the command line:
 // `--dir` grants a directory and `--` passes the guest its argv, so a granted read succeeds; with no
 // `--dir` the same read is refused and its bytes never reach stdout. The grant is the only difference

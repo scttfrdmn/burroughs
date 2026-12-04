@@ -14,6 +14,27 @@ import (
 	"github.com/scttfrdmn/burroughs/internal/validate"
 )
 
+// The stages a run can fail at, one sentinel each, so that the public layer can classify a failure by
+// where it happened (grave [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)).
+//
+// **The text is unchanged, and the identity is new.** Each stage used to be a prefix in a format string,
+// `"wasi: decode: %w"`, so the stage was readable and not matchable: `WASIP1Config.Run` returned a decode
+// failure that was none of the public sentinels, and the CLI exited a preview-1 trap with 1. Each prefix is
+// now its sentinel's text, wrapped as `"%w: %w"`, so every message reads as it did.
+//
+// The public classifier reads two of them: a decode failure and a validation failure have no engine
+// identity in common, so the stage is the only thing that says which one a message came from. The other
+// three are classified by the engine's own identities, which they also carry: `interp.ErrLinkFailed` for a
+// link refusal, including the spawn door's, and `*interp.Trap` for a trap at instantiation or in `_start`.
+// A preopen that cannot be opened carries no stage. It is the invocation's own failure, not the module's.
+var (
+	ErrDecode      = errors.New("wasi: decode")
+	ErrValidate    = errors.New("wasi: validate")
+	ErrLink        = errors.New("wasi: link")
+	ErrInstantiate = errors.New("wasi: instantiate")
+	ErrStart       = errors.New("wasi: _start")
+)
+
 // Config is one guest run: the module bytes and its standard-stream and startup environment.
 //
 // Internal-only for this slice — the public embedder API is deferred to its own decision because it is
@@ -133,10 +154,10 @@ func runModule(m *bin.Module, h *host) (int, error) {
 	}
 	in, trap, err := interp.InstantiateLinked(m, imports)
 	if err != nil {
-		return 0, fmt.Errorf("wasi: link: %w", err)
+		return 0, fmt.Errorf("%w: %w", ErrLink, err)
 	}
 	if trap != nil {
-		return 0, fmt.Errorf("wasi: instantiate: %w", trap)
+		return 0, fmt.Errorf("%w: %w", ErrInstantiate, trap)
 	}
 	// `Close` ends every spawned agent and waits for it (T-5.4), so a guest whose `_start` returns, or whose
 	// `proc_exit` ends the instance (ADR 0090), leaves no agent running after this returns.
@@ -156,7 +177,7 @@ func runModule(m *bin.Module, h *host) (int, error) {
 		if errors.As(err, &ee) {
 			return ee.code, nil
 		}
-		return 0, fmt.Errorf("wasi: _start: %w", err)
+		return 0, fmt.Errorf("%w: %w", ErrStart, err)
 	}
 	// A `_start` that returns without calling `proc_exit` is a normal exit 0 — WASI's convention.
 	return 0, nil
@@ -171,10 +192,10 @@ func decodeGuest(cfg Config) (*bin.Module, error) {
 	}
 	m, err := (&bin.Decoder{Features: feats}).DecodeModule(cfg.Wasm)
 	if err != nil {
-		return nil, fmt.Errorf("wasi: decode: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrDecode, err)
 	}
 	if _, verr := validate.Module(m); verr != nil {
-		return nil, fmt.Errorf("wasi: validate: %w", verr)
+		return nil, fmt.Errorf("%w: %w", ErrValidate, verr)
 	}
 	return m, nil
 }
