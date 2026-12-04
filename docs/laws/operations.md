@@ -415,6 +415,127 @@ this: **every exit path names its instrument**; unavailability is `NOT RUN` at e
 *mechanism and not verdict*, with CI's x86-64 runner answering one push later; and **a
 PR asserting a cross-architecture claim states which instrument confirmed it**.
 
+## Lab runs use the pinned toolchain, so the host must already have it
+
+A lab A/B is `make lab-ab`. It runs `scripts/xcheck-amd64.sh`, which queues one pueue task on `janus.local`, and
+the task runs `scripts/ab.sh`. `make lab-test` takes the same path with `go test`. **Both run on `go.mod`'s
+`toolchain` line exactly**, decided on [#1468](https://github.com/scttfrdmn/burroughs/issues/1468): a figure is
+about the Burroughs an embedder builds, and the pin is what builds it.
+
+They did not before. R1's baseline and v0.17.0's janus A/Bs ran on janus's installed go1.27.0, and no task
+recorded it. Base and head shared that toolchain, so each comparison was valid, but it was not the shipped
+toolchain and the record did not say so. Three facts made it silent:
+
+- under the default `GOTOOLCHAIN=auto`, an installed go newer than the pin satisfies the `toolchain` line;
+- the Makefile's `export GOTOOLCHAIN` reaches only commands run on the machine that ran `make`;
+- pueue captures the host's own environment, so nothing the submitter exports reaches the task.
+
+What is in place now:
+
+- `xcheck-amd64.sh` puts `GOTOOLCHAIN=<pin>` into the command it queues, beside `LAB_CONCURRENT`. It reads the
+  pin the way the Makefile does, and it is `NOT RUN` when `go.mod` has no usable `toolchain` line. The container
+  fallback is not pinned. It is never a speed instrument, so no figure comes from it.
+- `ab.sh` records each arm's `go version` in `$OUTDIR/toolchains.txt`, in that arm's log as a `Toolchain …`
+  line, and in the task's output, both before the rounds and in the last lines, which are the lines
+  `scripts/labrun` shows. The log line is not `key: value`, because benchstat splits its table on a
+  configuration value that differs between arm logs and drops the p-value. `scripts/abtoolchain.sh` carries
+  the measurement.
+- `ab.sh` refuses arms built by two toolchains unless `--toolchain-skew` is given. It refuses an arm built off
+  its own `go.mod`'s pin unless `--off-pin "<reason>"` is given, and the reason goes into the record. A base
+  older than the pin's last move builds on head's pin in the lab, so it needs `--off-pin`. To build each arm on
+  its own pin instead, the command is `env GOTOOLCHAIN=go1.26.0+auto ./scripts/ab.sh … --toolchain-skew`, given
+  to `xcheck-amd64.sh` directly, with every pin installed on the host.
+
+### Installing the pin on a host with no network
+
+`janus.local` cannot resolve `proxy.golang.org` ([#1423](https://github.com/scttfrdmn/burroughs/issues/1423)).
+So `GOTOOLCHAIN=<pin>` there has nothing to download, and every lab run fails at its first `go` command until
+the pin is installed. `ab.sh` names that failure as a toolchain the host cannot select. Two facts decide how to
+install it. Both were measured on the dev box with the network refused (`HTTPS_PROXY` at a closed port, a fresh
+`GOPATH`, and darwin/arm64 standing in for linux/amd64), and both read the same in `cmd/go`'s source:
+
+1. **The toolchain in `GOMODCACHE` is not enough.** Every switch re-verifies `golang.org/toolchain` against
+   `sum.golang.org`, even with the zip, ziphash, info, mod and the unpacked tree all in the cache. Neither
+   `GONOSUMDB=golang.org/toolchain` nor `GOSUMDB=off` exempts it. The one exception is a `GOPROXY` that is a
+   single `file://` URL, and with it `GONOSUMDB` applies (`useSumDB`, in `cmd/go/internal/modfetch/sumdb.go`).
+2. **An executable named for the pin on `PATH` is found before any download** (`Exec`, in
+   `cmd/go/internal/toolchain/select.go`). A switch that finds it never asks the checksum database.
+
+So the recipe copies the dev box's zip, info and mod to the host as a one-module `file://` proxy. The host's own
+go command fetches from that proxy into its `GOMODCACHE`, and the hash it computes is compared with the one the
+dev box checked against `sum.golang.org`, before the toolchain runs. Then the pin is linked into `~/.local/bin`.
+Every host action is a pueue `build` task, except one write: a tarball at a path no task has used, the same
+write `xcheck-amd64.sh` makes. From the repo root on the dev box:
+
+```bash
+host=janus.local
+pin=$(awk '/^toolchain /{print $2; exit}' go.mod)    # read, never typed
+v=v0.0.1-$pin.linux-amd64
+m=golang.org/toolchain@$v
+
+# 1. The dev box's copy. `go mod download` checks it against sum.golang.org, and fetches it if absent.
+j=$(cd / && GOTOOLCHAIN=local go mod download -json "$m") || { printf '%s\n' "$j"; false; }
+sum=$(printf '%s\n' "$j" | sed -n 's/^[[:space:]]*"Sum": "\(h1:[^"]*\)".*/\1/p')
+src=$(dirname "$(printf '%s\n' "$j" | sed -n 's/^[[:space:]]*"Zip": "\(.*\)",$/\1/p')")
+echo "$m $sum"
+
+# 2. The install script, which runs inside the task.
+w=$(mktemp -d)
+cat > "$w/install.sh" <<'EOF'
+set -eu
+pin=$1 m=$2 sum=$3
+d=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$d/proxy/golang.org/toolchain/@v"
+mv "$d"/v0.0.1-* "$d/proxy/golang.org/toolchain/@v/"
+cd /
+# Into GOMODCACHE without running it: the host's go hashes the zip's bytes itself.
+j=$(GOTOOLCHAIN=local GOPROXY="file://$d/proxy" GONOSUMDB=golang.org/toolchain go mod download -json "$m") ||
+	{ printf '%s\n' "$j"; exit 1; }
+got=$(printf '%s\n' "$j" | sed -n 's/^[[:space:]]*"Sum": "\(h1:[^"]*\)".*/\1/p')
+mc=$(GOTOOLCHAIN=local go env GOMODCACHE)
+if [ "$got" != "$sum" ]; then
+	echo "install: $m hashes to '$got' here, not $sum. Nothing ran and nothing was linked."
+	echo "install: remove $d, $mc/$m and $mc/cache/download/golang.org/toolchain/@v/${m#*@}.* before retrying."
+	exit 1
+fi
+# The first switch, through the file:// exception. It sets the toolchain's exec bits and runs it once.
+GOPROXY="file://$d/proxy" GONOSUMDB=golang.org/toolchain GOTOOLCHAIN="$pin" go version
+# Every later switch finds this link on PATH first, so it never asks sum.golang.org.
+mkdir -p "$HOME/.local/bin"
+ln -sf "$mc/$m/bin/go" "$HOME/.local/bin/$pin"
+rm -rf "$d"
+EOF
+
+# 3. Stage both on the host, at a path no task has used.
+stage=burroughs-toolchain-$pin-$(date +%s)
+COPYFILE_DISABLE=1 tar -c --no-mac-metadata -f - -C "$src" "$v.zip" "$v.info" "$v.mod" -C "$w" install.sh |
+	ssh "$host" "cat > ~/$stage.tar"
+rm -r "$w"
+
+# 4. Install, as a build task.
+home=$(ssh "$host" 'echo "$HOME"')
+LABRUN_DIR=$home scripts/labrun "$host" build -- sh -c \
+	'd=$HOME/$1 && mkdir "$d" && tar -x -C "$d" -f "$d.tar" && rm "$d.tar" && sh "$d/install.sh" "$2" "$3" "$4"' \
+	install "$stage" "$pin" "$m" "$sum"
+
+# 5. Verify, as its own task, under the environment pueue captures.
+LABRUN_DIR=$home scripts/labrun "$host" build -- sh -c 'command -v "$1" && cd / && GOTOOLCHAIN="$1" go version' \
+	verify "$pin"
+```
+
+Step 5 must print the link's path and `go version go1.26.11 linux/amd64`, or whatever the pin is. If
+`command -v` prints nothing, `~/.local/bin` is not on the `PATH` pueue captured from the non-interactive ssh
+environment, so put the link in a directory that is. `make lab-test LABTEST='go version'` then checks the path a
+lab A/B takes, at the cost of one tree copy.
+
+**When the pin moves, run it again.** A toolchain bump is its own gated PR, and on a host with no network this
+recipe is part of that PR's work. Until it runs, every lab run on that host stops at its first `go` command. A
+base older than the move needs its old pin installed only for a run that builds each arm on its own pin. To
+undo the install, remove the link in a `build` task. Lab runs then fail the same way until it is restored.
+
+The recipe was rehearsed on the dev box as written, with darwin-arm64 for linux-amd64, a fake `ssh` and
+`labrun`, and the far side's network refused. It has not yet run on `janus.local`.
+
 ## After a squash merge, local main diverges from origin/main — verify, don't force
 
 `gh pr merge --squash` rewrites history on GitHub: the merge commit's tree is
