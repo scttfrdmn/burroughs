@@ -53,7 +53,9 @@ cut only on Scott's separate word.
   enough, because every switch re-verifies the toolchain against `sum.golang.org`.
   [operations.md](docs/laws/operations.md#installing-the-pin-on-a-host-with-no-network) has the recipe. It
   stages the toolchain as a `file://` proxy, checks its hash, and links the pin onto `PATH`. It was rehearsed on
-  the dev box and has not yet run on janus, so until it does, a lab run there stops at its first `go` command.
+  the dev box and ran on janus before this entry merged, as two pueue `build` tasks that `operations.md` records:
+  one installed the pin and one read it back under pueue's captured environment. This sentence said it had not yet
+  run there, which was false at merge.
 - **A guest's spawn through the spawn door waits out a stop round, where it used to trap**
   ([#1476](https://github.com/scttfrdmn/burroughs/issues/1476), ADR 0151), W0 of the v0.18.0 plan. The WASIP1 spawn
   door runs inside its host call's blocked mark, so a stop round that began there made the spawn refuse with
@@ -67,6 +69,28 @@ cut only on Scott's separate word.
   - **The refusal's identity:** `Stop`'s refusal of a second concurrent round now wraps `ErrStopInProgress`, whose
     message is *"a stop round is in progress"*.
   - No public API changes.
+
+### Fixed
+
+- **`WASIP1Config.Run` classifies its refusals and traps as `Config.Instantiate` does, so `burroughs run` exits a
+  preview-1 trap with 4, not 1** (grave [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)).
+  - **The defect:** `Run` returned `internal/wasi`'s error as it came. A trap in `_start` or at instantiation was
+    the engine's own trap type inside `wasi: _start:`, which no caller outside this module can name, and a decode,
+    validate or link failure was none of `ErrGated`, `ErrMalformed`, `ErrInvalid` or `ErrUnlinkable`. The spawn
+    door's four link refusals said `wasi: link:` and carried no link identity.
+  - **The effect:** a preview-1 trap exited 1, "this invocation's own failure", where a core module's or a
+    component's exits 4, and a refused preview-1 command exited 1 where a refused core module exits 3.
+  - **The repair:** `internal/wasi`'s five stages are sentinels (`ErrDecode`, `ErrValidate`, `ErrLink`,
+    `ErrInstantiate`, `ErrStart`) whose text is the old prefix, so every message reads as it did. The door's
+    refusals wrap `interp.ErrLinkFailed`. `Run` classifies through `publicWASIError`, in `Config.Instantiate`'s
+    order: `ErrGated`, `ErrUnsupported` for a proposal no gate admits, `ErrMalformed`, `ErrDeclined`, `ErrInvalid`,
+    `ErrUnlinkable`, then the core path's `*Trap`. A decline is fatal, as under `Config.Strict`, and no input
+    reaches it today (#427).
+  - **Witnesses:** `TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap`, ten live rows and two declared unreachable,
+    and `cmd/burroughs`'s `TestRunAWASIP1TrapExitsFour`. Neutered (the error returned unclassified), every live
+    row fails by its class's name, and the CLI reads exit 1 for both of its rows.
+  - The grave's other half, `publicError` dropping `ErrThreadFault`, needs a public `ErrThreadFault` to map onto,
+    and lands with the core `Instance`'s lifecycle (#1477).
 
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*

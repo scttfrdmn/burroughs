@@ -8,6 +8,8 @@ import (
 	"io"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
+	"github.com/scttfrdmn/burroughs/internal/interp"
+	"github.com/scttfrdmn/burroughs/internal/validate"
 	"github.com/scttfrdmn/burroughs/internal/wasi"
 )
 
@@ -85,6 +87,12 @@ type Preopen struct {
 // `proc_exit` is the code with a nil error; a decode/validate/link failure or a trap is `(0, err)` —
 // the one-channel discipline that keeps an exit from reading as a silent success and a trap from
 // reading as exit 0.
+//
+// The error is classified as [Config.Instantiate]'s is, in the same order: [ErrGated], then
+// [ErrUnsupported] for a proposal no gate admits, [ErrMalformed], [ErrDeclined], [ErrInvalid],
+// [ErrUnlinkable], and a [*Trap] for a trap at instantiation or in `_start`. A decline is fatal here, as
+// under [Config.Strict], because a run has no instance to report it on. An unrecognized [Feature] is
+// ErrUnsupported, and a preopen that cannot be opened carries no sentinel: it is the caller's own failure.
 func (c WASIP1Config) Run(wasm []byte) (exitCode int, err error) {
 	feats, ferr := c.features()
 	if ferr != nil {
@@ -94,7 +102,7 @@ func (c WASIP1Config) Run(wasm []byte) (exitCode int, err error) {
 	for i, p := range c.Preopens {
 		preopens[i] = wasi.Preopen{Host: p.Host, Guest: p.Guest, Writable: p.Writable}
 	}
-	return wasi.Run(wasi.Config{
+	code, rerr := wasi.Run(wasi.Config{
 		Wasm:     wasm,
 		Args:     c.Args,
 		Env:      c.Env,
@@ -104,6 +112,51 @@ func (c WASIP1Config) Run(wasm []byte) (exitCode int, err error) {
 		Preopens: preopens,
 		Features: feats,
 	})
+	if rerr != nil {
+		// NEUTER, run: return rerr unclassified, and every live row of TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap
+		// fails by its class's name, and cmd/burroughs's TestRunAWASIP1TrapExitsFour reads exit 1.
+		return 0, publicWASIError(rerr)
+	}
+	return code, nil
+}
+
+// publicWASIError classifies a preview-1 run's failure onto the public sentinels (grave
+// [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)).
+//
+// **The defect it repairs:** Run returned `internal/wasi`'s error as it came. A trap was `wasi: _start: %w` over the
+// engine's `*interp.Trap`, which no caller outside this module can name, and a decode, validate or link failure was
+// none of the sentinels [Config.Instantiate] returns for the same module. So the CLI exited a preview-1 trap with 1,
+// "this invocation's own failure", where a core module's trap exits 4. [ComponentConfig.Run]'s `publicRunTrap` is
+// the precedent one path over (#1084).
+//
+// **The order is [Config.Instantiate]'s, narrow before general, for grave #301's reason**: a construct from a gated
+// proposal is well-formed, so the gate arm runs ahead of the malformed arm that would absorb it, and the decline arm
+// ahead of the invalid arm. The decode and validate arms are scoped by the runner's stage sentinels, because those
+// are the stages Config.Instantiate tells apart by control flow and a single returned error can only tell apart by
+// identity. The link arm reads the engine's `interp.ErrLinkFailed`, which the spawn door's own refusals now carry
+// too, and everything after it is the core path's [publicError]: a trap becomes a [*Trap], and an engine gap
+// ErrUnsupported.
+func publicWASIError(err error) error {
+	switch {
+	case errors.Is(err, wasi.ErrDecode):
+		if errors.Is(err, binary.ErrFeatureDisabled) {
+			return fmt.Errorf("%w: %w", ErrGated, err)
+		}
+		if errors.Is(err, binary.ErrUnimplementedProposal) {
+			return fmt.Errorf("%w: %w", ErrUnsupported, err)
+		}
+		return fmt.Errorf("%w: %w", ErrMalformed, err)
+	case errors.Is(err, wasi.ErrValidate):
+		// Reachable by no module today: nothing the decoder admits declines (#427), so this arm is kept for
+		// Config.Instantiate's symmetry and the witness declares its row unreachable rather than passing it.
+		if errors.Is(err, validate.ErrUnsupported) {
+			return fmt.Errorf("%w: %w", ErrDeclined, err)
+		}
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	case errors.Is(err, interp.ErrLinkFailed):
+		return fmt.Errorf("%w: %w", ErrUnlinkable, err)
+	}
+	return publicError(err)
 }
 
 // features resolves the config's named capabilities, or reports nil for "the caller asked for nothing"

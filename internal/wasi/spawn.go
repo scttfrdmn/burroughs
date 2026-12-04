@@ -53,6 +53,12 @@ type spawnDoor struct {
 // spawnDoorFor reports the module's spawn door, or nil if the module does not import one. A module that imports the
 // door with the wrong type, or without exporting an `mstart` of type `(i32) -> ()`, is refused at link, by name.
 // Without that check the guest would fail later, at its first spawn, with nothing to say why.
+//
+// **Each refusal is a link failure by identity, not only by its text** (grave
+// [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)): it wraps [ErrLink] and `interp.ErrLinkFailed`, in
+// `link.go`'s own form, so `WASIP1Config.Run` classifies it as `ErrUnlinkable`, as it does the engine's link
+// refusals. Before, the four messages began `wasi: link:` and matched no sentinel, so the CLI exited 1 on a module
+// it should have called refused.
 func spawnDoorFor(m *bin.Module) (*spawnDoor, error) {
 	var ft bin.FuncType
 	imported := false
@@ -65,7 +71,8 @@ func spawnDoorFor(m *bin.Module) (*spawnDoor, error) {
 		importedFuncs++
 		if im.Module == spawnModule && im.Name == spawnName {
 			if int(im.Index) >= len(m.Types) || m.Types[im.Index].Kind != bin.CompFunc {
-				return nil, fmt.Errorf(`wasi: link: "burroughs" "spawn" is imported with a type that is not a function type`)
+				return nil, fmt.Errorf(`%w: "burroughs" "spawn" is imported with a type that is not a function type (%w)`,
+					ErrLink, interp.ErrLinkFailed)
 			}
 			ft, imported = m.Types[im.Index].Func, true
 		}
@@ -75,7 +82,8 @@ func spawnDoorFor(m *bin.Module) (*spawnDoor, error) {
 	}
 	i32 := []bin.ValType{bin.I32}
 	if !sameVals(ft.Params, i32) || (len(ft.Results) != 0 && !sameVals(ft.Results, i32)) {
-		return nil, fmt.Errorf(`wasi: link: "burroughs" "spawn" must have type (i32) -> () or (i32) -> (i32), not %s`, sig(ft))
+		return nil, fmt.Errorf(`%w: "burroughs" "spawn" must have type (i32) -> () or (i32) -> (i32), not %s (%w)`,
+			ErrLink, sig(ft), interp.ErrLinkFailed)
 	}
 	for i := range m.Exports {
 		ex := &m.Exports[i]
@@ -84,13 +92,13 @@ func spawnDoorFor(m *bin.Module) (*spawnDoor, error) {
 		}
 		et, ok := funcTypeOf(m, ex.Index, importedFuncs)
 		if !ok || !sameVals(et.Params, i32) || len(et.Results) != 0 {
-			return nil, fmt.Errorf("wasi: link: the module imports \"burroughs\" \"spawn\", and its %q export must have "+
-				"type (i32) -> (), not %s", spawnEntry, sig(et))
+			return nil, fmt.Errorf("%w: the module imports \"burroughs\" \"spawn\", and its %q export must have "+
+				"type (i32) -> (), not %s (%w)", ErrLink, spawnEntry, sig(et), interp.ErrLinkFailed)
 		}
 		return &spawnDoor{ft: ft, entry: ex.Index}, nil
 	}
-	return nil, fmt.Errorf("wasi: link: the module imports \"burroughs\" \"spawn\" but exports no function %q, "+
-		"so a spawned agent would have no entry", spawnEntry)
+	return nil, fmt.Errorf("%w: the module imports \"burroughs\" \"spawn\" but exports no function %q, "+
+		"so a spawned agent would have no entry (%w)", ErrLink, spawnEntry, interp.ErrLinkFailed)
 }
 
 // doorSpawnsForTest, when set, is called inside the door's host function with the run's instance and the spawn's
