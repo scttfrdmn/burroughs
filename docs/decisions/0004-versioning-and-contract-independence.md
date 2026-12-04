@@ -2,7 +2,9 @@
 
 Date: 2026-07-30 · Status: **accepted** (Scott, 2026-07-30) · Resolves contract §10.7 · **amended
 2026-08-01 — guard 4 is a release gate** (decision 0010, guard 4; addendum for guard 6) · amended
-2026-08-28 (the table's numbering overtaken by events) · §10 open questions remaining **as recorded
+2026-08-28 (the table's numbering overtaken by events) · amended 2026-09-18 (`v1.0.0`'s requirement
+restated, [#795](https://github.com/scttfrdmn/burroughs/issues/795)) · amended 2026-12-03 (closing v1 is a
+`0.x` release, and `v1.0.0` waits for Scott's word, [#1139](https://github.com/scttfrdmn/burroughs/issues/1139)) · §10 open questions remaining **as recorded
 2026-07-30**: 1 (resolved by 0002), 2, 3, 4, 5, 6
 Contract refs: §10.7 (open question), §9 (gates, conformance)
 
@@ -31,7 +33,7 @@ Minor versions map to milestones, so the number says what is *green*:
 | `v0.2.0` | one proposal gate flipped (`+GC`), and one minor per gate after |
 | `v1.0.0` | **reserved**: the v1 threads-and-safepoints milestone lands *with the §4 litmus battery passing on both TSO and a weakly-ordered platform* |
 
-*The `v1.0.0` row is **amended below** (2026-09-18, #795): the requirement as written is satisfiable without doing what it reads as demanding, and is restated there. Read the amendment with the row.*
+*The `v1.0.0` row is **amended below** twice. On 2026-09-18 (#795), the requirement as written was satisfiable without doing what it reads as demanding, so it is restated there. On 2026-12-03 (#1139), closing the v1 phase became a `0.x` release, with `v1.0.0` waiting for Scott's word. Read both amendments with the row.*
 
 Living in `v0.x` is a privilege, not an embarrassment: no compatibility
 promise, no `/v2` import-path dance, total freedom to break — exactly right
@@ -168,3 +170,20 @@ If any of the three arrives, this amendment is the record of what it would upgra
 ### Why the contract's amendments are not evidence of instability
 
 The second conjunct asks for a stable contract. The contract carries **ten amendment markers across six stamp events** — #109, #230, #694 (2026-09-10), #737 and #743 (both 2026-09-12), and #784 (2026-09-18). *(Corrected 2026-09-18, at the `v0.6.0` cut: this paragraph first said "nine markers across three stamp events," which undercounted by missing the two older §9-area amendments, #109 and #230. My error, counted rather than reasoned the second time; the correction raises the number and so strengthens rather than weakens the point below.)* **Each names what forced it**, and each was forced by work that found something rather than by churn — which is evidence the contract is being *tested*, not that it is unsettled. Stability is judged on whether new work still forces amendments, not on the count of those already taken.
+
+## Amendment — closing the v1 phase is a `0.x` release, and `v1.0.0` waits for Scott's separate word (2026-12-03)
+
+**Approved by Scott, in session, 2026-12-03, recorded on [#1139](https://github.com/scttfrdmn/burroughs/issues/1139#issuecomment-7393393981)** (*"Amend ADR 0004"*). His stamp on this text was also given in session, and the record is the actor's own, so the commit is `Ratio-Class: carried`.
+
+**What changes.** The 2026-09-18 amendment above reserves `v1.0.0` for *"the v1 threads-and-safepoints milestone landing"* with four conditions. Read literally, the milestone's landing would trigger `v1.0.0`. It does not:
+- **the v1 phase closes in a `0.x` release** (`v0.18.0`, planned on [#1480](https://github.com/scttfrdmn/burroughs/issues/1480));
+- **`v1.0.0` is cut only on Scott's separate word.**
+
+The four conditions stay *necessary* for `v1.0.0`, because a `v1.0.0` without them would claim what they guard. They are no longer *sufficient*: meeting them makes `v1.0.0` eligible, and Scott's word makes it happen.
+
+**Why.** Scott's standing rule is to stay on `0.x` until he says otherwise ([#1139](https://github.com/scttfrdmn/burroughs/issues/1139), 2026-10-26: *"stay on the sub-1.0 track"*). A reservation that a milestone's landing can trigger contradicts that rule on the day the milestone closes. This amendment writes the rule into the ADR, instead of resting on condition 4 (a stable contract) happening to read as unmet.
+
+**What stands:**
+- the minor-to-milestone mapping, as amended on 2026-08-28;
+- the contract's independent version;
+- the four conditions, with the 2026-09-18 record of what they give up and what would restore it.
