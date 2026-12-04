@@ -26,11 +26,20 @@ import (
 //     root package, so this row is the case run at the one door that reaches it.
 //
 // Close returns within a margin shorter than the core instance's quiesce bound (`closeQuiesceInterval`), and the
-// canceller returns T-5.4's termination.
+// canceller returns a teardown's error, never success.
+//
+// **Which teardown error, per row.** The core-invoke row's canceller has no abort, so only the context ends it, and
+// it returns T-5.4's termination (interp.ErrTerminated). The component row's canceller is ended by whichever of
+// Close's two signals its select takes first: the context (interp.ErrTerminated) or `killParked`'s abort
+// (errThreadKilled, which the call returns wrapped in interp.ErrHostTrap). TestCloseEndsAPendingSyncLoweredCall accepts the
+// same two, and for the same reason. Measured at main's fb69cac3, before this slice's context case existed, this row
+// read errThreadKilled in 15 of 40 runs under -race (darwin/arm64, 2026-12-04). So the split is not this slice's.
+// Which error a Close-ended component call reports is #1508's.
 //
 // The core-invoke row failed at the base (3d02529e, 2026-12-04, darwin/arm64) with "Close took 10.002s, more than 5s:
 // it outwaited the sync subtask.cancel rather than ending it (contract §5 H-3)", and its canceller returned "thread
-// terminated by shutdown" only once `subtaskCancelBound` (30 s) had expired. The component row passed there.
+// terminated by shutdown" only once `subtaskCancelBound` (30 s) had expired. The component row's Close returned at
+// once there too.
 func TestCloseEndsASyncSubtaskCancelWhoseHostNeverResolves(t *testing.T) {
 	t.Setenv(asyncGateEnv, "1")
 	wasm, err := os.ReadFile("testdata/asynclift/cancel-wat-parent/parent.wasm")
@@ -100,8 +109,15 @@ func TestCloseEndsASyncSubtaskCancelWhoseHostNeverResolves(t *testing.T) {
 			}
 			select {
 			case err := <-called:
-				if !errors.Is(err, interp.ErrTerminated) {
-					t.Errorf("the canceller returned %v after Close, want T-5.4's termination (interp.ErrTerminated)", err)
+				switch {
+				case errors.Is(err, interp.ErrTerminated):
+				case door == "component" && errors.Is(err, errThreadKilled):
+				default:
+					want := "T-5.4's termination (interp.ErrTerminated)"
+					if door == "component" {
+						want += " or killParked's errThreadKilled"
+					}
+					t.Errorf("the canceller returned %v after Close, want %s", err, want)
 				}
 				t.Logf("Close returned after %v; the canceller returned %v", took.Round(time.Millisecond), err)
 			case <-time.After(60 * time.Second):
