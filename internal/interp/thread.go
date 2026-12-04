@@ -1005,7 +1005,9 @@ func (in *Instance) JoinContext(ctx context.Context, tid ThreadID) error {
 	}
 	if found != nil && found.done != nil {
 		// Registered in the acquisition that found the thread live, so `Close`'s drop, which runs only after
-		// every spawned thread has retired, cannot come between the finding and the registration.
+		// every spawned thread has retired, cannot come between the finding and the registration. Grave
+		// [#1490](https://github.com/scttfrdmn/burroughs/issues/1490): with no registration, `Close` dropped the record
+		// a waiting joiner was about to read, and the joiner was told its status was taken by a join that never ran.
 		if w.joining == nil {
 			w.joining = make(map[ThreadID]int)
 		}

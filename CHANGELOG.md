@@ -175,6 +175,15 @@ cut only on Scott's separate word.
     row fails by its class's name, and the CLI reads exit 1 for both of its rows.
   - The grave's other half, `publicError` dropping `ErrThreadFault`, needs a public `ErrThreadFault` to map onto,
     and lands with the core `Instance`'s lifecycle (#1477).
+- **A join waiting when `Close` ends its thread answers that thread's status** (grave
+  [#1490](https://github.com/scttfrdmn/burroughs/issues/1490), ADR 0152). `Close` could drop the record before the
+  waiting joiner read it, and the joiner was told *"its status was taken by a concurrent join"* about a join that never
+  happened. A waiting join now counts itself under the acquisition that finds its thread live, and `Close` keeps the
+  records that have a waiting joiner. Witness: `TestAJoinWaitingWhenCloseEndsItsThreadAnswersThatThreadsStatus`.
+- **A spawned thread's id is assigned inside admission's critical section** (grave
+  [#1491](https://github.com/scttfrdmn/burroughs/issues/1491), ADR 0152). It was written after `world.mu`'s unlock,
+  so a `Join`, `Stop` or `Close` reading ids concurrently with a spawn raced on it. Witness:
+  `TestThreadsNamesTheGuestsThreadsAndNoIDBeingWritten`, whose neuter only `-race` reports.
 
 - **A host function's guest-memory access waits out a stop round while its host call is open, so a held stop sees no
   write from inside a host call** (grave [#1488](https://github.com/scttfrdmn/burroughs/issues/1488),

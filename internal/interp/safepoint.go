@@ -778,6 +778,10 @@ func (w *world) admit(t *thread, ids *atomic.Uint64) error {
 			"and the round's stop request has already been broadcast, so a member admitted now would never "+
 			"receive it", ErrStopInProgress, len(w.live))
 	}
+	// The id is assigned under `w.mu`, beside membership, because every reader of `t.id` (Join's live scan,
+	// Threads, and Stop's and Close's reports) takes `w.mu`. Grave
+	// [#1491](https://github.com/scttfrdmn/burroughs/issues/1491): it was assigned after the unlock, a data race with
+	// any reader concurrent with a spawn.
 	t.id = ThreadID(ids.Add(1))
 	w.addLocked(t)
 	return nil
