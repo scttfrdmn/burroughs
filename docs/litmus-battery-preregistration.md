@@ -637,7 +637,29 @@ carries the per-frame resolution behind a trigger.
 > locations that guest scheduler notes alias.
 
 - **Shape:** structural
-- **Blocked by:** the timer facility, which is unwritten.
+- **Blocked by:** nothing. It read *"the timer facility, which is unwritten"*. Scott's ruling on
+  [#1047](https://github.com/scttfrdmn/burroughs/issues/1047) (in session, 2026-12-03) made that false: the
+  facility is the existing timer waits. Those are preview-1 `poll_oneoff`'s clock subscriptions, WASI 0.3
+  `wait-for` and `wait-until`, `memory.wait`'s timeout, and the host wakes. SP-3 is **discharged** by
+  [ADR 0154](decisions/0154-sp-3-is-discharged-by-the-existing-timer-waits-behind-a-census-of-every-engine-timer-site-and-a-held-stop-snapshot-which-pass-once-a-host-calls-own-write-waits-out-the-stop.md),
+  behind the control below, which is read two ways:
+  - **A census of every engine timer site's delivery:** `TestEveryEngineTimerDeliversOutsideLinearMemory`.
+  - **A snapshot of linear memory at a held stop as the timer fires**, one per kind of wake that reaches an agent:
+    - `TestNoTimerDeliveryWritesLinearMemoryWhileAStopIsHeld` (`poll_oneoff`);
+    - `TestAFutexTimeoutWritesNoLinearMemoryWhileAStopIsHeld` (`memory.wait`);
+    - `TestAWaitForTimerWritesNoLinearMemoryWhileAStopIsHeld` (`wait-for`).
+
+  Each control was watched dying under its neuter.
+
+  > **Control watched dying, and what it first found.** The snapshot first failed on `poll_oneoff`: its event
+  > count was written while the stop was held. That read SP-3 as a named gap until the chair ruled the write an
+  > SP-2 violation (grave #1488), repaired by
+  > [ADR 0155](decisions/0155-a-host-functions-guest-memory-access-waits-out-a-stop-round-while-its-host-call-is-open-because-a-plain-host-call-holds-its-blocked-mark-across-the-access.md).
+  > The snapshot's pre-registered neuter is that write made to bypass the stop check, and it reads the count
+  > changing during the stop, which is the first draft's reading. The census allows the one write a delivery
+  > reaches, a plain host call's own `Caller` write, only on a row marked `gated`. Two HTTP-timeout `AfterFunc`
+  > sites are named in ADR 0154 as questionable: each one cancels a round trip, and the round trip's goroutine
+  > then stores its result off any agent.
 - **Why no litmus case:** the clause forbids an *aliasing*, and no interleaving can witness the absence of
   one — a race that never fires is what a conforming engine and a lucky non-conforming one both look like.
   The provenance says as much: the browser host's bell cost a full investigation *on suspicion* of
