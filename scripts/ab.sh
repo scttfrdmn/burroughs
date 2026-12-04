@@ -33,6 +33,11 @@
 #   - **Slots rotated.** With k arms, the arm at index i runs in slot (i+r) mod k in round r, so
 #     each arm holds each position equally often once the round count is a multiple of k.
 #   - **benchstat over named files, one per arm.** A p-value exists only for a comparison.
+#   - **The toolchain that built each arm, recorded and judged** (#1468). Each arm's `go version` goes into
+#     `$OUTDIR/toolchains.txt`, into that arm's log as a `Toolchain …` line, and into this run's output. Arms
+#     built by two toolchains are refused, and so is an arm built off its own go.mod's pin, each unless its
+#     flag below licenses it. The janus A/Bs ran on janus's installed go1.27.0 rather than the pin, and nothing
+#     recorded which. scripts/abtoolchain.sh carries the check, and its header the reasons.
 #
 # What it does NOT do, so nobody reads more into a clean run than is here:
 #
@@ -63,6 +68,12 @@
 #                   the usual case: without it, base's build simply fails on a missing directory.
 #                   It is off by default and announces itself, because it is the one flag here
 #                   that changes what the arms have in common.
+#   --toolchain-skew
+#                   license arms built by different toolchains. Under GOTOOLCHAIN=go1.26.0+auto each arm
+#                   builds on its own go.mod's pin, and v0.15.0 pins go1.26.9 where later revs pin go1.26.11.
+#   --off-pin R     license an arm built by a toolchain other than its own go.mod's pin. R is the reason, and
+#                   it is printed into toolchains.txt. Under the exact GOTOOLCHAIN that `make ab` exports and
+#                   the lab command sets, a base older than the pin's last move needs it.
 #   --out DIR       where the per-arm logs land (default a fresh mktemp dir, printed at the end)
 
 set -u
@@ -75,7 +86,11 @@ BENCHTIME=""
 BENCHRE="."
 WANT_NULL=0
 WANT_GRAFT=0
+WANT_SKEW=0
+WANT_OFFPIN=0
+OFFPIN_REASON=""
 OUTDIR=""
+ABTC="$(dirname "$0")/abtoolchain.sh"
 
 die() { printf 'ab.sh: %s\n' "$1" >&2; exit 1; }
 
@@ -89,8 +104,13 @@ while [ $# -gt 0 ]; do
 	--bench) BENCHRE="${2:-}"; shift 2 ;;
 	--null) WANT_NULL=1; shift ;;
 	--graft) WANT_GRAFT=1; shift ;;
+	--toolchain-skew) WANT_SKEW=1; shift ;;
+	--off-pin)
+		[ $# -ge 2 ] && [ -n "$2" ] || die "--off-pin needs a reason, which is printed into the record"
+		WANT_OFFPIN=1; OFFPIN_REASON="$2"; shift 2 ;;
 	--out) OUTDIR="${2:-}"; shift 2 ;;
-	-h|--help) sed -n '2,69p' "$0"; exit 0 ;;
+	# The header ends at the first blank line, so the range is read from the file rather than counted.
+	-h|--help) sed -n '2,/^$/p' "$0"; exit 0 ;;
 	*) die "unknown argument '$1' — see --help" ;;
 	esac
 done
@@ -111,7 +131,15 @@ REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git rep
 # `go test -c -o` compiles one package. A pattern that expands to several would build only the
 # last, or fail — and the default of the `bench` target next door IS such a pattern, so this is
 # the mistake a caller is most likely to arrive with.
-NPKGS="$(cd "$REPO" && go list "$PKG" 2>/dev/null | grep -c .)" || NPKGS=0
+#
+# A failing `go list` is quoted rather than counted as zero packages. This is the first go command the run
+# makes, so on a host that lacks the toolchain an exact GOTOOLCHAIN names, it is the one that fails. Read as
+# "names 0 packages", that failure would send the reader to the wrong argument (#1468).
+if ! PKGLIST="$(cd "$REPO" && go list "$PKG" 2>/dev/null)"; then
+	die "'go list $PKG' failed in $REPO, so no arm can be built. The go command said:
+$(cd "$REPO" && go list "$PKG" 2>&1 | tail -5)"
+fi
+NPKGS="$(printf '%s' "$PKGLIST" | grep -c . || true)"
 [ "$NPKGS" = "1" ] ||
 	die "--pkg '$PKG' names $NPKGS packages; this protocol compiles one arm per binary, so pass exactly one"
 
@@ -122,6 +150,10 @@ benchstat() { ( cd "$REPO" && go tool -modfile=tools/go.mod benchstat "$@" ); }
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/ab-XXXXXX")" || die "mktemp failed"
 [ -n "$OUTDIR" ] || OUTDIR="$SCRATCH/logs"
 mkdir -p "$OUTDIR" || die "cannot create --out '$OUTDIR'"
+# Truncated here, before any arm is built, so a reused --out cannot carry an earlier run's arms into this
+# run's judgement.
+printf '# arm\tversion\tgo.mod pin\tGOTOOLCHAIN\tgo version\n' > "$OUTDIR/toolchains.txt" ||
+	die "cannot write $OUTDIR/toolchains.txt"
 
 # The paths are recomputed here rather than accumulated as the arms are created, because
 # `tree_for` runs inside a command substitution: anything it appended to a variable would die
@@ -154,9 +186,14 @@ tree_for() {
 }
 
 # build <arm> <tree> -> prints the test binary's path. -trimpath is load-bearing; see the header.
+#
+# The toolchain is recorded first, in the tree and environment the compile is about to use, so a toolchain the
+# host cannot select fails with that reason rather than as a failed compile. `record` prints nothing on
+# success, which matters here: this function's stdout is the binary's path.
 build() {
 	_arm="$1"; _tree="$2"
 	_bin="$SCRATCH/$_arm.test"
+	sh "$ABTC" record "$_arm" "$_tree" "$OUTDIR/toolchains.txt" || exit 1
 	( cd "$_tree" && go test -trimpath -c -o "$_bin" "$PKG" ) ||
 		die "arm $_arm: 'go test -c $PKG' failed in $_tree — a build failure is not a slow arm"
 	[ -x "$_bin" ] || die "arm $_arm: no binary at $_bin after a build that reported success"
@@ -306,6 +343,13 @@ reason to drop the arm."
 	ARMS="base head null"
 fi
 
+# Every arm is built, so every arm's toolchain is recorded: judged once, before any round runs. A refusal here
+# costs the builds and nothing else.
+set --
+[ "$WANT_SKEW" -eq 0 ] || set -- "$@" --toolchain-skew
+[ "$WANT_OFFPIN" -eq 0 ] || set -- "$@" --off-pin "$OFFPIN_REASON"
+sh "$ABTC" judge "$OUTDIR/toolchains.txt" "$@" || exit 1
+
 bin_for() {
 	case "$1" in
 	base) printf '%s\n' "$BASE_BIN" ;;
@@ -343,9 +387,12 @@ for a in $ARMS; do NARMS=$((NARMS + 1)); done
 # Never fatal: labprov reports an unavailable fact as `unknown` and this tolerates its absence
 # entirely, because an unrecordable provenance line must not redden a run that measured fine.
 PROV="$(sh "$(dirname "$0")/labprov" 2>/dev/null || true)"
+# The toolchain line is per arm, so it is the one line here that may differ between the arm logs. That is why
+# it is not a `key: value` line: abtoolchain.sh's `logline` carries the form and the measurement behind it.
 for a in $ARMS; do
 	: > "$OUTDIR/$a.txt" || die "cannot write $OUTDIR/$a.txt"
 	[ -z "$PROV" ] || printf '%s\n\n' "$PROV" >> "$OUTDIR/$a.txt"
+	{ sh "$ABTC" logline "$a" "$OUTDIR/toolchains.txt" && echo; } >> "$OUTDIR/$a.txt" || exit 1
 done
 
 # **The host's load, sampled before every round, kept beside the per-round values** (the chair's ruling on
@@ -415,4 +462,8 @@ ncpu="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
 awk -v n="$ncpu" '$1 > n / 4 { busy = 1 } END { exit !busy }' "$OUTDIR/loads.txt" &&
 	printf '\nab.sh: NOTE a round started with the 1-minute load above a quarter of the %s CPUs: the host was not\n       quiet, and a wide ± here is the box, not the arms. Re-run on a quiet host before quoting it.\n' "$ncpu"
 
+# Repeated at the end because scripts/labrun shows a task's last 40 lines. The first printing is above the
+# benchstat table, so without this a lab run's visible output would again carry no toolchain.
+printf '\nab.sh: toolchains, from %s:\n' "$OUTDIR/toolchains.txt"
+sed 's/^/  /' "$OUTDIR/toolchains.txt"
 printf '\nab.sh: logs kept at %s\n' "$OUTDIR"
