@@ -353,8 +353,10 @@ cut only on Scott's separate word.
     is said to check less than its name: no I/O call, and no canon function declared as a method.
   - **What stays:** the writer's `Write`, the reader's `Read`, or the FIFO's open runs until it returns. A target
     swapped for a FIFO between `open-at`'s `Stat` and its open is opened inline, ADR 0158's window.
-  - **The cost** is forecast in ADR 0159 and not measured here: an inline write within ±2%, and a write that can block
-    1 to 4 µs more, from the hop to the write goroutine. `internal/component/writebench` is its falsifier.
+  - **The cost, measured** (janus.local, pueue tasks 310–312): a write to a pipe costs 1.4 µs more through WASI 0.2
+    and 1.5 µs more through 0.3, from the hop to the write goroutine, as forecast. A 0.3 write to `io.Discard` costs
+    about 20 ns more (+3.7%), which misses the forecast's ±2% and is taken as measured, and a 0.2 one did not move.
+    No `burroughs serve` row moved, `p3hold`'s line per request included.
   - **Witnesses:** `TestCloseEndsAComponentParkedWritingAStdoutThatNeverAccepts` (WASI 0.2 and 0.3),
     `TestCloseEndsAComponentParkedReadingAStdinThatNeverDelivers`, `TestCloseEndsAComponentParkedOpeningAFIFO`,
     `TestCloseEndsASyncSubtaskCancelWhoseHostNeverResolves`, `TestAStdioWriteThatCanBlockIsMadeWithTheLockReleased`

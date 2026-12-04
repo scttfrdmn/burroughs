@@ -1,6 +1,6 @@
 # 0159 — A component's stdio writes, its stdin read and its FIFO open wait on the agent's context through preview 1's streams, and a sync subtask.cancel waits on it too, so Close ends every component host wait
 
-Date: 2026-12-04 · Status: **proposed**. It is filed against grave [#1502](https://github.com/scttfrdmn/burroughs/issues/1502), row H5 of the v0.18.0 plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)), and is held open until a stamp exists to point at. #1502 is on milestone 3 (`v1 threads + safepoints`), and R2 ([#13](https://github.com/scttfrdmn/burroughs/issues/13)) resolves contract §10.4 by stating that §5 H-3's MUST is met, which is false on the component path while #1502 holds.
+Date: 2026-12-04 · Status: **accepted**, 2026-12-04, on the approved v0.18.0 plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)), as [ADR 0157](0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md) and [ADR 0158](0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md) were. Scott approved the plan in plan mode on 2026-12-03, and one of its conditions for closing v1 is *"milestone 3 is empty"*. This record is filed against grave [#1502](https://github.com/scttfrdmn/burroughs/issues/1502), row H5 of that plan. #1502 is on milestone 3 (`v1 threads + safepoints`), and R2 ([#13](https://github.com/scttfrdmn/burroughs/issues/13)) resolves contract §10.4 by stating that §5 H-3's MUST is met, which is false on the component path while #1502 holds.
 - **No public surface is added.** The root package's API is unchanged, and its lock over a Component's writers moves into `internal/component` (`SerialWriter`), whose exports are internal.
 - **No contract text changes.** H-3, H-4 and T-5.4 are read as written.
 - **No stamped ADR is reversed.**
@@ -274,6 +274,33 @@ On darwin/arm64, in the slice's worktree, after this record was committed. Each 
 - **`WriteStream.Inline`, named in Choice 1, is not built.** A stdio output carries a stream only for a writer that can block, so nothing asks a stream whether it is inline, and the `deadcode` gate refuses an export with no caller.
 - **The falsifier's export is not `wasi:cli/run`.** `Component.Call` does not yet lift a sync lift's `result`, which `run`'s is, so each guest of `internal/component/writebench` exports its loop as `write-lines`, a sync lift of a `u32`. The rows and their forecasts are as pre-registered. The package uses only the root package's public API, so it builds on the base too, and a one-iteration run of each row passed on both trees; no figure from either is a result.
 - **The census as run:** no component row is `none`. Three repaired rows name a `via`: `(*Host).blockingRead` (`(*ReadStream).Read`), `(*stdioOut).writeOffAgent` (`(*WriteStream).Write`) and `(*fsDescriptor).openFileOffAgent` (`OpenOffAgent`). Two `inline` rows carry ADR 0158's swap windows as gaps, `(*fsDescriptor).openFile` and `(*fsDescriptor).openAt`'s `OpenRoot`.
+
+## The cost, as measured
+
+**Measured on janus.local's `measured` group, and the forecast held in every row but one.** Each run was `scripts/ab.sh` with `--null`, 10 rounds, base fb69cac3 (main, after ADR 0158's #1504) against head 38c8a564 (this record's slice rebased onto it). Every arm was built by go1.26.11, the pin.
+
+**The falsifier, `internal/component/writebench`** (pueue task 310, `--graft`; the null arm read +0.71%, no row significant):
+
+| row | base | head | per write | forecast |
+|---|---|---|---|---|
+| `P2Discard` | 686.4 ns | 682.3 ns | −4 ns (−0.6%, p=0.016) | within ±2% |
+| `P2Pipe` | 1.787 µs | 3.206 µs | **+1.42 µs** (+79%, p=0.000) | +1 to +3 µs |
+| `P3Discard` | 538.9 ns | 558.6 ns | **+20 ns (+3.7%, p=0.000)** | within ±2%: **missed** |
+| `P3Pipe` | 1.609 µs | 3.126 µs | **+1.52 µs** (+94%, p=0.000) | +1.2 to +4 µs |
+
+**`P3Discard` falsifies its row.** The first row of the cost table forecast *"nothing per write"* for a writer that cannot block, and a 0.3 `stream.write` to `io.Discard` pays about 20 ns more.
+- The write itself still runs under the lock, through `out.writeInline`, as it did. So the cost is in what surrounds it on the 0.3 path, and where exactly has not been read. The candidates are the `hostOwes` check the copy's caller now makes on every write, and the `stdioOut` the sink now writes through.
+- **Taken as measured, not repaired here.** 20 ns of a 560 ns write is the price of one more check on a path the repair had to restructure for writers that can block. Recovering it would mean a second shape of the copy for the inline case, with its own witnesses, for a write that costs 3.7% more. The 0.2 path's inline row did not move.
+
+**The serve rows** (pueue tasks 311 and 312). No row moved significantly, so each forecast held:
+- `cmd/burroughs`'s `BenchmarkServeConcurrent`:
+  - `p3svc` at the default ceiling: req/s 982.9 → 983.9, and p50 6.367 → 6.388 ms.
+  - `p3hold` `/hello` at the default ceiling: req/s 870.4 → 875.0, and p50 7.296 → 7.306 ms.
+  - `p3hold` `/hello` at 8: req/s 781.7 → 779.1, and p50 8.364 → 8.382 ms.
+  - p99, which was not forecast: 62.75 → 62.91, 55.63 → 55.56 and 55.80 → 55.72 ms. That tail is the guest's own GC cycle (#1466, #1505), not a write.
+  - The null arm read no row significant.
+- The root package's `BenchmarkServeHelloRequest` and `BenchmarkServeP3svcRoute`: every row within noise, geomean +0.26%. The null arm read one row significant, `route=proxy-post` at −1.22% (p=0.004), which is the instrument's own spread at that row.
+- **Why the pipe's +1.4 µs a line does not show in `p3hold`:** a request costs about 7 ms, and it writes one line.
 
 ## Not decided here
 
