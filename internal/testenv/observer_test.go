@@ -77,11 +77,13 @@ import (
 // # What it cannot see, stated rather than left to be discovered
 //
 // **An embedder calling `Invoke` on one instance from two goroutines.** Nothing in this tree documents
-// whether that is permitted — `Instance` carries no concurrency contract either way — and no control
-// here can assert anything about a caller outside the module. Writing that contract down is
-// public-API-surface design, which §0 makes partisan and therefore Scott's and chat-Claude's rather
-// than a test's to settle. Spawn landing does not change this: it adds threads the engine creates and
-// says nothing about threads an embedder brings.
+// whether that is permitted, and no control here can assert anything about a caller outside the module.
+// The public `Instance`'s concurrency contract covers its lifecycle only (ADR 0150): `Close`, `Fault`,
+// `Stop` and `Resume` are safe from any goroutine concurrently with a `Call`, and whether two `Call`s may
+// run at once is left undecided, in those words. Writing that half down is public-API-surface design,
+// which §0 makes partisan and therefore Scott's and chat-Claude's rather than a test's to settle. Spawn
+// landing does not change this: it adds threads the engine creates and says nothing about threads an
+// embedder brings.
 //
 // Watched die by injection in both directions, because *a re-pointed control has not been watched die*
 // and *"it now permits X"* is a forecast to run: a scratch non-test file containing a `go` statement

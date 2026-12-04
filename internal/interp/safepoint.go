@@ -877,7 +877,11 @@ func (in *Instance) Stop(deadline time.Duration) error {
 	w.mu.Lock()
 	if w.resume != nil {
 		w.mu.Unlock()
-		// Wrapped in `ErrStopInProgress` (ADR 0151) so the refusal has an identity a caller can branch on.
+		// Wrapped in `ErrStopInProgress` (ADR 0151) so the refusal has an identity a caller can branch on, which
+		// the public `ErrStopInProgress` (ADR 0150) then names.
+		//
+		// NEUTER, run: an unwrapped errors.New here, and the root package's TestStopHoldsACallAndResumeReleasesIt
+		// fails with "a second Stop while the first is in effect returned … want ErrStopInProgress".
 		return fmt.Errorf("%w: Stop called while a stop is already in progress", ErrStopInProgress)
 	}
 	// **A stop over a closed world would report a verdict about nothing**, which is worse than

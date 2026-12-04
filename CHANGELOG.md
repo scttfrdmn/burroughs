@@ -26,6 +26,31 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+
+- **The core `Instance` has a lifecycle: `Close`, `Fault`, `Stop` and `Resume`**
+  ([#1477](https://github.com/scttfrdmn/burroughs/issues/1477), ADR 0150, on Scott's ruling on
+  [#657](https://github.com/scttfrdmn/burroughs/issues/657), option A).
+  - `Close() error` ends a `Call` in flight at its next safepoint, which returns `ErrTerminated`, and is terminal.
+    `Stop(deadline time.Duration) error` holds every call at a safepoint until `Resume()`. `Fault() error` is
+    always nil on a core `Instance`, which has no thread its guest started (ADR 0082). The four are safe from any
+    goroutine concurrently with a `Call`. Whether two `Call`s may run at once is left undecided, and the doc says
+    so.
+  - **After `Close`**, `Call`, `Global` and `Stop` return `ErrClosed`, `Resume` does nothing, a second `Close`
+    returns nil, and `Fault`, `Exports`, `Decline` and `Deferred` answer as before. The engine's `Global` now
+    refuses after `Close`, as its `Invoke` already did, at one mutex acquisition per read. `Call`'s path is
+    unchanged.
+  - **Six sentinels:** `ErrThreadFault`, `ErrTerminated`, `ErrClosed`, `ErrStopDeadline`, `ErrStopInProgress` and
+    `ErrUnknownThread`. `ErrCloseIncomplete` now names an `Instance.Close` that reached its bound, too. A spawned
+    thread's trap is `ErrThreadFault` wrapping a `*Trap`, no longer a bare `*Trap` that reads as the call's own:
+    grave [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)'s second half.
+  - **Two exit codes:** `10`, a stop's deadline passed, and `11`, a request the instance's state refused
+    (`ErrStopInProgress`, `ErrUnknownThread`). `ErrTerminated` exits 7, `ErrClosed` 8 and `ErrThreadFault` 4. None
+    is reachable from `burroughs run` today.
+  - **Witnesses:** `TestCloseEndsACallInFlightAndRefusesTheNext`, `TestStopHoldsACallAndResumeReleasesIt`,
+    `TestAnInstanceAnswersEveryMethodAfterClose`, `TestACoreInstanceReportsASpawnedThreadsTrapAsAThreadFault`, and
+    `ExampleInstance_Close`. Each was watched failing under its neuter.
+
 ### Changed
 
 - **ADR 0004 is amended: closing the v1 phase is a `0.x` release, and `v1.0.0` waits for Scott's separate word**
