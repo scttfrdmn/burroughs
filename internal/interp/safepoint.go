@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -284,7 +285,8 @@ func (w *world) atSafepointLocked() bool {
 // `callers` falls only in `leaveCall`, and `live` shrinks only in `retire`. `Stop` evaluates the predicate
 // itself before installing the channel, under the same acquisition, so no site can satisfy it in the
 // window before there is a channel to claim. The transitions that make it *less* true — `enterCall`,
-// `unmarkBlocked`, `admit` — need no site, and `admit` is refused mid-round for its own reason.
+// `unmarkBlocked`, `admit` — need no site, and no admission happens mid-round, for `admit`'s own reason:
+// `admit` refuses during a round and `admitWaiting` waits it out.
 //
 // The `w.stopped != nil` guard is first, so the walk costs nothing when no `Stop` is waiting.
 func (w *world) releaseIfAtSafepoint() chan struct{} {
@@ -681,7 +683,8 @@ func (w *world) register(t *thread) {
 // whose broadcast has already happened.
 //
 // The complementary direction is `Stop`'s own `w.resume != nil` guard, so the two orderings are the
-// only two: either this refuses, or `Stop` observes the new member from the start.
+// only two: either this refuses (or, in `admitWaiting`, waits), or `Stop` observes the new member from the
+// start.
 //
 // [0068]: ../../docs/decisions/0068-spawn-drops-0056s-walk-and-refuses-the-two-cases-a-per-instance-world-cannot-express-because-a-thread-belongs-to-exactly-one-stop.md
 // [0074]: ../../docs/decisions/0074-stop-waits-on-sp-1s-own-predicate-over-the-caller-marks-because-an-arrival-is-a-caller-and-the-protocol-named-neither-end-of-it.md
@@ -700,12 +703,79 @@ func (w *world) admit(t *thread) error {
 			"that has already completed (contract §5 H-3)", ErrClosed)
 	}
 	if w.resume != nil {
-		return fmt.Errorf("%w: this instance has %d threads at or heading for a safepoint, and the "+
-			"round's stop request has already been broadcast, so a member admitted now would never "+
+		return fmt.Errorf("%w: spawn refused: this instance has %d threads at or heading for a safepoint, "+
+			"and the round's stop request has already been broadcast, so a member admitted now would never "+
 			"receive it", ErrStopInProgress, len(w.live))
 	}
 	w.addLocked(t)
 	return nil
+}
+
+// spawnWaitsForTest, when set, is called on the spawner's goroutine each time `admitWaiting` is about to wait
+// out a stop round: after it has taken the round's release channel and released `world.mu`, and before it
+// receives on the channel. It is the place the witnesses wait on, so a test resumes or closes a world whose
+// spawn is known to be waiting, not one the spawn might not have reached yet. Nil in every non-test run.
+//
+// **An atomic pointer rather than a plain `func` variable**, because it is read on an agent's goroutine and
+// written by a test's, and a spawned thread another test left running could reach the read.
+var spawnWaitsForTest atomic.Pointer[func()]
+
+// SetSpawnWaitsForTest installs f as the `spawnWaitsForTest` seam, for a witness outside this package
+// (`internal/wasi`'s spawn door), and returns the function that removes it.
+func SetSpawnWaitsForTest(f func()) (restore func()) {
+	spawnWaitsForTest.Store(&f)
+	return func() { spawnWaitsForTest.Store(nil) }
+}
+
+// admitWaiting is `admit` for a spawn made from inside a host call (`Instance.SpawnFromHost`, [ADR 0151][0151]):
+// during a stop round it **waits for the round to end** where `admit` refuses, and then admits.
+//
+// **The check and the append are still one critical section**, `admit`'s soundness argument unchanged: the thread
+// joins the world only under an acquisition that finds no round in progress, so a member is never admitted
+// mid-round and `Stop`'s one-shot broadcast still reaches every member it counts.
+//
+// **The wait is outside the lock**, which is §4 B-MM-3 and also liveness: `Resume` and `Close` need `mu` to close
+// the channel this receives on. It is the shape `parkAtSafepoint` has for the same channel: take it under the
+// lock, release, receive.
+//
+// **A loop, because one round's end is not the absence of rounds.** A `Stop` can win `mu` between `Resume`'s close
+// and this function's next acquisition and install a new round, which the spawn must wait out as well. A spawn
+// can therefore wait out several rounds. It cannot wait forever on its own account, because each wait ends when
+// the round it read does.
+//
+// **What it waits on is the release channel alone, as a parked thread does.** A guest-requested teardown ([ADR
+// 0090]) during a held round leaves it waiting, as it leaves a thread parked in that round, and `Resume` or `Close`
+// ends both. `Close` sets `closed` and takes the channel in one critical section and closes the channel after it,
+// so the wake finds the world closed and refuses with `ErrClosed`.
+//
+// [0151]: ../../docs/decisions/0151-a-spawn-made-from-inside-a-host-call-waits-out-a-stop-round-rather-than-refusing-because-its-spawner-is-already-at-a-safepoint-and-the-refusal-reached-the-guest-as-a-trap.md
+// [ADR 0090]: ../../docs/decisions/0090-proc-exit-is-instance-scoped-and-its-teardown-is-a-request-routed-into-the-shutdown-mechanism-that-already-exists.md
+func (w *world) admitWaiting(t *thread) error {
+	for {
+		w.mu.Lock()
+		if w.closed {
+			w.mu.Unlock()
+			// `admit`'s terminal refusal, for its reason: a thread admitted after `Close` would be a member no
+			// `Close` waits for.
+			return fmt.Errorf("%w: this instance is closed, so a new thread would outlive the teardown "+
+				"(contract §5 H-3)", ErrClosed)
+		}
+		release := w.resume
+		if release == nil {
+			w.addLocked(t)
+			w.mu.Unlock()
+			return nil
+		}
+		w.mu.Unlock()
+
+		// NEUTER, run (2026-12-03, darwin/arm64): refuse here with `ErrStopInProgress`, as `admit` does, and
+		// TestASpawnInsideAHostCallWaitsOutAStop's `Invoke` returns "host function trapped: burroughs: a stop round
+		// is in progress: …" before its wait seam fires.
+		if f := spawnWaitsForTest.Load(); f != nil {
+			(*f)()
+		}
+		<-release
+	}
 }
 
 // addLocked is the one place membership, `t.w` and `t.ctx` are established, so the invariant that a
@@ -807,7 +877,8 @@ func (in *Instance) Stop(deadline time.Duration) error {
 	w.mu.Lock()
 	if w.resume != nil {
 		w.mu.Unlock()
-		return errors.New("burroughs: Stop called while a stop is already in progress")
+		// Wrapped in `ErrStopInProgress` (ADR 0151) so the refusal has an identity a caller can branch on.
+		return fmt.Errorf("%w: Stop called while a stop is already in progress", ErrStopInProgress)
 	}
 	// **A stop over a closed world would report a verdict about nothing**, which is worse than
 	// refusing: `Close` has set every live thread terminal, so each one either has already unwound or

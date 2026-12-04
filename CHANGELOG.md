@@ -41,6 +41,19 @@ says what it now requires and what it gives up.
   [operations.md](docs/laws/operations.md#installing-the-pin-on-a-host-with-no-network) has the recipe. It
   stages the toolchain as a `file://` proxy, checks its hash, and links the pin onto `PATH`. It was rehearsed on
   the dev box and has not yet run on janus, so until it does, a lab run there stops at its first `go` command.
+- **A guest's spawn through the spawn door waits out a stop round, where it used to trap**
+  ([#1476](https://github.com/scttfrdmn/burroughs/issues/1476), ADR 0151), W0 of the v0.18.0 plan. The WASIP1 spawn
+  door runs inside its host call's blocked mark, so a stop round that began there made the spawn refuse with
+  `ErrStopInProgress`, and the refusal reached the guest as a host trap. A spawned spawner's end was then reported by
+  `Fault` as the guest's own fault, and `_start` spawning failed the run. That falsified ADR 0068's *"Neither refusal is reachable from a guest that spawns"*. No public `Stop` reached it yet; row
+  A2's would. Now `internal/interp`'s `SpawnFromHost` waits for the round to end, outside the lock, and then admits
+  the thread, so no member joins mid-round. A `Close` during the wait ends the spawner as `ErrTerminated`, which
+  `Fault` does not report.
+  - **Unchanged:** `Spawn` and `SpawnAgent` still refuse during a round, and the component door, which holds no
+    blocked mark and which no public `Stop` reaches, still calls `SpawnAgent`.
+  - **The refusal's identity:** `Stop`'s refusal of a second concurrent round now wraps `ErrStopInProgress`, whose
+    message is *"a stop round is in progress"*.
+  - No public API changes.
 
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
