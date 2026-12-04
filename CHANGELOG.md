@@ -23,6 +23,25 @@ says what it now requires and what it gives up.
 
 ## [Unreleased]
 
+### Changed
+
+- **A lab A/B runs on `go.mod`'s toolchain, and `scripts/ab.sh` records and judges the toolchain that built each
+  arm** ([#1468](https://github.com/scttfrdmn/burroughs/issues/1468)), M1 of the v0.18.0 plan
+  ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)). The janus A/Bs ran on janus's installed go1.27.0,
+  not on the go1.26.11 pin, and no task recorded it. Under the default `GOTOOLCHAIN=auto`, an installed go newer
+  than the pin satisfies the `toolchain` line, and the Makefile's export never reaches a pueue task.
+  `scripts/xcheck-amd64.sh` now puts `GOTOOLCHAIN=<pin>`, read from `go.mod`, into the command it queues. `ab.sh`
+  writes each arm's `go version` into `$OUTDIR/toolchains.txt`, into its output, and into that arm's log as a
+  `Toolchain …` line that benchstat cannot read as configuration. It refuses arms built by two toolchains unless
+  `--toolchain-skew` is given. It refuses an arm built off its own `go.mod`'s pin unless `--off-pin "<reason>"` is
+  given, and it records the reason. It also quotes a failing `go list`, which it used to report as zero packages.
+  The check is `scripts/abtoolchain.sh`, witnessed by `TestABRefusesAComparisonAcrossToolchains` against two fake
+  `go` commands. A host with no network needs the pin installed first, and copying it into `GOMODCACHE` is not
+  enough, because every switch re-verifies the toolchain against `sum.golang.org`.
+  [operations.md](docs/laws/operations.md#installing-the-pin-on-a-host-with-no-network) has the recipe. It
+  stages the toolchain as a `file://` proxy, checks its hash, and links the pin onto `PATH`. It was rehearsed on
+  the dev box and has not yet run on janus, so until it does, a lab run there stops at its first `go` command.
+
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
 
