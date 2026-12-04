@@ -1,8 +1,8 @@
 # 0160 — Contract §10.4 is resolved: H-3's MUST is engine shutdown on every public door that makes a host call, and its MAY is the Component Model's `subtask.cancel`
 
-Date: 2026-12-04 · Status: **proposed**, held for Scott's stamp on the wording below. This is row R2 of the v0.18.0 plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)), and it resolves [#13](https://github.com/scttfrdmn/burroughs/issues/13) (`type:contract`).
+Date: 2026-12-04 · Status: **accepted**, 2026-12-04, on Scott's stamp of the wording below, in session: *"yes"*, to the recommendation *"Stamp R2 as written"*, which is option 1 ([recorded on #13](https://github.com/scttfrdmn/burroughs/issues/13#issuecomment-7426329523) by the actor it was given to). It was held at *proposed* for that stamp. This is row R2 of the v0.18.0 plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)), and it resolves [#13](https://github.com/scttfrdmn/burroughs/issues/13) (`type:contract`).
 - **The ruling it carries out:** Scott's, in session on 2026-12-03, recorded on #13: *"resolve §10.4"*. The MUST is met by engine shutdown, and the MAY is a v3 matter, served on the component path by `subtask.cancel`. The contract text removes *"(open: §10.4)"* and marks §10 item 4 resolved, as #12 did for T-5. *"The wording comes back for Scott's stamp."*
-- **The text is the actor's.** The ruling fixes what the text must say, not its words, and §§0–9 are not edited without Scott's sign-off. So this record is proposed until the stamp exists, and the commits resting on it are `Ratio-Class: carried`.
+- **The text is the actor's, and the stamp is Scott's.** The ruling fixed what the text must say, not its words, and §§0–9 are not edited without Scott's sign-off. So this record was proposed until the stamp existed. The ruling and the stamp were both given in session, so both records are the actor's own, and the commits resting on them are `Ratio-Class: carried`.
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
 
@@ -64,7 +64,7 @@ H-3 reads: *"Cancellation: a thread parked in a blocking host call MUST be inter
 >    Component Model's `subtask.cancel`, a v3 matter. Kept in place for item
 >    3's reason.
 
-`DATE` is the stamp's date, filled when it is given.
+`DATE` is the stamp's date, filled when it is given: the contract reads *"dated 2026-12-04"*. The text above is otherwise what was stamped, word for word, and the contract carries it so.
 
 ## Consequences
 
@@ -74,7 +74,7 @@ H-3 reads: *"Cancellation: a thread parked in a blocking host call MUST be inter
 - **The public `Close` docs name the swap window**, `WASIP1Process.Close`'s and `Component.Close`'s, as T-5.4 requires. No signature changes.
 - **#13 is shut** when the text lands.
 - **The contract's version is unchanged** (v0.1). Each earlier stamp, on #694, #737 and #12, amended in place with a note, and ADR 0004 versions the contract on its own track.
-- **Commits:** the contract text, the battery and the docs are one slice, merged only after the stamp. Until then, the branch holds the proposed text.
+- **Commits:** the contract text, the battery and the docs are one slice, merged only after the stamp. The branch held the proposed text until the stamp, and the contract and battery edits are the commit after it.
 
 ## Not decided here
 

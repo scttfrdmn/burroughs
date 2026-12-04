@@ -1360,7 +1360,7 @@ the test's own comment; it is recorded in three places because no instrument's d
 ### H-3 — cancellation
 
 > Cancellation: a thread parked in a blocking host call MUST be interruptible by engine shutdown and MAY
-> be interruptible by a guest-visible cancel primitive (open: §10.4).
+> be interruptible by a guest-visible cancel primitive.
 
 - **Shape:** outcome
 - **Blocked by:** nothing, as of #602, for H-1's reason — and the specific thing this case needed, the
@@ -1393,9 +1393,34 @@ the test's own comment; it is recorded in three places because no instrument's d
   > Both forbidden halves checked: no hang (Close returns) and no success (each returns ErrTerminated). Arbiter
   > neither; run under -race.
 
-The MAY half — a guest-visible cancel primitive — is contract-deferred to §10.4 and gets its cases in the PR
-that closes it, for T-5's reason: an allowed-outcome set authored now would be this battery inventing the
-semantics.
+#### Case `h3-a-guest-cancel-is-subtask-cancel`
+
+- **Discharges:** H-3, the MAY half, on the component path. Contract §10.4 is resolved by Scott's stamp on #13
+  (ADR 0160): the guest-visible cancel is the Component Model's own `subtask.cancel`, and the contract defines no
+  primitive beside it.
+- **Allowed:** a guest that async-lowers a host call that parks (WASI 0.3's `wait-for` of 10 s) and cancels the
+  pending subtask with `subtask.cancel` sees it end cancelled (`CANCELLED_BEFORE_RETURNED`, 4), without the host
+  call's own wait having run out, as wasmtime 49.0.3 reads the same component.
+- **Forbidden:** the cancel waiting out the host call; **the subtask ending `RETURNED`**, a success for a call that
+  never completed, for the MUST case's reason.
+- **Witness:** the subtask is pending when it is cancelled: the cancel first reads `STARTED`.
+- **Floor:** every row's cancel answers inside the hang guard, far short of the 10 s wait it cancels. The neuter,
+  `hostWait.cancel` returning at once without resolving, makes every sync cancel wait out the shortened
+  `subtaskCancelBound`.
+- **Arbiter:** wasmtime 49.0.3, through the committed reading `wait-cancel.reading` of the same component.
+- **Status:** implemented — TestWaitCancelMatchesWasmtime
+
+  > Registered with §10.4's resolution (ADR 0160, #13), as the PR that resolves it. The witness landed with E5
+  > (#1233, ADR 0121), so this case is written against a run that already exists, not designed ahead of one.
+  > The rows `order` and `cancel-sync-async-typed` match wasmtime's reading: `STARTED`, then 4. Two rows are
+  > ADR 0121's recorded divergences, and both are cancellations, not successes:
+  > - a sync-typed sync cancel reads 20 (`STARTED`, then 4), where wasmtime traps *"cannot block a synchronous
+  >   task"*;
+  > - an async cancel reads 4 inline, where wasmtime delivers it as the next event.
+  >
+  > **Preview 1 has no guest-visible cancel**, and the ruling sends the MAY to v3 rather than inventing one, so
+  > no case is registered there. This paragraph read *"contract-deferred to §10.4 and gets its cases in the PR
+  > that closes it"* until that PR.
 
 ### H-4 — a guest-called suspension blocks its agent only
 
