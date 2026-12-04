@@ -398,6 +398,13 @@ func TestCloseEndsATaskAwaitingTheTrailersOfABodyItStoppedReading(t *testing.T) 
 // guest's write of its response body is pending and unresolved, its request body's producer exists and has no Read in
 // flight, and ServeHTTP is held in a Write to the client. The engine's record is read first, under its locks, and the
 // stacks only once it holds.
+//
+// **Held writing to the client is either of `copyBody`'s two calls** ([#1496]): it writes each chunk and then flushes
+// it, so a client that has stopped reading holds ServeHTTP in whichever first meets a full socket buffer. When `bufio`
+// absorbs the write, that is the flush. The predicate asked for `(*response).Write` only, and Windows run 47294433650
+// reached the flush, so the test waited out its guard at a place it had already reached.
+//
+// [#1496]: https://github.com/scttfrdmn/burroughs/issues/1496
 func echoParkedInItsWrite(q *serveRequest) bool {
 	q.mu.Lock()
 	b := q.body
@@ -419,7 +426,7 @@ func echoParkedInItsWrite(q *serveRequest) bool {
 	for _, g := range strings.Split(serveStacks(), "\n\n") {
 		head, _, _ := strings.Cut(g, "\n")
 		if strings.Contains(head, "[IO wait") && hasFrame(g, "component.(*HTTPServer).copyBody") &&
-			hasFrame(g, "net/http.(*response).Write") {
+			(hasFrame(g, "net/http.(*response).Write") || hasFrame(g, "net/http.(*ResponseController).Flush")) {
 			return true
 		}
 	}
