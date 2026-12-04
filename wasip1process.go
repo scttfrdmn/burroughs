@@ -188,6 +188,11 @@ func (p *WASIP1Process) Resume() { p.p.Instance().Resume() }
 // open or read likewise. Every preview-1 function that can wait outside the engine is in `internal/testenv`'s census
 // (`TestEveryBlockingHostCallIsInterruptibleByShutdown`), with how Close reaches it.
 //
+// **One case is named rather than ended** (contract §2 T-5.4). A path in a [Preopen] that `Stat`s as a regular file or
+// a directory, and is swapped for a FIFO before its `path_open`, is opened on the agent's thread. If Close comes while
+// that open waits, Close waits out the engine's bound and returns [ErrCloseIncomplete] naming the thread. That is ADR
+// 0158's swap window.
+//
 // NEUTER, run (2026-12-03, darwin/arm64): return nil without forwarding, and TestTheHandleJoinsFaultsStopsAndCloses
 // fails with "after Close, Threads still names [4]: Close did not end the echo loop".
 //

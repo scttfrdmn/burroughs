@@ -773,6 +773,13 @@ func (c *Component) Call(ctx context.Context, name string, args ...ComponentValu
 // **It closes the [Component.Handler] too** (ADR 0137), after its own calls and within the same bound: every request
 // still being served has its task cancelled, its bodies let go and its instance closed, and a request after Close is
 // answered with the handler's 500 page. Reaching the bound there is [ErrCloseIncomplete] as well.
+//
+// **A call parked in a host wait is ended at the wait** (contract §5 H-3, ADR 0158 and ADR 0159). These waits watch
+// the call's cancellation as well as the host object: a stdio write to a writer that can block, a WASI 0.2 stdin read,
+// a WASI 0.3 `open-at` of a FIFO, and a sync `subtask.cancel`. The object's own Write, Read or open is left running
+// until it returns. **One case is named rather than ended** (contract §2 T-5.4). A path that `Stat`s as a regular file
+// or a directory, and is swapped for a FIFO before its `open-at`, is opened on the agent's thread. If Close comes while
+// that open waits, Close waits out its bound and returns [ErrCloseIncomplete]. That is ADR 0158's swap window.
 func (c *Component) Close() error {
 	c.mu.Lock()
 	if c.closed {
