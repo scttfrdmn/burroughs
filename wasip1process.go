@@ -175,12 +175,18 @@ func (p *WASIP1Process) Resume() { p.p.Instance().Resume() }
 // [Preopen]s opened. It returns [ErrCloseIncomplete], naming what was still running, if the bound passed first. A
 // stop in effect is absorbed. A second Close returns nil.
 //
-// **One case it cannot end**: a thread blocked reading a [WASIP1Config.Stdin] that does not deliver. The preview-1
-// host reads it as a plain [io.Reader], which nothing can interrupt, so Close waits out its bound and returns
-// ErrCloseIncomplete. Close stdin, or let it reach its end, before closing a run that may be reading it.
+// **A thread blocked reading a [WASIP1Config.Stdin] that does not deliver is ended too** ([ADR 0157]): the read waits
+// on the run's shutdown as well as on the source. The source's own Read is left running until it returns, and what it
+// returns then reaches no one: at most one read, of one iovec, that the guest never received.
+//
+// **One case it cannot end**: a thread blocked writing a [WASIP1Config.Stdout] or [WASIP1Config.Stderr] that does not
+// accept. The preview-1 host writes it as a plain [io.Writer], which nothing can interrupt, so Close waits out its
+// bound and returns ErrCloseIncomplete.
 //
 // NEUTER, run (2026-12-03, darwin/arm64): return nil without forwarding, and TestTheHandleJoinsFaultsStopsAndCloses
 // fails with "after Close, Threads still names [4]: Close did not end the echo loop".
+//
+// [ADR 0157]: docs/decisions/0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md
 func (p *WASIP1Process) Close() error {
 	if err := p.p.Close(); err != nil {
 		return publicProcessError(err)

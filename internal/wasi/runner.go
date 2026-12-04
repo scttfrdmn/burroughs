@@ -124,7 +124,7 @@ func newHost(cfg Config) *host {
 	return &host{
 		args:   cfg.Args,
 		env:    cfg.Env,
-		stdin:  cfg.Stdin,
+		stdin:  newStdinStream(cfg.Stdin),
 		stdout: cfg.Stdout,
 		stderr: cfg.Stderr,
 		start:  time.Now(),

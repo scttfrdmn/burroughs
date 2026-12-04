@@ -94,8 +94,9 @@ func (s readSignal) Read(p []byte) (int, error) {
 //
 // The stop is taken while the echo loop is blocked in its read, so a line written to stdin during it is read but
 // not echoed until `Resume`: the loop's return from the host call waits out the stop (SP-4). Stdin is closed before
-// `Close`, because a read of a stdin that never delivers is the one thing `Close` cannot end (ADR 0152, inherited
-// from `Close`'s case 1).
+// `Close`, so that the loop's last read is its end of input and its `eof` line a place. This said the close was
+// because a read of a stdin that never delivers is the one thing `Close` cannot end; ADR 0157 ended it, and
+// `TestCloseEndsAThreadParkedReadingAStdinThatNeverDelivers` is its witness.
 //
 // NEUTERS, each run (2026-12-03, darwin/arm64), one per method, and each fails here; the message is at each method.
 func TestTheHandleJoinsFaultsStopsAndCloses(t *testing.T) {

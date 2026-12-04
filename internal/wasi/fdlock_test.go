@@ -33,7 +33,7 @@ import (
 // It is only a witness under `-race`; without it a data race on a Go map is silently sometimes-fine.
 // `make check` runs the suite with the detector on.
 func TestFDTableIsSafeUnderConcurrentHostCalls(t *testing.T) {
-	h := &host{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
+	h := &host{stdin: newStdinStream(strings.NewReader("")), stdout: io.Discard, stderr: io.Discard}
 	if err := h.initFDs(nil); err != nil {
 		t.Fatalf("initFDs: %v", err)
 	}

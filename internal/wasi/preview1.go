@@ -80,7 +80,7 @@ var _ interp.InstanceEnder = exitError{}
 type host struct {
 	args   []string
 	env    []string
-	stdin  io.Reader
+	stdin  *stdinStream // fd 0's source, read so that `Close` can end a read of it (ADR 0157)
 	stdout io.Writer
 	stderr io.Writer
 	start  time.Time
@@ -138,10 +138,11 @@ type host struct {
 }
 
 // THE TABLE IS MUTABLE AND ITS ENTRIES ARE NOT, which is what makes a map-level lock sufficient rather
-// than a lock per entry. Every `fdEntry` field (`reader`, `writer`, `preopen`, `file`, `hostPath`) is set
+// than a lock per entry. Every `fdEntry` field (`stdin`, `writer`, `preopen`, `file`, `hostPath`) is set
 // at construction and never written again, and `preopenDir` is likewise immutable — so once `fd` has
 // handed back a pointer, reading through it needs no lock, and `*os.File`'s own concurrency contract
-// covers the descriptor beneath it.
+// covers the descriptor beneath it. The `*stdinStream` that `stdin` points at is mutable, and synchronises
+// itself through its turn, as an `*os.File` does (ADR 0157).
 //
 // **That invariant was a precondition on the next slice, and that slice has now landed keeping it**
 // (#816). This note said: *"a `fd_readdir` that cached a dirent cursor in the entry would make entries
@@ -483,14 +484,30 @@ func (h *host) writerFor(fd uint32) io.Writer {
 	return nil
 }
 
-// fdRead is preview-1's read, into a guest `iovec` array. Only stdin (0) is readable in this slice;
-// a file fd is `EBADF` because the filesystem is a later slice. It fills iovecs in order and stops at
-// the first short read or EOF — fd_read may return fewer bytes than requested, which is what the Go
-// runtime's stdin reader expects.
+// fdRead is preview-1's read, into a guest `iovec` array, of stdin or an opened file; any other fd is
+// `EBADF`. It fills iovecs in order and stops at the first short read or EOF — fd_read may return fewer
+// bytes than requested, which is what the Go runtime's stdin reader expects.
+//
+// **A read of stdin is one `Close` can end** (contract §5 H-3; [ADR 0157], grave [#1492]). The call holds
+// stdin's turn for its whole length, and each iovec's read waits on the source and on the call's context
+// (`stdinStream.read`). When the context ends, the call answers `errIntr` with a nil error, and `callHost`'s
+// poll ends the agent as `ErrTerminated`. Before, stdin was read here like a file, on this goroutine, and a
+// source that never delivered held `Close` to its bound. A file is still read that way: a regular file's read
+// does not block indefinitely, and a FIFO in a granted directory, which can, is named in ADR 0157 and unchanged.
+//
+// [ADR 0157]: ../../docs/decisions/0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md
+// [#1492]: https://github.com/scttfrdmn/burroughs/issues/1492
 func (h *host) fdRead(c *interp.Caller, args []interp.Value) ([]interp.Value, error) {
-	r := h.readerFor(u32(args, 0))
-	if r == nil {
+	file, in := h.readerFor(u32(args, 0))
+	if file == nil && in == nil {
 		return ret(errBadf), nil
+	}
+	ctx := c.Context()
+	if in != nil {
+		if !in.acquire(ctx) {
+			return ret(errIntr), nil
+		}
+		defer in.release()
 	}
 	iovs, iovsLen, nreadPtr := u32(args, 1), u32(args, 2), u32(args, 3)
 	var total uint32
@@ -507,7 +524,13 @@ func (h *host) fdRead(c *interp.Caller, args []interp.Value) ([]interp.Value, er
 		if n == 0 {
 			continue
 		}
-		data, eof, e := readSome(r, n)
+		var data []byte
+		var eof bool
+		if in != nil {
+			data, eof, e = in.read(ctx, n)
+		} else {
+			data, eof, e = readSome(file, n)
+		}
 		if e != errSuccess {
 			return ret(e), nil
 		}
@@ -524,16 +547,17 @@ func (h *host) fdRead(c *interp.Caller, args []interp.Value) ([]interp.Value, er
 	return ret(mWriteU32(c, nreadPtr, total)), nil
 }
 
-// readerFor maps a wasm fd to its source; only stdin (0) is readable in this slice.
-func (h *host) readerFor(fd uint32) io.Reader {
+// readerFor maps a wasm fd to what fd_read reads: an opened file, or stdin's stream (ADR 0157), or neither, which is
+// `EBADF`.
+func (h *host) readerFor(fd uint32) (file io.Reader, stdin *stdinStream) {
 	e := h.fd(fd)
 	if e == nil {
-		return nil
+		return nil, nil
 	}
 	if e.file != nil {
-		return e.file
+		return e.file, nil
 	}
-	return e.reader
+	return nil, e.stdin
 }
 
 // readSome reads up to n bytes, returning a WASI errno so fdRead carries no error check. EOF is a
