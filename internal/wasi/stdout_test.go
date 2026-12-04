@@ -161,7 +161,9 @@ func TestACancelledWriteFinishesBeforeTheNextWriteStarts(t *testing.T) {
 }
 
 // uncomparableWriter is a writer whose dynamic type is not comparable, which an interface comparison panics on.
-type uncomparableWriter struct{ lines []string }
+type uncomparableWriter struct {
+	lines []string // a slice field: what makes the type uncomparable
+}
 
 func (w uncomparableWriter) Write(p []byte) (int, error) { return len(p), nil }
 
@@ -218,7 +220,12 @@ func TestOnlyAWriterThatCannotBlockIsWrittenOnTheAgentsGoroutine(t *testing.T) {
 	}{
 		{"one writer as both", one, one, true},
 		{"two writers", one, other, false},
-		{"an uncomparable writer as both", uncomparableWriter{}, uncomparableWriter{}, false},
+		{
+			"an uncomparable writer as both",
+			uncomparableWriter{lines: []string{"x"}},
+			uncomparableWriter{lines: []string{"x"}},
+			false,
+		},
 		{"no stderr", one, nil, false},
 	} {
 		h := newHost(Config{Stdout: row.stdout, Stderr: row.errw})

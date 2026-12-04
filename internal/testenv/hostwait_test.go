@@ -562,6 +562,8 @@ func (p *hostPackage) typeOf(e ast.Expr, sc map[string]string) string {
 			}
 		case token.ARROW:
 			return strings.TrimPrefix(p.typeOf(e.X, sc), "chan ")
+		default: // an arithmetic or logical operator: its operand's type is not a receiver's this walk narrows on
+			return ""
 		}
 	case *ast.CallExpr:
 		if id, ok := e.Fun.(*ast.Ident); ok && id.Name == "make" && len(e.Args) > 0 {
@@ -947,7 +949,9 @@ func componentWaits(p *hostPackage) map[hostWaitKey]*componentFound {
 	return out
 }
 
+// checkComponentWaits answers every way the component census and the code disagree, and logs the gaps its rows carry.
 func checkComponentWaits(t *testing.T, p *hostPackage, census map[hostWaitKey]hostWaitRow) []string {
+	t.Helper()
 	var errs []string
 	fail := func(format string, a ...any) { errs = append(errs, fmt.Sprintf(format, a...)) }
 	found := componentWaits(p)
