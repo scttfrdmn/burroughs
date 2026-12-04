@@ -126,9 +126,10 @@ func noteReservation() {
 //
 // **The counter is what makes the fallback observable, and M-1 is unfalsifiable without it.** An engine
 // that silently degrades to O(size) growth looks exactly like one that reserved successfully, from
-// outside. This is incremented on the `!unix` ports, where it will be every memory, and on a `unix` port
-// whenever the kernel refuses — an address-space rlimit, strict overcommit, or a process that has already
-// reserved more than the address space holds. That last case is why this is read off the **suite** as a
+// outside. This is incremented on the ports with no primitive (`plan9` and the wasm ports), where it will be
+// every memory, and on a `unix` or `windows` port whenever the host refuses — an address-space rlimit, strict
+// overcommit, a process that has already reserved more than the address space holds, or on `windows` a commit
+// of the minimum that the host refused (`reservationCommitRefused` says which). That last case is why this is read off the **suite** as a
 // board figure rather than trusted to be zero: several hundred live memories each reserving just under
 // 4 GiB is a claim about the host's address space, not about this code.
 var reservationUnavailable atomic.Uint64
@@ -153,5 +154,19 @@ var reservationDeclined atomic.Uint64
 // reservationReleaseFailed counts an `Munmap` that returned an error, which would mean the engine is
 // leaking address space and — worse — that the slice it handed `Munmap` was not the one it mapped.
 // Separate from `reservationReleased` for `growthRefusedPastReservation`'s reason: two questions, two
-// counters, because one counter over both cannot say which happened.
+// counters, because one counter over both cannot say which happened. On `windows` the release is
+// `VirtualFree`, and the same reading holds.
 var reservationReleaseFailed atomic.Uint64
+
+// reservationCommitRefused counts a commit the host refused, [decision 0153][0153]'s new failure mode: on
+// `windows` a reserved page is not accessible until `commitReservation` names it, and the host may refuse when
+// the commit limit is reached. On every other port the seam is a constant `true`, so this stays zero there.
+//
+// **One counter over two sites, because the question is one: did the host refuse to make reserved pages real.**
+// What happens next differs, and the other counters say it. At `allocate` the reservation is released and the
+// memory takes the fallback, so `reservationUnavailable` moves too. At `grow` the growth returns `-1`, which
+// makes this the third named reason a grow can fail, beside `growthRefusedPastReservation` and
+// `growthRefusedWithASiblingAgent`.
+//
+// [0153]: ../../docs/decisions/0153-a-windows-memory-reserves-address-space-through-virtualalloc-and-commits-each-range-before-the-image-naming-it-is-published-because-a-reserved-page-faults-until-a-commit-names-it.md
+var reservationCommitRefused atomic.Uint64

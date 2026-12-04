@@ -38,8 +38,9 @@ const portScopeFence = "```text non-conformant-ports"
 // document.
 //
 // So the population is **derived, not listed**: `go tool dist list` gives every GOOS the toolchain can
-// build for, and `go list` under each one reports which of `reserve_unix.go` / `reserve_other.go` the
-// build constraints actually select. Neither half is a judgement call, and neither can be kept in sync
+// build for, and `go list` under each one reports which reserve file the build constraints actually
+// select: `reserve_unix.go` or `reserve_windows.go` (decision 0153, #674 landing) for the mapping path, or
+// `reserve_other.go` for the fallback. Neither half is a judgement call, and neither can be kept in sync
 // by remembering to.
 //
 // # What it asserts, in both directions
@@ -137,8 +138,9 @@ func recordedNonConformantPorts(t *testing.T) []string {
 //
 // One `go list` per GOOS, concurrently, because the sequential form is a dozen-odd process spawns and a
 // control that is slow is a control someone will scope down. The first GOOS/GOARCH pair from `go tool dist
-// list` is used for each GOOS: the reserve files' constraints are `unix` and `!unix`, which are GOOS
-// properties, so the architecture cannot change the answer — and the 32-bit exclusion in `allocate` is
+// list` is used for each GOOS: the reserve files' constraints are `unix`, `windows` and
+// `!(unix || windows)`, which are GOOS properties, so the architecture cannot change the answer — and the
+// 32-bit exclusion in `allocate` is
 // arithmetic on `math.MaxInt` rather than a build tag, so it is not this control's subject either.
 func derivedNonConformantPorts(t *testing.T) []string {
 	t.Helper()
@@ -176,12 +178,20 @@ func derivedNonConformantPorts(t *testing.T) []string {
 			cmd.Dir = repoRoot
 			cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+firstArch[goos])
 			files, err := cmd.Output()
+			// Whole names, not substrings, now that the mapping path has two files: a fallback and a
+			// mapping file selected together is a build-tag overlap, which would not compile.
+			names := strings.Fields(string(files))
+			other := slices.Contains(names, "reserve_other.go")
+			mapping := slices.Contains(names, "reserve_unix.go") || slices.Contains(names, "reserve_windows.go")
 			switch {
 			case err != nil:
 				results[i] = result{goos: goos, err: fmt.Errorf("go list: %w", err)}
-			case strings.Contains(string(files), "reserve_other.go"):
+			case other && mapping:
+				results[i] = result{goos: goos, err: fmt.Errorf(
+					"both reserve_other.go and a mapping file were selected (%v), so their build tags overlap", names)}
+			case other:
 				results[i] = result{goos: goos, other: true}
-			case strings.Contains(string(files), "reserve_unix.go"):
+			case mapping:
 				results[i] = result{goos: goos}
 			default:
 				// Neither file selected is not a third classification — it means the

@@ -12,8 +12,9 @@ import "syscall"
 // it is a real widening of what the engine depends on rather than a detail: before
 // [decision 0076][0076] no file outside a test imported `syscall` at all. It is still pure Go and still
 // cgo-free — `syscall` is stdlib and this is one call — and `golang.org/x/sys` stays out of reach, which
-// is what makes `windows` a later slice rather than a line here: `syscall.NewLazyDLL` reaches
-// `VirtualAlloc` without a dependency, and that is its own decision with its own measurement.
+// is why `windows` is not a line here: it reaches `VirtualAlloc` through `syscall.NewLazyDLL` in
+// `internal/interp/reserve_windows.go`, which is its own decision ([0153][0153]) because a reserved page there
+// faults until it is committed.
 //
 // **`MAP_ANON|MAP_PRIVATE` with `PROT_READ|PROT_WRITE`, and no `Mprotect`.** The mapping is readable and
 // writable over its whole extent from the start, and the guest's *current* bound is enforced where it
@@ -39,6 +40,7 @@ import "syscall"
 // count as a refusal.
 //
 // [0076]: ../../docs/decisions/0076-a-memory-reserves-address-space-through-an-anonymous-mapping-and-the-go-allocator-becomes-the-fallback-rather-than-the-mechanism.md
+// [0153]: ../../docs/decisions/0153-a-windows-memory-reserves-address-space-through-virtualalloc-and-commits-each-range-before-the-image-naming-it-is-published-because-a-reserved-page-faults-until-a-commit-names-it.md
 func mapReservation(n int) ([]byte, bool) {
 	if n <= 0 {
 		return nil, false
@@ -65,3 +67,9 @@ func unmapReservation(bs []byte) error {
 	}
 	return syscall.Munmap(bs)
 }
+
+// commitReservation is decision 0153's commit seam, and on unix it has nothing to do: the mapping is
+// `PROT_READ|PROT_WRITE` over its whole extent, and the kernel commits a page when it is first touched. So it is a
+// constant `true` the compiler inlines, and its two call sites in `internal/interp/memory.go` fold away with it.
+// `internal/interp/reserve_windows.go` is the port where it calls the host.
+func commitReservation([]byte, uint64, uint64) bool { return true }

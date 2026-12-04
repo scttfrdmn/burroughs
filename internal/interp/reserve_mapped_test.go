@@ -1,6 +1,6 @@
 // Copyright 2026 Scott Friedman. SPDX-License-Identifier: Apache-2.0
 
-//go:build unix
+//go:build (unix || windows) && !burroughs_noreserve
 
 package interp
 
@@ -14,15 +14,21 @@ import (
 	"github.com/scttfrdmn/burroughs/internal/binary"
 )
 
-// # Why this file carries a build tag instead of three skips
+// # Why this file carries a build tag instead of skips
 //
-// The three tests here assert decision 0076's mapping path, which does not exist on `windows`, `plan9` or
-// the wasm ports — so on those ports there is nothing to assert and **nothing to skip either**. A
-// `t.Skip` would have been the wrong shape twice over: it needs a license in
+// The tests here assert decision 0076's mapping path, which does not exist on `plan9` or the wasm ports,
+// nor on any port built with `burroughs_noreserve` — so there is nothing to assert and **nothing to skip
+// either**. A `t.Skip` would have been the wrong shape twice over: it needs a license in
 // `internal/testenv/inventory_test.go`, and *a skip is not a verdict* — a port where the mechanism is
 // absent should have no test, not a green earned by declining to ask.
 //
-// **On a `unix` port a refused mapping is a `t.Fatalf` and not a skip**, which is the same rule read the
+// **`windows` joined the tag with decision 0153**, which gave it a `VirtualAlloc` reservation, and the file
+// was `reserve_unix_test.go` until then. The tag read `unix` alone, so a `unix` build with
+// `burroughs_noreserve` compiled these tests and failed them at `requireReservation`; the tag now says what
+// the file's own rule says. On `windows` a defect in the commit would fault inside these tests rather than
+// fail them, which is why the commit's own witnesses are child processes, in `reserve_windows_test.go`.
+//
+// **On a mapping port a refused mapping is a `t.Fatalf` and not a skip**, which is the same rule read the
 // other way. A host that cannot reserve address space is exactly the host where M-1 silently degrades to
 // O(size) growth, so it is the last case that should be allowed to report a pass. If this fires in CI the
 // finding is real — an address-space rlimit, a strict overcommit policy, or a suite that has reserved more
@@ -207,7 +213,67 @@ func TestAReservationIsReleasedWhenTheMemoryBecomesUnreachable(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if got := reservationReleaseFailed.Load() - failed; got != 0 {
-		t.Errorf("%d releases failed, want 0: an `Munmap` error means the slice handed to the "+
-			"kernel was not the one that was mapped", got)
+		t.Errorf("%d releases failed, want 0: an `Munmap` (or on windows `VirtualFree`) error means "+
+			"the slice handed to the kernel was not the one that was mapped", got)
 	}
+}
+
+// TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath is #1165's witness: on the Go allocator's path a
+// shared memory cannot grow past `sharedReservePages`, 128 pages, and a threaded Go guest reached that on
+// windows, where every memory was on the fallback until decision 0153. On the default path a shared memory's
+// reservation is its declared max (`reservationFor` never reads `lim.Shared`), so growth past the cap is a
+// reslice and the cap is never consulted.
+//
+// **Its neuter runs beside it, every time**: the same memory with `reserveMapping` refused must stop at the
+// cap, counted by `growthRefusedPastReservation`. Without that arm, the default arm's pass would not show that
+// the page it grows to is past anything.
+func TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath(t *testing.T) {
+	lim := binary.Limits{Min: 1, Max: 4 * sharedReservePages, HasMax: true, Shared: true}
+	past := sharedReservePages + 1 // pages: the first size the fallback cannot hold
+
+	t.Run("the default path grows past the cap", func(t *testing.T) {
+		requireReservation(t)
+		unavailable := reservationUnavailable.Load()
+		mem, err := newMemory(binary.Memory{Limits: lim})
+		if err != nil {
+			t.Fatalf("newMemory: %v", err)
+		}
+		if got := reservationUnavailable.Load() - unavailable; got != 0 || !mem.mapped {
+			t.Fatalf("the memory took the fallback (unavailable moved by %d, mapped=%v), so this arm "+
+				"asks nothing of the default path", got, mem.mapped)
+		}
+		if got := mem.grow(past-1, nil); got != 1 {
+			t.Fatalf("growing a shared memory from 1 page to %d returned %d, want 1.\n"+
+				"On the default path its room is its declared max (%d pages). %d is the fallback's "+
+				"cap (`sharedReservePages`), which #1165 found a threaded Go guest reaching on windows",
+				past, got, lim.Max, sharedReservePages)
+		}
+		img := mem.view()
+		last := len(img) - 1
+		if img[last] != 0 {
+			t.Fatalf("the last byte of page %d reads %#x after the grow, want 0", past-1, img[last])
+		}
+		img[last] = 0x5a
+		if mem.view()[last] != 0x5a {
+			t.Fatalf("a byte written to page %d did not read back", past-1)
+		}
+	})
+
+	t.Run("the fallback, beside it, stops at the cap", func(t *testing.T) {
+		withoutReservation(t)
+		refused := growthRefusedPastReservation.Load()
+		mem, err := newMemory(binary.Memory{Limits: lim})
+		if err != nil {
+			t.Fatalf("newMemory: %v", err)
+		}
+		if got := mem.grow(past-1, nil); got != -1 {
+			t.Fatalf("on the fallback, growing a shared memory to %d pages returned %d, want -1 at the "+
+				"%d-page cap. If the fallback can grow past it, the default arm's pass shows nothing about "+
+				"the cap, and #1165's premise is gone", past, got, sharedReservePages)
+		}
+		if got := growthRefusedPastReservation.Load() - refused; got != 1 {
+			t.Errorf("growthRefusedPastReservation moved by %d, want 1: the refusal at the cap is the "+
+				"named engine limit and no other", got)
+		}
+	})
 }

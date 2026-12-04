@@ -357,7 +357,6 @@ So **§8 is not amended.** M-1's MUST stays unconditional, and the following por
 js
 plan9
 wasip1
-windows
 ```
 
 **That list is derived, not maintained.** `internal/testenv:TestTheNonConformantPortsAreTheOnesWithoutAMapping`
@@ -442,3 +441,19 @@ stamped by Scott on 2026-11-09, amends this decision's primitive and nothing els
   [#1218](https://github.com/scttfrdmn/burroughs/issues/1218).
 - **What stands:** the size rule (*reserve to what*), the lifetime (`runtime.AddCleanup`), the fallback and the
   growth arms, all as written above.
+
+## Postscript (2026-12-03): Windows reserves through `VirtualAlloc`, which is ADR 0153's
+
+**[ADR 0153](0153-a-windows-memory-reserves-address-space-through-virtualalloc-and-commits-each-range-before-the-image-naming-it-is-published-because-a-reserved-page-faults-until-a-commit-names-it.md),
+accepted on 2026-12-03 on the approved v0.18.0 plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)),
+gives `windows` this decision's mechanism, and `windows` leaves the fenced list above in the commit that
+implements it.**
+- **What changes:** on windows a reservation is `VirtualAlloc` with `MEM_RESERVE` and `PAGE_NOACCESS`, and each
+  range is committed with `MEM_COMMIT` before the image naming it is published: the minimum in `allocate`, the
+  grown range in `grow`'s reslicing arm. `reserve_other.go` is now `js`, `plan9` and `wasip1`, and any port built
+  with `burroughs_noreserve`.
+- **What the text above now over-states:** the paragraph beginning *"`windows` is on that list"*, and arm F's
+  *"four non-conformant ports"*, describe the list before ADR 0153. Arm F's figure is the fallback's cost, which
+  three ports now pay. It has no Windows row, and ADR 0153 says which of its own facts are measured.
+- **What stands:** the size rule, the lifetime, the fallback and the growth arms. Only the reslicing arm gains a
+  step, and only on windows.

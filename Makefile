@@ -407,11 +407,15 @@ build:
 # runs on the dev box and CI runs on linux, both `unix`. So one non-`unix` cross-compile, for the
 # same reason and with the same bound — one build, one flag different, not a second oracle.
 #
-# `windows/amd64` and not `plan9` or a wasm port, because it is the arm that has somewhere to go:
-# `VirtualAlloc` is reachable through `syscall.NewLazyDLL` with no cgo, so this file is expected to
-# gain a real `mapReservation` rather than stay a stub. The other three are covered incidentally —
-# the tag is `!unix`, so a break in the shared body breaks all four and this build sees it.
+# `windows/amd64` and not `plan9` or a wasm port, because it was the arm that had somewhere to go, and
+# decision 0153 took it there: `windows` now selects `reserve_windows.go`, its `VirtualAlloc`
+# reservation, which this first line compiles and nothing else in the gate does. So the second line
+# keeps `reserve_other.go` compiled, as the same port built with `burroughs_noreserve`. That is the
+# Windows race job's own build, so it is one already in use rather than a new arm, and the module does
+# not build for `plan9` or a wasm port at all. The three ports left on the file are covered
+# incidentally — a break in its shared body breaks every port it is built for, and this build sees it.
 	GOOS=windows GOARCH=amd64 $(GO) build ./...
+	GOOS=windows GOARCH=amd64 $(GO) build -tags burroughs_noreserve ./...
 
 # -shuffle=on so test order is never load-bearing.
 test:
@@ -484,7 +488,9 @@ test-endtable:
 # - **Measured:** the same guest, its run slot neutered, gave 0 reports on `(memory 1)` and a report on
 #   `(memory 1 1)`.
 # - **Windows' race job is the only one that sees guest memory for a fixture that is NOT heap-backed**,
-#   because `mapReservation` always fails there and every memory is on the Go heap. That makes its reports
+#   because it builds with `-tags burroughs_noreserve`, so `mapReservation` always fails there and every
+#   memory is on the Go heap. Windows has a reservation of its own since decision 0153, and the tag is
+#   what keeps that job on the heap; a second, non-race job runs the reservation. That makes its reports
 #   more significant than its "measured, not a gate" label suggests (see `.github/workflows/windows.yml`).
 race:
 #

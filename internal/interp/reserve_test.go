@@ -44,14 +44,16 @@ import (
 // seams install it, and `TestTheDeliberateRefusalSeamIsTheOnlyOne` holds that to the source rather than to
 // this comment.
 //
-// On the `!unix` ports every memory is on the fallback and this line is the M-1 non-conformance figure
-// `internal/interp/reserve_other.go` promises the counter would make readable.
+// On the ports with no primitive (`plan9` and the wasm ports) every memory is on the fallback and this line
+// is the M-1 non-conformance figure `internal/interp/reserve_other.go` promises the counter would make
+// readable. On `windows`, `commit refusals` is decision 0153's: a reservation the host would not commit.
 func TestMain(m *testing.M) {
 	code := m.Run()
 	fmt.Printf("0076 reservations: unavailable=%d (of which %d are deliberate refusals by "+
-		"refuseReservation), declined=%d, released=%d, release failures=%d\n",
+		"refuseReservation or, on windows, a refused commit), declined=%d, released=%d, "+
+		"release failures=%d, commit refusals=%d\n",
 		reservationUnavailable.Load(), deliberateRefusals.Load(), reservationDeclined.Load(),
-		reservationReleased.Load(), reservationReleaseFailed.Load())
+		reservationReleased.Load(), reservationReleaseFailed.Load(), reservationCommitRefused.Load())
 	// The gauge, which is the figure #962 is about: `released` is a total and says nothing about how
 	// many mappings were held AT ONCE. `live` at this point is what the package still holds when the
 	// process exits — not a defect in itself (the GC has no obligation to have run) but the quantity a
@@ -102,8 +104,8 @@ func withoutReservation(t *testing.T) {
 //
 // **Without this the seam is unverified in both directions.** A `reserveMapping` that returned success
 // while doing nothing useful, or a `withoutReservation` that failed to take effect, would leave every test
-// in `internal/interp/reserve_unix_test.go` passing and every test that relies on the helper asserting the
-// wrong arm. This one is untagged and never skips, so it is also the whole of what the `!unix` ports assert
+// in `internal/interp/reserve_mapped_test.go` passing and every test that relies on the helper asserting the
+// wrong arm. This one is untagged and never skips, so it is also the whole of what the ports with no primitive assert
 // about decision 0076 — there the fallback is not an arm, it is the mechanism.
 func TestTheFallbackPathIsTheOneWithoutAMapping(t *testing.T) {
 	withoutReservation(t)
@@ -130,7 +132,7 @@ func TestTheFallbackPathIsTheOneWithoutAMapping(t *testing.T) {
 }
 
 // TestAMemoryWithNoRoomToGrowIsAskedForNothing is decision 0076's rule 3, and it is here rather than in
-// `internal/interp/reserve_unix_test.go` because it is the one arm whose answer is the same on every port.
+// `internal/interp/reserve_mapped_test.go` because it is the one arm whose answer is the same on every port.
 //
 // **What it certifies is the distinction between the two counters**, which is otherwise only a paragraph:
 // `reservationDeclined` moves and `reservationUnavailable` does not, because the engine never asked. A
