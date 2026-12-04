@@ -1066,23 +1066,25 @@ func (c *CanonCaller) MayLeave() bool { return c.st == nil || c.st.mayNotLeave =
 // a Close that raced fn terminates the agent here (`threadTerminated` → the call reports `ErrTerminated`,
 // H-3).
 //
-// **The H-3 bound is p1's — the wake's poll, not mid-fn.** An fn that selects on `c.Context().Done()`
-// is cancelled *during* the block; an fn that does not — a direct blocking `Read`, the shape
-// `blockingRead` uses and the shape p1's `fd_read`/`readSome` uses — is cancelled only at the poll
-// *after* it returns, and a source that never returns holds Close until it does. That is p1's own
-// limitation, not lifted here: a mid-cancellable read of an indefinite source is a new goroutine site,
-// which the goroutine census (`TestEveryEngineGoroutineIsAtASiteADecisionAuthorises`) admits only behind
-// its own decision doc. So H-1 holds unconditionally; H-3 holds at the wake for a returning read, on the
-// same terms as p1.
+// **The H-3 bound is the wake's poll, not mid-fn, unless fn waits on the context.** An fn that selects on
+// `c.Context().Done()` is cancelled *during* the block; an fn that does not — a direct blocking `Read` — is
+// cancelled only at the poll *after* it returns, and a source that never returns holds Close until it does. So H-1
+// holds unconditionally, and H-3 mid-fn only for an fn that waits on the context.
 //
-// WASI 0.3's stdin is that site (internal/component's stream producer, ADR 0122), and it does not read
+// Every component wait that can wait outside the engine does, since ADR 0159 (grave #1502): WASI 0.2's
+// `blockingRead` reads through preview 1's read stream (`wasi.ReadStream`), a stdio write whose writer can block
+// writes through its write stream (`wasi.WriteStream`), and WASI 0.3's `open-at` of a target that can block opens
+// through `wasi.OpenOffAgent`. Each makes the call on a goroutine of its own and waits on the outcome and on the
+// context, the sites ADR 0157 (grave #1492) and ADR 0158 (grave #1499) authorised for preview 1's `fd_read`,
+// `fd_write` and `path_open`, which the goroutine census (`TestEveryEngineGoroutineIsAtASiteADecisionAuthorises`)
+// names. `blockingRead` read its source directly inside fn until then, and kept the poll's bound. Preview 1's reads
+// of a regular file keep it, and they are a disk's.
+//
+// WASI 0.3's stdin is a site of its own (internal/component's stream producer, ADR 0122), and it does not read
 // through Blocking: its Read runs on a goroutine of its own, so the guest suspends on a waitable set instead,
 // and Close abandons a Read that never returns rather than waiting for it. What the abandoned goroutine reads
-// is discarded. WASI 0.2's `blockingRead` keeps this bound, and so do preview 1's reads of a regular file, which
-// are a disk's. Preview 1's stdin kept it until ADR 0157 (grave #1492) gave its `fd_read` the same site, one
-// goroutine per read, with the call's wait selecting on its context, and a FIFO's or a device's read until ADR 0158
-// (grave #1499) gave it the same stream, so the p1 comparison above now holds for a regular file only. ADR 0158's
-// census (`TestEveryBlockingHostCallIsInterruptibleByShutdown`) records `blockingRead` as a wait Close does not reach.
+// is discarded. ADR 0158's census (`TestEveryBlockingHostCallIsInterruptibleByShutdown`) says, for each component
+// wait, how Close reaches it.
 //
 // **The calling agent's own realloc and post-return must not run inside fn.** The adapter lifts before
 // Blocking and lowers after it returns; guest allocation *in the caller's instance* while the agent is in the

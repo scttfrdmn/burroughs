@@ -188,7 +188,7 @@ func TestAHostConsumerReadsOnlyAStreamOfBytes(t *testing.T) {
 			packed := uint64(ret[0].Int64())
 			ri, wi := int32(packed&0xffffffff), int32(packed>>32)
 			var out bytes.Buffer
-			_, werr := writeViaStream(&out)(h)(cc, []interp.Value{interp.I32(ri)})
+			_, werr := writeViaStream(newStdioOut(&out))(h)(cc, []interp.Value{interp.I32(ri)})
 			if c.refused {
 				var trap *interp.Trap
 				if !errors.As(werr, &trap) || !strings.Contains(werr.Error(), "of a different type") {

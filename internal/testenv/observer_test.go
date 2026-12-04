@@ -284,7 +284,10 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"run's host references (`TestCloseEndsAThreadParkedReadingAStdinThatNeverDelivers`, under -race). " +
 				"ADR 0158 renames the stream from `stdinStream` and extends it to an opened file that is neither regular " +
 				"nor a directory, a FIFO or a device (grave #1499): the same site, the same read, over the `*os.File` " +
-				"(`TestCloseEndsAThreadParkedOnAFIFO`'s read row, under -race).",
+				"(`TestCloseEndsAThreadParkedOnAFIFO`'s read row, under -race). ADR 0159 starts it for a component too " +
+				"(grave #1502): WASI 0.2's input-stream.blocking-read reads the Host's stdin through the same stream " +
+				"(`wasi.ReadStream`), one per stdin, and its wait is inside a blocking excursion that selects on the " +
+				"agent's context (`TestCloseEndsAComponentParkedReadingAStdinThatNeverDelivers`, under -race).",
 		},
 		{"internal/wasi/stream.go", "(*writeStream).startWrite"}: {
 			count: 1,
@@ -298,7 +301,12 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"not wait for it: the fd_write's wait selects on its context, and the next write on the stream waits for " +
 				"this one before it writes, so no two Writes of a stream are in flight at once " +
 				"(`TestCloseEndsAThreadParkedWritingAStdoutThatNeverAccepts`, " +
-				"`TestACancelledWriteFinishesBeforeTheNextWriteStarts`, under -race).",
+				"`TestACancelledWriteFinishesBeforeTheNextWriteStarts`, under -race). ADR 0159 starts it for a component " +
+				"too (grave #1502): a stdio write whose writer can block, WASI 0.2's output-stream write and WASI 0.3's " +
+				"write-via-stream, is made through the same stream (`wasi.WriteStream`), one per Host writer, from inside " +
+				"a blocking excursion with the instance's lock released, and what it writes is the copy the stream copy " +
+				"read from guest memory (`TestCloseEndsAComponentParkedWritingAStdoutThatNeverAccepts`, " +
+				"`TestAStdioWriteThatCanBlockIsMadeWithTheLockReleased`, under -race).",
 		},
 		{"internal/wasi/fs.go", "openOffAgent"}: {
 			count: 1,
@@ -309,7 +317,9 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"each decides whether the call or the goroutine owns the file, so a file opened after the call gave up is " +
 				"closed by the goroutine. It ends when the open returns, which for a FIFO no writer opens is never. Close " +
 				"does not wait for it: the path_open's wait selects on its context (`TestCloseEndsAThreadParkedOnAFIFO`'s " +
-				"open row, under -race).",
+				"open row, under -race). ADR 0159 starts it for a component too (grave #1502): WASI 0.3's open-at of such " +
+				"a target opens through it (`wasi.OpenOffAgent`), from inside a blocking excursion " +
+				"(`TestCloseEndsAComponentParkedOpeningAFIFO`, under -race).",
 		},
 	}
 

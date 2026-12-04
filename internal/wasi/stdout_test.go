@@ -55,8 +55,8 @@ func writeHolding(ctx context.Context, s *writeStream, data string) writeResult 
 		return writeResult{errno: errIntr}
 	}
 	defer s.release()
-	n, errno := s.write(ctx, []byte(data))
-	return writeResult{n, errno}
+	n, err := s.write(ctx, []byte(data))
+	return writeResult{n, streamErrno(err)}
 }
 
 // TestACancelledWriteFinishesBeforeTheNextWriteStarts is ADR 0158's write constraints, at the package-internal door:

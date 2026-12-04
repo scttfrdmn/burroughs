@@ -405,13 +405,10 @@ func mWriteU64(c *interp.Caller, ptr uint32, v uint64) uint16 {
 	return mWrite(c, ptr, b[:])
 }
 
-// sink writes to an fd's io.Writer, returning a WASI errno so the caller carries no error check.
-func sink(w io.Writer, data []byte) (n int, errno uint16) {
-	n, err := w.Write(data)
-	if err != nil {
-		return n, errIO
-	}
-	return n, errSuccess
+// sink writes to a write stream's io.Writer. It answered a WASI errno until ADR 0159, when the component host's
+// callers of `WriteStream` needed the writer's own error; preview 1 maps it to `EIO`, as before (`streamErrno`).
+func sink(w io.Writer, data []byte) (n int, err error) {
+	return w.Write(data)
 }
 
 // ret is the single-i32 result every preview-1 function but `proc_exit` returns.
@@ -463,10 +460,10 @@ func (h *host) fdWrite(c *interp.Caller, args []interp.Value) ([]interp.Value, e
 		if e != errSuccess {
 			return ret(e), nil
 		}
-		written, e := out.write(ctx, data)
+		written, err := out.write(ctx, data)
 		total += uint32(written)
-		if e != errSuccess {
-			return ret(e), nil
+		if err != nil {
+			return ret(streamErrno(err)), nil
 		}
 	}
 	if e := mWriteU32(c, nwrittenPtr, total); e != errSuccess {
@@ -540,13 +537,14 @@ func (h *host) fdRead(c *interp.Caller, args []interp.Value) ([]interp.Value, er
 		}
 		var data []byte
 		var eof bool
+		var err error
 		if in != nil {
-			data, eof, e = in.read(ctx, n)
+			data, eof, err = in.read(ctx, n)
 		} else {
-			data, eof, e = readSome(file, n)
+			data, eof, err = readSome(file, n)
 		}
-		if e != errSuccess {
-			return ret(e), nil
+		if err != nil {
+			return ret(streamErrno(err)), nil
 		}
 		if len(data) > 0 {
 			if e = mWrite(c, buf, data); e != errSuccess {
@@ -578,15 +576,16 @@ func (h *host) readerFor(fd uint32) (file io.Reader, in *readStream) {
 	return nil, nil
 }
 
-// readSome reads up to n bytes, returning a WASI errno so fdRead carries no error check. EOF is a
-// value, not an error, so the caller can drain what came with it before stopping.
-func readSome(r io.Reader, n uint32) (data []byte, eof bool, errno uint16) {
+// readSome reads up to n bytes. EOF is a value, not an error, so the caller can drain what came with it before
+// stopping; any other error is the reader's, which preview 1 answers as `EIO` (`streamErrno`). It answered that errno
+// itself until ADR 0159, when the component host's `blockingRead` needed the reader's own error.
+func readSome(r io.Reader, n uint32) (data []byte, eof bool, err error) {
 	tmp := make([]byte, n)
 	got, err := r.Read(tmp)
 	if err != nil && err != io.EOF {
-		return nil, false, errIO
+		return nil, false, err
 	}
-	return tmp[:got], err == io.EOF, errSuccess
+	return tmp[:got], err == io.EOF, nil
 }
 
 // procExit terminates the guest with an exit code. No results — it does not return to the guest.

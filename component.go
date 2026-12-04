@@ -357,8 +357,10 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 	}
 	// **The writers are shared by every instance of this Component** (ADR 0137): its own, and each [Component.Handler]
 	// serves a request on. One lock serialises their writes, so an embedder's writer is never written by two at once.
-	var writes sync.Mutex
-	stdout, stderr = &lockedWriter{mu: &writes, w: stdout}, &lockedWriter{mu: &writes, w: stderr}
+	// The lock is the host's own type since ADR 0159, so the host can tell whether a write of the pair can block, and
+	// make one that can off the agent, where Close ends it (`component.SerialWriters`).
+	sout, serr := component.SerialWriters(stdout, stderr)
+	stdout, stderr = sout, serr
 	host := func(stdin io.Reader) *component.Host {
 		h := component.NewHost(stdout, stderr, stdin)
 		h.Args = c.Args
@@ -429,18 +431,6 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 	return &Component{in: in, ceiling: c.MaxInstanceTasks, spawn: func() (*component.Instantiated, error) {
 		return loaded.Instantiate(host(nil))
 	}}, nil
-}
-
-// lockedWriter is one of a Component's writers, behind the lock its instances share (ADR 0137).
-type lockedWriter struct {
-	mu *sync.Mutex
-	w  io.Writer
-}
-
-func (l *lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
 }
 
 // IsComponent reports whether wasm is a WebAssembly component rather than a core module: it reads the

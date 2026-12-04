@@ -15,7 +15,17 @@ import (
 )
 
 // TestEveryCanonFunctionsWaitIsInsideABlockingExcursion is contract §5 **H-1** as a structural control:
-// a canon function that blocks must do it inside `c.Blocking(...)`.
+// a canon closure's channel operation, `select`, timer or `Wait()` must be inside `c.Blocking(...)`.
+//
+// **That is narrower than the name** ([ADR 0159]'s reading, grave #1502). *"Every canon function's wait"* reads
+// as every wait of every canon function, and the control asks about the waits above in the closures below:
+// an I/O call that waits outside the engine is not a wait it sees, and a canon function declared as a method
+// is not a closure it reads. Both were where #1502's gaps were — WASI 0.2's output-stream write called the
+// host's `Write` from `(*Host).streamWrite`, outside any excursion, and this passed. The name is kept, since
+// ADR 0158's census (`TestEveryBlockingHostCallIsInterruptibleByShutdown`) is what asks about the I/O on the
+// component path, keyed by declaration, and the two are read together.
+//
+// [ADR 0159]: ../../docs/decisions/0159-a-components-stdio-writes-stdin-read-and-fifo-open-wait-on-the-agents-context-through-preview-1s-streams-and-a-sync-subtask-cancel-waits-on-it-too-so-close-ends-every-component-host-wait.md
 //
 // # The defect that minted it
 //
@@ -47,6 +57,13 @@ import (
 //   - **guards that make a path unreachable.** The same arm is preceded by a `callee.async` check that
 //     makes its parking case impossible. An analysis that followed calls would need to model that guard
 //     or report a false positive.
+//   - **an I/O call.** A `Read`, a `Write` or an `Open` of a host object can wait outside the engine for as
+//     long as a channel can, and none is a wait here: H-3's census (`TestEveryBlockingHostCallIsInterruptibleByShutdown`)
+//     lists them, on the component path and in preview 1.
+//   - **a canon function declared as a method.** The domain is closures whose first parameter is the caller,
+//     and the component host's WASI 0.2 imports are methods (`(*Host).streamWrite`, `(*Host).blockingRead`)
+//     whose first parameter is the resource table, bound to a closure by `method(...)`. A wait written in one
+//     of them is in no closure this reads.
 //
 // The transitive half is **deliberately not built**: its two false-positive classes above are the work,
 // not the walk, and the next real instance is what should justify paying for them. (Chair's scoping on the

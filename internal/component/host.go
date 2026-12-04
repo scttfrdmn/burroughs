@@ -14,6 +14,7 @@ import (
 
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
 	"github.com/scttfrdmn/burroughs/internal/interp"
+	"github.com/scttfrdmn/burroughs/internal/wasi"
 )
 
 // guestHeap adapts a CanonCaller to canon.Heap, so the shared value lowerings (canon.StoreString, and
@@ -126,6 +127,11 @@ type Host struct {
 	// read-via-stream calls never Read one io.Reader concurrently. The WIT leaves concurrent streams
 	// "implementation-specific"; a reader that is not safe for concurrent use is not the guest's problem.
 	stdinReads sync.Mutex
+	// stdio guards outs and ins, the outputs and the stdin read streams a Host has built (ADR 0159): one per writer and
+	// one per reader, built at first use, so a writer set after NewHost is the one written, as the getters' doc says.
+	stdio sync.Mutex
+	outs  []*stdioOut
+	ins   []hostInput
 	// resourceTypeImpls and resourceImpls are test-only extra resource types and imports over them (ADR
 	// 0117), the resource half's counterpart of syncImpls, merged into resourceSource() under the same
 	// no-shadowing rule. Their keys are unversioned, so each is a wildcard (lookupHost).
@@ -204,9 +210,9 @@ type streamConsumer struct {
 // demand, and resolves its future when the source ends or the guest drops the stream.
 func (h *Host) streamConsumers() map[string]*streamConsumer {
 	m := map[string]*streamConsumer{}
-	serve(m, wasiP3, "wasi:cli/stdout::write-via-stream", &streamConsumer{bind: writeViaStream(h.Stdout), payload: stdioWriteResultType})
+	serve(m, wasiP3, "wasi:cli/stdout::write-via-stream", &streamConsumer{bind: writeViaStream(h.stdioOutFor(h.Stdout)), payload: stdioWriteResultType})
 	// NEUTER THIS (h.Stdout for h.Stderr), and TestP3SysMatchesWasmtime's stderr line lands on stdout.
-	serve(m, wasiP3, "wasi:cli/stderr::write-via-stream", &streamConsumer{bind: writeViaStream(h.Stderr), payload: stdioWriteResultType})
+	serve(m, wasiP3, "wasi:cli/stderr::write-via-stream", &streamConsumer{bind: writeViaStream(h.stdioOutFor(h.Stderr)), payload: stdioWriteResultType})
 	serve(m, wasiP3, "wasi:cli/stdin::read-via-stream", &streamConsumer{bind: h.readViaStream, payload: stdioWriteResultType, produces: true})
 	// tcp-socket's two stream methods (ADR 0123, hostsock.go): receive is a producer in stdin's shape and send a
 	// consumer in stdout's, each lending its self from the instance's resource table.
@@ -236,9 +242,11 @@ func (h *Host) streamConsumers() map[string]*streamConsumer {
 // main (async_lower.go mints one for a KindFuture result), and completes with `result::ok`, lowered through
 // the codec at the future's payload type (#1246).
 //
-// It is the consumer's bind: given w, it returns the factory the walk calls with each instance's async table.
-func writeViaStream(w io.Writer) func(async *asyncHandles) interp.CanonFunc {
-	return func(async *asyncHandles) interp.CanonFunc { return writeViaStreamTo(w, async) }
+// It is the consumer's bind: given the output, it returns the factory the walk calls with each instance's async
+// table. **A writer that can block is written with the instance's lock released** (ADR 0159, grave #1502's gap 2):
+// see `stdioConsumer`.
+func writeViaStream(out *stdioOut) func(async *asyncHandles) interp.CanonFunc {
+	return func(async *asyncHandles) interp.CanonFunc { return writeViaStreamTo(out, async) }
 }
 
 // liftStreamArgLocked is the lift of a host import's stream<u8> argument, def:lift_async_value (#1367): handle ri must
@@ -284,72 +292,102 @@ func liftStreamArgLocked(h *asyncHandles, op string, ri uint32) (*readableStream
 	return re, nil
 }
 
-// writeViaStreamTo is writeViaStream's consumer over one writer and one instance's async table.
-func writeViaStreamTo(w io.Writer, async *asyncHandles) interp.CanonFunc {
+// writeViaStreamTo is writeViaStream's consumer over one output and one instance's async table. A write it finds
+// parked, whose bytes a writer that can block is owed, is written after the lock is released (ADR 0159).
+func writeViaStreamTo(out *stdioOut, async *asyncHandles) interp.CanonFunc {
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
-		if len(args) < 1 {
-			return nil, fmt.Errorf("component: write-via-stream: got %d args, want (data)", len(args))
+		vals, owed, err := writeViaStreamLocked(out, async, c, args)
+		if err != nil || owed == nil {
+			return vals, err
 		}
-		okv, err := stdioWriteResultOK()
-		if err != nil {
+		if err := owed(c); err != nil {
 			return nil, err
 		}
-		ri := uint32(args[0].Bits)
-		async.mu.Lock()
-		defer async.mu.Unlock()
-		re, err := liftStreamArgLocked(async, "write-via-stream", ri)
-		if err != nil {
-			return nil, err
+		return vals, nil
+	}
+}
+
+// writeViaStreamLocked is write-via-stream's call under the instance's lock, and the write it owes for a parked
+// write's bytes, if it drove one into an output that can block.
+func writeViaStreamLocked(out *stdioOut, async *asyncHandles, c *interp.CanonCaller, args []interp.Value) ([]interp.Value, func(*interp.CanonCaller) error, error) {
+	if len(args) < 1 {
+		return nil, nil, fmt.Errorf("component: write-via-stream: got %d args, want (data)", len(args))
+	}
+	okv, err := stdioWriteResultOK()
+	if err != nil {
+		return nil, nil, err
+	}
+	ri := uint32(args[0].Bits)
+	async.mu.Lock()
+	defer async.mu.Unlock()
+	re, err := liftStreamArgLocked(async, "write-via-stream", ri)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A stream the host itself produces (read-via-stream's) has no guest writer to drive the copy, and a
+	// host-to-host copy is not built, so it is refused by name (ADR 0122).
+	if re.conn != nil && re.conn.producer != nil {
+		return nil, nil, fmt.Errorf("%w: write-via-stream of a stream the host produces (a guest forwarding "+
+			"read-via-stream's stream without reading it); a host-to-host copy is not built (ADR 0122)", ErrUnsupportedForm)
+	}
+	// Mint the future the guest awaits; it resolves with `result::ok` when the consume completes.
+	//
+	// **The payload is typed, not a u32** (#1246). This was `readableFutureEnd{value: 0}`, and the
+	// completion wrote `value` as 4 bytes at the reader's pointer where `result<_, error-code>` is 2,
+	// zeroing two guest bytes past the result on every completion. It is a default-on path: gate:async
+	// is on, and every WASI 0.3 guest that writes stdout reaches it.
+	//
+	// **The future is typed by its payload** (#1282 item 1), which the link checked is the guest's declared one, so
+	// the guest's future.read names the same type and passes checkFutureEndType.
+	//
+	// NEUTER, run: leave it untyped, and these fail: TestWriteViaStreamCompletionWritesOnlyItsPayloadsBytes,
+	// TestWriteViaStreamResolvesAtTheWritersDrop, six of the fork guests' wasmtime differentials in forkp3_test.go,
+	// and TestC3MultiMRunsOnAtLeastFourAgents. TestP3StdMatchesWasmtime passes: Rust std never reads that future.
+	fe := &readableFutureEnd{payload: &okv, elem: elemOfPayload(&okv)}
+	fe.index = async.addLocked(fe)
+	// **The writer has already dropped** (#1264, ADR 0122): its drop unlinked this end and left DROPPED pending,
+	// so the host's read takes it and the future resolves `ok` inline, as the reference's host would find
+	// `other` gone at its read. The drop left `conn` set, so this parked a read on a writer that was gone, and
+	// the future never resolved.
+	//
+	// NEUTER: drop this arm, and TestAWritersDropUnlinksItsReader's write-via-stream after the drop never
+	// resolves its future.
+	if re.writerDropped {
+		re.state = copyStateCopying
+		re.pendingEventLocked() // DROPPED -> DONE; nothing pending if a read already took it
+		re.state = copyStateDone
+		if cerr := fe.completeLocked(copyCompleted); cerr != nil {
+			return nil, nil, cerr
 		}
-		// A stream the host itself produces (read-via-stream's) has no guest writer to drive the copy, and a
-		// host-to-host copy is not built, so it is refused by name (ADR 0122).
-		if re.conn != nil && re.conn.producer != nil {
-			return nil, fmt.Errorf("%w: write-via-stream of a stream the host produces (a guest forwarding "+
-				"read-via-stream's stream without reading it); a host-to-host copy is not built (ADR 0122)", ErrUnsupportedForm)
-		}
-		// Mint the future the guest awaits; it resolves with `result::ok` when the consume completes.
-		//
-		// **The payload is typed, not a u32** (#1246). This was `readableFutureEnd{value: 0}`, and the
-		// completion wrote `value` as 4 bytes at the reader's pointer where `result<_, error-code>` is 2,
-		// zeroing two guest bytes past the result on every completion. It is a default-on path: gate:async
-		// is on, and every WASI 0.3 guest that writes stdout reaches it.
-		//
-		// **The future is typed by its payload** (#1282 item 1), which the link checked is the guest's declared one, so
-		// the guest's future.read names the same type and passes checkFutureEndType.
-		//
-		// NEUTER, run: leave it untyped, and these fail: TestWriteViaStreamCompletionWritesOnlyItsPayloadsBytes,
-		// TestWriteViaStreamResolvesAtTheWritersDrop, six of the fork guests' wasmtime differentials in forkp3_test.go,
-		// and TestC3MultiMRunsOnAtLeastFourAgents. TestP3StdMatchesWasmtime passes: Rust std never reads that future.
-		fe := &readableFutureEnd{payload: &okv, elem: elemOfPayload(&okv)}
-		fe.index = async.addLocked(fe)
-		// **The writer has already dropped** (#1264, ADR 0122): its drop unlinked this end and left DROPPED pending,
-		// so the host's read takes it and the future resolves `ok` inline, as the reference's host would find
-		// `other` gone at its read. The drop left `conn` set, so this parked a read on a writer that was gone, and
-		// the future never resolved.
-		//
-		// NEUTER: drop this arm, and TestAWritersDropUnlinksItsReader's write-via-stream after the drop never
-		// resolves its future.
-		if re.writerDropped {
-			re.state = copyStateCopying
-			re.pendingEventLocked() // DROPPED -> DONE; nothing pending if a read already took it
-			re.state = copyStateDone
-			if cerr := fe.completeLocked(copyCompleted); cerr != nil {
-				return nil, cerr
-			}
-			return []interp.Value{interp.I32(int32(fe.index))}, nil
-		}
-		// Register the host read: sink to the writer. readN takes all the guest offers in a write.
-		re.hostSink = func(b []byte) error { _, werr := w.Write(b); return werr }
-		// **The host reads until the writer drops** (#1261, ADR 0120). A guest keeps one stream open across
-		// its writes, as Rust std's stdout does, so a COMPLETED copy re-arms the read: the end stays COPYING
-		// with its read pending, and the next write is again the second arriver. That is the reference's
-		// owner-less End copying again after each event, until its event is DROPPED
-		// (def:StreamEnd.notify.stream_event:"result = CopyResult.DROPPED"), and it is when the future resolves.
-		// This resolved the future on the first copy, so a std guest's second println parked on a stream
-		// nobody read and trapped "cannot block a synchronous task before returning".
-		//
-		// NEUTER: resolve the future on every result, and TestP3StdMatchesWasmtime's second line traps, and
-		// TestWriteViaStreamResolvesAtTheWritersDrop's future resolves with the writer still open.
+		return []interp.Value{interp.I32(int32(fe.index))}, nil, nil
+	}
+	// Register the host read: sink to the writer. readN takes all the guest offers in a write.
+	//
+	// **The host reads until the writer drops** (#1261, ADR 0120). A guest keeps one stream open across
+	// its writes, as Rust std's stdout does, so a COMPLETED copy re-arms the read: the end stays COPYING
+	// with its read pending, and the next write is again the second arriver. That is the reference's
+	// owner-less End copying again after each event, until its event is DROPPED
+	// (def:StreamEnd.notify.stream_event:"result = CopyResult.DROPPED"), and it is when the future resolves.
+	// This resolved the future on the first copy, so a std guest's second println parked on a stream
+	// nobody read and trapped "cannot block a synchronous task before returning".
+	//
+	// NEUTER: resolve the future on every result, and TestP3StdMatchesWasmtime's second line traps, and
+	// TestWriteViaStreamResolvesAtTheWritersDrop's future resolves with the writer still open.
+	//
+	// **A writer that can block is written with the lock released** (ADR 0159, grave #1502's gap 2), by the
+	// consumer's own sink and completion (`stdioConsumer`), which re-arm the read only once the bytes are written.
+	// A writer that cannot block is written here, under the lock, as it always was.
+	//
+	// NEUTER, run (2026-12-04, darwin/arm64): take this arm for every writer, with a sink that writes through the
+	// output's stream (`out.write`) under the lock, so the write is off the agent and waits on its context but the lock
+	// is held across it. TestAStdioWriteThatCanBlockIsMadeWithTheLockReleased fails with "the instance's lock is held
+	// while the stdout's Write is in flight, so Close's CancelAll would wait for the Write (grave #1502's gap 2)" and
+	// "after 30s, stream.drop-writable had not returned while the stdout's Write was in flight", and the root package's
+	// TestCloseEndsAComponentParkedWritingAStdoutThatNeverAccepts's wasi-0.3 row with "Close had not returned within
+	// 30s, with wasi:cli/run@0.3.0#run parked in its wait: contract §5 H-3 says Close MUST interrupt it". **The stream
+	// alone does not repair gap 2: the lock's release does.**
+	if out.stream == nil {
+		re.hostSink = out.writeInline
 		re.onHostComplete = func(r copyResult) {
 			if r == copyCompleted {
 				re.resolved, re.delivered, re.progress = false, false, 0
@@ -359,23 +397,28 @@ func writeViaStreamTo(w io.Writer, async *asyncHandles) interp.CanonFunc {
 				fe.completeErr = cerr // deferred: onHostComplete cannot return; futureDrop surfaces it
 			}
 		}
-		re.readN = 1 << 30
-		re.hasRead = true
-		re.caller = c
-		re.state = copyStateCopying
-		// If the guest already wrote (guest-first), drive the copy now; otherwise its stream.write drives it. A
-		// parked write of 0 copies nothing and completes, and the read re-arms, so this read is left parked as
-		// the reference's zero-length arm leaves it (ADR 0120).
-		if re.conn != nil && re.conn.hasWrite && !re.conn.resolved {
-			progress, derr := driveStreamCopyLocked(re, re.conn)
-			if derr != nil {
-				return nil, derr
-			}
-			re.conn.completeWriteLocked(progress, copyCompleted)
-			re.armLocked(progress, copyCompleted)
-		}
-		return []interp.Value{interp.I32(int32(fe.index))}, nil
+	} else {
+		s := &stdioConsumer{out: out, async: async, reader: re, future: fe}
+		re.hostSink, re.onHostComplete, re.hostOwes = s.keep, s.completeLocked, s.owedLocked
 	}
+	re.readN = 1 << 30
+	re.hasRead = true
+	re.caller = c
+	re.state = copyStateCopying
+	// If the guest already wrote (guest-first), drive the copy now; otherwise its stream.write drives it. A
+	// parked write of 0 copies nothing and completes, and the read re-arms, so this read is left parked as
+	// the reference's zero-length arm leaves it (ADR 0120).
+	var owed func(*interp.CanonCaller) error
+	if re.conn != nil && re.conn.hasWrite && !re.conn.resolved {
+		progress, derr := driveStreamCopyLocked(re, re.conn)
+		if derr != nil {
+			return nil, nil, derr
+		}
+		re.conn.completeWriteLocked(progress, copyCompleted)
+		re.armLocked(progress, copyCompleted)
+		owed = re.owesLocked()
+	}
+	return []interp.Value{interp.I32(int32(fe.index))}, owed, nil
 }
 
 // stdioErrorCodeLabels are `wasi:cli/types@0.3`'s `error-code`, read from p3async-hello.wasm with
@@ -426,11 +469,13 @@ func NewHost(stdout, stderr io.Writer, stdin io.Reader) *Host {
 
 // outputStream is the object behind a `wasi:io/streams` `output-stream` handle. **Not an io.Closer, on
 // purpose**: the stdio streams are the process's, so dropping the guest's handle must not close them, and
-// a nil destructor closes only an object that is a Closer.
-type outputStream struct{ w io.Writer }
+// a nil destructor closes only an object that is a Closer. It writes through the Host's one output for its writer
+// (ADR 0159), which every handle over that writer shares.
+type outputStream struct{ out *stdioOut }
 
-// inputStream is the object behind an `input-stream` handle; not a Closer, for outputStream's reason.
-type inputStream struct{ r io.Reader }
+// inputStream is the object behind an `input-stream` handle; not a Closer, for outputStream's reason. It reads through
+// the Host's one read stream over its reader (ADR 0159), nil for a nil Stdin.
+type inputStream struct{ in *wasi.ReadStream }
 
 // resourceSource is the host's resource half (ADR 0117): the resource types it implements and the imports
 // over them, each keyed by name and compatibility class through serve, with the test-only extras merged.
@@ -464,9 +509,9 @@ func (h *Host) resourceSource() hostResourceSource {
 	// The stdio getters mint an own of their stream (def:lower_own), built at the call so a Stdout set
 	// after NewHost is the one written. stdin's stream is an input-stream; it was minted as an
 	// output-stream over io.Discard while the handle maps were untyped, and nothing could tell.
-	serve(m, wasiP2, "wasi:cli/stdout::get-stdout", mints(outputStreamResource, func() any { return &outputStream{w: h.Stdout} }))
-	serve(m, wasiP2, "wasi:cli/stderr::get-stderr", mints(outputStreamResource, func() any { return &outputStream{w: h.Stderr} }))
-	serve(m, wasiP2, "wasi:cli/stdin::get-stdin", mints(inputStreamResource, func() any { return &inputStream{r: h.Stdin} }))
+	serve(m, wasiP2, "wasi:cli/stdout::get-stdout", mints(outputStreamResource, func() any { return &outputStream{out: h.stdioOutFor(h.Stdout)} }))
+	serve(m, wasiP2, "wasi:cli/stderr::get-stderr", mints(outputStreamResource, func() any { return &outputStream{out: h.stdioOutFor(h.Stderr)} }))
+	serve(m, wasiP2, "wasi:cli/stdin::get-stdin", mints(inputStreamResource, func() any { return &inputStream{in: h.stdinStream(h.Stdin)} }))
 
 	serve(m, wasiP2, "wasi:io/streams::[method]output-stream.blocking-write-and-flush", method(outputStreamResource, h.streamWrite))
 	serve(m, wasiP2, "wasi:io/streams::[method]output-stream.write", method(outputStreamResource, h.streamWrite))
@@ -661,6 +706,12 @@ func lowerResult(c *interp.CanonCaller, ret uint64, v canon.Value, buildErr erro
 // `self` arrives lent (`method`, ADR 0117): a handle this instance does not hold, or one naming another
 // type, traps before this runs. It was a lookup in a map every instance of the Host shared, and an unknown
 // handle was refused as a link error.
+//
+// **A write to a writer that can block is one `Close` can end** (contract §5 H-3; ADR 0159, grave #1502's gap 1):
+// it is made through the output's stream, inside a blocking excursion that waits on the agent's context
+// (`(*stdioOut).writeOffAgent`). It called the writer here, on the agent's goroutine and outside any excursion, so a
+// stdout that never accepted held `Close` to the core instance's bound, and held a `Stop` too (H-1). A writer that
+// cannot block is still written here.
 func (h *Host) streamWrite(res *hostResources, c *interp.CanonCaller, self *outputStream, args []interp.Value) ([]interp.Value, error) {
 	if len(args) != 3 {
 		return nil, fmt.Errorf("component: stream write: got %d core args, want 4 (self, ptr, len, ret)", len(args)+1)
@@ -668,7 +719,6 @@ func (h *Host) streamWrite(res *hostResources, c *interp.CanonCaller, self *outp
 	ptr := uint64(uint32(args[0].Bits))
 	n := uint64(uint32(args[1].Bits))
 	ret := uint64(uint32(args[2].Bits))
-	w := self.w
 	// **Through the codec, which this function's doc comment already claimed** (#903). It read raw bytes
 	// with `c.Read` and said it lifted "the list<u8> from the bound memory (canon load over u8)" — a
 	// comment naming one mechanism while the code embodied another, and the reason it could say so with a
@@ -682,7 +732,7 @@ func (h *Host) streamWrite(res *hostResources, c *interp.CanonCaller, self *outp
 	if err != nil {
 		return nil, fmt.Errorf("component: stream write: reading contents: %w", err)
 	}
-	if _, werr := w.Write(buf); werr != nil {
+	if werr := self.out.write(c, buf); werr != nil {
 		// The error is minted in the calling instance's table, an own the guest drops or debug-strings.
 		own := canon.Own(errorResource.rt, uint32(res.mint(errorResource, werr)))
 		se, serr := canon.Variant(streamErrorType(), "last-operation-failed", &own)
@@ -813,9 +863,22 @@ func (h *Host) getArguments(c *interp.CanonCaller, args []interp.Value) ([]inter
 // result<list<u8>, stream-error>, flattened to (self, len, ret). It reads up to `len` bytes from the
 // stream `self` names, the host stdin, **through the blocking excursion** (§5 H-1/H-3,
 // `CanonCaller.Blocking`), then — after the wake, never while blocked — lowers the result: Ok(list<u8>)
-// when bytes were read, Err(closed) at EOF (the stream-error variant's `closed` case, no payload). The read
-// is interruptible: Close cancels it. `self` stays lent across the read, so a drop of it from another agent
-// meanwhile traps rather than freeing the stream under the read (ADR 0117).
+// when bytes were read, Err(closed) at EOF (the stream-error variant's `closed` case, no payload). `self` stays
+// lent across the read, so a drop of it from another agent meanwhile traps rather than freeing the stream under the
+// read (ADR 0117).
+//
+// **The read is one `Close` can end** (contract §5 H-3; ADR 0159, grave #1502's gap 4). It is made through the
+// Host's read stream over its stdin (`wasi.ReadStream`, preview 1's `fd_read` mechanism, ADR 0157), whose wait
+// selects on the agent's context: a source that can block is read on a goroutine of its own, never ahead of what the
+// call asked for, and a cancelled read's bytes are kept for the next. It read the source directly inside the
+// excursion, which made the agent safe for a `Stop` (H-1) and not for a shutdown, so a stdin that never delivered
+// held `Close` to the core instance's bound.
+//
+// NEUTER, run (2026-12-04, darwin/arm64): read the Host's stdin directly inside the excursion, as the base did, and the
+// root package's TestCloseEndsAComponentParkedReadingAStdinThatNeverDelivers fails with "Close took 10.202s, more than
+// 5.2s: it outwaited the parked call rather than ending it (contract §5 H-3)" and "the parked call had not returned
+// 30s after Close: the teardown did not end it (contract §5 H-3)". Read through the stream with
+// `context.Background()`, a context no teardown cancels, and it fails so too, at 10.203s.
 func (h *Host) blockingRead(_ *hostResources, c *interp.CanonCaller, self *inputStream, args []interp.Value) ([]interp.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("component: blocking-read: got %d core args, want 3 (self, len, ret)", len(args)+1)
@@ -829,27 +892,21 @@ func (h *Host) blockingRead(_ *hostResources, c *interp.CanonCaller, self *input
 		n = readCap
 	}
 	var data []byte
-	if self.r != nil && n > 0 {
-		buf := make([]byte, n)
-		var m int
-		var rerr error
-		// A direct blocking read inside the blocked excursion — the shape p1's `fd_read` uses (no engine
-		// goroutine, so no new concurrency to authorise). enterBlocked marks the agent at a safepoint for
-		// the read's duration (H-1: a Stop completes while it is parked), and the wake's poll ends it on
-		// Close (H-3) once the read returns. A reader that never returns was p1's own limitation, not this
-		// slice's to lift; a mid-read-cancellable read would be a goroutine site behind its own decision.
-		// Preview 1 lifted it for its stdin (ADR 0157) and its FIFOs (ADR 0158), and this read keeps it: ADR
-		// 0158's census (`TestEveryBlockingHostCallIsInterruptibleByShutdown`) records it as a gap.
-		if err := c.Blocking(func() error {
-			m, rerr = self.r.Read(buf)
-			if rerr != nil && rerr != io.EOF {
-				return rerr
-			}
-			return nil
-		}); err != nil {
+	if self.in != nil && n > 0 {
+		// A panic of the reader's `Read` is re-raised once the excursion has closed, as `writeOffAgent`'s is.
+		var raised any
+		err := c.Blocking(func() error {
+			defer func() { raised = recover() }()
+			var rerr error
+			data, _, rerr = self.in.Read(c.Context(), uint32(n))
+			return rerr
+		})
+		if raised != nil {
+			panic(raised)
+		}
+		if err != nil {
 			return nil, err
 		}
-		data = buf[:m]
 	}
 
 	// result<list<u8>, stream-error>, lowered through the codec (#724): Ok(list<u8>) when bytes were

@@ -104,3 +104,7 @@ On darwin/arm64, in the worktree of #1374's branch. The readings were committed 
 ## Rollback
 
 `Host.Preopens` ignored, with `get-directories` an empty list again: no descriptor can be minted, so every method is unreachable, and the tree is as it was before E1a.
+
+## Postscript, 2026-12-04 — a FIFO's open-at is one Close ends, and this is a pointer
+
+[ADR 0159](0159-a-components-stdio-writes-stdin-read-and-fifo-open-wait-on-the-agents-context-through-preview-1s-streams-and-a-sync-subtask-cancel-waits-on-it-too-so-close-ends-every-component-host-wait.md) makes the last of the Named limits one `Close` reaches ([#1502](https://github.com/scttfrdmn/burroughs/issues/1502)'s gap 3). An `open-at` whose target `Stat`s as neither a regular file, a directory nor missing, a FIFO, a device or a socket, is opened on preview 1's open goroutine (`wasi.OpenOffAgent`, ADR 0158), inside a blocking excursion that waits on the agent's context. A FIFO opened for reading still waits for a writer, as wasmtime 49.0.3's does, so the behaviour is the one named above; what changed is that a teardown ends the wait, and that a stop-the-world does not wait for it, since the excursion marks the agent blocked. The first of the Named limits stands for every other filesystem call. The text above is unchanged, as the record.

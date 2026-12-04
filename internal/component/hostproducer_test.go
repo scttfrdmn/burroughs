@@ -300,7 +300,9 @@ func TestAWritersDropUnlinksItsReader(t *testing.T) {
 	t.Run("write-via-stream after the drop resolves its future", func(t *testing.T) {
 		p := newPair(t)
 		call(t, p, streamDropWritable, p.wi)
-		fi := call(t, p, func(h *asyncHandles, _ *elemType) interp.CanonFunc { return writeViaStreamTo(io.Discard, h) }, p.ri)
+		fi := call(t, p, func(h *asyncHandles, _ *elemType) interp.CanonFunc {
+			return writeViaStreamTo(newStdioOut(io.Discard), h)
+		}, p.ri)
 		p.h.mu.Lock()
 		fe, _ := handleAt[*readableFutureEnd](p.h, fi)
 		resolved := fe != nil && fe.resolved && fe.result == copyCompleted

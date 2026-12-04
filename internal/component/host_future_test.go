@@ -49,7 +49,7 @@ func TestWriteViaStreamCompletionWritesOnlyItsPayloadsBytes(t *testing.T) {
 	async := newAsyncHandles()
 	re := &readableStreamEnd{state: copyStateIdle, elem: byteElem} // a stream<u8> end stream.new mints (#1367's lift)
 	ri := async.addLocked(re)
-	ret, err := writeViaStream(io.Discard)(async)(cc, []interp.Value{interp.I32(int32(ri))})
+	ret, err := writeViaStream(newStdioOut(io.Discard))(async)(cc, []interp.Value{interp.I32(int32(ri))})
 	if err != nil {
 		t.Fatalf("write-via-stream: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestWriteViaStreamResolvesAtTheWritersDrop(t *testing.T) {
 	packed := uint64(ret[0].Int64())
 	ri, wi := int32(packed&0xffffffff), int32(packed>>32)
 	var out bytes.Buffer
-	ret, err = writeViaStream(&out)(h)(cc, []interp.Value{interp.I32(ri)})
+	ret, err = writeViaStream(newStdioOut(&out))(h)(cc, []interp.Value{interp.I32(ri)})
 	if err != nil {
 		t.Fatalf("write-via-stream: %v", err)
 	}

@@ -138,8 +138,30 @@ func (e *writableStreamEnd) completeWriteLocked(progress uint32, r copyResult) {
 // end's type, its state, then the buffer. A write on an end that is not IDLE is a trap
 // (def:copy:"trap_if(end.state != End.State.IDLE)"); it was a Go error. Before ADR 0124 the write had no element and
 // none of these checks, so a `stream<u32>` write copied a count of bytes (#1275).
+//
+// **A host consumer's write that can wait outside the engine is made after the lock is released** (ADR 0159, grave
+// #1502's gap 2). The copy hands such a consumer's sink the bytes, which it keeps, and the call writes them once
+// `streamWriteLocked` has returned, inside a blocking excursion: a `Write` that never returned, made under the lock,
+// hung `Close`, whose first step takes it.
 func streamWrite(h *asyncHandles, elem *elemType) interp.CanonFunc {
+	locked := streamWriteLocked(h, elem)
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
+		var owed func(*interp.CanonCaller) error
+		vals, err := locked(c, args, &owed)
+		if err != nil || owed == nil {
+			return vals, err
+		}
+		if err := owed(c); err != nil {
+			return nil, err
+		}
+		return vals, nil
+	}
+}
+
+// streamWriteLocked is `stream.write` under the instance's lock. A host-first copy into a consumer that keeps its bytes
+// sets owed to the write the call still owes them.
+func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCaller, args []interp.Value, owed *func(*interp.CanonCaller) error) ([]interp.Value, error) {
+	return func(c *interp.CanonCaller, args []interp.Value, owed *func(*interp.CanonCaller) error) ([]interp.Value, error) {
 		if len(args) < 3 {
 			return nil, fmt.Errorf("component: stream.write: got %d args, want (i, ptr, n)", len(args))
 		}
@@ -220,6 +242,7 @@ func streamWrite(h *asyncHandles, elem *elemType) interp.CanonFunc {
 			e.conn.armLocked(progress, copyCompleted)
 			e.completeWriteLocked(progress, copyCompleted)
 			ev, _ := e.pendingEventLocked()
+			*owed = e.conn.owesLocked()
 			return []interp.Value{interp.I32(int32(ev.p2))}, nil
 		}
 		// Guest-first: no reader yet. Park the write and return BLOCKED.
@@ -285,8 +308,21 @@ type readableStreamEnd struct {
 	// fires when the read resolves, so the consumer can finish (write to stdout, resolve its future).
 	hostSink       func([]byte) error
 	onHostComplete func(result copyResult)
+	// hostOwes, when set, is a host consumer whose sink only keeps the bytes it is handed, because writing them can
+	// wait outside the engine (ADR 0159): write-via-stream's over a stdout or stderr that can block. The copy's caller
+	// asks it, under the lock, for the write it owes (`owesLocked`), and makes that write after releasing the lock.
+	hostOwes func() func(*interp.CanonCaller) error
 	// elem is the stream's element (ADR 0124), the writable end's: stamped at the mint with it.
 	elem *elemType
+}
+
+// owesLocked is the write a copy into this end left its caller to make with the lock released, or nil: always nil
+// unless the end's host consumer keeps its bytes (`hostOwes`). Caller holds mu.
+func (e *readableStreamEnd) owesLocked() func(*interp.CanonCaller) error {
+	if e.hostOwes == nil {
+		return nil
+	}
+	return e.hostOwes()
 }
 
 // pendingEventLocked delivers the read's (STREAM_READ, index, result|progress<<4) event once and, on

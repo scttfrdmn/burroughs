@@ -47,7 +47,12 @@ type hostWaitRow struct {
 	// ends are the channels, other than a context's `Done` and `abort`, that engine shutdown closes, for a component
 	// `ctx` row.
 	ends []string
-	why  string
+	// via is the declaration of package `wasi` a component `ctx` row's excursion waits through, keyed as the preview-1
+	// walk keys it (`(*ReadStream).Read`, `OpenOffAgent`). Required of a `ctx` row whose excursion has no select of its
+	// own: the excursion must call it, and the preview-1 walk from it must reach a select on a context's `Done` (ADR
+	// 0159).
+	via string
+	why string
 	// witness names the test that parks the call and watches `Close` end it, for a preview-1 row that can park.
 	witness string
 	// gap is a case the row's mechanism does not reach. Required of a `none` row, and allowed of any.
@@ -100,12 +105,18 @@ var (
 //     agent runs outside an excursion is a wait H-1's mark does not cover either.
 //
 // It fails on a declaration with a site and no row, a row with no site, and a site count that differs. A `ctx` row's
-// every `select` has a case on a context's `Done`, on `abort` or on a channel the row names; a `none` row says its gap.
+// every `select` has a case on a context's `Done`, on `abort` or on a channel the row names; a `ctx` row whose excursion
+// has no select names the preview-1 declaration it waits through (`via`), which the excursion calls and whose preview-1
+// walk reaches a select on a context's `Done`; a `none` row says its gap.
 //
 // # What it cannot see, stated before it runs
 //
 //   - **A component wait reached through a call**, other than inside the excursion: the component family is lexical,
-//     so a helper an excursion calls is its own declaration's row, by its own kind. The preview-1 family walks calls.
+//     so a helper an excursion calls is its own declaration's row, by its own kind. The preview-1 family walks calls,
+//     and a `via` borrows its walk for the one package it is named in.
+//   - **Which of a `via`'s selects the wait is.** The walk asks that one select it reaches is on a context's `Done`, as
+//     a preview-1 `ctx` row's does: a stream whose turn is taken on its context and whose outcome is waited on without
+//     it would pass, and the witness is what runs the wait.
 //   - **What a site's receiver is at run time.** A `Read` on an `*os.File` waits or not by the file's kind, which is
 //     why the rows say which kinds reach which site.
 //
@@ -132,7 +143,7 @@ func TestEveryBlockingHostCallIsInterruptibleByShutdown(t *testing.T) {
 	})
 	t.Run("component", func(t *testing.T) {
 		p := parseHostPackage(t, "component", 500)
-		if errs := checkComponentWaits(t, p, componentWaitCensus()); len(errs) != 0 {
+		if errs := checkComponentWaits(t, p, parseHostPackage(t, "wasi", 100), componentWaitCensus()); len(errs) != 0 {
 			t.Error(strings.Join(errs, "\n"))
 		}
 	})
@@ -252,8 +263,9 @@ func preview1WaitCensus() map[string]hostWaitRow {
 
 // componentWaitCensus is the component family's rows, keyed by file and declaration.
 //
-// The `none` rows are the component path's own copies of #1499's two cases, read from the code and not run (ADR 0158,
-// Not decided here): a stdio write, and an open of a FIFO in a grant, each on the agent's goroutine.
+// No row is `none`. The five that were, a stdio write in each WASI version, a WASI 0.2 stdin read, an open of a FIFO
+// in a grant, and a sync `subtask.cancel` by a waiter with no abort, are repaired by ADR 0159 (grave #1502), each with
+// a witness that parks the call and watches `Close` end it.
 func componentWaitCensus() map[hostWaitKey]hostWaitRow {
 	cm := func(file, decl string) hostWaitKey { return hostWaitKey{"internal/component/" + file, decl} }
 	host := func(why string, sites map[string]int) hostWaitRow {
@@ -264,9 +276,6 @@ func componentWaitCensus() map[hostWaitKey]hostWaitRow {
 	}
 	ctxAbort := "the excursion selects on the context, which Close cancels, and on the waiting Thread's abort, which " +
 		"Close closes (killParked)"
-	subtaskGap := "suspending hands a waiter that holds no run slot no abort, a core-level Invoke that bypasses the " +
-		"component (ADR 0073's population), and then only the callee's hand-back or subtaskCancelBound, 30 s, ends " +
-		"the wait, where Close waits 10 s"
 	return map[hostWaitKey]hostWaitRow{
 		// Waits inside a blocking excursion: the canon built-ins'.
 		cm("async_future.go", "(*asyncHandles).awaitFutureCopy"): {
@@ -290,13 +299,14 @@ func componentWaitCensus() map[hostWaitKey]hostWaitRow {
 			sites: map[string]int{"select [<-call.wake | <-abort | <-h.lock.wait()]": 1},
 		},
 		cm("async_subtask.go", "subtaskCancel"): {
-			class: waitCtx, why: "subtask.cancel's two waits for a callee's hand-back: the Thread's abort, which Close " +
-				"closes (killParked), and subtaskCancelBound",
+			class: waitCtx, why: "subtask.cancel's two waits for a callee's hand-back: " + ctxAbort + ", and " +
+				"subtaskCancelBound. A waiter that holds no run slot, a core-level Invoke that bypasses the component " +
+				"(ADR 0073's population), has no abort, and its context is what Close reaches (ADR 0159)",
 			sites: map[string]int{
-				"select [<-x.done | <-abort | <-h.lock.wait() | <-time.After(subtaskCancelBound)]": 1,
-				"select [<-wake | <-abort | <-h.lock.wait() | <-time.After(subtaskCancelBound)]":   1,
+				"select [<-x.done | <-c.Context().Done() | <-abort | <-h.lock.wait() | <-time.After(subtaskCancelBound)]": 1,
+				"select [<-wake | <-c.Context().Done() | <-abort | <-h.lock.wait() | <-time.After(subtaskCancelBound)]":   1,
 			},
-			gap: subtaskGap,
+			witness: "TestCloseEndsASyncSubtaskCancelWhoseHostNeverResolves",
 		},
 		cm("cmsched.go", "(*cmScheduler).giveBack"): {
 			class: waitCtx, ends: []string{"s.stop", "self.kill"},
@@ -305,37 +315,49 @@ func componentWaitCensus() map[hostWaitKey]hostWaitRow {
 			sites: map[string]int{"select [s.back <- | <-s.stop]": 1, "select [<-self.resume | <-self.kill]": 1},
 		},
 		cm("host.go", "(*Host).blockingRead"): {
-			class: waitNone, sites: map[string]int{"self.r.Read": 1},
-			why: "WASI 0.2's input-stream.blocking-read reads the host's stdin directly inside the excursion, so " +
-				"Close is reached only at the excursion's poll after the Read returns (CanonCaller.Blocking's doc)",
-			gap: "a WASI 0.2 stdin that never delivers holds Close: preview 1's case before ADR 0157",
+			class: waitCtx, via: "(*ReadStream).Read", sites: map[string]int{"self.in.Read": 1},
+			why: "WASI 0.2's input-stream.blocking-read reads through preview 1's read stream (ADR 0157): a stdin " +
+				"that can block is read on the stream's own goroutine, and the excursion waits on the outcome and on " +
+				"the agent's context, which Close cancels, so the excursion's poll ends the agent (ADR 0159). An " +
+				"in-memory stdin or a regular file is read inline: memory or a disk",
+			witness: "TestCloseEndsAComponentParkedReadingAStdinThatNeverDelivers",
+		},
+		cm("hoststdio.go", "(*stdioOut).writeOffAgent"): {
+			class: waitCtx, via: "(*WriteStream).Write", sites: map[string]int{"o.stream.Write": 1},
+			why: "a stdio write whose writer can block, WASI 0.2's output-stream write or WASI 0.3's write-via-stream " +
+				"sink, is made through preview 1's write stream (ADR 0158) inside an excursion, with the instance's " +
+				"lock released: the write runs on the stream's own goroutine, and the excursion waits on the outcome " +
+				"and on the agent's context, which Close cancels (ADR 0159)",
+			witness: "TestCloseEndsAComponentParkedWritingAStdoutThatNeverAccepts",
+		},
+		cm("hostfs.go", "(*fsDescriptor).openFileOffAgent"): {
+			class: waitCtx, via: "OpenOffAgent", sites: map[string]int{"d.dir.OpenFile": 1},
+			why: "open-at's open of a target that can block, a FIFO, a device or a socket, runs on preview 1's open " +
+				"goroutine (ADR 0158), and the excursion waits on the outcome and on the agent's context, which Close " +
+				"cancels (ADR 0159)",
+			witness: "TestCloseEndsAComponentParkedOpeningAFIFO",
 		},
 
-		// Agent waits outside an excursion.
-		cm("host.go", "(*Host).streamWrite"): {
-			class: waitNone, sites: map[string]int{"w.Write": 1},
-			why: "WASI 0.2's output-stream write calls the stream's writer, the host's Stdout or Stderr, on the " +
-				"agent's goroutine, outside any excursion",
-			gap: "a WASI 0.2 stdout or stderr whose Write never returns holds Close, outside any blocking " +
-				"excursion: preview 1's fd_write before ADR 0158",
-		},
-		cm("host.go", "writeViaStreamTo"): {
-			class: waitNone, sites: map[string]int{"w.Write": 1},
-			why: "WASI 0.3's write-via-stream registers a host sink that calls the host's Stdout or Stderr; " +
-				"driveStreamCopyLocked calls it on the goroutine that completes the copy, a guest's stream.write, " +
-				"under the instance's lock",
-			gap: "a WASI 0.3 stdout or stderr whose Write never returns holds Close, outside any blocking " +
-				"excursion: preview 1's fd_write before ADR 0158",
-		},
+		// Inline: the write, the open or the read cannot wait on a peer.
+		cm("hoststdio.go", "(*stdioOut).writeInline"): inline("a stdio writer that cannot block, io.Discard, an "+
+			"in-memory buffer, a regular file, or a SerialWriters pair of two such (wasi.WriterCannotBlock, preview 1's "+
+			"rule, ADR 0158), is written on the agent's goroutine: memory or a disk", map[string]int{"o.w.Write": 1}),
+		cm("hoststdio.go", "(*SerialWriter).Write"): inline("the one lock a Component's stdout and stderr share (ADR "+
+			"0137): an agent writes through it inline only for a pair whose two writers cannot block, and every other "+
+			"pair is written on preview 1's write goroutine (ADR 0159)", map[string]int{"s.w.Write": 1}),
 		cm("hostfs.go", "(*fsDescriptor).openAt"): {
-			class: waitNone, sites: map[string]int{"d.dir.OpenFile": 1, "d.dir.OpenRoot": 1},
-			why: "open-at opens the path inline on the agent's goroutine; its OpenRoot runs only for a file fstat says " +
-				"is a directory",
-			gap: "a FIFO in a grant, opened read-only, waits in the open for a writer and holds Close: ADR 0133's " +
-				"named limit, and preview 1's path_open before ADR 0158",
+			class: waitInline, sites: map[string]int{"d.dir.OpenRoot": 1},
+			why: "open-at's OpenRoot of a file fstat says is a directory, opened from the descriptor's own root",
+			gap: "a directory swapped for a FIFO between the probe's open and this OpenRoot, preview 1's " +
+				"attachDirRoot window (ADR 0158)",
 		},
-
-		// Inline: the open or the read cannot wait on a peer.
+		cm("hostfs.go", "(*fsDescriptor).openFile"): {
+			class: waitInline, sites: map[string]int{"d.dir.OpenFile": 1},
+			why: "an open of a target Stat says is a regular file, a directory or missing (wasi.TargetCannotBlock, " +
+				"preview 1's rule, ADR 0158): anything else is opened off the agent (openFileOffAgent)",
+			gap: "a target swapped for a FIFO between the Stat and the open is opened inline, ADR 0158's window for " +
+				"preview 1's path_open",
+		},
 		cm("hostfs.go", "(*Host).fsReadDirectory"): inline("an open of the descriptor's own directory, \".\"",
 			map[string]int{"d.dir.Open": 1}),
 		cm("hostfs_rest.go", "(*fsDescriptor).sync"): inline("an open of the descriptor's own directory, \".\"",
@@ -872,9 +894,37 @@ func checkPreview1Waits(p *hostPackage, handlers map[string]string, census map[s
 // componentFound is what the component walk finds in one declaration.
 type componentFound struct {
 	sites    map[string]int
-	selects  [][]string // each excursion select's receive cases
-	inBlock  bool       // a site is inside a blocking excursion
-	outBlock bool       // a site is outside one
+	selects  [][]string      // each excursion select's receive cases
+	wasi     map[string]bool // the declarations of package `wasi` an excursion calls, keyed as the preview-1 walk keys them
+	inBlock  bool            // a site is inside a blocking excursion
+	outBlock bool            // a site is outside one
+}
+
+// hostWaitWasiPath is the import path a component excursion's `via` is a declaration of.
+const hostWaitWasiPath = "github.com/scttfrdmn/burroughs/internal/wasi"
+
+// wasiCallee renders a call of package `wasi`'s as the preview-1 walk keys its declaration: `F` for a function, and
+// `(*T).M` or `(T).M` for a method of a receiver the syntax types as one of the package's. Anything else is "".
+func (p *hostPackage) wasiCallee(call *ast.CallExpr, sc, imps map[string]string) string {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	if id, isID := sel.X.(*ast.Ident); isID {
+		if _, shadowed := sc[id.Name]; !shadowed && imps[id.Name] == hostWaitWasiPath {
+			return sel.Sel.Name
+		}
+	}
+	recv := p.typeOf(sel.X, sc)
+	ptr := strings.HasPrefix(recv, "*")
+	pkg, typ, qualified := strings.Cut(strings.TrimPrefix(recv, "*"), ".")
+	if !qualified || imps[pkg] != hostWaitWasiPath {
+		return ""
+	}
+	if ptr {
+		return "(*" + typ + ")." + sel.Sel.Name
+	}
+	return "(" + typ + ")." + sel.Sel.Name
 }
 
 // componentWaits finds every component site: every wait inside a `Blocking` call's arguments, and every call that can
@@ -889,10 +939,11 @@ func componentWaits(p *hostPackage) map[hostWaitKey]*componentFound {
 		sc := p.scopeOf(d)
 		imps := p.imports[p.fileOf[d]]
 		key := hostWaitKey{p.pathOf[d], k}
+		calls := map[string]bool{} // the excursions' calls of package wasi, kept only for a declaration with a site
 		add := func(site string, in bool) {
 			f := out[key]
 			if f == nil {
-				f = &componentFound{sites: map[string]int{}}
+				f = &componentFound{sites: map[string]int{}, wasi: calls}
 				out[key] = f
 			}
 			f.sites[site]++
@@ -918,6 +969,9 @@ func componentWaits(p *hostPackage) map[hostWaitKey]*componentFound {
 					}
 					if site, _ := p.waitSite(n, sc, imps); site != "" {
 						add(site, in)
+					}
+					if callee := p.wasiCallee(n, sc, imps); in && callee != "" {
+						calls[callee] = true
 					}
 				case *ast.SelectStmt:
 					if !in {
@@ -950,7 +1004,8 @@ func componentWaits(p *hostPackage) map[hostWaitKey]*componentFound {
 }
 
 // checkComponentWaits answers every way the component census and the code disagree, and logs the gaps its rows carry.
-func checkComponentWaits(t *testing.T, p *hostPackage, census map[hostWaitKey]hostWaitRow) []string {
+// w is package `wasi`, the package a row's `via` names a declaration of.
+func checkComponentWaits(t *testing.T, p, w *hostPackage, census map[hostWaitKey]hostWaitRow) []string {
 	t.Helper()
 	var errs []string
 	fail := func(format string, a ...any) { errs = append(errs, fmt.Sprintf(format, a...)) }
@@ -983,6 +1038,21 @@ func checkComponentWaits(t *testing.T, p *hostPackage, census map[hostWaitKey]ho
 						"on a channel its row says shutdown closes", k.path, k.decl, strings.Join(cases, " | "))
 				}
 			}
+			switch {
+			case row.via == "" && len(f.selects) == 0:
+				fail("%s's %s is classed ctx, and its excursion has no select of its own and its row names no via: "+
+					"nothing says which wait shutdown reaches", k.path, k.decl)
+			case row.via == "":
+			case !f.wasi[row.via]:
+				fail("%s's %s waits through internal/wasi's %s, its row says, and its excursion does not call it "+
+					"(it calls %v)", k.path, k.decl, row.via, slices.Sorted(maps.Keys(f.wasi)))
+			case w.decls[row.via] == nil:
+				fail("%s's %s waits through internal/wasi's %s, its row says, and internal/wasi declares no %s",
+					k.path, k.decl, row.via, row.via)
+			case len(w.walkFrom(row.via).ctxSelect) == 0:
+				fail("%s's %s waits through internal/wasi's %s, and nothing that reaches selects on a context's Done",
+					k.path, k.decl, row.via)
+			}
 			if f.outBlock {
 				fail("%s's %s is classed ctx, and it has a site outside a blocking excursion, which no select of "+
 					"the excursion's reaches", k.path, k.decl)
@@ -995,6 +1065,10 @@ func checkComponentWaits(t *testing.T, p *hostPackage, census map[hostWaitKey]ho
 			}
 		default:
 			fail("%s's %s row has class %q, which is none of ctx, inline, poll, host, none", k.path, k.decl, row.class)
+		}
+		if row.via != "" && row.class != waitCtx {
+			fail("%s's %s row is classed %s and names a via, which only a ctx row waits through", k.path, k.decl,
+				row.class)
 		}
 		if row.why == "" {
 			fail("%s's %s row says nothing about why", k.path, k.decl)
@@ -1117,13 +1191,14 @@ func TestTheHostWaitCensusFailsOnAnUnlistedSite(t *testing.T) {
 	}
 
 	cp := parseHostPackage(t, "component", 500)
-	if errs := checkComponentWaits(t, cp, componentWaitCensus()); len(errs) != 0 {
+	if errs := checkComponentWaits(t, cp, p, componentWaitCensus()); len(errs) != 0 {
 		t.Fatalf("the unmutated component census fails, so no mutation below is attributable:\n%s",
 			strings.Join(errs, "\n"))
 	}
 	openAt := hostWaitKey{"internal/component/hostfs.go", "(*fsDescriptor).openAt"}
 	giveBack := hostWaitKey{"internal/component/cmsched.go", "(*cmScheduler).giveBack"}
 	blockingRead := hostWaitKey{"internal/component/host.go", "(*Host).blockingRead"}
+	writeOffAgent := hostWaitKey{"internal/component/hoststdio.go", "(*stdioOut).writeOffAgent"}
 	for _, m := range []struct {
 		name   string
 		mutate func(map[hostWaitKey]hostWaitRow)
@@ -1140,14 +1215,73 @@ func TestTheHostWaitCensusFailsOnAnUnlistedSite(t *testing.T) {
 		}, "its select [<-self.resume | <-self.kill] has no case on a context's Done, on abort, or on a channel"},
 		{"a none row with no gap", func(c map[hostWaitKey]hostWaitRow) {
 			row := c[blockingRead]
-			row.gap = ""
+			row.class, row.via, row.gap = waitNone, "", ""
 			c[blockingRead] = row
 		}, "(*Host).blockingRead is classed none and says no gap"},
+		{"a ctx row whose excursion has no select and no via", func(c map[hostWaitKey]hostWaitRow) {
+			row := c[blockingRead]
+			row.via = ""
+			c[blockingRead] = row
+		}, "(*Host).blockingRead is classed ctx, and its excursion has no select of its own and its row names no via"},
+		{"a via the excursion does not call", func(c map[hostWaitKey]hostWaitRow) {
+			row := c[writeOffAgent]
+			row.via = "(*ReadStream).Read"
+			c[writeOffAgent] = row
+		}, "(*stdioOut).writeOffAgent waits through internal/wasi's (*ReadStream).Read, its row says, and its " +
+			"excursion does not call it"},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			c := componentWaitCensus()
 			m.mutate(c)
-			expect(t, checkComponentWaits(t, cp, c), m.want)
+			expect(t, checkComponentWaits(t, cp, p, c), m.want)
 		})
 	}
+
+	// A via whose preview-1 walk reaches no select on a context's Done: package wasi replaced by a synthetic one whose
+	// three vias are declared, and whose `(*ReadStream).Read` waits on its context or not.
+	t.Run("a via that reaches no context select", func(t *testing.T) {
+		parse := func(read string) *hostPackage {
+			dir := t.TempDir()
+			src := strings.Replace(hostWaitSyntheticVias, "{{read}}", read, 1)
+			if err := os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return parseHostPackageAt(t, dir, "synthetic", 3)
+		}
+		if errs := checkComponentWaits(t, cp, parse("select {\n\tcase <-ctx.Done():\n\t}"),
+			componentWaitCensus()); len(errs) != 0 {
+			t.Fatalf("the synthetic package whose vias each wait on a context fails, so the mutation below asks "+
+				"nothing:\n%s", strings.Join(errs, "\n"))
+		}
+		expect(t, checkComponentWaits(t, cp, parse("select {}"), componentWaitCensus()),
+			"(*Host).blockingRead waits through internal/wasi's (*ReadStream).Read, and nothing that reaches selects "+
+				"on a context's Done")
+	})
 }
+
+// hostWaitSyntheticVias is a package wasi that declares the component census's three vias, with the body of
+// `(*ReadStream).Read` that `{{read}}` stands for.
+const hostWaitSyntheticVias = `package wasi
+
+import "context"
+
+type ReadStream struct{}
+
+type WriteStream struct{}
+
+func (s *ReadStream) Read(ctx context.Context) {
+	{{read}}
+}
+
+func (s *WriteStream) Write(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	}
+}
+
+func OpenOffAgent(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	}
+}
+`
