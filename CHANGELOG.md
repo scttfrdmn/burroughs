@@ -318,7 +318,12 @@ cut only on Scott's separate word.
     FIFO between `path_open`'s `Stat` and its open is opened inline. **The component path has the same two cases**,
     recorded in the census as gaps and not repaired: WASI 0.2's and 0.3's stdout and stderr writes, WASI 0.3's
     `open-at` of a FIFO, WASI 0.2's `blocking-read` of stdin, and `subtask.cancel`'s wait for a waiter with no run
-    slot.
+    slot. They are grave [#1502](https://github.com/scttfrdmn/burroughs/issues/1502).
+  - **The cost, measured** (janus.local, pueue task 308, `internal/wasi/writebench`, every forecast held): a write to
+    an inline writer costs about 50 ns more, and one to a pipe costs 1.1 µs more from `_start` (+66%) and 6.8 µs more
+    from a spawned thread (×4.4), which pays an OS thread's park and wake. A write-behind queue that would buy the last
+    back, at the price of reporting a write's error one call late, is
+    [#1503](https://github.com/scttfrdmn/burroughs/issues/1503).
   - **Witnesses:** `TestCloseEndsAThreadParkedWritingAStdoutThatNeverAccepts`, `TestCloseEndsAThreadParkedOnAFIFO`
     (an open and a read), `TestACancelledWriteFinishesBeforeTheNextWriteStarts`,
     `TestOnlyAWriterThatCannotBlockIsWrittenOnTheAgentsGoroutine` and
