@@ -3,6 +3,7 @@
 package wasi
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/scttfrdmn/burroughs/internal/interp"
@@ -56,8 +58,8 @@ const (
 // is no path to resolve, so the surface has nothing to check and the answer has to be recorded here.
 // Hence `writable` below, which is the engine's first capability carried by an fd's provenance.
 type fdEntry struct {
-	stdin   *stdinStream // stdin (fd 0), a read of which `Close` can end (ADR 0157)
-	writer  io.Writer    // stdout / stderr (fd 1, 2)
+	in      *readStream  // stdin (fd 0), or an opened file that can block: a read `Close` can end (ADR 0157, 0158)
+	out     *writeStream // stdout / stderr (fd 1, 2), or a writable opened file: a write `Close` can end (ADR 0158)
 	preopen *preopenDir  // a granted directory (fd 3..)
 	file    *os.File     // an opened file
 
@@ -136,9 +138,9 @@ type preopenDir struct {
 // fails the run — the embedder named something the guest cannot be given.
 func (h *host) initFDs(preopens []Preopen) error {
 	h.fds = map[uint32]*fdEntry{
-		0: {stdin: h.stdin},
-		1: {writer: h.stdout},
-		2: {writer: h.stderr},
+		0: {in: h.stdin},
+		1: {out: h.stdout},
+		2: {out: h.stderr},
 	}
 	fd := uint32(3)
 	for _, p := range preopens {
@@ -326,6 +328,16 @@ func errnoForPathErrorOn(err error, goos string) uint16 {
 // (read-only surface), resolves the path with the escape check, opens `O_RDONLY`, and hands back a new
 // fd. Signature (`typenames.witx` path_open): fd, dirflags, path, path_len, oflags, fs_rights_base
 // (i64), fs_rights_inheriting (i64), fdflags, opened_fd_ptr → errno.
+//
+// **An open that can wait is one `Close` can end** (contract §5 H-3; [ADR 0158], grave [#1499]). A FIFO's
+// read-only open waits in the open system call for a writer, so a target that `Stat`s as neither a regular
+// file nor a directory is opened by `openOffAgent`, which waits on the open and on the call's context, and
+// the opened file gets a read stream (and a write stream, if writable) for the same reason (`attachStreams`).
+// wasmtime 49.0.3 accepts the open too, and its read-only open waits for a writer as this one does: the
+// reading, with its invocation, is ADR 0158's.
+//
+// [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
+// [#1499]: https://github.com/scttfrdmn/burroughs/issues/1499
 func (h *host) pathOpen(c *interp.Caller, args []interp.Value) ([]interp.Value, error) {
 	dir := h.dirAt(u32(args, 0))
 	if dir == nil {
@@ -364,14 +376,23 @@ func (h *host) pathOpen(c *interp.Caller, args []interp.Value) ([]interp.Value, 
 		if oflags&oflagExcl != 0 {
 			flag |= os.O_EXCL
 		}
-		f, err := root.OpenFile(guestPath, flag, 0o600)
+		fi, serr := root.Stat(guestPath)
+		f, intr, err := openTarget(c.Context(), fi, serr, func() (*os.File, error) {
+			return root.OpenFile(guestPath, flag, 0o600)
+		})
+		if intr {
+			return ret(errIntr), nil
+		}
 		if err != nil {
 			return ret(errnoForPathError(err)), nil
 		}
 		// `hostPath` is informational for a regular file (`fd_readdir` is the consumer that needs it),
 		// and it is joined rather than resolved for the same reason the open was: the file may have just
 		// been created, and a resolver that requires existence is the wrong tool on this path.
-		fd := h.addFD(&fdEntry{file: f, hostPath: filepath.Join(dir.hostRoot, guestPath), writable: true})
+		entry := &fdEntry{file: f, hostPath: filepath.Join(dir.hostRoot, guestPath), writable: true}
+		ofi, oerr := f.Stat()
+		attachStreams(entry, ofi, oerr)
+		fd := h.addFD(entry)
 		if we := mWriteU32(c, u32(args, 8), fd); we != errSuccess {
 			_ = f.Close()
 			h.dropFD(fd)
@@ -384,12 +405,19 @@ func (h *host) pathOpen(c *interp.Caller, args []interp.Value) ([]interp.Value, 
 	if e != errSuccess {
 		return ret(e), nil
 	}
-	f, err := os.Open(hostPath) // O_RDONLY
+	fi, serr := os.Stat(hostPath)
+	f, intr, err := openTarget(c.Context(), fi, serr, func() (*os.File, error) {
+		return os.Open(hostPath) // O_RDONLY
+	})
+	if intr {
+		return ret(errIntr), nil
+	}
 	if err != nil {
 		return ret(errnoForPathError(err)), nil
 	}
-	fi, serr := f.Stat()
-	entry := &fdEntry{file: f, hostPath: hostPath, isDir: serr == nil && fi.IsDir()}
+	ofi, oerr := f.Stat()
+	entry := &fdEntry{file: f, hostPath: hostPath, isDir: oerr == nil && ofi.IsDir()}
+	attachStreams(entry, ofi, oerr)
 	attachDirRoot(entry, dir, guestPath)
 	fd := h.addFD(entry)
 	if e := mWriteU32(c, u32(args, 8), fd); e != errSuccess {
@@ -834,6 +862,119 @@ func (h *host) fdPwrite(c *interp.Caller, args []interp.Value) ([]interp.Value, 
 		return ret(e), nil
 	}
 	return ret(errSuccess), nil
+}
+
+// targetCannotBlock reports whether `path_open`'s target can be opened on the agent's goroutine ([ADR 0158], option
+// α): a regular file or a directory, as `Stat` reported it before the open, or a target `Stat` could not read, which
+// is a scratch grant's create or an open that fails as the `Stat` did. A FIFO, a device or a socket can wait in the
+// open system call, so it is opened by `openOffAgent`.
+//
+// **A target swapped between the `Stat` and the open is opened as the `Stat` classed it**, so a host process that
+// replaces a regular file in a granted directory with a FIFO in that window parks the open where `Close` cannot reach
+// it. The guest cannot make the swap: preview 1 creates only regular files and directories here, and `path_symlink`
+// is refused. Closing the window needs `O_NONBLOCK` on the open, which ADR 0158 declines for its costs.
+//
+// NEUTER, run (2026-12-04, darwin/arm64): return false for every target, and
+// TestOnlyATargetThatCannotBlockIsOpenedOnTheAgentsGoroutine fails in its three inline rows, "a regular file is opened
+// on a goroutine of its own, and its open cannot wait: the hop is paid for nothing" and likewise for a directory and a
+// missing path. Return true for every target, the defect, and it fails in its FIFO and device rows, "a FIFO is opened
+// on the agent's goroutine, and its open can wait: Close could not end it (contract §5 H-3)", and the root package's
+// TestCloseEndsAThreadParkedOnAFIFO fails in its open row with "_start never began waiting in path_open within 30s":
+// the open parks inline, where nothing marks the place. Its read row passes, since its writer lets the inline open
+// return and the opened FIFO still gets its read stream.
+//
+// [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
+func targetCannotBlock(fi os.FileInfo, statErr error) bool {
+	if statErr != nil {
+		return true
+	}
+	return fi.Mode().IsRegular() || fi.IsDir()
+}
+
+// openTarget opens `path_open`'s target with open: on the agent's goroutine when the target cannot block its open
+// (`targetCannotBlock`), and otherwise through `openOffAgent`. interrupted reports a call the context ended, which
+// answers `errIntr`.
+func openTarget(ctx context.Context, fi os.FileInfo, statErr error, open func() (*os.File, error)) (f *os.File, interrupted bool, err error) {
+	if targetCannotBlock(fi, statErr) {
+		f, err = open()
+		return f, false, err
+	}
+	return openOffAgent(ctx, open)
+}
+
+// openOffAgent runs open on a goroutine of its own and waits for its outcome or for ctx to end ([ADR 0158]).
+//
+// # The goroutine
+//
+// It is authorised by ADR 0158 in `internal/testenv`'s census (`TestEveryEngineGoroutineIsAtASiteADecisionAuthorises`).
+// It runs the open, an `os.Open` or an `os.Root.OpenFile` of a path the call has already resolved, and touches no guest
+// memory and no part of the host: it holds open's closure and the one-slot channel. It ends when the open returns,
+// which for a FIFO no writer ever opens is never, and it keeps an OS thread in the open system call meanwhile.
+//
+// **Exactly one of the call and the goroutine owns the opened file**, decided by one compare-and-swap each: the
+// goroutine's when the open returns, the call's when its context ends. A goroutine that wins sends the file, and the
+// call takes it, or closes it if its context ended in the meantime. A call that wins answers interrupted, and the
+// goroutine closes what it later opens, because no call is left to take it. No lock is held across the channel.
+//
+// NEUTER, run (2026-12-04, darwin/arm64): the context's arm on a channel that never fires, and the root package's
+// TestCloseEndsAThreadParkedOnAFIFO fails in its open row after 10s with "Close = burroughs: Close tore down with calls
+// still cancelling: … 1 thread(s) still live: thread 1 (1 caller(s): 1 suspended in a host call or a wait); 1 host
+// call(s) in flight. … want nil: _start is parked in path_open of a FIFO, and contract §5 H-3 says Close MUST
+// interrupt it". Its read row passes, its open never reaching this wait's context arm.
+//
+// [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
+func openOffAgent(ctx context.Context, open func() (*os.File, error)) (f *os.File, interrupted bool, err error) {
+	type opened struct {
+		f   *os.File
+		err error
+	}
+	const waiting, delivered, abandoned = 0, 1, 2
+	var owner atomic.Int32
+	done := make(chan opened, 1)
+	go func() {
+		f, err := open()
+		if !owner.CompareAndSwap(waiting, delivered) {
+			if f != nil {
+				_ = f.Close()
+			}
+			return
+		}
+		done <- opened{f, err}
+	}()
+	offAgentWaits("path_open")
+	select {
+	case o := <-done:
+		return o.f, false, o.err
+	case <-ctx.Done():
+		if owner.CompareAndSwap(waiting, abandoned) {
+			return nil, true, nil
+		}
+		// The open returned first, and its outcome is on its way: taken, and closed, because the call has ended.
+		if o := <-done; o.f != nil {
+			_ = o.f.Close()
+		}
+		return nil, true, nil
+	}
+}
+
+// attachStreams gives an opened file the streams `Close` needs to end a read or a write of it ([ADR 0158]). A file
+// that `Stat`s as neither regular nor a directory, a FIFO or a device, or whose `Stat` failed, gets a read stream, and
+// a writable file of any kind gets a write stream, which writes a regular file inline. A regular file or a directory
+// is read through `readSome` on the agent's goroutine, as before, because its read is a disk's.
+//
+// NEUTER, run (2026-12-04, darwin/arm64): give no file a read stream, as before ADR 0158, and
+// TestOnlyATargetThatCannotBlockIsOpenedOnTheAgentsGoroutine fails with "a FIFO opened read-only has a read stream =
+// false, want true", and the root package's TestCloseEndsAThreadParkedOnAFIFO fails in its read row with "_start never
+// began waiting in fd_read within 30s": the read parks inline, where nothing marks the place.
+//
+// [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
+func attachStreams(entry *fdEntry, fi os.FileInfo, statErr error) {
+	if statErr != nil || (!fi.Mode().IsRegular() && !fi.IsDir()) {
+		entry.in = newReadStream(entry.file)
+	}
+	if entry.writable {
+		entry.out = newWriteStream(entry.file)
+	}
 }
 
 // attachDirRoot gives a newly opened DIRECTORY its own confinement handle, nested inside the grant's.

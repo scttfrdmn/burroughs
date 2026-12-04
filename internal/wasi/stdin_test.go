@@ -36,7 +36,7 @@ func (s *askedSource) Read(p []byte) (int, error) {
 	return copy(p, b), nil
 }
 
-// stdinResult is one `stdinStream.read`'s answer.
+// stdinResult is one `readStream.read`'s answer.
 type stdinResult struct {
 	data  string
 	eof   bool
@@ -44,7 +44,7 @@ type stdinResult struct {
 }
 
 // readHolding is one call's read as `fdRead` makes it: the turn, then one iovec's read, then the turn given back.
-func readHolding(ctx context.Context, s *stdinStream, n uint32) stdinResult {
+func readHolding(ctx context.Context, s *readStream, n uint32) stdinResult {
 	if !s.acquire(ctx) {
 		return stdinResult{errno: errIntr}
 	}
@@ -61,11 +61,11 @@ func readHolding(ctx context.Context, s *stdinStream, n uint32) stdinResult {
 // `Close` or a guest-requested teardown, and each ends every thread of the instance (ADR 0157, Consequences).
 //
 // NEUTER, run (2026-12-04, darwin/arm64): the cancelled wait abandons its read; the message is at the neutered arm, in
-// `stdinStream.read`.
+// `readStream.read` (then `stdinStream.read`, renamed by ADR 0158).
 func TestACancelledStdinReadsBytesAreKeptForTheNextRead(t *testing.T) {
 	src := newAskedSource()
 	t.Cleanup(func() { close(src.feed) }) // a read the neuter strands returns, so its goroutine ends
-	s := newStdinStream(src)
+	s := newReadStream(src)
 	if s.inline {
 		t.Fatalf("an embedder's reader was classed inline, so no read of it is ever in flight and this asks nothing")
 	}
@@ -130,7 +130,7 @@ func TestACancelledStdinReadsBytesAreKeptForTheNextRead(t *testing.T) {
 // every other source takes the goroutine, so `Close` can end a read of it.
 //
 // NEUTER, run (2026-12-04, darwin/arm64): `cannotBlock` answering false for every source; the message is at
-// `cannotBlock`.
+// `readerCannotBlock`, its name since ADR 0158.
 func TestOnlyAStdinThatCannotBlockIsReadOnTheAgentsGoroutine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "stdin")
 	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
@@ -159,7 +159,7 @@ func TestOnlyAStdinThatCannotBlockIsReadOnTheAgentsGoroutine(t *testing.T) {
 		{"pipe", pr, false},
 		{"embedder's reader", newAskedSource(), false},
 	} {
-		got := newStdinStream(row.r).inline
+		got := newReadStream(row.r).inline
 		switch {
 		case row.inline && !got:
 			t.Errorf("a %s is read through a goroutine of its own, and it cannot block: the hop is paid for nothing", row.name)
@@ -168,7 +168,7 @@ func TestOnlyAStdinThatCannotBlockIsReadOnTheAgentsGoroutine(t *testing.T) {
 				"(contract §5 H-3)", row.name)
 		}
 	}
-	if s := newStdinStream(nil); s != nil {
+	if s := newReadStream(nil); s != nil {
 		t.Errorf("a nil stdin built a stream (%p), want none: fd 0 answers EBADF, as it did", s)
 	}
 }

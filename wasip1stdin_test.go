@@ -59,7 +59,7 @@ func (s heldStdin) Read([]byte) (int, error) {
 // Close's drop answers `ErrUnknownThread` whatever ended the thread (ADR 0152's after-Close table).
 //
 // NEUTER, run (2026-12-04, darwin/arm64): the read's wait ignores its context, and this fails at its Close step; the
-// message is at the neutered arm, in `internal/wasi`'s `stdinStream.read`.
+// message is at the neutered arm, in `internal/wasi`'s `readStream.read` (`stdinStream.read` until ADR 0158).
 func TestCloseEndsAThreadParkedReadingAStdinThatNeverDelivers(t *testing.T) {
 	wasm, err := text.EncodeModule([]byte(stdinParkWAT))
 	if err != nil {
@@ -155,7 +155,8 @@ func (e embedderReader) Read(p []byte) (int, error) { return e.r.Read(p) }
 // reader take the goroutine; the regular file is read on the agent's goroutine, as a source that cannot block.
 //
 // NEUTER, run (2026-12-04, darwin/arm64): the goroutine reads 64 KiB whatever the iovec holds, and this fails in its
-// pipe and reader rows; the message is at `internal/wasi`'s `stdinStream.startRead`.
+// pipe and reader rows; the message is at `internal/wasi`'s `readStream.startRead` (`stdinStream.startRead` until ADR
+// 0158).
 func TestAGuestReadingStdinLeavesWhatItDidNotAskForInTheSource(t *testing.T) {
 	wasm, err := text.EncodeModule([]byte(stdinPrefixWAT))
 	if err != nil {

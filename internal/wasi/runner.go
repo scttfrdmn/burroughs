@@ -120,13 +120,26 @@ func GuestFeatures() bin.Features { return bin.DefaultFeatures() }
 // So the required set is stated once, here, and tests construct hosts through this rather than beside it.
 // It does not call `initFDs`: preopen resolution can fail, and a constructor that returns no error cannot
 // report that — so the two steps stay separate and the caller handles the one that can fail.
+//
+// **`Stdout` and `Stderr` naming one writer are one stream** (ADR 0158), so two agents writing it through fd 1 and
+// fd 2 take one turn rather than making two concurrent `Write`s of one value.
+//
+// NEUTER, run (2026-12-04, darwin/arm64): build stderr's stream whatever it names, and
+// TestOnlyAWriterThatCannotBlockIsWrittenOnTheAgentsGoroutine fails with "one writer as both: stdout and stderr are one
+// stream = false, want true". Drop `sameWriter`'s type check for a bare `==`, and its uncomparable row panics with
+// "runtime error: comparing uncomparable type wasi.uncomparableWriter".
 func newHost(cfg Config) *host {
+	stdout := newWriteStream(cfg.Stdout)
+	stderr := stdout
+	if !sameWriter(cfg.Stdout, cfg.Stderr) {
+		stderr = newWriteStream(cfg.Stderr)
+	}
 	return &host{
 		args:   cfg.Args,
 		env:    cfg.Env,
-		stdin:  newStdinStream(cfg.Stdin),
-		stdout: cfg.Stdout,
-		stderr: cfg.Stderr,
+		stdin:  newReadStream(cfg.Stdin),
+		stdout: stdout,
+		stderr: stderr,
 		start:  time.Now(),
 	}
 }

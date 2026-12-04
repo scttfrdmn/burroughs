@@ -80,9 +80,9 @@ var _ interp.InstanceEnder = exitError{}
 type host struct {
 	args   []string
 	env    []string
-	stdin  *stdinStream // fd 0's source, read so that `Close` can end a read of it (ADR 0157)
-	stdout io.Writer
-	stderr io.Writer
+	stdin  *readStream  // fd 0's source, read so that `Close` can end a read of it (ADR 0157)
+	stdout *writeStream // fd 1's sink, written so that `Close` can end a write of it (ADR 0158)
+	stderr *writeStream // fd 2's, the same stream as stdout's when the two are one writer
 	start  time.Time
 
 	// fds is the per-run file-descriptor table (decision 0083): 0/1/2 are stdio, preopen dirs and
@@ -138,11 +138,11 @@ type host struct {
 }
 
 // THE TABLE IS MUTABLE AND ITS ENTRIES ARE NOT, which is what makes a map-level lock sufficient rather
-// than a lock per entry. Every `fdEntry` field (`stdin`, `writer`, `preopen`, `file`, `hostPath`) is set
+// than a lock per entry. Every `fdEntry` field (`in`, `out`, `preopen`, `file`, `hostPath`) is set
 // at construction and never written again, and `preopenDir` is likewise immutable — so once `fd` has
 // handed back a pointer, reading through it needs no lock, and `*os.File`'s own concurrency contract
-// covers the descriptor beneath it. The `*stdinStream` that `stdin` points at is mutable, and synchronises
-// itself through its turn, as an `*os.File` does (ADR 0157).
+// covers the descriptor beneath it. The `*readStream` and `*writeStream` that `in` and `out` point at are
+// mutable, and each synchronises itself through its turn, as an `*os.File` does (ADR 0157, ADR 0158).
 //
 // **That invariant was a precondition on the next slice, and that slice has now landed keeping it**
 // (#816). This note said: *"a `fd_readdir` that cached a dirent cursor in the entry would make entries
@@ -425,11 +425,25 @@ func u32(args []interp.Value, i int) uint32 { return uint32(args[i].Int32()) }
 // fdWrite is preview-1's write, and the one that judges §5 option A in real use: it walks a `ciovec`
 // array in guest memory (each entry an 8-byte {buf u32, len u32}), reads each buffer through the
 // copying accessor, writes it to the fd's sink, and writes the total back.
+//
+// **A write is one `Close` can end** (contract §5 H-3; [ADR 0158], grave [#1499]). The call holds the
+// stream's turn for its whole length, and each iovec's write waits on the writer and on the call's context
+// (`writeStream.write`). When the context ends, the call answers `errIntr` with a nil error, and `callHost`'s
+// poll ends the agent as `ErrTerminated`. Before, the writer was called here, on this goroutine, and one that
+// never accepted held `Close` to its bound.
+//
+// [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
+// [#1499]: https://github.com/scttfrdmn/burroughs/issues/1499
 func (h *host) fdWrite(c *interp.Caller, args []interp.Value) ([]interp.Value, error) {
-	w := h.writerFor(u32(args, 0))
-	if w == nil {
+	out := h.writerFor(u32(args, 0))
+	if out == nil {
 		return ret(errBadf), nil
 	}
+	ctx := c.Context()
+	if !out.acquire(ctx) {
+		return ret(errIntr), nil
+	}
+	defer out.release()
 	iovs, iovsLen, nwrittenPtr := u32(args, 1), u32(args, 2), u32(args, 3)
 	var total uint32
 	for i := range iovsLen {
@@ -449,7 +463,7 @@ func (h *host) fdWrite(c *interp.Caller, args []interp.Value) ([]interp.Value, e
 		if e != errSuccess {
 			return ret(e), nil
 		}
-		written, e := sink(w, data)
+		written, e := out.write(ctx, data)
 		total += uint32(written)
 		if e != errSuccess {
 			return ret(e), nil
@@ -461,14 +475,12 @@ func (h *host) fdWrite(c *interp.Caller, args []interp.Value) ([]interp.Value, e
 	return ret(errSuccess), nil
 }
 
-// writerFor maps a wasm fd to its sink; only stdout (1) and stderr (2) are writable in this slice.
-func (h *host) writerFor(fd uint32) io.Writer {
+// writerFor maps a wasm fd to its sink: stdout (1), stderr (2), or a file opened for writing under a
+// scratch grant. Each is a write stream (ADR 0158), and any other fd is `EBADF`.
+func (h *host) writerFor(fd uint32) *writeStream {
 	e := h.fd(fd)
 	if e == nil {
 		return nil
-	}
-	if e.writer != nil {
-		return e.writer
 	}
 	// **A writable FILE fd, ADR 0091.** This function answered stdio only, which made `fd_write`
 	// "implemented" for one population and absent for the other — so a guest that created a file under
@@ -477,11 +489,10 @@ func (h *host) writerFor(fd uint32) io.Writer {
 	//
 	// `e.writable` is the gate, not `e.file != nil`. A file opened for reading has an `*os.File` too,
 	// and returning it here would make every read-only fd writable at the OS's discretion rather than
-	// at the grant's — the capability decided by a nil check instead of by a policy.
-	if e.file != nil && e.writable {
-		return e.file
-	}
-	return nil
+	// at the grant's — the capability decided by a nil check instead of by a policy. **Since ADR 0158
+	// the gate is applied where `out` is set**: `pathOpen` builds a write stream only for the entry it
+	// marks writable, so `out` is nil on every other file, and the two facts cannot disagree.
+	return e.out
 }
 
 // fdRead is preview-1's read, into a guest `iovec` array, of stdin or an opened file; any other fd is
@@ -490,13 +501,16 @@ func (h *host) writerFor(fd uint32) io.Writer {
 //
 // **A read of stdin is one `Close` can end** (contract §5 H-3; [ADR 0157], grave [#1492]). The call holds
 // stdin's turn for its whole length, and each iovec's read waits on the source and on the call's context
-// (`stdinStream.read`). When the context ends, the call answers `errIntr` with a nil error, and `callHost`'s
+// (`readStream.read`). When the context ends, the call answers `errIntr` with a nil error, and `callHost`'s
 // poll ends the agent as `ErrTerminated`. Before, stdin was read here like a file, on this goroutine, and a
-// source that never delivered held `Close` to its bound. A file is still read that way: a regular file's read
-// does not block indefinitely, and a FIFO in a granted directory, which can, is named in ADR 0157 and unchanged.
+// source that never delivered held `Close` to its bound. **So is a read of an opened FIFO or device** ([ADR
+// 0158], grave [#1499]): `pathOpen` gives such a file a read stream of its own. A regular file or a directory
+// is still read on this goroutine, because its read is a disk's.
 //
 // [ADR 0157]: ../../docs/decisions/0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md
+// [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
 // [#1492]: https://github.com/scttfrdmn/burroughs/issues/1492
+// [#1499]: https://github.com/scttfrdmn/burroughs/issues/1499
 func (h *host) fdRead(c *interp.Caller, args []interp.Value) ([]interp.Value, error) {
 	file, in := h.readerFor(u32(args, 0))
 	if file == nil && in == nil {
@@ -547,17 +561,21 @@ func (h *host) fdRead(c *interp.Caller, args []interp.Value) ([]interp.Value, er
 	return ret(mWriteU32(c, nreadPtr, total)), nil
 }
 
-// readerFor maps a wasm fd to what fd_read reads: an opened file, or stdin's stream (ADR 0157), or neither, which is
-// `EBADF`.
-func (h *host) readerFor(fd uint32) (file io.Reader, stdin *stdinStream) {
+// readerFor maps a wasm fd to what fd_read reads: a read stream, which is stdin's (ADR 0157) or an opened file's that
+// can block (ADR 0158), or else an opened file, or neither, which is `EBADF`. The stream is asked first, because a FIFO's
+// entry has both.
+func (h *host) readerFor(fd uint32) (file io.Reader, in *readStream) {
 	e := h.fd(fd)
 	if e == nil {
 		return nil, nil
 	}
+	if e.in != nil {
+		return nil, e.in
+	}
 	if e.file != nil {
 		return e.file, nil
 	}
-	return nil, e.stdin
+	return nil, nil
 }
 
 // readSome reads up to n bytes, returning a WASI errno so fdRead carries no error check. EOF is a

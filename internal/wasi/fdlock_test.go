@@ -33,7 +33,7 @@ import (
 // It is only a witness under `-race`; without it a data race on a Go map is silently sometimes-fine.
 // `make check` runs the suite with the detector on.
 func TestFDTableIsSafeUnderConcurrentHostCalls(t *testing.T) {
-	h := &host{stdin: newStdinStream(strings.NewReader("")), stdout: io.Discard, stderr: io.Discard}
+	h := &host{stdin: newReadStream(strings.NewReader("")), stdout: newWriteStream(io.Discard), stderr: newWriteStream(io.Discard)}
 	if err := h.initFDs(nil); err != nil {
 		t.Fatalf("initFDs: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestFDTableIsSafeUnderConcurrentHostCalls(t *testing.T) {
 			for range each {
 				// A writer: allocate an entry, then remove it. `addFD` and `dropFD` both mutate the map
 				// and the counter, which is where an unlocked table corrupts rather than merely races.
-				fd := h.addFD(&fdEntry{writer: io.Discard})
+				fd := h.addFD(&fdEntry{out: newWriteStream(io.Discard)})
 				// A reader on a *stable* fd, concurrent with other workers' mutations. This is the read
 				// that an unlocked map turns into a concurrent-map-read-and-write fatal error.
 				if e := h.fd(1); e == nil {

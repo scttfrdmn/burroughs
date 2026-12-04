@@ -93,9 +93,11 @@ cut only on Scott's separate word.
     it, so the join answered *"taken by a concurrent join"* about a join that never happened. A spawned thread's
     id was written after the thread was visible to readers under the world's lock, which `-race` reports against
     `Threads`.
-  - **One case `Close` cannot end:** a thread blocked writing to a `Stdout` or `Stderr` that never accepts. `Close`
-    then returns `ErrCloseIncomplete` at its bound. A thread blocked reading a `Stdin` that never delivers was a
-    second case until grave [#1492](https://github.com/scttfrdmn/burroughs/issues/1492)'s entry under Fixed.
+  - **`Close` ends a thread parked in any preview-1 call that waits outside the engine.** A thread blocked reading a
+    `Stdin` that never delivers was a case it could not end until grave
+    [#1492](https://github.com/scttfrdmn/burroughs/issues/1492)'s entry under Fixed, and one blocked writing to a
+    `Stdout` or `Stderr` that never accepts, or opening or reading a FIFO in a `Preopen`, until grave
+    [#1499](https://github.com/scttfrdmn/burroughs/issues/1499)'s.
   - **Witnesses:** `TestTheHandleJoinsFaultsStopsAndCloses`, `TestTheHandleReportsAHostTrapAsATrap`,
     `TestAForkBuiltGoProgramRunsWithRealThreadsThroughTheHandle`, `TestAStopThroughTheHandleHoldsASpawnAndResumeAdmitsIt`,
     `TestAJoinWaitingWhenCloseEndsItsThreadAnswersThatThreadsStatus`, `TestJoinContextReturnsWhenItsContextEnds` and
@@ -218,8 +220,8 @@ cut only on Scott's separate word.
     stdin in memory or redirected from a regular file cannot block, and is still read on the agent's goroutine.
     One `fd_read` reads stdin at a time.
   - **What stays:** the source's own `Read` runs until it returns, and what it returns after `Close` reaches no one.
-    A write to a stdout or stderr that never accepts is the same case on the other stream, and `Close` still cannot
-    end it; `WASIP1Process.Close` names it.
+    A write to a stdout or stderr that never accepts is the same case on the other stream, which grave
+    [#1499](https://github.com/scttfrdmn/burroughs/issues/1499)'s entry below ends.
   - **Witnesses:** `TestCloseEndsAThreadParkedReadingAStdinThatNeverDelivers`,
     `TestAGuestReadingStdinLeavesWhatItDidNotAskForInTheSource` (a pipe, a regular file, an embedder's reader),
     `TestACancelledStdinReadsBytesAreKeptForTheNextRead` and `TestOnlyAStdinThatCannotBlockIsReadOnTheAgentsGoroutine`.
@@ -292,6 +294,40 @@ cut only on Scott's separate word.
   - **Neuter:** `c1alloc` rebuilt by the fork with `GOMAXPROCS(1)` and a `Gosched` after each allocation (never
     committed) completes with stock Go's output and fails at the floor 40 of 40, *"at most 3 agents were alive at
     once, at the engine's exact mark, below 4"*. A floor of 3 at the exact mark would have passed it.
+
+- **`Close` ends a thread parked in a preview-1 `fd_write` on a stdout or stderr that never accepts, and in
+  `path_open` or `fd_read` of a FIFO in a granted directory** (grave
+  [#1499](https://github.com/scttfrdmn/burroughs/issues/1499), ADR 0158). Contract §5 H-3's MUST did not hold in
+  either: `fd_write` called the embedder's writer, and `path_open` and an opened file's reads and writes called the
+  `*os.File`, on the agent's goroutine with no context watched, so `WASIP1Process.Close` waited out the engine's bound
+  and returned `ErrCloseIncomplete`. wasmtime 49.0.3 accepts the FIFO's open too, and its read-only open waits for a
+  writer, so the accept direction is unchanged.
+  - **The repair:** a write that can block runs on a goroutine of its own, at most one in flight per stream, and the
+    call waits on it and on its context. A write is never split: a call the context ends answers `EINTR` with no
+    error, so the agent ends as `ErrTerminated`, and the next write on the stream waits for the one it left in
+    flight, so a writer never sees two `Write`s at once or a stream's bytes out of order. A writer in memory,
+    `io.Discard` or a regular file is still written on the agent's goroutine. `Stdout` and `Stderr` naming one
+    writer are one stream. A `path_open` target that is neither a regular file nor a directory is opened on a
+    goroutine of its own, and an opened FIFO or device is read and written through the streams. ADR 0157's read
+    stream is renamed `readStream` for it.
+  - **The census:** `TestEveryBlockingHostCallIsInterruptibleByShutdown` lists every preview-1 function, derived from
+    the import table, with the wait sites it reaches and how `Close` reaches each, and every wait site of the
+    component path, by declaration. It fails on a site no row lists, and its neuters run in
+    `TestTheHostWaitCensusFailsOnAnUnlistedSite`.
+  - **What stays:** the writer's `Write`, or the FIFO's open or read, runs until it returns. A target swapped for a
+    FIFO between `path_open`'s `Stat` and its open is opened inline. **The component path has the same two cases**,
+    recorded in the census as gaps and not repaired: WASI 0.2's and 0.3's stdout and stderr writes, WASI 0.3's
+    `open-at` of a FIFO, WASI 0.2's `blocking-read` of stdin, and `subtask.cancel`'s wait for a waiter with no run
+    slot. They are grave [#1502](https://github.com/scttfrdmn/burroughs/issues/1502).
+  - **The cost, measured** (janus.local, pueue task 308, `internal/wasi/writebench`, every forecast held): a write to
+    an inline writer costs about 50 ns more, and one to a pipe costs 1.1 µs more from `_start` (+66%) and 6.8 µs more
+    from a spawned thread (×4.4), which pays an OS thread's park and wake. A write-behind queue that would buy the last
+    back, at the price of reporting a write's error one call late, is
+    [#1503](https://github.com/scttfrdmn/burroughs/issues/1503).
+  - **Witnesses:** `TestCloseEndsAThreadParkedWritingAStdoutThatNeverAccepts`, `TestCloseEndsAThreadParkedOnAFIFO`
+    (an open and a read), `TestACancelledWriteFinishesBeforeTheNextWriteStarts`,
+    `TestOnlyAWriterThatCannotBlockIsWrittenOnTheAgentsGoroutine` and
+    `TestOnlyATargetThatCannotBlockIsOpenedOnTheAgentsGoroutine`. Each was watched failing under its neuter.
 
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*

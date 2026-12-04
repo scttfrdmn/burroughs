@@ -269,7 +269,7 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"when `_start` returns, traps or is ended by Close, and the handle's Close waits for it whenever the " +
 				"instance's Close completed (`TestTheHandleJoinsFaultsStopsAndCloses`, under -race).",
 		},
-		{"internal/wasi/stdin.go", "(*stdinStream).startRead"}: {
+		{"internal/wasi/stream.go", "(*readStream).startRead"}: {
 			count: 1,
 			by: "ADR 0157 — a WASI preview-1 stdin's read (grave #1492), one goroutine per read, at most one in flight per " +
 				"run's stdin, started only when an fd_read on stdin finds nothing kept and nothing in flight and its source " +
@@ -281,7 +281,35 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"re-raised on the agent's goroutine (ADR 0070). It ends when its Read returns. Close does not wait for it: " +
 				"the fd_read's wait selects on its context, so Close ends the agent as terminated without it, and a Read " +
 				"that never returns keeps the goroutine, and the bytes it may still read go to a channel only the closed " +
-				"run's host references (`TestCloseEndsAThreadParkedReadingAStdinThatNeverDelivers`, under -race).",
+				"run's host references (`TestCloseEndsAThreadParkedReadingAStdinThatNeverDelivers`, under -race). " +
+				"ADR 0158 renames the stream from `stdinStream` and extends it to an opened file that is neither regular " +
+				"nor a directory, a FIFO or a device (grave #1499): the same site, the same read, over the `*os.File` " +
+				"(`TestCloseEndsAThreadParkedOnAFIFO`'s read row, under -race).",
+		},
+		{"internal/wasi/stream.go", "(*writeStream).startWrite"}: {
+			count: 1,
+			by: "ADR 0158 — a WASI preview-1 write that can block (grave #1499), one goroutine per write, at most one in " +
+				"flight per stream: fd 1 and fd 2 (one stream when they are one writer), or a file opened for writing. It " +
+				"is started only for a writer that can block (an in-memory writer, io.Discard or a regular file is written " +
+				"on the agent's goroutine instead). It runs NO guest code and touches NO guest memory: it runs `sink` over " +
+				"the copy Caller.Read returned and sends the outcome on the stream's one-slot channel, holding the writer, " +
+				"that copy and the channel and no reference to the host, the instance or a Caller. A Write's panic is " +
+				"recovered and re-raised on the agent's goroutine (ADR 0070). It ends when its Write returns. Close does " +
+				"not wait for it: the fd_write's wait selects on its context, and the next write on the stream waits for " +
+				"this one before it writes, so no two Writes of a stream are in flight at once " +
+				"(`TestCloseEndsAThreadParkedWritingAStdoutThatNeverAccepts`, " +
+				"`TestACancelledWriteFinishesBeforeTheNextWriteStarts`, under -race).",
+		},
+		{"internal/wasi/fs.go", "openOffAgent"}: {
+			count: 1,
+			by: "ADR 0158 — a WASI preview-1 path_open whose target can wait in the open system call (grave #1499), one " +
+				"goroutine per such open: a target that Stats as neither a regular file nor a directory, a FIFO, a device " +
+				"or a socket. It runs NO guest code and touches NO guest memory or host state: it runs the open of a path " +
+				"the call already resolved and confined, and sends the file on a one-slot channel. One compare-and-swap " +
+				"each decides whether the call or the goroutine owns the file, so a file opened after the call gave up is " +
+				"closed by the goroutine. It ends when the open returns, which for a FIFO no writer opens is never. Close " +
+				"does not wait for it: the path_open's wait selects on its context (`TestCloseEndsAThreadParkedOnAFIFO`'s " +
+				"open row, under -race).",
 		},
 	}
 
