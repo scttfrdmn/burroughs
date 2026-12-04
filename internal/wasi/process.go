@@ -16,7 +16,12 @@ import (
 // can join, stop and fault-check the threads the guest starts while `_start` runs, and can end the run before
 // `_start` would.
 //
+// **Except for a thread's fault** ([ADR 0156]): Run's door declares it to end the run, and Run reads `Fault` once
+// `_start` has ended. A Process's door declares nothing, so its run goes on after a thread's trap ([ADR 0071]).
+//
+// [ADR 0071]: ../../docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
 // [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
+// [ADR 0156]: ../../docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
 type Process struct {
 	in *interp.Instance
 	h  *host
@@ -47,7 +52,12 @@ func Start(cfg Config) (*Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	in, err := instantiateGuest(m, h)
+	// No hooks: a thread's fault is recorded and the run goes on, ADR 0071's answer, which the handle keeps (ADR 0156).
+	//
+	// NEUTER, run (2026-12-04, darwin/arm64): runDoorHooks here, as Run's door has, and the root package's
+	// TestTheHandleJoinsFaultsStopsAndCloses fails with "the echo loop never echoed its first line within 30s": its
+	// trapping thread ended the run.
+	in, err := instantiateGuest(m, h, interp.AgentHooks{})
 	if err != nil {
 		h.closeRoots()
 		return nil, err

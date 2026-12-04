@@ -148,8 +148,13 @@ func newHost(cfg Config) *host {
 // [Run] so a test can supply its own host and read its counters afterwards — the refusal witnesses need
 // to see `refusalsForTest`, which `Run` has no way to expose — without duplicating this body, which is
 // the shape that lets a test path drift from the real one.
+//
+// **It ends on the first trap of a thread the guest started** ([ADR 0156], Scott's ruling on #1474): its door is
+// given `runDoorHooks`, and the backstop below reads the fault `_start`'s end did not report.
+//
+// [ADR 0156]: ../../docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
 func runModule(m *bin.Module, h *host) (int, error) {
-	in, err := instantiateGuest(m, h)
+	in, err := instantiateGuest(m, h, runDoorHooks)
 	if err != nil {
 		return 0, err
 	}
@@ -160,23 +165,115 @@ func runModule(m *bin.Module, h *host) (int, error) {
 	if beforeStartForTest != nil {
 		beforeStartForTest(in)
 	}
+	code, err := invokeStart(in)
 	if afterStartForTest != nil {
-		defer afterStartForTest(in)
+		afterStartForTest(in)
 	}
-	return invokeStart(in)
+	return faultAtStartsEnd(in, code, err)
+}
+
+// runDoorHooks are what [Run]'s spawn door gives every agent its guest starts ([ADR 0156]): an Exit hook that
+// declares the agent's fault to end the run. [Start]'s door gives none.
+//
+// [ADR 0156]: ../../docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
+var runDoorHooks = interp.AgentHooks{Exit: endRunOnFault}
+
+// endRunOnFault is Run's door's Exit hook. It returns the error the agent retires with: a fault, wrapped as a
+// [threadEndsRun], and anything else as it came.
+//
+// **A fault is what `world.retire` records as one**: any error but `interp.ErrTerminated`, which is a shutdown's
+// (ADR 0071). So the predicate is `retire`'s own, and the hook declares exactly the ends that reach `Fault`. A nil
+// is a return, §2 T-5's ordinary exit, and the run carries on, as [ADR 0090]'s fourth arm requires.
+//
+// [ADR 0090]: ../../docs/decisions/0090-proc-exit-is-instance-scoped-and-its-teardown-is-a-request-routed-into-the-shutdown-mechanism-that-already-exists.md
+func endRunOnFault(err error) error {
+	if err == nil || errors.Is(err, interp.ErrTerminated) {
+		return err
+	}
+	// NEUTER, run (2026-12-04, darwin/arm64): return err, and TestRunEndsWhenAGuestStartedThreadTraps fails in both rows
+	// at its second hang guard, "Run did not return within 30s of the thread's trap: `_start` is still parked in its
+	// join on the thread's futex, which a thread that trapped never notifies (ADR 0090's hang, #1474)", and the same
+	// with "spinning in its join on the word the thread would set" for the running row.
+	return threadEndsRun{err: err}
+}
+
+// threadEndsRun is a guest-started thread's fault under [Run], as the error its `interp` thread retires with
+// ([ADR 0156]). It declares `interp.InstanceEnder`, so `world.retire` requests [ADR 0090]'s teardown: every live
+// thread of the run, `_start`'s among them, is ended at its next safepoint or trapped out of its wait, and `_start`'s
+// `Invoke` returns the recorded fault (`world.guestExitCause`). The declaration is this package's, made by Run's door
+// alone, so `interp` still infers nothing from a trap ([ADR 0090], amendment 4), and the handle keeps [ADR 0071].
+//
+// **Its text is the fault's, and it unwraps to it**, so the fault keeps its chain: errors.As still finds the
+// `*interp.Trap`, or the `exitError` a spawned agent's `proc_exit` returned, and errors.Is still finds
+// `interp.ErrHostTrap`. This is the component's `agentEndsInstance` ([ADR 0132]), one path over.
+//
+// [ADR 0071]: ../../docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
+// [ADR 0090]: ../../docs/decisions/0090-proc-exit-is-instance-scoped-and-its-teardown-is-a-request-routed-into-the-shutdown-mechanism-that-already-exists.md
+// [ADR 0132]: ../../docs/decisions/0132-an-agents-exit-or-trap-that-locks-the-store-ends-every-agent-of-its-core-instance-through-adr-0090s-teardown-declared-by-the-component-rather-than-inferred-by-interp.md
+// [ADR 0156]: ../../docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
+type threadEndsRun struct{ err error }
+
+func (e threadEndsRun) Error() string { return e.err.Error() }
+
+// Unwrap is the fault.
+//
+// NEUTER, run (2026-12-04, darwin/arm64): return nil, and TestRunStillReturnsASpawnedAgentsExitCode fails with "Run =
+// (0, wasi: _start: burroughs: a thread of this instance ended in a trap: thread 2: host function trapped: wasi:
+// proc_exit(7)), want (7, nil)"; TestRunEndsWhenAGuestStartedThreadTraps fails in both rows with "does not carry the
+// thread's unreachable trap".
+func (e threadEndsRun) Unwrap() error { return e.err }
+
+// EndsInstance declares that the thread's fault ends the run (interp.InstanceEnder).
+func (threadEndsRun) EndsInstance() {}
+
+var _ interp.InstanceEnder = threadEndsRun{}
+
+// faultAtStartsEnd is [Run]'s backstop ([ADR 0156]): when `_start` ended without an error, by returning or by its own
+// `proc_exit`, a guest-started thread's trap that the engine has recorded is the run's outcome, and `_start`'s is not.
+//
+// **Why the teardown alone is not enough.** A thread's fault requests the teardown, and the teardown ends `_start` at
+// its next safepoint. A `_start` that has passed its last safepoint, or has returned, is never reached by it, so its
+// `Invoke` returns its own outcome, and the trap would be recorded on an instance nobody asks again. Reading `Fault`
+// here is what makes that trap Run's answer.
+//
+// **A `proc_exit` in the fault slot is not read**: it is a spawned agent's declared exit ([ADR 0090]), which reaches
+// `_start` as its code when the teardown does. Whether it should also outrank a `_start` that returned first is not
+// this record's (ADR 0156, Not decided here).
+//
+// [ADR 0090]: ../../docs/decisions/0090-proc-exit-is-instance-scoped-and-its-teardown-is-a-request-routed-into-the-shutdown-mechanism-that-already-exists.md
+// [ADR 0156]: ../../docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
+func faultAtStartsEnd(in *interp.Instance, code int, err error) (int, error) {
+	if err != nil {
+		return code, err
+	}
+	fault := in.Fault()
+	var ee exitError
+	if fault == nil || errors.As(fault, &ee) {
+		return code, nil
+	}
+	// NEUTER, run (2026-12-04, darwin/arm64): return code, nil, and TestRunReportsAThreadsTrapRecordedAfterStartReturned
+	// fails with "Run = (0, <nil>), want the thread's trap: it was recorded before Run closed the instance, and nothing
+	// reported it". TestRunEndsWhenAGuestStartedThreadTraps passes under it: the teardown reaches both of its rows.
+	return 0, fmt.Errorf("%w: %w", ErrStart, fault)
 }
 
 // instantiateGuest links a decoded module against a prepared host, with the spawn door if the module imports one,
 // and instantiates it. It is the first of the two steps [Run] and [Start] share ([ADR 0152]): `runModule` closes the
 // instance once `_start` returns, and a [Process] leaves that to its `Close`.
 //
+// `hooks` are what the door gives every agent it starts: [Run]'s `runDoorHooks`, or none for [Start] ([ADR 0156]).
+//
 // [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
-func instantiateGuest(m *bin.Module, h *host) (*interp.Instance, error) {
+// [ADR 0156]: ../../docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
+func instantiateGuest(m *bin.Module, h *host, hooks interp.AgentHooks) (*interp.Instance, error) {
 	// The guest-side spawn door (#1122), served only to a module that imports it, and refused at link if its
 	// type or its `mstart` entry is wrong. See spawn.go.
 	door, derr := spawnDoorFor(m)
 	if derr != nil {
 		return nil, derr
+	}
+	if door != nil {
+		door.hooks = hooks
 	}
 	imports := h.imports()
 	if door != nil {

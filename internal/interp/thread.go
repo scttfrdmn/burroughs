@@ -684,6 +684,10 @@ func (in *Instance) SpawnFromHost(c *Caller, entry uint32, arg int32, hooks Agen
 //     reads to request the teardown. This package still infers nothing from a trap: the declaration is the
 //     component's, and a hook that returns its argument changes nothing.
 //
+// **`internal/wasi`'s `Run` passes an Exit hook too** ([ADR 0156]), through its spawn door and `SpawnFromHost`: it
+// declares a guest-started thread's fault to end the run. Its handle, `Start`, passes none.
+//
+// [ADR 0156]: ../../docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
 // [ADR 0130]: ../../docs/decisions/0130-in-an-instance-whose-canonical-memory-is-shared-a-spawned-agent-is-a-thread-of-its-spawners-task-and-executes-outside-the-run-slot-which-keeps-serialising-tasks-and-stops-serialising-result-stores.md
 // [ADR 0132]: ../../docs/decisions/0132-an-agents-exit-or-trap-that-locks-the-store-ends-every-agent-of-its-core-instance-through-adr-0090s-teardown-declared-by-the-component-rather-than-inferred-by-interp.md
 type AgentHooks struct {

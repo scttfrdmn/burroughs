@@ -43,11 +43,19 @@ var afterStartForTest func(in *interp.Instance)
 // every non-test build.
 var beforeStartForTest func(in *interp.Instance)
 
-// spawnDoor is one run's door: the import's declared type, the entry function, and the instance, set once
-// instantiation returns.
+// spawnDoor is one run's door: the import's declared type, the entry function, the hooks every agent it starts
+// carries, and the instance, set once instantiation returns.
+//
+// **The hooks are the only difference between [Run]'s door and [Start]'s** ([ADR 0156]). Run's carry
+// `runDoorHooks`, whose Exit hook declares a guest-started thread's fault to end the run. Start's carry none, so the
+// handle keeps [ADR 0071]'s answer: the fault is recorded, and the run goes on.
+//
+// [ADR 0071]: ../../docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
+// [ADR 0156]: ../../docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
 type spawnDoor struct {
 	ft    bin.FuncType
 	entry uint32
+	hooks interp.AgentHooks
 	in    atomic.Pointer[interp.Instance]
 }
 
@@ -117,6 +125,8 @@ var doorSpawnsForTest func(in *interp.Instance, arg int32)
 // trap in the guest agent (#1476). `SpawnFromHost` waits the round out instead, which costs the round nothing:
 // this spawner is already at a safepoint ([ADR 0151]).
 //
+// The new agent carries the door's hooks: [Run]'s declare a fault to end the run, and [Start]'s are empty.
+//
 // # `ErrClosed` is answered with a nil error, so the spawner ends as terminated rather than as a fault
 //
 // A `Close` during the wait (or before it) makes the spawn refuse with `ErrClosed`. By then `Close` has set the
@@ -139,7 +149,7 @@ func (d *spawnDoor) extern() interp.Extern {
 		if doorSpawnsForTest != nil {
 			doorSpawnsForTest(in, v[0].Int32())
 		}
-		tid, err := in.SpawnFromHost(c, d.entry, v[0].Int32(), interp.AgentHooks{})
+		tid, err := in.SpawnFromHost(c, d.entry, v[0].Int32(), d.hooks)
 		if errors.Is(err, interp.ErrClosed) {
 			// NEUTER, run (2026-12-03, darwin/arm64): return the error here, and
 			// TestACloseDuringAWaitingSpawnEndsTheSpawnerAsTerminated reads `Fault()` = "burroughs: a thread of this

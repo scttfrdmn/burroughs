@@ -27,13 +27,14 @@ type ThreadID uint64
 // shutdown (T-5.4), and §3 SP-1's stop and resume, over all of them ([ADR 0152], on Scott's ruling on #657).
 //
 // **A thread's trap does not end the run.** It is recorded, as [ADR 0071] decided, and read through
-// [WASIP1Process.Fault] and [WASIP1Process.Join].
+// [WASIP1Process.Fault] and [WASIP1Process.Join]. That is where the handle and [WASIP1Config.Run] differ: Run ends on
+// such a trap and returns it ([ADR 0156]).
 //
 // # Its lifecycle
 //
 // A process runs until [WASIP1Process.Close], which is terminal and owed: the run holds the directories its
-// [Preopen]s granted. [WASIP1Config.Run] does what Start, Wait and Close do, in that order. After Close every method
-// still answers:
+// [Preopen]s granted. [WASIP1Config.Run] does what Start, Wait and Close do, in that order, except that a thread's
+// trap ends it. After Close every method still answers:
 //
 //   - Wait gives `_start`'s outcome, as before: [ErrTerminated] if Close ended it, [ErrClosed] if Close came before
 //     it began.
@@ -47,6 +48,7 @@ type ThreadID uint64
 //
 // [ADR 0071]: docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
 // [ADR 0152]: docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
+// [ADR 0156]: docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
 type WASIP1Process struct {
 	p *wasi.Process
 }
@@ -198,16 +200,17 @@ func (p *WASIP1Process) Close() error {
 	return nil
 }
 
-// publicProcessError is [publicWASIError] with one arm ahead of it, for the handle's errors ([ADR 0152]): **a host
-// trap is a [*Trap].**
+// publicProcessError is [publicWASIError] with one arm ahead of it, for a preview-1 run's errors, through the handle
+// ([ADR 0152]) and through [WASIP1Config.Run] ([ADR 0156]): **a host trap is a [*Trap].**
 //
 // A host function's error is what the guest sees as a trap (`interp.ErrHostTrap`). In preview 1 that is the spawn
 // door's runtime refusals, such as a spawn over an unshared memory, and a spawned thread's `proc_exit` (ADR 0090).
-// Run lets them cross unclassified (grave #1475's record of G1). Here each is a *Trap whose Reason is the
-// engine's own host-trap text, and, when it ended a thread the guest started, [ErrThreadFault] wrapping that
-// *Trap, as an engine trap would be. An engine trap is left to publicWASIError, which already answers it.
+// Run let them cross unclassified (grave #1475's record of G1) until ADR 0156 gave it this classifier, which ADR
+// 0152 named as Run's own slice's. Here each is a *Trap whose Reason is the engine's own host-trap text, and, when it
+// ended a thread the guest started, [ErrThreadFault] wrapping that *Trap, as an engine trap would be. An engine trap
+// is left to publicWASIError, which already answers it.
 //
-// [WASIP1Config.Run] does not use this: changing what Run answers is Run's own slice's (ADR 0152, Not decided here).
+// [ADR 0156]: docs/decisions/0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md
 //
 // NEUTER, run (2026-12-03, darwin/arm64): return publicWASIError(err) alone, and TestTheHandleReportsAHostTrapAsATrap
 // fails with "Wait's error is not a *Trap: (0, wasi: _start: host function trapped: burroughs: spawn needs a shared
