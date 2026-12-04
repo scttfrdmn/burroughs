@@ -48,16 +48,26 @@ const (
 
 const t406DeadlockFatal = "fatal error: all goroutines are asleep - deadlock!"
 
-// t406ExecutingFloor is the fewest agents c1alloc requires sampled executing guest code AT ONCE, every 200µs during
-// the run. It was v0.12.0's witness's floor (threads012), derived there by measurement on darwin/arm64, 2026-10-27:
-// the threads012 guest at GOMAXPROCS = 4 sampled 4 in 4 of 4 runs, and its GOMAXPROCS = 1 rebuild 2 in 4 of 4, so
-// 3 sat between them. Peak live agents could not discriminate: the GOMAXPROCS = 1 build reached 3 live agents.
+// t406LiveFloor is the fewest agents c1alloc requires alive at once, read at the engine's exact mark
+// (`interp.Instance.PeakLiveAgents`) once `_start` has returned (#1458). It is c1alloc's `workers`. The guest sets
+// GOMAXPROCS to 4 and keeps its four workers running beside main until its collections are done, so its runtime
+// serves each P with an M, and on the fork an M is an agent that does not exit.
 //
-// **A sampled floor is grave #1360's shape**, and #1448 repaired threads012 for it: its witness now asserts a
-// rendezvous and the engine's exact mark (`interp.Instance.PeakExecutingAgents`). c1alloc still samples: #1448's
-// slice found it and did not repair it, because moving it to the exact mark changes what its floor can
-// discriminate, and that needs its own neuter watched.
-const t406ExecutingFloor = 3
+// **The claim is that the load's agents existed at once, not that they ran at the same instant.** The case's
+// subject is stop-the-world over several agents. What makes its pass say something about that is that the
+// collections happened while the runtime's Ps were on several agents. Whether those agents executed at one instant
+// is a property no observable of c1alloc fixes: its guest has no rendezvous, as threads012's has (#1448). So a floor
+// on `PeakExecutingAgents` would assert a scheduling outcome rather than a place. That mark read 3 in 4 of 60 runs
+// of the serialised neuter recorded at TestGoRuntimeTortureSuite, whose load ran on one P. The "executing" wording
+// this floor carried until #1458 came with its value, 3, from threads012, where that value was derived; neither was
+// derived for this case.
+//
+// **Measured** (darwin/arm64, 2026-12-04, the committed build), 120 of 120 runs passing: 40 alone, 40 beside 14
+// spinning processes, and 20 each beside them at host GOMAXPROCS 1 and 2. Peak live read 4 to 6, never below 4, and
+// peak executing 4 or 5. The serialised neuter read peak live 3 in 60 of 60, below this floor and at the old value.
+// The sampled floor this replaces caught that neuter too, 20 of 20 at readings of 1 or 2, because a sampler misses a
+// short peak; grave #1360 is the same miss on the other side, a sampled floor failing a parallel run.
+const t406LiveFloor = 4
 
 // t406Result is one run's observables.
 type t406Result struct {
@@ -66,7 +76,10 @@ type t406Result struct {
 	stderr1 string // the first line of stderr; the rest is goroutine traces, which differ between native and wasm
 	stdout  string
 	stderr  string // all of it, for a failure's message
-	gauge   int    // the most agents sampled executing guest code at once (fork runs only), or -1
+	// peakLive and peakExec are the engine's exact marks, read once `_start` has returned (fork runs only, else -1):
+	// the most agents alive at once (`interp.Instance.PeakLiveAgents`) and the most executing guest code at once
+	// (`PeakExecutingAgents`).
+	peakLive, peakExec int
 }
 
 func t406Classify(exit int, timedOut bool, stderr1 string) t406Class {
@@ -85,8 +98,8 @@ func t406Classify(exit int, timedOut bool, stderr1 string) t406Class {
 
 // t406Case is a row of the suite.
 type t406Case struct {
-	name  string
-	floor int // agents that must be sampled executing at once; 0 for no floor
+	name      string
+	liveFloor int // agents that must have been alive at once, at the engine's exact mark; 0 for no floor
 
 	// pinned names an issue whose known limit makes the fork diverge from stock Go on this case, and the class
 	// the fork currently produces. The case asserts the divergence, so a fix turns it red and says to retire the
@@ -99,16 +112,16 @@ type t406Case struct {
 	//
 	// c1stw's is #1172. It completed twice on CI's macos-15 runner while main's runs and every local run hang, and
 	// no black-box observable separated "the limit lifted" from "the run never loaded the runtime": a start barrier
-	// changed nothing, a delayed agent start still hangs, and the executing-agents gauge reads 4 even for workers
-	// that return at once. Every other case still gates. #1172 says what ends the suppression.
+	// changed nothing, a delayed agent start still hangs, and the sampled executing-agents gauge (retired on #1458)
+	// read 4 even for workers that return at once. Every other case still gates. #1172 says what ends the suppression.
 	reportOnly string
 }
 
 var t406Cases = []t406Case{
 	// Case 1: stop-the-world under load. c1alloc's workers allocate, which is where the fork's runtime can stop
-	// them, and the case requires several agents sampled executing at once (its floor's derivation is at
-	// t406ExecutingFloor).
-	{name: "c1alloc", floor: t406ExecutingFloor},
+	// them, and the case requires its load's agents alive at once at the engine's exact mark (the floor's
+	// derivation, and why it is not a mark of agents executing at once, are at t406LiveFloor).
+	{name: "c1alloc", liveFloor: t406LiveFloor},
 	// c1stw's workers spin without allocating. On the fork they are never preempted, so the collections never
 	// complete: #1064's known limit, recorded on #406 with the variants that characterize it.
 	{name: "c1stw", pinned: "#1064", pinnedClass: t406Hung, reportOnly: "#1172"},
@@ -255,7 +268,7 @@ func t406Run(cmd *exec.Cmd, bound time.Duration) (t406Result, error) {
 	stderr1, _, _ := strings.Cut(before, "\n")
 	return t406Result{
 		class: t406Classify(exit, timedOut, stderr1), exit: exit, stderr1: stderr1,
-		stdout: out.String(), stderr: stderr, gauge: -1,
+		stdout: out.String(), stderr: stderr, peakLive: -1, peakExec: -1,
 	}, nil
 }
 
@@ -273,7 +286,9 @@ func t406RunFork(t *testing.T, c t406Case) t406Result {
 		t.Fatalf("%s: the helper failed before the guest ran: %s", c.name, r.stderr)
 	}
 	if b, err := os.ReadFile(gauge); err == nil {
-		r.gauge, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		if _, serr := fmt.Sscan(string(b), &r.peakLive, &r.peakExec); serr != nil {
+			t.Fatalf("%s: the helper's record of the engine's marks, %q, does not read as two counts: %v", c.name, b, serr)
+		}
 	}
 	return r
 }
@@ -290,32 +305,13 @@ func TestTorture406Helper(t *testing.T) {
 		return
 	}
 	wasm := t406Wasm(t, name)
-	maxExec := 0
-	stop := make(chan struct{})
-	sampled := make(chan int, 1)
-	beforeStartForTest = func(in *interp.Instance) {
-		go func() {
-			m := 0
-			tick := time.NewTicker(200 * time.Microsecond)
-			defer tick.Stop()
-			for {
-				select {
-				case <-stop:
-					sampled <- m
-					return
-				case <-tick.C:
-					m = max(m, in.ExecutingAgents())
-				}
-			}
-		}()
-	}
-	afterStartForTest = func(*interp.Instance) {
-		close(stop)
-		maxExec = <-sampled
+	peakLive, peakExec := -1, -1
+	afterStartForTest = func(in *interp.Instance) {
+		peakLive, peakExec = in.PeakLiveAgents(), in.PeakExecutingAgents()
 	}
 	code, err := Run(Config{Wasm: wasm, Args: []string{name}, Stdout: os.Stdout, Stderr: os.Stderr})
 	if g := os.Getenv("BURROUGHS_T406_GAUGE"); g != "" {
-		_ = os.WriteFile(g, []byte(strconv.Itoa(maxExec)), 0o600)
+		_ = os.WriteFile(g, fmt.Appendf(nil, "%d %d", peakLive, peakExec), 0o600)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "T406-HELPER: Run: %v\n", err)
@@ -330,6 +326,15 @@ func TestTorture406Helper(t *testing.T) {
 //   - c1alloc rebuilt with GOMAXPROCS = 1 **hangs** (predicted: below the floor; observed: worse). With one P, an
 //     allocating worker holds it and main never runs to request the collections, because allocation only yields
 //     once a stop has been asked for. It is #1064's non-preemption again, from the other side;
+//   - **c1alloc with its load serialised** (#1458, 2026-12-04): the same source rebuilt by the fork with
+//     `runtime.GOMAXPROCS(1)` and a `runtime.Gosched()` after each allocation, so main runs on the one P and the case
+//     completes (never committed; sha256 c57651e937e0845e742a4f7e7c23c11f541face04310de9780a84bc002b800d3, built at
+//     the fork tree's 1b803994ed, later than the committed guests' 01f3108158). It matches stock Go's output and fails
+//     at the floor 40 of 40, alone and beside 14 spinning processes, the last 20 with this message's final wording:
+//     "c1alloc: at most 3 agents were alive at once, at the engine's exact mark, below 4, one per P of the guest's:
+//     its runtime never had every P on an agent of its own while the collections happened (peak executing 2)". The
+//     unmodified source built at the same fork commit read peak live 4 to 6 in 20 of 20 runs, so the drop is the
+//     neuter's and not the newer fork's;
 //   - c2a with a goroutine that eventually sends classifies completed, not deadlock;
 //   - c2b with its sleeper removed classifies deadlock, not completed;
 //   - c1stw's pin: with the pinned class set to completed, the case fails as hung. (Run before #1172 made c1stw
@@ -347,24 +352,31 @@ func TestGoRuntimeTortureSuite(t *testing.T) {
 			if c.pinned != "" {
 				if got.class != c.pinnedClass && c.reportOnly != "" {
 					t406Report(t, fmt.Sprintf("REPORTED, NOT FAILED (%s): %s departed from its pin, %s not %s "+
-						"(exit %d, stdout %q, %d agents sampled executing). Record this run on %s.",
-						c.reportOnly, c.name, got.class, c.pinnedClass, got.exit, got.stdout, got.gauge, c.reportOnly))
+						"(exit %d, stdout %q, peak live agents %d, peak executing %d). Record this run on %s.",
+						c.reportOnly, c.name, got.class, c.pinnedClass, got.exit, got.stdout, got.peakLive, got.peakExec,
+						c.reportOnly))
 					return
 				}
 				if got.class != c.pinnedClass {
 					t.Errorf("%s is pinned as %s by %s's known limit, but the fork now gives %s (exit %d, stdout %q), "+
-						"with %d agents sampled executing at once. If it now matches stock Go (%s), the limit is lifted: "+
-						"retire the pin and record it on %s",
-						c.name, c.pinnedClass, c.pinned, got.class, got.exit, got.stdout, got.gauge, want.class, c.pinned)
+						"with peak live agents %d and peak executing %d. If it now matches stock Go (%s), the limit is "+
+						"lifted: retire the pin and record it on %s",
+						c.name, c.pinnedClass, c.pinned, got.class, got.exit, got.stdout, got.peakLive, got.peakExec,
+						want.class, c.pinned)
 				}
 				return
 			}
 			if d := t406Mismatch(got, want); d != "" {
 				t.Errorf("%s differs from stock Go: %s\nstderr:\n%s", c.name, d, got.stderr)
 			}
-			if c.floor > 0 && got.gauge < c.floor {
-				t.Errorf("%s: at most %d agents executed guest code at once, below %d: the load did not run in "+
-					"parallel while the collections happened", c.name, got.gauge, c.floor)
+			if c.liveFloor > 0 {
+				t.Logf("%s: peak live agents %d, peak executing %d (the engine's exact marks; the second logged, not "+
+					"asserted)", c.name, got.peakLive, got.peakExec)
+				if got.peakLive < c.liveFloor {
+					t.Errorf("%s: at most %d agents were alive at once, at the engine's exact mark, below %d, one per "+
+						"P of the guest's: its runtime never had every P on an agent of its own while the collections "+
+						"happened (peak executing %d)", c.name, got.peakLive, c.liveFloor, got.peakExec)
+				}
 			}
 		})
 	}
@@ -478,8 +490,9 @@ func TestGoRuntimeTortureStress(t *testing.T) {
 			}
 			got := t406RunFork(t, c)
 			d := t406Mismatch(got, want)
-			if d == "" && c.floor > 0 && got.gauge < c.floor {
-				d = fmt.Sprintf("gauge %d below floor %d", got.gauge, c.floor)
+			if d == "" && c.liveFloor > 0 && got.peakLive < c.liveFloor {
+				d = fmt.Sprintf("peak live agents %d below floor %d (peak executing %d)", got.peakLive, c.liveFloor,
+					got.peakExec)
 			}
 			if d != "" {
 				fails++

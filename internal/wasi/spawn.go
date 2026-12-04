@@ -33,13 +33,14 @@ const (
 var errSpawnDuringInstantiation = errors.New(`wasi: "burroughs" "spawn" was called during instantiation, before the instance exists`)
 
 // afterStartForTest, when set, is called with the run's instance once `_start` has returned, and before `Close`. It
-// is the seam the end-to-end witness reads `PeakLiveAgents` and `PeakExecutingAgents` through. It is nil in every
-// non-test build.
+// is the seam the end-to-end witness and the torture suite's helper read `PeakLiveAgents` and `PeakExecutingAgents`
+// through. It is nil in every non-test build.
 var afterStartForTest func(in *interp.Instance)
 
-// beforeStartForTest, when set, is called with the run's instance just before `_start` is invoked. It is where the
-// torture suite's helper starts its sampler of `ExecutingAgents`; the end-to-end witness sampled there too until
-// #1448 gave it the exact mark. It is nil in every non-test build.
+// beforeStartForTest, when set, is called with the run's instance just before `_start` is invoked. It is where a
+// witness takes the instance it reads while the guest runs. The end-to-end witness and the torture suite's helper
+// each sampled `ExecutingAgents` here until the exact marks replaced their samplers (#1448, #1458). It is nil in
+// every non-test build.
 var beforeStartForTest func(in *interp.Instance)
 
 // spawnDoor is one run's door: the import's declared type, the entry function, and the instance, set once
