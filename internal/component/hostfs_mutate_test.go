@@ -303,7 +303,7 @@ func TestATwoDescriptorCallResolvesEachPathOnItsOwnRoot(t *testing.T) {
 		h.Preopens = []Preopen{{Host: dir, Guest: "/", Writable: true}}
 		res := newHostResources()
 		grant := fsTestDir(t, res, dir, fsFlagRead|fsFlagMutateDir)
-		sub, label := grant.openAt(pathFollow, "sub", openDirectory, fsFlagRead|fsFlagMutateDir)
+		sub, label := grant.openAt(nil, pathFollow, "sub", openDirectory, fsFlagRead|fsFlagMutateDir)
 		if label != "" {
 			t.Fatalf("open-at sub: %s", label)
 		}

@@ -649,6 +649,8 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 				select {
 				case <-x.done:
 					return nil
+				case <-c.Context().Done(): // Close: tear the agent down (T-5.4, H-4; ADR 0159, grave #1502's gap 5)
+					return c.Context().Err()
 				case <-abort:
 					return nil // `suspending` returns the abort's error
 				case <-h.lock.wait(): // another call's trap locked the store (#1040): end at this suspension
@@ -730,6 +732,20 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 			// And `h.suspending` inside it, because the reference's sync cancel waits with `wait_until` — a
 			// suspension — so another task of the instance may execute meanwhile (ADR 0101).
 			// `ready` is `wait_until(subtask.resolved)`'s predicate, read under h.mu by the sync tail (#1005).
+			//
+			// **And a case on the agent's context, in both waits** (T-5.4, H-4: *"resolved … by `Close`"*; ADR 0159,
+			// grave #1502's gap 5). `suspending` hands `abort`, which `Close`'s `killParked` closes, only to a waiter
+			// whose chain gave up the run slot. A waiter with no Thread record, a core-level `Invoke` that bypasses
+			// the component, is handed none, so only the callee's hand-back or `subtaskCancelBound` (30 s) ended its
+			// wait, and the core instance's `Close` waited its own 10 s bound and reported the call as incomplete.
+			//
+			// NEUTER, run (2026-12-04, darwin/arm64): drop the context's case from this select, and
+			// TestCloseEndsASyncSubtaskCancelWhoseHostNeverResolves's core-invoke row fails with "Close took 10s, more
+			// than 5s: it outwaited the sync subtask.cancel rather than ending it (contract §5 H-3)", its canceller
+			// returning only at subtaskCancelBound's expiry. Its component row passes, its canceller holding the slot
+			// and so handed an abort. **The hand-back wait's case above has no witness**: dropped there, run, the
+			// test passes in both rows, since its callee is a host impl, which has no hand-back, and a guest callee
+			// that never hands back is not a fixture here.
 			ready := func() bool { return st.resolved }
 			// **Judged for a guest callee still unresolved after its hand-back, or never handed one**: the
 			// pin's `wait_until(subtask.resolved)` meets the sync tail, and both oracles trap a callee that
@@ -748,6 +764,8 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 				select {
 				case <-wake:
 					return nil
+				case <-c.Context().Done(): // Close: tear the agent down (T-5.4, H-4)
+					return c.Context().Err()
 				case <-abort: // a trap in this Thread's task ended it (ADR 0101's Option A, point 7)
 					return nil // `suspending` returns the abort's error
 				case <-h.lock.wait(): // another call's trap locked the store (#1040): end at this suspension

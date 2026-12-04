@@ -899,10 +899,12 @@ func openTarget(ctx context.Context, fi os.FileInfo, statErr error, open func() 
 		f, err = open()
 		return f, false, err
 	}
-	return openOffAgent(ctx, open)
+	return openOffAgent(ctx, "path_open", open)
 }
 
-// openOffAgent runs open on a goroutine of its own and waits for its outcome or for ctx to end ([ADR 0158]).
+// openOffAgent runs open on a goroutine of its own and waits for its outcome or for ctx to end ([ADR 0158]). wait is
+// the name `offAgentWaits` reports: `path_open` for preview 1, and the component host's `open-at` through
+// `OpenOffAgent` ([ADR 0159]).
 //
 // # The goroutine
 //
@@ -923,7 +925,8 @@ func openTarget(ctx context.Context, fi os.FileInfo, statErr error, open func() 
 // interrupt it". Its read row passes, its open never reaching this wait's context arm.
 //
 // [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
-func openOffAgent(ctx context.Context, open func() (*os.File, error)) (f *os.File, interrupted bool, err error) {
+// [ADR 0159]: ../../docs/decisions/0159-a-components-stdio-writes-stdin-read-and-fifo-open-wait-on-the-agents-context-through-preview-1s-streams-and-a-sync-subtask-cancel-waits-on-it-too-so-close-ends-every-component-host-wait.md
+func openOffAgent(ctx context.Context, wait string, open func() (*os.File, error)) (f *os.File, interrupted bool, err error) {
 	type opened struct {
 		f   *os.File
 		err error
@@ -941,7 +944,7 @@ func openOffAgent(ctx context.Context, open func() (*os.File, error)) (f *os.Fil
 		}
 		done <- opened{f, err}
 	}()
-	offAgentWaits("path_open")
+	offAgentWaits(wait)
 	select {
 	case o := <-done:
 		return o.f, false, o.err

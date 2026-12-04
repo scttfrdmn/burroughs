@@ -258,7 +258,25 @@ The table is per write or per open, against the base.
   - Two mutations are added: a `ctx` row whose `via` is dropped, and a `via` naming a declaration that reaches no context select.
 - **Must not move**: ADR 0158's and ADR 0157's witnesses, the goroutine census, `TestNoEngineLockIsHeldAcrossAChannelOperation`, `TestEveryCanonFunctionsWaitIsInsideABlockingExcursion`, and the component package's stream, future and write-via-stream tests.
 
+## The build, as run
+
+On darwin/arm64, in the slice's worktree, after this record was committed. Each neuter was run and reverted, and its text is at its site as a `NEUTER, run` comment. Where a run differs from the pre-registration above, the difference is said here, and the text above is unchanged.
+
+- **Every witness passes on the repair**: in the four root rows `Close` returned at the shortened bound (about 200 ms) with `ErrCloseIncomplete`, and each call returned T-5.4's termination; both `subtask.cancel` rows returned at once.
+- **The pre-registered neuters, as run:**
+  - `writerCannotBlock` true for every non-nil writer: the 0.2 row's `Close` took 10.201 s and the call never returned, and the 0.3 row's `Close` hung at the guard, as forecast.
+  - `blockingRead` reading the Host's stdin directly: `Close` took 10.202 s and the call never returned, as forecast. Reading through the stream with a context no teardown cancels fails so too.
+  - `openFile` opening inline, and the seam's call removed: each fails at the witness's place. The two texts are one, since the place is the seam's.
+  - **The context's case removed from `subtask.cancel`'s selects: only the second is witnessed.** Removed from the wait for the callee's resolution, the `core-invoke` row's `Close` took 10 s. Removed from the wait for a guest callee's hand-back, the test passes in both rows: its callee is a host impl, which has no hand-back. That differs from the pre-registration's *"either select"*, and the first select's case has no witness.
+  - The mechanism's three: the sink writing through the stream under the lock fails check 1, and the root 0.3 row hangs, so the stream alone does not repair gap 2; the read re-armed while bytes are unwritten fails check 2, and the drop row with it; `settle` returning before its drive fails check 3.
+  - The census's two mutations pass, with one more than pre-registered: a `via` the excursion does not call. The mutation for a `via` that reaches no context select runs against a synthetic `wasi` package, since the real one's three vias each reach one.
+- **Two neuters beyond the pre-registration:** the writer's drop resolving the future at once, which fails the drop row alone, and `SerialWriters` classing each writer alone, which fails `TestOnlyAPairThatCannotBlockIsWrittenOnTheAgentsGoroutine`'s mixed row. No end-to-end witness parks a stdout write behind a stderr write that never returns.
+- **`WriteStream.Inline`, named in Choice 1, is not built.** A stdio output carries a stream only for a writer that can block, so nothing asks a stream whether it is inline, and the `deadcode` gate refuses an export with no caller.
+- **The census as run:** no component row is `none`. Three repaired rows name a `via`: `(*Host).blockingRead` (`(*ReadStream).Read`), `(*stdioOut).writeOffAgent` (`(*WriteStream).Write`) and `(*fsDescriptor).openFileOffAgent` (`OpenOffAgent`). Two `inline` rows carry ADR 0158's swap windows as gaps, `(*fsDescriptor).openFile` and `(*fsDescriptor).openAt`'s `OpenRoot`.
+
 ## Not decided here
+
+- **A guest callee that never hands back after a sync `subtask.cancel`.** The context's case is in that wait, and no fixture runs it.
 
 - **A target swapped between `open-at`'s `Stat` and its open.** This is ADR 0158's (α) for preview 1, with the same cost to close it.
 - **The cost from a locked agent**, row four of the table. No benchmark writes from a component's spawned thread, so it is forecast and not measured.

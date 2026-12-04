@@ -305,11 +305,12 @@ func fileClosed(f *os.File) bool {
 func TestADroppedDescriptorClosesItsFile(t *testing.T) {
 	res := newHostResources()
 	base := fsTestDir(t, res, fsTree(t), fsFlagRead)
-	file, label := base.openAt(pathFollow, "hello.txt", 0, fsFlagRead)
+	// A nil caller: each target is a regular file or a directory, which `openFile` opens without one.
+	file, label := base.openAt(nil, pathFollow, "hello.txt", 0, fsFlagRead)
 	if label != "" {
 		t.Fatalf("open-at hello.txt: %s", label)
 	}
-	sub, label := base.openAt(pathFollow, "sub", openDirectory, fsFlagRead)
+	sub, label := base.openAt(nil, pathFollow, "sub", openDirectory, fsFlagRead)
 	if label != "" {
 		t.Fatalf("open-at sub: %s", label)
 	}
@@ -336,7 +337,7 @@ func TestADroppedDescriptorClosesItsFile(t *testing.T) {
 func TestAStreamOutlivesItsDroppedDescriptor(t *testing.T) {
 	res := newHostResources()
 	base := fsTestDir(t, res, fsTree(t), fsFlagRead)
-	d, label := base.openAt(pathFollow, "hello.txt", 0, fsFlagRead)
+	d, label := base.openAt(nil, pathFollow, "hello.txt", 0, fsFlagRead)
 	if label != "" {
 		t.Fatalf("open-at hello.txt: %s", label)
 	}
@@ -362,11 +363,11 @@ func TestAStreamOutlivesItsDroppedDescriptor(t *testing.T) {
 func TestCloseClosesTheFilesTheGuestLeftOpen(t *testing.T) {
 	res := newHostResources()
 	base := fsTestDir(t, res, fsTree(t), fsFlagRead|fsFlagMutateDir)
-	held, label := base.openAt(pathFollow, "hello.txt", 0, fsFlagRead)
+	held, label := base.openAt(nil, pathFollow, "hello.txt", 0, fsFlagRead)
 	if label != "" {
 		t.Fatalf("open-at hello.txt: %s", label)
 	}
-	written, label := base.openAt(pathFollow, "w.txt", 0, fsFlagRead|fsFlagWrite)
+	written, label := base.openAt(nil, pathFollow, "w.txt", 0, fsFlagRead|fsFlagWrite)
 	if label != "" {
 		t.Fatalf("open-at w.txt: %s", label)
 	}

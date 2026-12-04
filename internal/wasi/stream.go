@@ -5,6 +5,7 @@ package wasi
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"reflect"
@@ -22,6 +23,27 @@ import (
 // [ADR 0157]: ../../docs/decisions/0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md
 // [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
 const errIntr uint16 = 27
+
+// ErrInterrupted is what a stream's call answers when its context ends before the wait it is in, having read or
+// written nothing more: `errIntr`'s meaning as a Go error. Preview 1 answers it to the guest as `errIntr`
+// (`streamErrno`), and the component host's callers of the exported streams ([ADR 0159]) never see it in practice,
+// since the context ends only in a teardown that marks the thread terminal first, and the blocking excursion's poll
+// ends the agent before the value is read.
+//
+// [ADR 0159]: ../../docs/decisions/0159-a-components-stdio-writes-stdin-read-and-fifo-open-wait-on-the-agents-context-through-preview-1s-streams-and-a-sync-subtask-cancel-waits-on-it-too-so-close-ends-every-component-host-wait.md
+var ErrInterrupted = errors.New("wasi: the call's context ended while it waited outside the engine")
+
+// streamErrno is a stream call's error as preview 1 answers it: none, `errIntr` for an interrupted call, and `EIO` for
+// the reader's or writer's own error, which is what `readSome` and `sink` answered before they carried the error.
+func streamErrno(err error) uint16 {
+	switch {
+	case err == nil:
+		return errSuccess
+	case errors.Is(err, ErrInterrupted):
+		return errIntr
+	}
+	return errIO
+}
 
 // readStream is a source `fd_read` reads so that `Close` can end a call parked on it (contract §5 H-3): fd 0's, the
 // embedder's reader ([ADR 0157], grave [#1492]), and since [ADR 0158] an opened file's that is neither regular nor a
@@ -59,6 +81,10 @@ type readStream struct {
 	// agent's goroutine through `readSome`, exactly as before: no goroutine, and no hop.
 	inline bool
 
+	// wait is the name a read waiting on its goroutine reports to `offAgentWaits`: `fd_read` for preview 1's streams,
+	// and the caller's name for an exported `ReadStream` (ADR 0159).
+	wait string
+
 	// turn has one slot, and the call holding it is the only one reading the stream.
 	turn chan struct{}
 
@@ -77,7 +103,7 @@ type readStream struct {
 type readOutcome struct {
 	data     []byte
 	eof      bool
-	errno    uint16
+	err      error
 	panicked any
 }
 
@@ -89,6 +115,7 @@ func newReadStream(r io.Reader) *readStream {
 	return &readStream{
 		r:      r,
 		inline: readerCannotBlock(r),
+		wait:   "fd_read",
 		turn:   make(chan struct{}, 1),
 		result: make(chan readOutcome, 1),
 	}
@@ -143,25 +170,25 @@ func (s *readStream) acquire(ctx context.Context) bool { return takeTurn(ctx, s.
 // release gives the turn back.
 func (s *readStream) release() { <-s.turn }
 
-// read reads up to n bytes for the call holding the turn, answering as `readSome` does, or `errIntr`, having read
-// nothing new, if ctx ends first. The order is [ADR 0157]'s Choice 3: what is kept, then the read in flight, then a
-// context that has ended, then a new read.
+// read reads up to n bytes for the call holding the turn, answering as `readSome` does, or `ErrInterrupted`, having
+// read nothing new, if ctx ends first. The order is [ADR 0157]'s Choice 3: what is kept, then the read in flight, then
+// a context that has ended, then a new read.
 //
 // [ADR 0157]: ../../docs/decisions/0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md
-func (s *readStream) read(ctx context.Context, n uint32) (data []byte, eof bool, errno uint16) {
+func (s *readStream) read(ctx context.Context, n uint32) (data []byte, eof bool, err error) {
 	if !s.hasKept {
 		if !s.reading {
 			// A new read would take bytes from the source, and a call whose context has ended has no agent left to
 			// give them to (constraint 1).
 			if ctx.Err() != nil {
-				return nil, false, errIntr
+				return nil, false, ErrInterrupted
 			}
 			if s.inline {
 				return readSome(s.r, n)
 			}
 			s.startRead(n)
 		}
-		offAgentWaits("fd_read")
+		offAgentWaits(s.wait)
 		select {
 		case got := <-s.result:
 			s.reading = false
@@ -183,25 +210,25 @@ func (s *readStream) read(ctx context.Context, n uint32) (data []byte, eof bool,
 			// next read asked the source again, for 2 bytes: the cancelled read's bytes were dropped (constraint 2)".
 			// `s.reading = false` alone, keeping the slot, loses no bytes but starts a second read beside the first,
 			// and the same witness caught it in 47 of 50 runs: the second Read's ask races the check that looks for it.
-			return nil, false, errIntr
+			return nil, false, ErrInterrupted
 		}
 	}
 	return s.deliver(n)
 }
 
 // deliver hands the call up to n bytes of what was kept, and the read's end with the last of them.
-func (s *readStream) deliver(n uint32) (data []byte, eof bool, errno uint16) {
+func (s *readStream) deliver(n uint32) (data []byte, eof bool, err error) {
 	k := s.kept
 	if uint32(len(k.data)) > n {
 		s.kept.data = k.data[n:]
-		return k.data[:n], false, errSuccess
+		return k.data[:n], false, nil
 	}
 	s.kept, s.hasKept = readOutcome{}, false
 	if k.panicked != nil {
 		// The embedder's panic, re-raised where its `Read` would have raised it before (ADR 0070).
 		panic(k.panicked)
 	}
-	return k.data, k.eof, k.errno
+	return k.data, k.eof, k.err
 }
 
 // startRead starts one read of n bytes on a goroutine of its own. The caller holds the turn, and no read is in flight.
@@ -234,7 +261,7 @@ func (s *readStream) startRead(n uint32) {
 			}
 			out <- got
 		}()
-		got.data, got.eof, got.errno = readSome(r, n)
+		got.data, got.eof, got.err = readSome(r, n)
 	}()
 }
 
@@ -265,6 +292,11 @@ type writeStream struct {
 	// goroutine through `sink`, exactly as before.
 	inline bool
 
+	// wait and behind are the names a write reports to `offAgentWaits`, as it waits for its own write and for a
+	// cancelled call's: `fd_write` and `writeBehind` for preview 1's streams, and the caller's name for an exported
+	// `WriteStream` (ADR 0159).
+	wait, behind string
+
 	// turn has one slot, and the call holding it is the only one writing the stream.
 	turn chan struct{}
 
@@ -278,7 +310,7 @@ type writeStream struct {
 // writeOutcome is one write's outcome, as `sink` reports it, or the panic its `Write` raised.
 type writeOutcome struct {
 	n        int
-	errno    uint16
+	err      error
 	panicked any
 }
 
@@ -290,6 +322,8 @@ func newWriteStream(w io.Writer) *writeStream {
 	return &writeStream{
 		w:      w,
 		inline: writerCannotBlock(w),
+		wait:   "fd_write",
+		behind: writeBehind,
 		turn:   make(chan struct{}, 1),
 		result: make(chan writeOutcome, 1),
 	}
@@ -336,12 +370,12 @@ func (s *writeStream) acquire(ctx context.Context) bool { return takeTurn(ctx, s
 // release gives the turn back.
 func (s *writeStream) release() { <-s.turn }
 
-// write writes data for the call holding the turn, answering as `sink` does, or `errIntr`, having written nothing,
-// if ctx ends first. The order is [ADR 0158]'s Choice 3: a write in flight, then a context that has ended, then the
-// write.
+// write writes data for the call holding the turn, answering as `sink` does, or `ErrInterrupted`, having written
+// nothing, if ctx ends first. The order is [ADR 0158]'s Choice 3: a write in flight, then a context that has ended,
+// then the write.
 //
 // [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
-func (s *writeStream) write(ctx context.Context, data []byte) (n int, errno uint16) {
+func (s *writeStream) write(ctx context.Context, data []byte) (n int, err error) {
 	if s.writing {
 		// A cancelled call's write is still in flight. This one is ordered after it (constraint 2), and its outcome,
 		// a panic included, belonged to a call that has ended.
@@ -351,22 +385,22 @@ func (s *writeStream) write(ctx context.Context, data []byte) (n int, errno uint
 		// flight\": it started a write of its own while the cancelled one's was still in flight, two Writes of one
 		// stream at once (constraint 2)". Before the seam named this wait apart, the same neuter passed that step and
 		// was caught only by the writer's own overlap check, "two of the writer's Writes were in flight at once".
-		offAgentWaits(writeBehind)
+		offAgentWaits(s.behind)
 		select {
 		case <-s.result:
 			s.writing = false
 		case <-ctx.Done():
-			return 0, errIntr
+			return 0, ErrInterrupted
 		}
 	}
 	if ctx.Err() != nil {
-		return 0, errIntr
+		return 0, ErrInterrupted
 	}
 	if s.inline {
 		return sink(s.w, data)
 	}
 	s.startWrite(data)
-	offAgentWaits("fd_write")
+	offAgentWaits(s.wait)
 	select {
 	case got := <-s.result:
 		s.writing = false
@@ -374,7 +408,7 @@ func (s *writeStream) write(ctx context.Context, data []byte) (n int, errno uint
 			// The embedder's panic, re-raised where its `Write` would have raised it before (ADR 0070).
 			panic(got.panicked)
 		}
-		return got.n, got.errno
+		return got.n, got.err
 	case <-ctx.Done():
 		// The write stays in flight, and the next call waits for it before it writes.
 		//
@@ -383,7 +417,7 @@ func (s *writeStream) write(ctx context.Context, data []byte) (n int, errno uint
 		// down with calls still cancelling: … 1 thread(s) still live: thread 1 (1 caller(s): 1 suspended in a host call
 		// or a wait); 1 host call(s) in flight. … want nil: _start is parked in fd_write on a stdout that never
 		// accepts, and contract §5 H-3 says Close MUST interrupt it".
-		return 0, errIntr
+		return 0, ErrInterrupted
 	}
 }
 
@@ -409,17 +443,19 @@ func (s *writeStream) startWrite(data []byte) {
 			}
 			out <- got
 		}()
-		got.n, got.errno = sink(w, data)
+		got.n, got.err = sink(w, data)
 	}()
 }
 
 // offAgentWaitsForTest, when set, is called on the agent's goroutine as a call begins to wait for a goroutine of its
 // own (a read, a write or an open, [ADR 0158]), with the preview-1 function's name, or `writeBehind` for a write
-// waiting on another call's write still in flight. It is the place a root-package witness waits on for a FIFO, which
-// has no embedder method to signal from. Nil in every non-test run, and an atomic
+// waiting on another call's write still in flight. A component host's call through the exported streams and
+// `OpenOffAgent` reports the name it gave them instead ([ADR 0159]). It is the place a root-package witness waits on for
+// a FIFO, which has no embedder method to signal from. Nil in every non-test run, and an atomic
 // pointer for `interp`'s `spawnWaitsForTest`'s reason: an agent another test left running could reach the read.
 //
 // [ADR 0158]: ../../docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
+// [ADR 0159]: ../../docs/decisions/0159-a-components-stdio-writes-stdin-read-and-fifo-open-wait-on-the-agents-context-through-preview-1s-streams-and-a-sync-subtask-cancel-waits-on-it-too-so-close-ends-every-component-host-wait.md
 var offAgentWaitsForTest atomic.Pointer[func(fn string)]
 
 // writeBehind is what `offAgentWaitsForTest` is called with when a write waits for a cancelled call's write.
@@ -438,3 +474,76 @@ func offAgentWaits(fn string) {
 		(*f)(fn)
 	}
 }
+
+// --- the streams and the open, for the component host (ADR 0159) ---
+//
+// The component host's WASI 0.2 output-stream write and blocking-read, its WASI 0.3 write-via-stream sink and its
+// `open-at` wait outside the engine in the cases preview 1's `fd_write`, `fd_read` and `path_open` do (grave #1502).
+// These are this package's mechanism for them, exported rather than built twice, so a component's stdio and FIFOs are
+// ended by the same code, under the same witnesses, as a preview-1 module's.
+
+// WriteStream is a write stream over a writer of the caller's: `writeStream`, one call at a time through its turn, each
+// waiting on its own context, a write that can block made on a goroutine of its own and ordered after one a cancelled
+// call left in flight.
+type WriteStream struct{ s *writeStream }
+
+// NewWriteStream builds a write stream over w, whose waits `offAgentWaits` reports as wait. A nil w builds none.
+func NewWriteStream(w io.Writer, wait string) *WriteStream {
+	s := newWriteStream(w)
+	if s == nil {
+		return nil
+	}
+	s.wait, s.behind = wait, wait+", behind a write in flight"
+	return &WriteStream{s}
+}
+
+// Write writes data as one call holding the stream's turn: the writer's own count and error, or `ErrInterrupted`,
+// having written nothing more, if ctx ends first. A panic of the writer's `Write` is re-raised here.
+func (s *WriteStream) Write(ctx context.Context, data []byte) (int, error) {
+	if !s.s.acquire(ctx) {
+		return 0, ErrInterrupted
+	}
+	defer s.s.release()
+	return s.s.write(ctx, data)
+}
+
+// ReadStream is a read stream over a reader of the caller's: `readStream`, one call at a time through its turn, never
+// reading ahead of what a call asked for, and keeping a cancelled call's bytes for the next.
+type ReadStream struct{ s *readStream }
+
+// NewReadStream builds a read stream over r, whose waits `offAgentWaits` reports as wait. A nil r builds none.
+func NewReadStream(r io.Reader, wait string) *ReadStream {
+	s := newReadStream(r)
+	if s == nil {
+		return nil
+	}
+	s.wait = wait
+	return &ReadStream{s}
+}
+
+// Read reads up to n bytes as one call holding the stream's turn: what `readSome` answers (the bytes, whether the
+// source ended, and the reader's error other than `io.EOF`), or `ErrInterrupted`, having taken nothing from the
+// source, if ctx ends first. A panic of the reader's `Read` is re-raised here.
+func (s *ReadStream) Read(ctx context.Context, n uint32) (data []byte, eof bool, err error) {
+	if !s.s.acquire(ctx) {
+		return nil, false, ErrInterrupted
+	}
+	defer s.s.release()
+	return s.s.read(ctx, n)
+}
+
+// OpenOffAgent is `openOffAgent` with the name its wait reports: the open runs on a goroutine of its own, and the call
+// waits on it and on ctx, answering interrupted if ctx ends first, when a file opened later is closed by the goroutine.
+func OpenOffAgent(ctx context.Context, wait string, open func() (*os.File, error)) (f *os.File, interrupted bool, err error) {
+	return openOffAgent(ctx, wait, open)
+}
+
+// TargetCannotBlock is `targetCannotBlock`: whether an open of a target that stats as fi, or fails to with statErr,
+// waits on nothing but a disk.
+func TargetCannotBlock(fi os.FileInfo, statErr error) bool { return targetCannotBlock(fi, statErr) }
+
+// WriterCannotBlock is `writerCannotBlock`: whether a write to w waits on nothing but memory or a disk.
+func WriterCannotBlock(w io.Writer) bool { return writerCannotBlock(w) }
+
+// SameWriter is `sameWriter`: whether a and b are one writer, asked without panicking on an uncomparable type.
+func SameWriter(a, b io.Writer) bool { return sameWriter(a, b) }

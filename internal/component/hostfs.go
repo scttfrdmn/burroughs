@@ -19,6 +19,7 @@ import (
 
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
 	"github.com/scttfrdmn/burroughs/internal/interp"
+	"github.com/scttfrdmn/burroughs/internal/wasi"
 )
 
 // WASI 0.3's filesystem (#1374's E1a, ADR 0133): `wasi:filesystem/preopens@0.3`'s `get-directories` and
@@ -514,7 +515,12 @@ func liftPath(c *interp.CanonCaller, op string, ptr, n interp.Value) (string, er
 // openAt is `open-at` on d (ADR 0133): the read-only rule on d's flags, pathRefusal's absolute and empty paths (ADR
 // 0138, #1403), the unfollowed symlink's `loop`, and then os.Root. It returns the new descriptor, or the error-code
 // case.
-func (d *fsDescriptor) openAt(pathFlags uint32, p string, oflags uint32, flags uint8) (opened *fsDescriptor, label string) {
+//
+// **An open that can wait is one `Close` can end** (contract §5 H-3; ADR 0159, grave #1502's gap 3): `openFile`
+// opens a target that can block its open off the agent's goroutine, waiting on the agent's context. A FIFO opened for
+// reading waits in the open for a writer, as wasmtime 49.0.3's does (ADR 0159's reading), and so it still waits; what
+// changed is that the wait is one shutdown reaches. ADR 0133 named it as a limit.
+func (d *fsDescriptor) openAt(c *interp.CanonCaller, pathFlags uint32, p string, oflags uint32, flags uint8) (opened *fsDescriptor, label string) {
 	if d.dir == nil {
 		return nil, "not-directory" // openat on a file descriptor is ENOTDIR
 	}
@@ -570,8 +576,13 @@ func (d *fsDescriptor) openAt(pathFlags uint32, p string, oflags uint32, flags u
 	// process's working directory, and C4's TestC4BurroughsServeMatchesTheHostReading fails in each run at line 1, `GET
 	// /: status 500 "500 Internal Server Error"`, every open of app.conf answering "config: not-exist". Its /files, at
 	// line 9, still lists the grant as the reading does: the fork's os.ReadDir of /config makes no open-at through
-	// this line (#1380).
-	f, err := d.dir.OpenFile(p, mode, 0o666)
+	// this line (#1380). Both were run on the open as it was written here; since ADR 0159 it is `openFile`'s.
+	f, err := d.openFile(c, p, mode)
+	if errors.Is(err, wasi.ErrInterrupted) {
+		// The agent's context ended, which happens only in a teardown that has marked it terminal, so the
+		// excursion's poll ended it before this line: unreached, and answered as the wait it was if it ever is.
+		return nil, "interrupted"
+	}
 	if err != nil {
 		return nil, fsErrorLabel(err)
 	}
@@ -604,6 +615,43 @@ func (d *fsDescriptor) openAt(pathFlags uint32, p string, oflags uint32, flags u
 	}
 	child.file = ff
 	return child, ""
+}
+
+// openFile opens p under d's root with mode, on the agent's goroutine when the target cannot block its open, and off
+// it otherwise (`openFileOffAgent`). The target is asked first: what `Stat` says is a regular file, a directory, or
+// nothing at all opens on a disk's terms (`wasi.TargetCannotBlock`, preview 1's `path_open` rule, ADR 0158), and
+// anything else, a FIFO, a device or a socket, can wait in the open system call. A target swapped between the `Stat`
+// and the open is ADR 0158's window (α), named in ADR 0159's Not decided here.
+//
+// NEUTER, run (2026-12-04, darwin/arm64): open inline whatever the `Stat` says, and the root package's
+// TestCloseEndsAComponentParkedOpeningAFIFO fails at its place, "the guest never began its open-at off the agent
+// within 30s": the open waits on the agent's goroutine, where no shutdown reaches it.
+func (d *fsDescriptor) openFile(c *interp.CanonCaller, p string, mode int) (*os.File, error) {
+	fi, serr := d.dir.Stat(p)
+	if wasi.TargetCannotBlock(fi, serr) {
+		return d.dir.OpenFile(p, mode, 0o666)
+	}
+	return d.openFileOffAgent(c, p, mode)
+}
+
+// openFileOffAgent opens p under d's root on a goroutine of preview 1's (`wasi.OpenOffAgent`), inside a blocking
+// excursion whose wait selects on the agent's context: a teardown cancels it, and the excursion's poll ends the agent
+// as terminated. An open that returns after that is closed by the goroutine. `wasi.ErrInterrupted` is the answer
+// when the context ended first.
+func (d *fsDescriptor) openFileOffAgent(c *interp.CanonCaller, p string, mode int) (*os.File, error) {
+	var f *os.File
+	var interrupted bool
+	err := c.Blocking(func() error {
+		var oerr error
+		f, interrupted, oerr = wasi.OpenOffAgent(c.Context(), "open-at", func() (*os.File, error) {
+			return d.dir.OpenFile(p, mode, 0o666)
+		})
+		return oerr
+	})
+	if interrupted {
+		return nil, wasi.ErrInterrupted
+	}
+	return f, err
 }
 
 // stat is `stat` of d: its directory's root, or its file.
@@ -676,7 +724,7 @@ func (h *Host) fsOpenAt() asyncImplFor {
 			return canon.Value{}, err
 		}
 		own := canon.OwnType(descriptorResource.rt)
-		child, label := d.openAt(uint32(rest[0].Bits), p, uint32(rest[3].Bits), uint8(rest[4].Bits))
+		child, label := d.openAt(c, uint32(rest[0].Bits), p, uint32(rest[3].Bits), uint8(rest[4].Bits))
 		if label != "" {
 			return fsErr(&own, label), nil
 		}

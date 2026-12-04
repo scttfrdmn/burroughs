@@ -126,10 +126,11 @@ func TestEveryEngineTimerDeliversOutsideLinearMemory(t *testing.T) {
 				"the hand-back writes no guest memory.",
 		},
 		{"internal/component/async_subtask.go", "subtaskCancel", "After"}: {
-			count: 2,
+			count: 2, values: []string{"Err"},
 			why: "the bounds on subtask.cancel's two waits, each inside its CanonCaller.Blocking excursion, where an " +
 				"expiry returns an error from the excursion's body. What subtask.cancel stores is stored after Blocking's " +
-				"poll, which observes a stop (contract §5 H-1).",
+				"poll, which observes a stop (contract §5 H-1). Err is the agent's context's (c.Context().Err()), which " +
+				"each wait's case on that context returns since ADR 0159: a read of the context's error, no store.",
 		},
 		{"internal/component/hosthttpsend.go", "(*Host).httpSend", "AfterFunc"}: {
 			count: 1, values: []string{"cancelCause"},

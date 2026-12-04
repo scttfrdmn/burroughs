@@ -329,6 +329,38 @@ cut only on Scott's separate word.
     `TestOnlyAWriterThatCannotBlockIsWrittenOnTheAgentsGoroutine` and
     `TestOnlyATargetThatCannotBlockIsOpenedOnTheAgentsGoroutine`. Each was watched failing under its neuter.
 
+- **`Component.Close` ends a call parked writing a stdout or stderr that never accepts, reading a WASI 0.2 stdin that
+  never delivers, opening a FIFO in a grant, or in a sync `subtask.cancel` whose callee never resolves** (grave
+  [#1502](https://github.com/scttfrdmn/burroughs/issues/1502), ADR 0159). Contract §5 H-3's MUST did not hold in any of
+  the five: WASI 0.2's output-stream write and `blocking-read`, and WASI 0.3's `open-at`, called the embedder's writer,
+  its reader or the open on the agent's goroutine with no context watched, so `Close` waited out the core instance's
+  bound and the call was never ended. WASI 0.3's write-via-stream wrote under the instance's lock, which `Close`'s first
+  step takes, so `Close` never returned at all. A sync `subtask.cancel` from a core-level call had no `abort`, so only
+  its 30 s bound ended it. wasmtime 49.0.3's `open-at` of a FIFO waits for a writer too, so the accept direction is
+  unchanged.
+  - **The repair:** preview 1's mechanisms, exported from `internal/wasi` for it. A stdio write whose writer can block
+    is made through ADR 0158's write stream inside a blocking excursion, and WASI 0.3's is made after the copy has
+    released the instance's lock: the copy keeps the bytes, a write arriving meanwhile parks, and the writer's drop
+    resolves the future once the bytes are written. `blocking-read` reads through ADR 0157's read stream, one per
+    stdin, and an `open-at` of a target that `Stat`s as neither a regular file, a directory nor missing opens on
+    preview 1's open goroutine. Each waits on the agent's context, so `Close` ends the call as `ErrTerminated`. A
+    sync `subtask.cancel` waits on the context as well. A writer in memory, `io.Discard` or a regular file is still
+    written on the agent's goroutine, and a loaded Component's stdout and stderr, which share one lock (ADR 0137), are
+    so written only if neither can block.
+  - **The census:** no component row is `none`. A `ctx` row whose excursion has no `select` of its own names the
+    preview-1 declaration it waits through, and the census checks that the excursion calls it and that preview 1's
+    walk from it reaches a select on a context's `Done`. H-1's census, `TestEveryCanonFunctionsWaitIsInsideABlockingExcursion`,
+    is said to check less than its name: no I/O call, and no canon function declared as a method.
+  - **What stays:** the writer's `Write`, the reader's `Read`, or the FIFO's open runs until it returns. A target
+    swapped for a FIFO between `open-at`'s `Stat` and its open is opened inline, ADR 0158's window.
+  - **The cost** is forecast in ADR 0159 and not measured here: an inline write within ±2%, and a write that can block
+    1 to 4 µs more, from the hop to the write goroutine. `internal/component/writebench` is its falsifier.
+  - **Witnesses:** `TestCloseEndsAComponentParkedWritingAStdoutThatNeverAccepts` (WASI 0.2 and 0.3),
+    `TestCloseEndsAComponentParkedReadingAStdinThatNeverDelivers`, `TestCloseEndsAComponentParkedOpeningAFIFO`,
+    `TestCloseEndsASyncSubtaskCancelWhoseHostNeverResolves`, `TestAStdioWriteThatCanBlockIsMadeWithTheLockReleased`
+    and `TestOnlyAPairThatCannotBlockIsWrittenOnTheAgentsGoroutine`. Each was run against the base or watched failing
+    under its neuter.
+
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
 

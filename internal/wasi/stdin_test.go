@@ -49,8 +49,8 @@ func readHolding(ctx context.Context, s *readStream, n uint32) stdinResult {
 		return stdinResult{errno: errIntr}
 	}
 	defer s.release()
-	data, eof, errno := s.read(ctx, n)
-	return stdinResult{string(data), eof, errno}
+	data, eof, err := s.read(ctx, n)
+	return stdinResult{string(data), eof, streamErrno(err)}
 }
 
 // TestACancelledStdinReadsBytesAreKeptForTheNextRead is ADR 0157's second constraint, at the package-internal door:
