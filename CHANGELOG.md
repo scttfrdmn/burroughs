@@ -251,6 +251,25 @@ cut only on Scott's separate word.
     (`GOMAXPROCS=2`, `-cpu 1,2`, beside 14 or 28 spinning processes) both the old and the repaired witness passed
     5,200 of 5,200. The natural window never opened there, so those counts show no regression, not the repair.
 
+- **The torture suite's `c1alloc` asserts its floor at the engine's exact mark of agents alive at once, and the
+  floor is 4, one agent per P of the guest's** ([#1458](https://github.com/scttfrdmn/burroughs/issues/1458)), H2 of
+  the v0.18.0 plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)).
+  - **The defect:** `c1alloc` required 3 agents executing guest code at once, read from a gauge sampled every
+    200 µs, which is grave #1360's shape. The value and its "executing" wording came from threads012's witness,
+    where they were derived, and #1448 left this case sampled.
+  - **The claim, decided:** the load's agents existed at once, not that they ran at the same instant. The case's
+    subject is stop-the-world over several agents, and its guest has no rendezvous, so nothing it observes fixes
+    simultaneous execution: a load serialised on one P read `PeakExecutingAgents` 3 in 4 of 60 runs.
+  - **The repair:** the helper reads `PeakLiveAgents` and `PeakExecutingAgents` once `_start` returns, in place of
+    its sampler. The floor is `t406LiveFloor`, 4: the guest's four Ps are each served by an M, and an M on the fork
+    is an agent that does not exit. The executing mark is logged, not asserted, and both marks replace the sampled
+    count in the pinned case's messages.
+  - **Measured** (darwin/arm64): the committed guest read peak live 4 to 6 in 120 of 120 runs, alone, beside 14
+    spinning processes, and beside them at host `GOMAXPROCS` 1 and 2.
+  - **Neuter:** `c1alloc` rebuilt by the fork with `GOMAXPROCS(1)` and a `Gosched` after each allocation (never
+    committed) completes with stock Go's output and fails at the floor 40 of 40, *"at most 3 agents were alive at
+    once, at the engine's exact mark, below 4"*. A floor of 3 at the exact mark would have passed it.
+
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
 
