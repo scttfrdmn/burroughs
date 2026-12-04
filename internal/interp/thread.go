@@ -426,15 +426,28 @@ var (
 	// dynamic-membership work rather than this function's.
 	ErrForeignEntry = errors.New("burroughs: thread entry must be defined in the instance it is spawned from")
 
-	// ErrStopInProgress refuses a spawn while a stop is in flight — decision [0068]'s second named
-	// limit, and the reason is `Stop`'s one-shot broadcast rather than tidiness.
+	// ErrStopInProgress reports that a stop round is in progress, and two operations refuse with it: a
+	// second concurrent `Stop`, and a spawn through `Spawn` or `SpawnAgent` — the latter decision [0068]'s
+	// second named limit, and the reason is `Stop`'s one-shot broadcast rather than tidiness.
 	//
 	// `Stop` sets `stopReq` on the membership it observed, once, under `world.mu`. A member admitted
 	// mid-round is never sent that request: it would never park, so it would run guest code inside a round
 	// the host believes is in effect, and `atSafepointLocked` would count it as running until it exited, so
-	// the round would also report a false expiry. Unreachable from a guest that spawns while running, since
-	// a running guest means no round is in flight on its own thread; reachable only from an embedder
-	// spawning between `Stop` and `Resume`.
+	// the round would also report a false expiry.
+	//
+	// **A spawn made from inside a host call does not get this error: it waits the round out**
+	// (`SpawnFromHost`, [ADR 0151][0151]). The sentence here read *"Unreachable from a guest that spawns
+	// while running, since a running guest means no round is in flight on its own thread; reachable only
+	// from an embedder spawning between `Stop` and `Resume`"*, and it was written before the guest spawn
+	// door (#1122). A guest spawns through the door while **blocked** in a host call, which is a state a
+	// round does not wait for (§3 SP-2), so a `Stop` could begin between the blocked mark and the admission
+	// and the refusal reached the guest as a host trap (#1476). Through the door it is unreachable again,
+	// because the door waits. It remains reachable from an embedder that calls `Spawn` between its own
+	// `Stop` and `Resume`, which is a caller outside any host call, for whom a refusal is the right answer.
+	//
+	// It was a spawn's refusal alone, worded *"spawn refused while a stop is in progress"*. `Stop`'s own
+	// refusal of a second concurrent round was an unnamed error until ADR 0151 wrapped it in this one, so the
+	// message names the state both refusals are about.
 	//
 	// **The reason above replaces one about arrival slots, and the replacement is [ADR 0074][0074]'s.** That
 	// sentence read *"`Stop` sizes `world.arrived` to the membership it observed … an (N+1)th potential
@@ -445,7 +458,8 @@ var (
 	// meaning, which is 0068's named limit and not a bug fix's business.
 	//
 	// [0074]: ../../docs/decisions/0074-stop-waits-on-sp-1s-own-predicate-over-the-caller-marks-because-an-arrival-is-a-caller-and-the-protocol-named-neither-end-of-it.md
-	ErrStopInProgress = errors.New("burroughs: spawn refused while a stop is in progress")
+	// [0151]: ../../docs/decisions/0151-a-spawn-made-from-inside-a-host-call-waits-out-a-stop-round-rather-than-refusing-because-its-spawner-is-already-at-a-safepoint-and-the-refusal-reached-the-guest-as-a-trap.md
+	ErrStopInProgress = errors.New("burroughs: a stop round is in progress")
 
 	// ErrTerminated is the terminal status of a thread the engine ended: contract §2 T-5.4's shutdown,
 	// reaching a running thread at its next safepoint and a suspended one by trapping it out of the wait.
@@ -516,9 +530,22 @@ func (t *thread) terminate() {
 //
 // The id counter is atomic because T-2 forbids a main-thread special case: any thread may spawn, so two
 // spawns can race for an id. It is bumped *after* `admit` refuses, so a refused spawn consumes no id.
-func (in *Instance) newThread() (*thread, error) {
+//
+// `waitOutStop` chooses the admission: `world.admitWaiting`, which waits out a stop round, for a spawn made
+// from inside a host call (`SpawnFromHost`, [ADR 0151]), and `world.admit`, which refuses during one, for
+// every other spawn. A parameter rather than a second constructor, so that the rule above stays one
+// function's.
+//
+// [ADR 0151]: ../../docs/decisions/0151-a-spawn-made-from-inside-a-host-call-waits-out-a-stop-round-rather-than-refusing-because-its-spawner-is-already-at-a-safepoint-and-the-refusal-reached-the-guest-as-a-trap.md
+func (in *Instance) newThread(waitOutStop bool) (*thread, error) {
 	t := &thread{done: make(chan struct{})}
-	if err := in.world.admit(t); err != nil {
+	var err error
+	if waitOutStop {
+		err = in.world.admitWaiting(t)
+	} else {
+		err = in.world.admit(t)
+	}
+	if err != nil {
 		return nil, err
 	}
 	t.id = ThreadID(in.nextTID.Add(1))
@@ -578,7 +605,47 @@ func (in *Instance) hasSharedMemory() bool {
 // [0073]: ../../docs/decisions/0073-grow-refuses-to-relocate-when-a-sibling-agent-could-hold-the-old-image-and-the-boundary-accessors-take-the-growth-lock.md
 // [662]: https://github.com/scttfrdmn/burroughs/issues/662
 func (in *Instance) Spawn(entry uint32, arg int32, stackHint int) (ThreadID, error) {
-	t, err := in.spawn(entry, arg, stackHint, AgentHooks{})
+	t, err := in.spawn(entry, arg, stackHint, AgentHooks{}, false)
+	if err != nil {
+		return 0, err
+	}
+	return t.id, nil
+}
+
+// SpawnFromHost is [Instance.Spawn] for a spawn made from inside a host function: the guest spawn door, whose
+// spawner is a guest agent blocked in the door's host call (#1476, [ADR 0151]). It differs from `Spawn` in one
+// place: **during a stop round it waits for the round to end, where `Spawn` refuses with `ErrStopInProgress`.**
+//
+// # Why waiting is sound here and refusing is wrong
+//
+// The refusal exists because `Stop` broadcasts `stopReq` once, to the membership it observed, so a member
+// admitted mid-round would run inside a round the host believes is in effect (`ErrStopInProgress`). Refusing a
+// caller outside any host call is the right answer to that. Refusing this caller is not: the door returned the
+// refusal as its error, and `callHost` turned it into a host trap in the guest agent, for a stop the guest had no
+// part in. And waiting costs the round nothing, because this spawner is already at a safepoint. `callHost` marked
+// it blocked before the host function ran, so `Stop` counts it stopped without waiting for it (§3 SP-2), and a stop
+// completes without waking it (§3 SP-4). The wait is `world.admitWaiting`, which receives on the round's release
+// channel outside the lock, as a thread parked at a safepoint does, and membership does not change during the round.
+//
+// **The `*Caller` is the precondition, stated in the type.** `callHost` builds one and hands it to the host
+// function inside the blocked mark, so a function holding one is inside that mark. A nil `Caller` proves nothing,
+// and is refused. A `Caller` taken from inside a `CanonCaller` is not inside a blocked mark (`callAdapter` takes
+// none), so a spawn waiting on it would make a concurrent `Stop` expire at its deadline and would complete after
+// `Resume`: a degraded stop, not a hang. No site does that, and the component door calls `SpawnAgent` (ADR 0151,
+// choice 5).
+//
+// **`ErrClosed` is the one new way this can end**: a `Close` during the wait releases it, and the world it finds is
+// closed. `Close` has by then set this spawner's terminal marks, so the poll `callHost` makes on the way back into
+// the guest ends it as `ErrTerminated` if its host function returns normally. The door does that (ADR 0151,
+// choice 4).
+//
+// [ADR 0151]: ../../docs/decisions/0151-a-spawn-made-from-inside-a-host-call-waits-out-a-stop-round-rather-than-refusing-because-its-spawner-is-already-at-a-safepoint-and-the-refusal-reached-the-guest-as-a-trap.md
+func (in *Instance) SpawnFromHost(c *Caller, entry uint32, arg int32, hooks AgentHooks) (ThreadID, error) {
+	if c == nil {
+		return 0, fmt.Errorf("%w: SpawnFromHost was given no Caller, so nothing shows that the spawner is inside a "+
+			"host call's blocked mark, which is what lets it wait out a stop round (ADR 0151)", ErrEngineInvariant)
+	}
+	t, err := in.spawn(entry, arg, 0, hooks, true)
 	if err != nil {
 		return 0, err
 	}
@@ -618,7 +685,7 @@ func (in *Instance) SpawnAgent(export string, arg int32, hooks AgentHooks) (Thre
 	if !ok {
 		return 0, fmt.Errorf("%w: no exported function %q to start an agent at", ErrThreadEntry, export)
 	}
-	t, err := in.spawn(idx, arg, 0, hooks)
+	t, err := in.spawn(idx, arg, 0, hooks, false)
 	if err != nil {
 		return 0, err
 	}
@@ -638,8 +705,9 @@ func (in *Instance) SpawnAgent(export string, arg int32, hooks AgentHooks) (Thre
 // the narrowest rendering of the stamped words.
 //
 // `hooks` are a component's (`AgentHooks`, #1336), zero for a core spawn. They ride this function rather than a
-// wrapper of it, so the one goroutine ADR 0068 rules on stays the one `go` statement here.
-func (in *Instance) spawn(entry uint32, arg int32, stackHint int, hooks AgentHooks) (*thread, error) {
+// wrapper of it, so the one goroutine ADR 0068 rules on stays the one `go` statement here. `waitOutStop` is
+// `SpawnFromHost`'s, and is passed to `newThread`, which chooses the admission (ADR 0151).
+func (in *Instance) spawn(entry uint32, arg int32, stackHint int, hooks AgentHooks, waitOutStop bool) (*thread, error) {
 	if !in.hasSharedMemory() {
 		return nil, fmt.Errorf("%w: this instance reaches no shared memory, so a spawned thread "+
 			"would share nothing with its parent", ErrNotShared)
@@ -684,12 +752,14 @@ func (in *Instance) spawn(entry uint32, arg int32, stackHint int, hooks AgentHoo
 	// **T-6's storage is built here — before `newThread`, which is where every refusal belongs** (ADR
 	// 0089). A thread whose globals could not be built must not become a member of the world: the
 	// paragraph above is the rule, and this is a new way to fail it. `threadGlobals` evaluates each
-	// defined global's initializer, which can fail exactly as it can at instantiation.
+	// defined global's initializer, which can fail exactly as it can at instantiation. Under `waitOutStop`
+	// that is before a wait out of a stop round, and it reads what it would read after one: an initializer is
+	// a constant expression, which reads only immutable globals (ADR 0151).
 	globals, err := in.threadGlobals()
 	if err != nil {
 		return nil, err
 	}
-	t, err := in.newThread()
+	t, err := in.newThread(waitOutStop)
 	if err != nil {
 		return nil, err
 	}

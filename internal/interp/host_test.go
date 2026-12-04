@@ -1109,7 +1109,7 @@ func TestASpawnEntryPanicLeavesNoCallerCounted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveCall: %v", err)
 	}
-	th, err := in.newThread()
+	th, err := in.newThread(false)
 	if err != nil {
 		t.Fatalf("newThread: %v", err)
 	}

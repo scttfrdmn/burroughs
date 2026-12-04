@@ -93,23 +93,63 @@ func spawnDoorFor(m *bin.Module) (*spawnDoor, error) {
 		"so a spawned agent would have no entry", spawnEntry)
 }
 
+// doorSpawnsForTest, when set, is called inside the door's host function with the run's instance and the spawn's
+// argument, before the spawn. It is where a witness starts a stop round while the spawner is inside the door's
+// blocked mark (ADR 0151). It is nil in every non-test build.
+var doorSpawnsForTest func(in *interp.Instance, arg int32)
+
 // extern is the door as a host function: spawn `mstart(arg)` on a new agent, and return its tid if the import
 // declares a result.
+//
+// # Through `SpawnFromHost`, because this spawner is blocked in a host call
+//
+// The door runs inside `callHost`'s blocked mark, so a stop round can begin while the spawner is here, and
+// `Spawn` refuses during one. The door returned that refusal as its error, which `callHost` turned into a host
+// trap in the guest agent (#1476). `SpawnFromHost` waits the round out instead, which costs the round nothing:
+// this spawner is already at a safepoint ([ADR 0151]).
+//
+// # `ErrClosed` is answered with a nil error, so the spawner ends as terminated rather than as a fault
+//
+// A `Close` during the wait (or before it) makes the spawn refuse with `ErrClosed`. By then `Close` has set the
+// terminal marks of every live thread, this spawner's among them, so `callHost`'s poll on the way back into the
+// guest ends it with `ErrTerminated`, which `Instance.Fault` does not report. Returned as this function's error,
+// the refusal would take `callHost`'s trap branch, which does not poll, and the spawner would retire with a trap
+// that `Fault` reports: a guest fault, told to an embedder that shut the guest down. The value returned is never
+// pushed, and is well-typed anyway, with tid 0, which names no thread.
+//
+// The premise is that the spawner belongs to the closed world. It holds by construction: this door is served to one
+// module, `in` is that run's only instance, and only its threads run the guest code that calls the import.
+//
+// [ADR 0151]: ../../docs/decisions/0151-a-spawn-made-from-inside-a-host-call-waits-out-a-stop-round-rather-than-refusing-because-its-spawner-is-already-at-a-safepoint-and-the-refusal-reached-the-guest-as-a-trap.md
 func (d *spawnDoor) extern() interp.Extern {
-	return interp.HostExtern(d.ft, func(_ *interp.Caller, v []interp.Value) ([]interp.Value, error) {
+	return interp.HostExtern(d.ft, func(c *interp.Caller, v []interp.Value) ([]interp.Value, error) {
 		in := d.in.Load()
 		if in == nil {
 			return nil, errSpawnDuringInstantiation
 		}
-		tid, err := in.Spawn(d.entry, v[0].Int32(), 0)
+		if doorSpawnsForTest != nil {
+			doorSpawnsForTest(in, v[0].Int32())
+		}
+		tid, err := in.SpawnFromHost(c, d.entry, v[0].Int32(), interp.AgentHooks{})
+		if errors.Is(err, interp.ErrClosed) {
+			// NEUTER, run (2026-12-03, darwin/arm64): return the error here, and
+			// TestACloseDuringAWaitingSpawnEndsTheSpawnerAsTerminated reads `Fault()` = "burroughs: a thread of this
+			// instance ended in a trap: thread 2: host function trapped: instance is closed: …".
+			return d.results(0), nil
+		}
 		if err != nil {
 			return nil, err
 		}
-		if len(d.ft.Results) == 0 {
-			return nil, nil
-		}
-		return []interp.Value{interp.I32(int32(tid))}, nil
+		return d.results(tid), nil
 	})
+}
+
+// results is the door's answer: the tid, if the import declares a result, and nothing otherwise.
+func (d *spawnDoor) results(tid interp.ThreadID) []interp.Value {
+	if len(d.ft.Results) == 0 {
+		return nil
+	}
+	return []interp.Value{interp.I32(int32(tid))}
 }
 
 // funcTypeOf is function index idx's type: imported functions occupy the first importedFuncs indices, and defined

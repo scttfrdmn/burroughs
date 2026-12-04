@@ -637,6 +637,9 @@ func TestStopRefusesASecondConcurrentStop(t *testing.T) {
 			"replaced the release channel the parked thread is waiting on, so Resume would " +
 			"close a channel nobody holds and the guest would never wake — a hang, not a " +
 			"wrong answer")
+	} else if !errors.Is(err, ErrStopInProgress) {
+		t.Errorf("a second Stop was refused with %v, which does not match ErrStopInProgress: the refusal "+
+			"names the state it is about, a stop round in progress, so a caller can branch on it (ADR 0151)", err)
 	}
 	in.Resume()
 	resumed := time.Now()
