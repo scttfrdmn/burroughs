@@ -31,9 +31,9 @@ const portScopeFence = "```text non-conformant-ports"
 // port-scoped: *"port-scoping makes the clause true by construction everywhere and erases the fact that
 // three ports are worse … Record windows, plan9 and the wasm ports as non-conformant with a measured
 // figure."* A record of that shape has a failure mode a measured figure does not fix — it goes **stale in
-// the favourable direction**. [#674](https://github.com/scttfrdmn/burroughs/issues/674) is filed to give
-// windows a `VirtualAlloc` reservation, and the day it lands, an unchecked list in an ADR would still
-// name windows as non-conformant while the tree had stopped agreeing. A record that over-reports its own
+// the favourable direction**. [#674](https://github.com/scttfrdmn/burroughs/issues/674) gave windows a
+// `VirtualAlloc` reservation (ADR 0153), and from the day it landed, an unchecked list in an ADR would
+// have kept naming windows as non-conformant while the tree had stopped agreeing. A record that over-reports its own
 // gap is not the safe direction of wrong: it is a reason for the next reader to distrust the rest of the
 // document.
 //

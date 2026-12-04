@@ -1477,9 +1477,11 @@ func (in *Instance) PeakExecutingAgents() int {
 // A second `Close` returns nil once the instance is quiet, having nothing left to cancel. On the way out
 // the per-`tid` status records go — T-5.2's other bound, *"consumed by a join, or dropped at `Close`"* — so
 // a `Join` after a `Close` is `ErrUnknownThread`. The fault slot is *not* dropped: `Fault` stays answerable,
-// which is the asymmetry [ADR 0071] argues for at length.
+// which is the asymmetry [ADR 0071] argues for at length. A join already waiting when this runs keeps its
+// thread's record and consumes it, so it answers that thread's status ([ADR 0152], `world.dropRecordsLocked`).
 //
 // [ADR 0071]: ../../docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
+// [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
 func (in *Instance) Close() error {
 	w := &in.world
 
@@ -1545,7 +1547,7 @@ func (in *Instance) Close() error {
 	// T-5.2's other bound. Under the lock because `retire` writes this map, and after the wait because
 	// until then there are threads that will still write to it.
 	w.mu.Lock()
-	w.exited = nil
+	w.dropRecordsLocked()
 	w.mu.Unlock()
 	return nil
 }

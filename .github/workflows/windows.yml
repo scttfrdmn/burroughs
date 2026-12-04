@@ -43,7 +43,7 @@
 # - **`windows`**, the race job, keeps the Go heap with `-tags burroughs_noreserve` on every `go test`
 #   step. It is the only lane with that property, which is why it found #975 and #983. On the heap a
 #   shared memory still cannot grow past 128 pages (`sharedReservePages`), so the guests that need more
-#   (#1165's three rows in `.github/windows-triage.tsv`) are expected to keep failing here.
+#   (#1494's three rows in `.github/windows-triage.tsv`) are expected to keep failing here.
 # - **`windows-reserve`**, without `-race`, runs the default build, which is the reservation and what ships.
 #   Its subject is the commit: a missing one is an access violation that kills a test binary rather than
 #   failing a test, which is why the commit's own witnesses run their engine in a child process.

@@ -123,9 +123,10 @@ var (
 	// callable after a trap.
 	ErrInstanceLocked = errors.New("burroughs: the component instance is locked by an earlier trap")
 
-	// ErrCloseIncomplete is a [Component.Close] or an [Instance.Close] that reached its bound with work
-	// still in flight: the cancellations were requested and did not finish, and the instance was torn down
-	// anyway. An Instance's error names what was still running (ADR 0150).
+	// ErrCloseIncomplete is a [Component.Close], an [Instance.Close] or a [WASIP1Process.Close] that reached
+	// its bound with work still in flight: the cancellations were requested and did not finish, and the
+	// instance was torn down anyway. An Instance's or a process's error names what was still running (ADR 0150,
+	// ADR 0152).
 	//
 	// **It is an outcome, not a failure of Close.** Close has done everything it can — a guest is not
 	// obliged to cooperate with a cancellation, and the alternative to the bound is a `Close` that hangs
@@ -138,7 +139,9 @@ var (
 	ErrCloseIncomplete = errors.New("burroughs: Close tore down with calls still cancelling")
 
 	// ErrClosed is an [Instance.Call], [Instance.Global] or [Instance.Stop] on an Instance that has been
-	// closed. It is the core module's counterpart of [ErrComponentClosed], and they share an exit code.
+	// closed, or a [WASIP1Process.Stop] on a closed process. It is the core module's counterpart of
+	// [ErrComponentClosed], and they share an exit code. [WASIP1Process.Wait] returns it too, for a `_start`
+	// that Close came before.
 	//
 	// **Not [ErrTerminated], which is one state over.** A call refused with this never started; a call
 	// ended with ErrTerminated ran, and may have changed guest state before Close reached it.
@@ -146,11 +149,13 @@ var (
 
 	// ErrTerminated is an [Instance.Call] that [Instance.Close] ended while it ran: contract §2 T-5.4's
 	// shutdown, reaching the call at its next safepoint. The module ran correctly and the invoker ended
-	// it, as with [ErrCancelled], and they share an exit code.
+	// it, as with [ErrCancelled], and they share an exit code. On a [WASIP1Process] it is a `_start`
+	// ([WASIP1Process.Wait]) or a guest-started thread ([WASIP1Process.Join]) that [WASIP1Process.Close] ended.
 	ErrTerminated = errors.New("burroughs: the call was ended by Close")
 
 	// ErrThreadFault wraps a [*Trap] that ended a thread the guest started, rather than the call that
-	// reports it: contract §2 T-5.3's retained trap, from [Instance.Fault] or from the next call.
+	// reports it: contract §2 T-5.3's retained trap, from [Instance.Fault] or from the next call, and on a
+	// [WASIP1Process] from [WASIP1Process.Fault] and from that thread's [WASIP1Process.Join].
 	//
 	// **It exists so that a spawned thread's trap is not attributed to the host's own call.** A bare
 	// *Trap from Call says *this call trapped*. errors.As still reaches the wrapped trap, so a caller
@@ -158,20 +163,20 @@ var (
 	// thread its guest started (ADR 0082), so on that type nothing returns it.
 	ErrThreadFault = errors.New("burroughs: a thread of this instance ended in a trap")
 
-	// ErrStopDeadline is an [Instance.Stop] whose deadline expired before every call reached a
-	// safepoint. The instance is stopped all the same, and [Instance.Resume] is owed.
+	// ErrStopDeadline is an [Instance.Stop] or a [WASIP1Process.Stop] whose deadline expired before every
+	// call reached a safepoint. The instance is stopped all the same, and Resume is owed.
 	ErrStopDeadline = errors.New("burroughs: Stop's deadline expired before every call reached a safepoint")
 
-	// ErrStopInProgress is a request refused because a stop is in effect: an [Instance.Stop] while an
-	// earlier Stop has not been resumed. The round in effect is left as it was.
+	// ErrStopInProgress is a request refused because a stop is in effect: an [Instance.Stop] or a
+	// [WASIP1Process.Stop] while an earlier Stop has not been resumed. The round in effect is left as it was.
 	ErrStopInProgress = errors.New("burroughs: a stop is already in progress")
 
 	// ErrUnknownThread is a request about a thread the instance has no answer for: never started here,
 	// already joined, dropped at Close, or the instance's own thread, which does not end.
 	//
-	// **Nothing on a core Instance returns it**, which has no thread its guest started. It is declared
-	// with the rest of the lifecycle so its exit code is decided once (ADR 0150), ahead of the WASI
-	// preview-1 handle that will return it (#657).
+	// [WASIP1Process.Join] returns it (ADR 0152). **Nothing on a core Instance does**, which has no thread
+	// its guest started. It was declared with the rest of the lifecycle so its exit code was decided once
+	// (ADR 0150).
 	ErrUnknownThread = errors.New("burroughs: no terminal status for this thread")
 
 	// ErrUnlinkable is a module this API cannot instantiate because an import is unsupplied — the
