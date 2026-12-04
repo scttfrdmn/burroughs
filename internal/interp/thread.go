@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -538,7 +539,10 @@ func (t *thread) terminate() {
 // instruction is a thread a stop can silently fail to reach.
 //
 // The id counter is atomic because T-2 forbids a main-thread special case: any thread may spawn, so two
-// spawns can race for an id. It is bumped *after* `admit` refuses, so a refused spawn consumes no id.
+// spawns can race for an id. The admission bumps it, under `world.mu` and only when it admits, so a refused
+// spawn consumes no id and a reader holding `world.mu` never reads an id being written ([ADR 0152]). It was
+// bumped here, after the admission returned, and `Join`'s live scan read the field under the lock this did not
+// hold.
 //
 // `waitOutStop` chooses the admission: `world.admitWaiting`, which waits out a stop round, for a spawn made
 // from inside a host call (`SpawnFromHost`, [ADR 0151]), and `world.admit`, which refuses during one, for
@@ -546,18 +550,22 @@ func (t *thread) terminate() {
 // function's.
 //
 // [ADR 0151]: ../../docs/decisions/0151-a-spawn-made-from-inside-a-host-call-waits-out-a-stop-round-rather-than-refusing-because-its-spawner-is-already-at-a-safepoint-and-the-refusal-reached-the-guest-as-a-trap.md
+// [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
 func (in *Instance) newThread(waitOutStop bool) (*thread, error) {
 	t := &thread{done: make(chan struct{})}
 	var err error
 	if waitOutStop {
-		err = in.world.admitWaiting(t)
+		err = in.world.admitWaiting(t, &in.nextTID)
 	} else {
-		err = in.world.admit(t)
+		// NEUTER, run (2026-12-03, darwin/arm64): pass a throwaway counter here and assign `t.id =
+		// ThreadID(in.nextTID.Add(1))` after the admission, as before, and TestThreadsNamesTheGuestsThreadsAndNoIDBeingWritten
+		// under -race fails with "race detected during execution of test", the previous write in newThread against
+		// the read in Threads. A plain run passed 20 of 20 under the same neuter: the witness is -race.
+		err = in.world.admit(t, &in.nextTID)
 	}
 	if err != nil {
 		return nil, err
 	}
-	t.id = ThreadID(in.nextTID.Add(1))
 	return t, nil
 }
 
@@ -949,15 +957,41 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 //   - `ErrClosed` is *not* among them: a closed instance has dropped its records, so a `Join` after
 //     `Close` is `ErrUnknownThread` — the honest answer, since the status genuinely is not here.
 //
+// **A join already waiting when `Close` runs is the exception, and it answers its thread's own status**
+// ([ADR 0152]): `Close` keeps the record of a tid a join is waiting for, and that join consumes it. Before, `Close`
+// could drop the record between the thread's retirement and the joiner's wake, and the joiner answered
+// `ErrUnknownThread` *"taken by a concurrent join"* about a join that never happened. See `world.joining`.
+//
+// `Join` is `JoinContext` with a context that never ends.
+//
 // [ADR 0071]: ../../docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
-func (in *Instance) Join(tid ThreadID) error {
+// [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
+func (in *Instance) Join(tid ThreadID) error { return in.JoinContext(context.Background(), tid) }
+
+// joinWaitsForTest, when set, is called on a joiner's goroutine twice around its wait on a live thread: with
+// woken false after it has registered in `world.joining` and released `world.mu`, before the wait, and with
+// woken true after the thread's `done` has closed, before it takes `world.mu` to read the record. The first is
+// the place a witness waits on to know a join is waiting. The second is where it holds the joiner until `Close`
+// has returned, so the read comes after `Close`'s drop. Nil in every non-test run, and an atomic pointer for
+// `spawnWaitsForTest`'s reason.
+var joinWaitsForTest atomic.Pointer[func(woken bool)]
+
+// JoinContext is [Instance.Join] with its wait bounded by ctx ([ADR 0152]): it answers the thread's terminal status
+// as `Join` does, or ctx's error, wrapped, if ctx is done before the thread ends.
+//
+// **An abandoned join consumes nothing**, so a later join still answers. A thread that has already exited is
+// answered from its record without looking at ctx: the record is there, and nothing is waited for.
+//
+// [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
+func (in *Instance) JoinContext(ctx context.Context, tid ThreadID) error {
 	w := &in.world
 
 	// The record is checked before the live set, and the order is what makes the common case lock-free of
 	// any waiting: a thread that has already exited is not in `live` at all, so a live-set-first reader
-	// would fall through to the refusal for exactly the case T-5.2 names as required.
+	// would fall through to the refusal for exactly the case T-5.2 names as required. After `Close`'s drop
+	// every record left is held for a join already waiting, so it is not answered here.
 	w.mu.Lock()
-	if err, ok := w.exited[tid]; ok {
+	if err, ok := w.exited[tid]; ok && !w.dropped {
 		delete(w.exited, tid)
 		w.mu.Unlock()
 		return err
@@ -968,6 +1002,14 @@ func (in *Instance) Join(tid ThreadID) error {
 			found = t
 			break
 		}
+	}
+	if found != nil && found.done != nil {
+		// Registered in the acquisition that found the thread live, so `Close`'s drop, which runs only after
+		// every spawned thread has retired, cannot come between the finding and the registration.
+		if w.joining == nil {
+			w.joining = make(map[ThreadID]int)
+		}
+		w.joining[tid]++
 	}
 	w.mu.Unlock()
 
@@ -980,23 +1022,68 @@ func (in *Instance) Join(tid ThreadID) error {
 			ErrNotSpawned, tid)
 	}
 
+	if f := joinWaitsForTest.Load(); f != nil {
+		(*f)(false)
+	}
 	// Outside `mu`, necessarily: this blocks until the thread terminates, and `retire` needs the same
 	// mutex to record the status this then reads. Holding it across the receive is contract §4 B-MM-3's
 	// own hazard and would be a deadlock rather than merely a violation.
-	<-found.done
+	select {
+	case <-found.done:
+	case <-ctx.Done():
+		// NEUTER, run (2026-12-03, darwin/arm64): this arm on a channel that never fires, so the wait is a bare
+		// `<-found.done`, and TestJoinContextReturnsWhenItsContextEnds fails with "JoinContext did not return when
+		// its context was cancelled: 30s passed with its thread held".
+		w.mu.Lock()
+		w.unjoinLocked(tid)
+		w.mu.Unlock()
+		return fmt.Errorf("thread %d: the join was abandoned before the thread ended: %w", tid, ctx.Err())
+	}
+	if f := joinWaitsForTest.Load(); f != nil {
+		(*f)(true)
+	}
 
 	// Second lookup rather than `found.err`, because the *record* is what T-5.2 bounds and reading the
 	// thread's own field would leave the entry in the map forever — the leak, one field over. It is
-	// present by construction: `retire` writes it before the close this just observed. Absent only if
-	// another `Join` on the same id won the race, which is the double-join refusal arriving by a
-	// different route and is answered as such.
+	// present by construction: `retire` writes it before the close this just observed, and `Close` keeps
+	// it for this join. Absent only if another `Join` on the same id won the race, which is the
+	// double-join refusal arriving by a different route and is answered as such.
 	w.mu.Lock()
 	err, ok := w.exited[tid]
 	delete(w.exited, tid)
+	w.unjoinLocked(tid)
 	w.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("%w: thread %d terminated, and its status was taken by a concurrent join "+
 			"(contract §2 T-5.2 — a record is consumed by a join)", ErrUnknownThread, tid)
 	}
 	return err
+}
+
+// Threads names the threads this instance's guest started that a join can still answer for: every spawned
+// thread still running, and every one that has exited with a status no join has consumed and `Close` has not
+// dropped ([ADR 0152]). In ascending order, which is the order they were spawned in, because ids are handed out
+// monotonically (T-5.5). The instantiation thread is never among them: it is the instance's own, not one its
+// guest started, and a join on it is refused (`ErrNotSpawned`).
+//
+// Read under `world.mu`, which is where each id is written (`world.admit`).
+//
+// [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
+func (in *Instance) Threads() []ThreadID {
+	w := &in.world
+	w.mu.Lock()
+	ids := make([]ThreadID, 0, len(w.live)+len(w.exited))
+	for _, t := range w.live {
+		if t.done != nil {
+			ids = append(ids, t.id)
+		}
+	}
+	if !w.dropped {
+		for tid := range w.exited {
+			ids = append(ids, tid)
+		}
+	}
+	w.mu.Unlock()
+	slices.Sort(ids)
+	return ids
 }

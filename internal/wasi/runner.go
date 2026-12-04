@@ -136,11 +136,34 @@ func newHost(cfg Config) *host {
 // to see `refusalsForTest`, which `Run` has no way to expose — without duplicating this body, which is
 // the shape that lets a test path drift from the real one.
 func runModule(m *bin.Module, h *host) (int, error) {
+	in, err := instantiateGuest(m, h)
+	if err != nil {
+		return 0, err
+	}
+	// `Close` ends every spawned agent and waits for it (T-5.4), so a guest whose `_start` returns, or whose
+	// `proc_exit` ends the instance (ADR 0090), leaves no agent running after this returns.
+	defer in.Close()
+
+	if beforeStartForTest != nil {
+		beforeStartForTest(in)
+	}
+	if afterStartForTest != nil {
+		defer afterStartForTest(in)
+	}
+	return invokeStart(in)
+}
+
+// instantiateGuest links a decoded module against a prepared host, with the spawn door if the module imports one,
+// and instantiates it. It is the first of the two steps [Run] and [Start] share ([ADR 0152]): `runModule` closes the
+// instance once `_start` returns, and a [Process] leaves that to its `Close`.
+//
+// [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
+func instantiateGuest(m *bin.Module, h *host) (*interp.Instance, error) {
 	// The guest-side spawn door (#1122), served only to a module that imports it, and refused at link if its
 	// type or its `mstart` entry is wrong. See spawn.go.
 	door, derr := spawnDoorFor(m)
 	if derr != nil {
-		return 0, derr
+		return nil, derr
 	}
 	imports := h.imports()
 	if door != nil {
@@ -154,24 +177,20 @@ func runModule(m *bin.Module, h *host) (int, error) {
 	}
 	in, trap, err := interp.InstantiateLinked(m, imports)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrLink, err)
+		return nil, fmt.Errorf("%w: %w", ErrLink, err)
 	}
 	if trap != nil {
-		return 0, fmt.Errorf("%w: %w", ErrInstantiate, trap)
+		return nil, fmt.Errorf("%w: %w", ErrInstantiate, trap)
 	}
-	// `Close` ends every spawned agent and waits for it (T-5.4), so a guest whose `_start` returns, or whose
-	// `proc_exit` ends the instance (ADR 0090), leaves no agent running after this returns.
-	defer in.Close()
 	if door != nil {
 		door.in.Store(in)
 	}
+	return in, nil
+}
 
-	if beforeStartForTest != nil {
-		beforeStartForTest(in)
-	}
-	if afterStartForTest != nil {
-		defer afterStartForTest(in)
-	}
+// invokeStart invokes `_start` and reports it: the second step [Run] and [Start] share. A `proc_exit` is the code
+// and a nil error, and anything else that ends `_start` early is `(0, err)`.
+func invokeStart(in *interp.Instance) (int, error) {
 	if _, err := in.Invoke("_start"); err != nil {
 		var ee exitError
 		if errors.As(err, &ee) {
@@ -208,6 +227,21 @@ func decodeGuest(cfg Config) (*bin.Module, error) {
 // exit is never a silent success and a trap is never exit 0 — the same one-channel discipline
 // [interp.HostFunc] uses, applied at the top.
 func Run(cfg Config) (int, error) {
+	m, h, err := prepare(cfg)
+	if err != nil {
+		return 0, err
+	}
+	// A scratch grant holds a directory handle for the run's lifetime (ADR 0091), so the run closes
+	// what it opened. Deferred rather than placed after `runModule`, because a guest trap returns
+	// through here too and an fd leaked on the failing path is the one nobody notices.
+	defer h.closeRoots()
+	return runModule(m, h)
+}
+
+// prepare applies a run's defaults, decodes and validates its module, and builds its host with the preopens
+// opened: what [Run] and [Start] do before anything is instantiated. A host is returned only when its preopens
+// opened, so the caller owns `closeRoots` exactly when it holds one.
+func prepare(cfg Config) (*bin.Module, *host, error) {
 	if cfg.Stdin == nil {
 		cfg.Stdin = os.Stdin
 	}
@@ -223,16 +257,12 @@ func Run(cfg Config) (int, error) {
 
 	m, err := decodeGuest(cfg)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 
 	h := newHost(cfg)
 	if ferr := h.initFDs(cfg.Preopens); ferr != nil {
-		return 0, ferr
+		return nil, nil, ferr
 	}
-	// A scratch grant holds a directory handle for the run's lifetime (ADR 0091), so the run closes
-	// what it opened. Deferred rather than placed after `runModule`, because a guest trap returns
-	// through here too and an fd leaked on the failing path is the one nobody notices.
-	defer h.closeRoots()
-	return runModule(m, h)
+	return m, h, nil
 }

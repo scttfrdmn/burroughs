@@ -260,6 +260,15 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"when the socket is closed; Close closes every UDP socket so the ReadFrom returns, and waits it out " +
 				"(`TestCloseEndsAGuestParkedInUDPReceive`, under -race).",
 		},
+		{"internal/wasi/process.go", "Start"}: {
+			count: 1,
+			by: "ADR 0152 — a WASI preview-1 run's `_start`, one goroutine per `WASIP1Config.Start`. It is not a T-1 " +
+				"agent: it is Run's own `Invoke(\"_start\")` moved off the caller's goroutine so that Start can return " +
+				"the handle, and it runs guest code only as the instance's own thread, under the world's caller marks, " +
+				"as Run's caller does. It writes `_start`'s outcome before closing the channel Wait receives on. It ends " +
+				"when `_start` returns, traps or is ended by Close, and the handle's Close waits for it whenever the " +
+				"instance's Close completed (`TestTheHandleJoinsFaultsStopsAndCloses`, under -race).",
+		},
 	}
 
 	seen := map[site]int{}

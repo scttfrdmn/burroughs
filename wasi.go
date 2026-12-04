@@ -94,24 +94,11 @@ type Preopen struct {
 // under [Config.Strict], because a run has no instance to report it on. An unrecognized [Feature] is
 // ErrUnsupported, and a preopen that cannot be opened carries no sentinel: it is the caller's own failure.
 func (c WASIP1Config) Run(wasm []byte) (exitCode int, err error) {
-	feats, ferr := c.features()
+	cfg, ferr := c.wasiConfig(wasm)
 	if ferr != nil {
 		return 0, ferr
 	}
-	preopens := make([]wasi.Preopen, len(c.Preopens))
-	for i, p := range c.Preopens {
-		preopens[i] = wasi.Preopen{Host: p.Host, Guest: p.Guest, Writable: p.Writable}
-	}
-	code, rerr := wasi.Run(wasi.Config{
-		Wasm:     wasm,
-		Args:     c.Args,
-		Env:      c.Env,
-		Stdin:    c.Stdin,
-		Stdout:   c.Stdout,
-		Stderr:   c.Stderr,
-		Preopens: preopens,
-		Features: feats,
-	})
+	code, rerr := wasi.Run(cfg)
 	if rerr != nil {
 		// NEUTER, run: return rerr unclassified, and every live row of TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap
 		// fails by its class's name, and cmd/burroughs's TestRunAWASIP1TrapExitsFour reads exit 1.
@@ -157,6 +144,29 @@ func publicWASIError(err error) error {
 		return fmt.Errorf("%w: %w", ErrUnlinkable, err)
 	}
 	return publicError(err)
+}
+
+// wasiConfig is the run this config describes, one layer down: what [WASIP1Config.Run] and [WASIP1Config.Start]
+// both hand `internal/wasi`, built in one place so the two cannot drift. An unrecognized [Feature] is its error.
+func (c WASIP1Config) wasiConfig(wasm []byte) (wasi.Config, error) {
+	feats, ferr := c.features()
+	if ferr != nil {
+		return wasi.Config{}, ferr
+	}
+	preopens := make([]wasi.Preopen, len(c.Preopens))
+	for i, p := range c.Preopens {
+		preopens[i] = wasi.Preopen{Host: p.Host, Guest: p.Guest, Writable: p.Writable}
+	}
+	return wasi.Config{
+		Wasm:     wasm,
+		Args:     c.Args,
+		Env:      c.Env,
+		Stdin:    c.Stdin,
+		Stdout:   c.Stdout,
+		Stderr:   c.Stderr,
+		Preopens: preopens,
+		Features: feats,
+	}, nil
 }
 
 // features resolves the config's named capabilities, or reports nil for "the caller asked for nothing"

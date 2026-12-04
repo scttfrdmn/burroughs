@@ -50,6 +50,33 @@ cut only on Scott's separate word.
   - **Witnesses:** `TestCloseEndsACallInFlightAndRefusesTheNext`, `TestStopHoldsACallAndResumeReleasesIt`,
     `TestAnInstanceAnswersEveryMethodAfterClose`, `TestACoreInstanceReportsASpawnedThreadsTrapAsAThreadFault`, and
     `ExampleInstance_Close`. Each was watched failing under its neuter.
+- **A WASI preview-1 run has a handle: `WASIP1Config.Start` returns a `*WASIP1Process`, which joins, fault-checks,
+  stops and closes the threads its guest starts** ([#657](https://github.com/scttfrdmn/burroughs/issues/657),
+  ADR 0152, on Scott's ruling there, option A). This is §2's thread surface reaching an embedder, the first half of
+  what v1 lacked.
+  - `Start(wasm []byte) (*WASIP1Process, error)` instantiates as `Run` does and returns with `_start` running.
+    `Wait() (int, error)` answers `_start` as `Run` does, and does not close. `Threads() []ThreadID` names the
+    threads a join can still answer for, in the order the guest started them. `Join(ctx, tid) error` is T-5.2's
+    join, bounded by its context: nil, `ErrThreadFault` wrapping a `*Trap`, `ErrTerminated`, `ErrUnknownThread`, or
+    the context's error, and an abandoned join takes nothing. `Fault() error`, `Stop(deadline) error`, `Resume()` and
+    `Close() error` forward the engine's, as the core `Instance`'s do. `ThreadID` is the tid the spawn door returns
+    to the guest.
+  - **After `Close`**, `Threads` is empty, `Join` is `ErrUnknownThread`, `Stop` is `ErrClosed`, `Resume` does
+    nothing, a second `Close` returns nil, and `Wait` and `Fault` answer as before. A join already waiting when
+    `Close` ran answers its thread's own status.
+  - **A host trap is a `*Trap` on the handle**, such as a door spawn over an unshared memory, with the engine's
+    host-trap text as its reason. `Run` does not change: its host traps still cross unclassified.
+  - **Fixed in the engine:** `Close` could drop a thread's status between waking a waiting join and that join reading
+    it, so the join answered *"taken by a concurrent join"* about a join that never happened. A spawned thread's
+    id was written after the thread was visible to readers under the world's lock, which `-race` reports against
+    `Threads`.
+  - **One case `Close` cannot end:** a thread blocked reading a `Stdin` that never delivers, because preview 1's
+    `fd_read` ignores its cancelled context. `Close` then returns `ErrCloseIncomplete` at its bound. `Run` never
+    reaches it.
+  - **Witnesses:** `TestTheHandleJoinsFaultsStopsAndCloses`, `TestTheHandleReportsAHostTrapAsATrap`,
+    `TestAForkBuiltGoProgramRunsWithRealThreadsThroughTheHandle`, `TestAStopThroughTheHandleHoldsASpawnAndResumeAdmitsIt`,
+    `TestAJoinWaitingWhenCloseEndsItsThreadAnswersThatThreadsStatus`, `TestJoinContextReturnsWhenItsContextEnds` and
+    `TestThreadsNamesTheGuestsThreadsAndNoIDBeingWritten`. Each was watched failing under its neuter.
 
 ### Changed
 
