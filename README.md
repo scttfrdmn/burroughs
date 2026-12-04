@@ -140,14 +140,16 @@ the [changelog](CHANGELOG.md).
 | `1` | this invocation's own failure — unreadable file, unspellable value, no such export |
 | `2` | wrong arguments |
 | `3` | the module was refused: malformed, invalid, unlinkable (an import nobody supplied), or declined under `--strict` |
-| `4` | the module executed correctly and the program went wrong — a trap, in a core module or a component, or a component call refused because an earlier trap locked the instance |
+| `4` | the module executed correctly and the program went wrong — a trap, in a core module, a wasip1 command or a component, a trap on a thread the guest started, or a component call refused because an earlier trap locked the instance |
 | `5` | the engine reached something it does not implement in this phase |
 | `6` | the module is fine; this build has that proposal's gate off |
-| `7` | a component call the **caller** cancelled — the module ran correctly and the invoker stopped it |
-| `8` | a call on a component that has been closed — the invoker's own mistake |
-| `9` | `Close` reached its bound with a guest still cancelling; the instance was torn down anyway |
+| `7` | a component call the **caller** cancelled, or a call that `Close` ended — the module ran correctly and the invoker stopped it |
+| `8` | a call on a component or an instance that has been closed — the invoker's own mistake |
+| `9` | `Close` reached its bound with a guest still running or cancelling; the instance was torn down anyway |
+| `10` | `Stop`'s deadline passed before every call reached a safepoint; the instance is stopped all the same |
+| `11` | a request the instance's state refused — a `Stop` while a stop is in effect, or a question about a thread it has no answer for |
 
-`7`, `8` and `9` classify the package's sentinels and are not reachable through the CLI today. The
+`7` to `11` classify the package's sentinels and are not reachable through the CLI today. The
 [CLI reference](https://burroughs.run/docs/cli/) says why, and what each code tells whom.
 
 ## More

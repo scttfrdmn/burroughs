@@ -767,6 +767,20 @@ func (in *Instance) InvokeMayNotLeave(name string, args ...Value) ([]Value, erro
 // so that a fourth storage shape cannot be right for the interpreter and wrong here — grave #239
 // was that split with `v128`, on the read-back half specifically.
 func (in *Instance) Global(name string) (Value, error) {
+	// **A closed instance answers no read of its state** ([ADR 0150][0150], ADR 0069's obligation): `invokeIndex`
+	// refuses a call after `Close`, and this read refused nothing, so the public `Global` read the globals of an
+	// instance that had been torn down while the public `Call` said it was closed. Checked before the crossing,
+	// as `invokeIndex` checks, so there is no crossing to unwind. One `world.mu` acquisition per read, which is
+	// the check `invokeIndex` already pays.
+	//
+	// NEUTER, run: delete this check, and the root package's `TestAnInstanceAnswersEveryMethodAfterClose` fails its
+	// Global row, reading the value from a closed instance, as does `TestCloseEndsACallInFlightAndRefusesTheNext`'s
+	// read after Close.
+	//
+	// [0150]: ../../docs/decisions/0150-the-core-instance-gains-close-fault-stop-and-resume-as-forwards-of-the-engines-own-each-error-crossing-as-an-exported-sentinel-and-errcloseincomplete-names-both-closes-that-reached-their-bound.md
+	if in.world.isClosed() {
+		return Value{}, fmt.Errorf("%w: the global %q was not read (contract §5 H-3)", ErrClosed, name)
+	}
 	// §4 B-MM-1, at the second of the two sites that run no guest code: this reads a global's
 	// storage directly, and a stale read is exactly what the acquire edge forbids (`boundary.go`,
 	// decision 0052, #516).

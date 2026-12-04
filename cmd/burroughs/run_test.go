@@ -50,6 +50,15 @@ var publicSentinels = map[string]error{
 	"ErrCloseIncomplete": burroughs.ErrCloseIncomplete,
 	// #1040's lockdown. The fifth specimen: this guard failed when the sentinel landed, as it should.
 	"ErrInstanceLocked": burroughs.ErrInstanceLocked,
+	// The core Instance's lifecycle, ADR 0150. Six more, and this guard failed for each of the six when the
+	// sentinels landed and before their codes did: "the public package declares ErrClosed and this taxonomy does
+	// not classify it: it would exit 1".
+	"ErrThreadFault":    burroughs.ErrThreadFault,
+	"ErrTerminated":     burroughs.ErrTerminated,
+	"ErrClosed":         burroughs.ErrClosed,
+	"ErrStopDeadline":   burroughs.ErrStopDeadline,
+	"ErrStopInProgress": burroughs.ErrStopInProgress,
+	"ErrUnknownThread":  burroughs.ErrUnknownThread,
 }
 
 // declaredSentinels reads the exported `Err*` variables out of the public package's source.
@@ -169,6 +178,14 @@ func TestExitCodesCoverEveryPublicSentinel(t *testing.T) {
 		// learns something about the module that the first does not say.
 		"ErrComponentClosed": exitClosed,
 		"ErrCloseIncomplete": exitCloseIncomplete,
+		// ADR 0150. The core Instance shares 4, 7 and 8 with the questions they already answer, and its two new
+		// questions take 10 and 11.
+		"ErrThreadFault":    exitTrap,
+		"ErrTerminated":     exitCancelled,
+		"ErrClosed":         exitClosed,
+		"ErrStopDeadline":   exitStopDeadline,
+		"ErrStopInProgress": exitRequestRefused,
+		"ErrUnknownThread":  exitRequestRefused,
 	}
 	for name, sentinel := range publicSentinels {
 		got := exitCode(fmt.Errorf("wrapped: %w", sentinel))
@@ -183,7 +200,7 @@ func TestExitCodesCoverEveryPublicSentinel(t *testing.T) {
 	// The codes are distinct, which is the whole point of having more than one.
 	codes := []int{
 		exitOK, exitError, exitUsage, exitRefused, exitTrap, exitUnsupported, exitGated,
-		exitCancelled, exitClosed, exitCloseIncomplete,
+		exitCancelled, exitClosed, exitCloseIncomplete, exitStopDeadline, exitRequestRefused,
 	}
 	if slices.Compact(slices.Sorted(slices.Values(codes)))[0] != exitOK ||
 		len(slices.Compact(slices.Sorted(slices.Values(codes)))) != len(codes) {

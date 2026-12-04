@@ -662,8 +662,22 @@ const (
 	// closed component is the **invoker's** mistake, while an incomplete close is the **guest** refusing
 	// to stop — and an operator seeing the second learns something about the module that the first does
 	// not say. Both are unreachable from this CLI today, for `exitCancelled`'s reason.
+	//
+	// **The core `Instance`'s lifecycle (ADR 0150) shares 7, 8 and 9** rather than taking codes of its own,
+	// because each of its sentinels answers the question one of those already answers, about a different
+	// type: `ErrTerminated` is the invoker ending a call that ran (7), `ErrClosed` a call on a closed instance
+	// (8), and `ErrCloseIncomplete` names both closes (9). `ErrThreadFault` is a trap (4).
 	exitClosed          = 8
 	exitCloseIncomplete = 9
+	// exitStopDeadline is a `Stop` whose deadline passed before every call reached a safepoint —
+	// `burroughs.ErrStopDeadline`, ADR 0150. Its own code, because it is neither the invoker's mistake nor a
+	// trap: the guest did not reach a safepoint in time, and the instance is stopped all the same.
+	exitStopDeadline = 10
+	// exitRequestRefused is a lifecycle request the instance's state refused: a `Stop` while a stop is in
+	// effect (`burroughs.ErrStopInProgress`) or a question about a thread it has no answer for
+	// (`burroughs.ErrUnknownThread`), ADR 0150. Both are the invoker's sequencing, and one code, because a
+	// script's remedy for either is to ask in the right state. Unreachable from this CLI, as 7–10 are.
+	exitRequestRefused = 11
 )
 
 // exitCode maps an error from runCmd **or inspectCmd** onto the taxonomy above.
@@ -710,15 +724,23 @@ func exitCode(err error) int {
 		return exitUnsupported
 	// Ahead of nothing in particular, and after the module-classification arms on purpose: a
 	// cancellation is about the *caller*, so it only answers once the module's own verdicts have not.
-	case errors.Is(err, burroughs.ErrCancelled):
+	case errors.Is(err, burroughs.ErrCancelled), errors.Is(err, burroughs.ErrTerminated):
 		return exitCancelled
-	case errors.Is(err, burroughs.ErrComponentClosed):
+	case errors.Is(err, burroughs.ErrComponentClosed), errors.Is(err, burroughs.ErrClosed):
 		return exitClosed
 	case errors.Is(err, burroughs.ErrCloseIncomplete):
 		return exitCloseIncomplete
+	case errors.Is(err, burroughs.ErrStopDeadline):
+		return exitStopDeadline
+	case errors.Is(err, burroughs.ErrStopInProgress), errors.Is(err, burroughs.ErrUnknownThread):
+		return exitRequestRefused
 	// A call refused or ended because an earlier trap locked the component (#1040). Its cause is a trap, so it
 	// is the program going wrong, exitTrap. No new code: the lockdown's cause is what a script acts on.
-	case errors.Is(err, burroughs.ErrInstanceLocked):
+	//
+	// A spawned thread's trap is a trap too, named here rather than left to the *Trap arm below: the sentinel
+	// can wrap an engine error that is not a trap (a host function's failure on that thread), and it is still
+	// the program going wrong (ADR 0150).
+	case errors.Is(err, burroughs.ErrInstanceLocked), errors.Is(err, burroughs.ErrThreadFault):
 		return exitTrap
 	}
 	var trap *burroughs.Trap

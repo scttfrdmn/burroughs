@@ -6,6 +6,7 @@ package burroughs
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/interp"
@@ -122,15 +123,56 @@ var (
 	// callable after a trap.
 	ErrInstanceLocked = errors.New("burroughs: the component instance is locked by an earlier trap")
 
-	// ErrCloseIncomplete is a [Component.Close] that reached its bound with calls still in flight: the
-	// cancellations were requested and did not finish, and the instance was torn down anyway.
+	// ErrCloseIncomplete is a [Component.Close] or an [Instance.Close] that reached its bound with work
+	// still in flight: the cancellations were requested and did not finish, and the instance was torn down
+	// anyway. An Instance's error names what was still running (ADR 0150).
 	//
 	// **It is an outcome, not a failure of Close.** Close has done everything it can — a guest is not
 	// obliged to cooperate with a cancellation, and the alternative to the bound is a `Close` that hangs
 	// on a guest that ignores it. Reported as its own value so that "closed cleanly" and "closed over a
 	// guest that would not stop" stay distinguishable, which they must be: the second says something
 	// about the module, and an operator who cannot tell them apart learns nothing from the difference.
+	//
+	// **One sentinel for both closes**, because they answer one question, *did Close finish*, the same
+	// way. Instance.Close's bound is the engine's, a constant rather than a parameter (ADR 0150).
 	ErrCloseIncomplete = errors.New("burroughs: Close tore down with calls still cancelling")
+
+	// ErrClosed is an [Instance.Call], [Instance.Global] or [Instance.Stop] on an Instance that has been
+	// closed. It is the core module's counterpart of [ErrComponentClosed], and they share an exit code.
+	//
+	// **Not [ErrTerminated], which is one state over.** A call refused with this never started; a call
+	// ended with ErrTerminated ran, and may have changed guest state before Close reached it.
+	ErrClosed = errors.New("burroughs: the instance is closed")
+
+	// ErrTerminated is an [Instance.Call] that [Instance.Close] ended while it ran: contract §2 T-5.4's
+	// shutdown, reaching the call at its next safepoint. The module ran correctly and the invoker ended
+	// it, as with [ErrCancelled], and they share an exit code.
+	ErrTerminated = errors.New("burroughs: the call was ended by Close")
+
+	// ErrThreadFault wraps a [*Trap] that ended a thread the guest started, rather than the call that
+	// reports it: contract §2 T-5.3's retained trap, from [Instance.Fault] or from the next call.
+	//
+	// **It exists so that a spawned thread's trap is not attributed to the host's own call.** A bare
+	// *Trap from Call says *this call trapped*. errors.As still reaches the wrapped trap, so a caller
+	// asking only whether something trapped gets the same answer either way. No core Instance has a
+	// thread its guest started (ADR 0082), so on that type nothing returns it.
+	ErrThreadFault = errors.New("burroughs: a thread of this instance ended in a trap")
+
+	// ErrStopDeadline is an [Instance.Stop] whose deadline expired before every call reached a
+	// safepoint. The instance is stopped all the same, and [Instance.Resume] is owed.
+	ErrStopDeadline = errors.New("burroughs: Stop's deadline expired before every call reached a safepoint")
+
+	// ErrStopInProgress is a request refused because a stop is in effect: an [Instance.Stop] while an
+	// earlier Stop has not been resumed. The round in effect is left as it was.
+	ErrStopInProgress = errors.New("burroughs: a stop is already in progress")
+
+	// ErrUnknownThread is a request about a thread the instance has no answer for: never started here,
+	// already joined, dropped at Close, or the instance's own thread, which does not end.
+	//
+	// **Nothing on a core Instance returns it**, which has no thread its guest started. It is declared
+	// with the rest of the lifecycle so its exit code is decided once (ADR 0150), ahead of the WASI
+	// preview-1 handle that will return it (#657).
+	ErrUnknownThread = errors.New("burroughs: no terminal status for this thread")
 
 	// ErrUnlinkable is a module this API cannot instantiate because an import is unsupplied — the
 	// spec's `assert_unlinkable` category, at the public boundary. `Config.Instantiate` has no linking
@@ -192,6 +234,19 @@ type Config struct {
 // configuration whose defining property is that its suites are not green.
 
 // Instance is an instantiated module.
+//
+// # Its lifecycle, and what is safe from another goroutine
+//
+// An Instance is open until [Instance.Close], which is terminal. [Instance.Stop] and [Instance.Resume] pause and
+// release it in between (ADR 0150, on Scott's ruling on #657). After Close, every method still answers, and says
+// what it does: Call, Global and Stop return [ErrClosed], Resume does nothing, Fault, Exports, Decline and Deferred
+// answer as before, and a second Close returns nil.
+//
+// **Close, Fault, Stop and Resume are safe to call from any goroutine, concurrently with a Call.** That is what
+// they are for: a Call that runs for ever is ended or paused from somewhere else.
+//
+// **Whether two Calls may run at once on one Instance is not decided**, and nothing here promises it either way.
+// Deciding it is public API, which ADR 0150 leaves open.
 type Instance struct {
 	in      *interp.Instance
 	decline error
@@ -325,6 +380,10 @@ func (in *Instance) Exports() []string {
 // built, and results come back in declaration order. A trap during execution returns a *Trap; a
 // feature the engine does not implement returns ErrUnsupported, at the point it is reached rather
 // than at load.
+//
+// A Call that [Instance.Close] ends while it runs returns [ErrTerminated], and a Call after Close
+// returns [ErrClosed]. A Call made while a [Instance.Stop] is in effect waits at its first safepoint
+// until [Instance.Resume].
 func (in *Instance) Call(name string, args ...Value) ([]Value, error) {
 	iargs := make([]interp.Value, len(args))
 	for i, a := range args {
@@ -360,6 +419,9 @@ func (in *Instance) Call(name string, args ...Value) ([]Value, error) {
 //
 // No mutability question in either direction: this reads, and there is no public write. An
 // immutable global is as readable as a mutable one.
+//
+// After [Instance.Close] it returns [ErrClosed], as Call does, rather than reading the state of an
+// instance that has been torn down (ADR 0069's obligation, ADR 0150).
 func (in *Instance) Global(name string) (Value, error) {
 	iv, err := in.in.Global(name)
 	if err != nil {
@@ -372,6 +434,68 @@ func (in *Instance) Global(name string) (Value, error) {
 	return v, nil
 }
 
+// Close ends this instance: contract §5 H-3's shutdown and §2 T-5.4's. It is terminal.
+//
+// A [Instance.Call] in flight is ended at its next safepoint and returns [ErrTerminated]. Close then waits for
+// the instance to fall quiet, under a bound that is the engine's rather than a parameter, and returns
+// [ErrCloseIncomplete], naming what was still running, if it does not. A stop in progress is absorbed: the
+// calls it held are released so that they can end. A second Close returns nil.
+//
+// After Close, Call, Global and Stop return [ErrClosed], and Resume does nothing (ADR 0150's table). An
+// Instance that is never closed loses nothing it did before Close existed; Close is how a Call in flight is
+// ended, not a release a core Instance needs.
+//
+// Safe from any goroutine, concurrently with a Call.
+//
+// NEUTER, run: return nil without forwarding, and TestCloseEndsACallInFlightAndRefusesTheNext's hang guard fails
+// with "Close did not end the Call in flight (T-5.4)".
+func (in *Instance) Close() error {
+	if err := in.in.Close(); err != nil {
+		return publicError(err)
+	}
+	return nil
+}
+
+// Fault reports the first trap that ended a thread the guest started, as [ErrThreadFault] wrapping a
+// [*Trap], or nil: contract §2 T-5.3's channel that needs no call into the instance.
+//
+// **On an Instance from [Config.Instantiate] it is always nil**, because no such Instance has a thread its
+// guest started: Instantiate links no import, so a module importing a spawn door is [ErrUnlinkable]
+// (ADR 0029 decision 3, ADR 0082). It asks the engine all the same, so this sentence and the behaviour
+// cannot come apart. It still answers after [Instance.Close]. Safe from any goroutine.
+func (in *Instance) Fault() error {
+	if err := in.in.Fault(); err != nil {
+		return publicError(err)
+	}
+	return nil
+}
+
+// Stop brings every call in flight on this instance to a safepoint, within deadline, and holds it there:
+// contract §3 SP-1's host request.
+//
+// It returns nil once no call is executing guest code, and [ErrStopDeadline] if deadline passed first.
+// **On either outcome the instance is stopped and [Instance.Resume] is owed**: the calls that did arrive are
+// held. A Call made while stopped waits at its first safepoint. A Stop while an earlier one is in effect
+// returns [ErrStopInProgress] and leaves that one as it was, and a Stop after [Instance.Close] returns
+// [ErrClosed]. Safe from any goroutine, concurrently with a Call.
+//
+// NEUTER, run: return nil without forwarding, and TestStopHoldsACallAndResumeReleasesIt's second Stop returns nil
+// where it wants ErrStopInProgress.
+func (in *Instance) Stop(deadline time.Duration) error {
+	if err := in.in.Stop(deadline); err != nil {
+		return publicError(err)
+	}
+	return nil
+}
+
+// Resume releases the calls a [Instance.Stop] holds. With no stop in effect, and after [Instance.Close], it
+// does nothing, so it is the right call after either of Stop's outcomes without first asking which. Safe from
+// any goroutine.
+//
+// NEUTER, run: an empty body, and TestStopHoldsACallAndResumeReleasesIt's hang guard fails with "Resume did not
+// release the Call".
+func (in *Instance) Resume() { in.in.Resume() }
+
 // publicError re-channels an engine error onto this package's sentinels.
 //
 // **A translation, not a rewrap-everything.** A trap becomes a *Trap so a caller matching on the
@@ -380,13 +504,45 @@ func (in *Instance) Global(name string) (Value, error) {
 // already about the caller's own request and adding a classification would say nothing the text
 // does not. The two engine sentinels are matched with errors.Is rather than by text, for
 // `isTrap`'s reason in the harness: the taxonomy is the engine's.
+//
+// **A spawned thread's trap is matched ahead of the bare trap** (grave
+// [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)'s second half). The engine's ErrThreadFault wraps
+// the trap, so the trap arm alone found it and returned a bare *Trap, which reads as the call's own: the
+// misattribution ErrThreadFault exists to prevent. Then the lifecycle errors, each onto its public twin
+// (ADR 0150): the engine's ErrCloseDeadline is ErrCloseIncomplete, and its ErrNotSpawned joins ErrUnknownThread,
+// because for an embedder the instance's own thread is one more thread there is no terminal status for.
+//
+// NEUTER, run: skip the ErrThreadFault arm, and TestACoreInstanceReportsASpawnedThreadsTrapAsAThreadFault reads a
+// bare *Trap from both the next Call and Fault.
 func publicError(err error) error {
 	var t *interp.Trap
+	if errors.Is(err, interp.ErrThreadFault) {
+		if errors.As(err, &t) {
+			return fmt.Errorf("%w: %w", ErrThreadFault, &Trap{Reason: t.Reason})
+		}
+		return fmt.Errorf("%w: %w", ErrThreadFault, err)
+	}
 	if errors.As(err, &t) {
 		return &Trap{Reason: t.Reason}
 	}
 	if errors.Is(err, interp.ErrUnsupported) || errors.Is(err, interp.ErrUnsupportedOp) {
 		return fmt.Errorf("%w: %w", ErrUnsupported, err)
 	}
+	for _, m := range lifecycleErrors {
+		if errors.Is(err, m.engine) {
+			return fmt.Errorf("%w: %w", m.public, err)
+		}
+	}
 	return err
+}
+
+// lifecycleErrors maps the engine's lifecycle sentinels onto this package's, in publicError's order.
+var lifecycleErrors = []struct{ engine, public error }{
+	{interp.ErrClosed, ErrClosed},
+	{interp.ErrTerminated, ErrTerminated},
+	{interp.ErrStopDeadline, ErrStopDeadline},
+	{interp.ErrStopInProgress, ErrStopInProgress},
+	{interp.ErrCloseDeadline, ErrCloseIncomplete},
+	{interp.ErrUnknownThread, ErrUnknownThread},
+	{interp.ErrNotSpawned, ErrUnknownThread},
 }

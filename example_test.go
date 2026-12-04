@@ -182,3 +182,38 @@ func ExampleConfig() {
 	// Output:
 	// fully validated, so Strict changed nothing: [add fib div]
 }
+
+// ExampleInstance_Close is the core Instance's terminal state as an embedder meets it (ADR 0150): after Close a
+// Call is refused with ErrClosed, which is a different answer from ErrTerminated, the error of a Call that Close
+// ended while it ran, and a second Close returns nil, so an embedder that defers Close and also calls it on an
+// error path does not have to track which ran.
+//
+// Ending a Call in flight is the root package's TestCloseEndsACallInFlightAndRefusesTheNext. Its wait is on a
+// global the guest sets, under a hang guard, which an example cannot hold.
+func ExampleInstance_Close() {
+	wasm, err := os.ReadFile("examples/add/add.wasm")
+	if err != nil {
+		log.Fatal(err)
+	}
+	in, err := burroughs.Instantiate(wasm)
+	if err != nil {
+		log.Fatal(err)
+	}
+	sum, err := in.Call("add", burroughs.I32(2), burroughs.I32(40))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(sum[0].Int32())
+
+	if cerr := in.Close(); cerr != nil {
+		log.Fatal(cerr)
+	}
+	_, err = in.Call("add", burroughs.I32(2), burroughs.I32(40))
+	fmt.Println("after Close:", errors.Is(err, burroughs.ErrClosed))
+	fmt.Println("a second Close:", in.Close())
+
+	// Output:
+	// 42
+	// after Close: true
+	// a second Close: <nil>
+}
