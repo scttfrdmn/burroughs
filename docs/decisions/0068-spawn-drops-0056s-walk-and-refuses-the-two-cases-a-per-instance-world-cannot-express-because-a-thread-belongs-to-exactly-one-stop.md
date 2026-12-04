@@ -174,3 +174,15 @@ second reader here.
 *Not* pre-registered, because there is no baseline to compare against: the cost of a spawn itself. A
 first-of-its-kind operation has no null arm, so a number for it would be a measurement without a
 comparator — reported if taken, never weighed against a bar that does not exist.
+
+## Postscript, 2026-12-03 — the guest spawn door made the stop refusal reachable, and ADR 0151 keeps the sentence true; this is a postscript rather than an edit
+
+Choice's *"Neither refusal is reachable from a guest that spawns its own function while running"* was written
+before the guest-side spawn door (#1122, v0.12.0). The door is a host function, so a guest spawns through it while
+**blocked in a host call**, not while running. A `Stop` that began after `callHost`'s blocked mark and before
+`world.admit` made the spawn refuse with `ErrStopInProgress`, and the refusal reached the guest as a host trap
+([#1476](https://github.com/scttfrdmn/burroughs/issues/1476)).
+[ADR 0151](0151-a-spawn-made-from-inside-a-host-call-waits-out-a-stop-round-rather-than-refusing-because-its-spawner-is-already-at-a-safepoint-and-the-refusal-reached-the-guest-as-a-trap.md)
+has the door's spawn wait the round out instead (`Instance.SpawnFromHost`), so neither refusal is reachable through
+the door and the sentence is true again. `Spawn` and `SpawnAgent` keep this decision's refusal unchanged. The Choice
+text above is unchanged, as the record of what was decided on 2026-09-04.
