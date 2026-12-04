@@ -70,9 +70,9 @@ cut only on Scott's separate word.
     it, so the join answered *"taken by a concurrent join"* about a join that never happened. A spawned thread's
     id was written after the thread was visible to readers under the world's lock, which `-race` reports against
     `Threads`.
-  - **One case `Close` cannot end:** a thread blocked reading a `Stdin` that never delivers, because preview 1's
-    `fd_read` ignores its cancelled context. `Close` then returns `ErrCloseIncomplete` at its bound. `Run` never
-    reaches it.
+  - **One case `Close` cannot end:** a thread blocked writing to a `Stdout` or `Stderr` that never accepts. `Close`
+    then returns `ErrCloseIncomplete` at its bound. A thread blocked reading a `Stdin` that never delivers was a
+    second case until grave [#1492](https://github.com/scttfrdmn/burroughs/issues/1492)'s entry under Fixed.
   - **Witnesses:** `TestTheHandleJoinsFaultsStopsAndCloses`, `TestTheHandleReportsAHostTrapAsATrap`,
     `TestAForkBuiltGoProgramRunsWithRealThreadsThroughTheHandle`, `TestAStopThroughTheHandleHoldsASpawnAndResumeAdmitsIt`,
     `TestAJoinWaitingWhenCloseEndsItsThreadAnswersThatThreadsStatus`, `TestJoinContextReturnsWhenItsContextEnds` and
@@ -184,6 +184,23 @@ cut only on Scott's separate word.
   [#1491](https://github.com/scttfrdmn/burroughs/issues/1491), ADR 0152). It was written after `world.mu`'s unlock,
   so a `Join`, `Stop` or `Close` reading ids concurrently with a spawn raced on it. Witness:
   `TestThreadsNamesTheGuestsThreadsAndNoIDBeingWritten`, whose neuter only `-race` reports.
+- **`Close` ends a thread parked in a preview-1 `fd_read` on a stdin that never delivers** (grave
+  [#1492](https://github.com/scttfrdmn/burroughs/issues/1492), ADR 0157). Contract §5 H-3's MUST did not hold there:
+  `fd_read` read its `io.Reader` on the agent's goroutine and watched no context, so `WASIP1Process.Close` waited out
+  the engine's bound and returned `ErrCloseIncomplete`. So did `Run`'s own `Close`, for a thread still reading when
+  `_start` returned.
+  - **The repair:** a read of stdin runs on a goroutine of its own, at most one in flight, asking for one iovec's
+    length and no more, and the call waits on it and on its context. A call the context ends answers `EINTR` with
+    no error, so the agent ends as `ErrTerminated`, and the read it left in flight is kept for the next call. A
+    stdin in memory or redirected from a regular file cannot block, and is still read on the agent's goroutine.
+    One `fd_read` reads stdin at a time.
+  - **What stays:** the source's own `Read` runs until it returns, and what it returns after `Close` reaches no one.
+    A write to a stdout or stderr that never accepts is the same case on the other stream, and `Close` still cannot
+    end it; `WASIP1Process.Close` names it.
+  - **Witnesses:** `TestCloseEndsAThreadParkedReadingAStdinThatNeverDelivers`,
+    `TestAGuestReadingStdinLeavesWhatItDidNotAskForInTheSource` (a pipe, a regular file, an embedder's reader),
+    `TestACancelledStdinReadsBytesAreKeptForTheNextRead` and `TestOnlyAStdinThatCannotBlockIsReadOnTheAgentsGoroutine`.
+    Each was watched failing under its neuter.
 
 - **A host function's guest-memory access waits out a stop round while its host call is open, so a held stop sees no
   write from inside a host call** (grave [#1488](https://github.com/scttfrdmn/burroughs/issues/1488),

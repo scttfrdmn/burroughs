@@ -56,10 +56,10 @@ const (
 // is no path to resolve, so the surface has nothing to check and the answer has to be recorded here.
 // Hence `writable` below, which is the engine's first capability carried by an fd's provenance.
 type fdEntry struct {
-	reader  io.Reader   // stdin (fd 0)
-	writer  io.Writer   // stdout / stderr (fd 1, 2)
-	preopen *preopenDir // a granted directory (fd 3..)
-	file    *os.File    // an opened file
+	stdin   *stdinStream // stdin (fd 0), a read of which `Close` can end (ADR 0157)
+	writer  io.Writer    // stdout / stderr (fd 1, 2)
+	preopen *preopenDir  // a granted directory (fd 3..)
+	file    *os.File     // an opened file
 
 	// dirRoot is the confinement handle for a **directory** fd opened under a scratch grant, and nil
 	// otherwise (ADR 0091).
@@ -136,7 +136,7 @@ type preopenDir struct {
 // fails the run — the embedder named something the guest cannot be given.
 func (h *host) initFDs(preopens []Preopen) error {
 	h.fds = map[uint32]*fdEntry{
-		0: {reader: h.stdin},
+		0: {stdin: h.stdin},
 		1: {writer: h.stdout},
 		2: {writer: h.stderr},
 	}

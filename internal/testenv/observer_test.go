@@ -269,6 +269,20 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"when `_start` returns, traps or is ended by Close, and the handle's Close waits for it whenever the " +
 				"instance's Close completed (`TestTheHandleJoinsFaultsStopsAndCloses`, under -race).",
 		},
+		{"internal/wasi/stdin.go", "(*stdinStream).startRead"}: {
+			count: 1,
+			by: "ADR 0157 — a WASI preview-1 stdin's read (grave #1492), one goroutine per read, at most one in flight per " +
+				"run's stdin, started only when an fd_read on stdin finds nothing kept and nothing in flight and its source " +
+				"can block (an in-memory reader or a regular file is read on the agent's goroutine instead). It asks for one " +
+				"iovec's length and no more, so it never reads ahead of the guest. It runs NO guest code and touches NO " +
+				"guest memory: it runs `readSome` into a buffer of its own and sends the outcome on the stream's one-slot " +
+				"channel, holding the reader and that channel and no reference to the host, the instance or a Caller; the " +
+				"fd_read, on its own agent and through its own Caller, writes the bytes. A Read's panic is recovered and " +
+				"re-raised on the agent's goroutine (ADR 0070). It ends when its Read returns. Close does not wait for it: " +
+				"the fd_read's wait selects on its context, so Close ends the agent as terminated without it, and a Read " +
+				"that never returns keeps the goroutine, and the bytes it may still read go to a channel only the closed " +
+				"run's host references (`TestCloseEndsAThreadParkedReadingAStdinThatNeverDelivers`, under -race).",
+		},
 	}
 
 	seen := map[site]int{}

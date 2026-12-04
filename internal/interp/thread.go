@@ -976,6 +976,14 @@ func (in *Instance) Join(tid ThreadID) error { return in.JoinContext(context.Bac
 // `spawnWaitsForTest`'s reason.
 var joinWaitsForTest atomic.Pointer[func(woken bool)]
 
+// SetJoinWaitsForTest installs f as the `joinWaitsForTest` seam, for a witness outside this package (the root
+// package's H-3 witness, ADR 0157, which needs a join known to be waiting when `Close` runs), and returns the function
+// that removes it. `SetSpawnWaitsForTest`'s shape.
+func SetJoinWaitsForTest(f func(woken bool)) (restore func()) {
+	joinWaitsForTest.Store(&f)
+	return func() { joinWaitsForTest.Store(nil) }
+}
+
 // JoinContext is [Instance.Join] with its wait bounded by ctx ([ADR 0152]): it answers the thread's terminal status
 // as `Join` does, or ctx's error, wrapped, if ctx is done before the thread ends.
 //

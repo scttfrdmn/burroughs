@@ -147,3 +147,7 @@ All in `internal/interp`, none of it public:
 - **A context on `Wait`, `Stop` or `Close`.** Each stays addable without a break.
 - **A thread's identity beyond its tid**: names, a parent, or the instance's own thread in `Threads`.
 - **The CLI.** `burroughs run` stays on `Run`.
+
+## Postscript, 2026-12-04 — `Close` ends a thread parked in `fd_read` on stdin, and this is a pointer
+
+[ADR 0157](0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md) is the `fd_read` that watches its context, which this record named in its Consequences and left in Not decided here ([#1492](https://github.com/scttfrdmn/burroughs/issues/1492)): a goroutine per read that reaches the source, and a cancelled read's bytes kept for the next read rather than lost, so the case named above is ended, and the text above is unchanged, as the record.
