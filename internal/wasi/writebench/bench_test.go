@@ -116,9 +116,11 @@ func runOnce(b *testing.B, wasm []byte, stdout io.Writer) {
 	}
 }
 
+// bench is every row's body: src's guest, run once per op, to io.Discard or to a drained pipe.
 func bench(b *testing.B, src string, pipe bool) {
+	b.Helper()
 	wasm := assemble(b, src)
-	var stdout io.Writer = io.Discard
+	stdout := io.Discard // an io.Writer, so the pipe's *os.File can replace it
 	var done func() int64
 	if pipe {
 		stdout, done = drainedPipe(b)
