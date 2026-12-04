@@ -118,7 +118,9 @@ cut only on Scott's separate word.
     heap where the detector sees it, and the 128-page cap still binds there. A new non-race job,
     `windows-reserve`, runs the default build. The three cap-bound tests pass there and keep failing on the race
     job, so their rows in `.github/windows-triage.tsv` now cite #1494, the race lane's cap, rather than #1165 and
-    #674.
+    #674. The new job's second run found a harness premise, #1496:
+    `TestCloseEndsATaskAwaitingTheTrailersOfABodyItStoppedReading`'s park predicate knew `ServeHTTP` blocked in
+    `copyBody`'s write and not in its flush. It now accepts either.
   - **Witnesses:** `TestAReservationsMinimumIsCommittedAtAllocate` and
     `TestAGrownReservationIsCommittedBeforeItIsPublished` run their engine in a child process, so a missing commit
     is a reported access violation at a named step. `TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback`
