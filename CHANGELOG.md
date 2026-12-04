@@ -97,6 +97,26 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **`WASIP1Config.Run` classifies its refusals and traps as `Config.Instantiate` does, so `burroughs run` exits a
+  preview-1 trap with 4, not 1** (grave [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)).
+  - **The defect:** `Run` returned `internal/wasi`'s error as it came. A trap in `_start` or at instantiation was
+    the engine's own trap type inside `wasi: _start:`, which no caller outside this module can name, and a decode,
+    validate or link failure was none of `ErrGated`, `ErrMalformed`, `ErrInvalid` or `ErrUnlinkable`. The spawn
+    door's four link refusals said `wasi: link:` and carried no link identity.
+  - **The effect:** a preview-1 trap exited 1, "this invocation's own failure", where a core module's or a
+    component's exits 4, and a refused preview-1 command exited 1 where a refused core module exits 3.
+  - **The repair:** `internal/wasi`'s five stages are sentinels (`ErrDecode`, `ErrValidate`, `ErrLink`,
+    `ErrInstantiate`, `ErrStart`) whose text is the old prefix, so every message reads as it did. The door's
+    refusals wrap `interp.ErrLinkFailed`. `Run` classifies through `publicWASIError`, in `Config.Instantiate`'s
+    order: `ErrGated`, `ErrUnsupported` for a proposal no gate admits, `ErrMalformed`, `ErrDeclined`, `ErrInvalid`,
+    `ErrUnlinkable`, then the core path's `*Trap`. A decline is fatal, as under `Config.Strict`, and no input
+    reaches it today (#427).
+  - **Witnesses:** `TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap`, ten live rows and two declared unreachable,
+    and `cmd/burroughs`'s `TestRunAWASIP1TrapExitsFour`. Neutered (the error returned unclassified), every live
+    row fails by its class's name, and the CLI reads exit 1 for both of its rows.
+  - The grave's other half, `publicError` dropping `ErrThreadFault`, needs a public `ErrThreadFault` to map onto,
+    and lands with the core `Instance`'s lifecycle (#1477).
+
 - **A host function's guest-memory access waits out a stop round while its host call is open, so a held stop sees no
   write from inside a host call** (grave [#1488](https://github.com/scttfrdmn/burroughs/issues/1488),
   [ADR 0155](docs/decisions/0155-a-host-functions-guest-memory-access-waits-out-a-stop-round-while-its-host-call-is-open-because-a-plain-host-call-holds-its-blocked-mark-across-the-access.md)),
@@ -124,26 +144,6 @@ cut only on Scott's separate word.
     - so does a host function that stops its own world and then touches memory through its own `Caller`.
 
     No site does either, and `WriteBoundaryMemory` is ungated.
-
-- **`WASIP1Config.Run` classifies its refusals and traps as `Config.Instantiate` does, so `burroughs run` exits a
-  preview-1 trap with 4, not 1** (grave [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)).
-  - **The defect:** `Run` returned `internal/wasi`'s error as it came. A trap in `_start` or at instantiation was
-    the engine's own trap type inside `wasi: _start:`, which no caller outside this module can name, and a decode,
-    validate or link failure was none of `ErrGated`, `ErrMalformed`, `ErrInvalid` or `ErrUnlinkable`. The spawn
-    door's four link refusals said `wasi: link:` and carried no link identity.
-  - **The effect:** a preview-1 trap exited 1, "this invocation's own failure", where a core module's or a
-    component's exits 4, and a refused preview-1 command exited 1 where a refused core module exits 3.
-  - **The repair:** `internal/wasi`'s five stages are sentinels (`ErrDecode`, `ErrValidate`, `ErrLink`,
-    `ErrInstantiate`, `ErrStart`) whose text is the old prefix, so every message reads as it did. The door's
-    refusals wrap `interp.ErrLinkFailed`. `Run` classifies through `publicWASIError`, in `Config.Instantiate`'s
-    order: `ErrGated`, `ErrUnsupported` for a proposal no gate admits, `ErrMalformed`, `ErrDeclined`, `ErrInvalid`,
-    `ErrUnlinkable`, then the core path's `*Trap`. A decline is fatal, as under `Config.Strict`, and no input
-    reaches it today (#427).
-  - **Witnesses:** `TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap`, ten live rows and two declared unreachable,
-    and `cmd/burroughs`'s `TestRunAWASIP1TrapExitsFour`. Neutered (the error returned unclassified), every live
-    row fails by its class's name, and the CLI reads exit 1 for both of its rows.
-  - The grave's other half, `publicError` dropping `ErrThreadFault`, needs a public `ErrThreadFault` to map onto,
-    and lands with the core `Instance`'s lifecycle (#1477).
 
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
