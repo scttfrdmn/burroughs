@@ -534,7 +534,12 @@ base older than the move needs its old pin installed only for a run that builds 
 undo the install, remove the link in a `build` task. Lab runs then fail the same way until it is restored.
 
 The recipe was rehearsed on the dev box as written, with darwin-arm64 for linux-amd64, a fake `ssh` and
-`labrun`, and the far side's network refused. It has not yet run on `janus.local`.
+`labrun`, and the far side's network refused. **It ran on `janus.local` on 2026-12-03, before this section
+merged:**
+- `build` task 297 installed `golang.org/toolchain@v0.0.1-go1.26.11.linux-amd64` (`h1:KyINmJ/FQdKRmDYGuTAAXkumyeR2DyUlSNHZj7XaLFg=`);
+- task 298 read `/home/scttfrdmn/.local/bin/go1.26.11` and `go version go1.26.11 linux/amd64` under the environment pueue captures.
+
+The tar carried macOS provenance headers, which the far side's tar ignored by name.
 
 ## After a squash merge, local main diverges from origin/main — verify, don't force
 
