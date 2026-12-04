@@ -70,9 +70,9 @@ cut only on Scott's separate word.
     it, so the join answered *"taken by a concurrent join"* about a join that never happened. A spawned thread's
     id was written after the thread was visible to readers under the world's lock, which `-race` reports against
     `Threads`.
-  - **One case `Close` cannot end:** a thread blocked reading a `Stdin` that never delivers, because preview 1's
-    `fd_read` ignores its cancelled context. `Close` then returns `ErrCloseIncomplete` at its bound. `Run` never
-    reaches it.
+  - **One case `Close` cannot end:** a thread blocked writing to a `Stdout` or `Stderr` that never accepts. `Close`
+    then returns `ErrCloseIncomplete` at its bound. A thread blocked reading a `Stdin` that never delivers was a
+    second case until grave [#1492](https://github.com/scttfrdmn/burroughs/issues/1492)'s entry under Fixed.
   - **Witnesses:** `TestTheHandleJoinsFaultsStopsAndCloses`, `TestTheHandleReportsAHostTrapAsATrap`,
     `TestAForkBuiltGoProgramRunsWithRealThreadsThroughTheHandle`, `TestAStopThroughTheHandleHoldsASpawnAndResumeAdmitsIt`,
     `TestAJoinWaitingWhenCloseEndsItsThreadAnswersThatThreadsStatus`, `TestJoinContextReturnsWhenItsContextEnds` and
