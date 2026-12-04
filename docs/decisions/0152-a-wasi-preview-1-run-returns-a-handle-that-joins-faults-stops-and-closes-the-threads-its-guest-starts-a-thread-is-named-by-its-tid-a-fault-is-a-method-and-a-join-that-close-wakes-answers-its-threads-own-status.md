@@ -151,3 +151,7 @@ All in `internal/interp`, none of it public:
 ## Postscript, 2026-12-04 — `Close` ends a thread parked in `fd_read` on stdin, and this is a pointer
 
 [ADR 0157](0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md) is the `fd_read` that watches its context, which this record named in its Consequences and left in Not decided here ([#1492](https://github.com/scttfrdmn/burroughs/issues/1492)): a goroutine per read that reaches the source, and a cancelled read's bytes kept for the next read rather than lost, so the case named above is ended, and the text above is unchanged, as the record.
+
+## Postscript, 2026-12-04 — `Run`'s host-trap classification was taken by row B, and this is a pointer
+
+[ADR 0156](0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md) is the slice the second bullet above names. `Run` answers a host trap as this record's §3 answers it on the handle: a `*Trap` with the engine's host-trap text as its reason ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474)). The bullet is unchanged, as the record of what was open when this was accepted.
