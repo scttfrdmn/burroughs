@@ -15,7 +15,7 @@ A `Stop` that begins after the spawner's mark and before `admit` therefore makes
 - a spawned spawner retires with that trap, and `world.retire` records it as the instance's fault ([ADR 0071](0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md)), so `Instance.Fault` reports a guest trap that the guest did not cause;
 - the instantiation thread's `Invoke` returns the trap, and the WASI runner reports `_start` as failed.
 
-For a Go guest built by the Phase 4 fork the door is `newosproc`, and an M the runtime believes it started is lost.
+For a Go guest built by the Phase 4 fork the door is `newosproc`, so the M that asked for a new M traps instead, for a stop the guest had no part in.
 
 The `Stop` that does this exists today only inside `internal/interp`, and no non-test code in the tree calls it. It becomes reachable from the public API with row A2 of the same plan, which makes stop and resume public for threads a guest starts (#657, option A; ruling 1 of #1480): `WASIP1Config.Start`'s handle stops a run whose guest may have the door. Row A1's core `Instance` gains a `Stop` too ([#1477](https://github.com/scttfrdmn/burroughs/issues/1477)), and `Instantiate` links no spawn import, so no guest of a core instance can be mid-spawn.
 
@@ -28,7 +28,7 @@ The `Stop` that does this exists today only inside `internal/interp`, and no non
 - ADR 0068, Choice: *"Neither refusal is reachable from a guest that spawns its own function while running, which is the shape T-1 describes."*
 - `ErrStopInProgress`'s doc comment (`internal/interp/thread.go`): *"Unreachable from a guest that spawns while running, since a running guest means no round is in flight on its own thread; reachable only from an embedder spawning between `Stop` and `Resume`."*
 
-Both reasoned about a guest spawning *while running*. Through the door, a guest spawns while it is **blocked in a host call**, and a blocked thread is exactly the one a round does not wait for (§3 SP-2).
+Both reasoned about a guest spawning *while running*. Through the door, a guest spawns while it is **blocked in a host call**, and a blocked thread is one a round does not wait for (§3 SP-2).
 
 ## Options
 
@@ -41,7 +41,7 @@ Option 4 costs the round nothing. The spawner is already at a safepoint: it hold
 
 ## Choice
 
-1. **`Instance.SpawnFromHost(c *Caller, entry uint32, arg int32, hooks AgentHooks) (ThreadID, error)`**, in `internal/interp/thread.go`. It is `Spawn` for a spawn made from inside a host function, with `stackHint` 0 and `SpawnAgent`'s hooks. **The `*Caller` is the precondition, stated in the type**: `callHost` builds a `Caller` and hands it to the host function inside the blocked mark, so a function holding one is inside that mark. A nil `Caller` is refused with `ErrEngineInvariant`. Every other refusal is `Spawn`'s.
+1. **`Instance.SpawnFromHost(c *Caller, entry uint32, arg int32, hooks AgentHooks) (ThreadID, error)`**, in `internal/interp/thread.go`. It is `Spawn` for a spawn made from inside a host function, with `stackHint` 0, taking `AgentHooks` as `SpawnAgent` does. **The `*Caller` is the precondition, stated in the type**: `callHost` builds a `Caller` and hands it to the host function inside the blocked mark, so a function holding one is inside that mark. A nil `Caller` is refused with `ErrEngineInvariant`. Every other refusal is `Spawn`'s.
 2. **`world.admitWaiting`**, in `internal/interp/safepoint.go`, is `admit`'s variant. It loops:
    - under `world.mu`, if the world is closed, it refuses with `ErrClosed`;
    - if `world.resume` is nil, it admits the thread (`addLocked`) in the same critical section, which is `admit`'s indivisibility argument unchanged;
@@ -82,4 +82,4 @@ Option 4 costs the round nothing. The spawner is already at a safepoint: it hold
 
 ## The pre-registration
 
-Only the spawn's admission changes, and only on its slow path: when no round is in progress, `admitWaiting` takes the lock, makes two checks and calls `addLocked`, which is `admit`'s work. No call path, host call or back-edge changes. **Forecast: no Serve, call or spawn benchmark row rises by more than 2%.** The falsifying observation is any such row rising by more than 2% in the janus A/B, which the chair takes.
+Only the door's spawn admission changes. With no round in progress, `admitWaiting` takes the lock, makes two checks and calls `addLocked`, which is `admit`'s work, and the wait is taken only during a round. The door adds a nil test of its seam and an `errors.Is` on the spawn's error. No call path, other host call or back-edge changes. **Forecast: no Serve, call or spawn benchmark row rises by more than 2%.** The falsifying observation is any such row rising by more than 2% in the janus A/B, which the chair takes.
