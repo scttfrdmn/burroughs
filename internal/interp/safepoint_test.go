@@ -609,8 +609,8 @@ func TestStopReportsItsDeadlineWhenACountedCallerNeverArrives(t *testing.T) {
 
 // TestStopRefusesASecondConcurrentStop asserts the one state `world` cannot represent.
 //
-// Two overlapping stops would share `resume` and `arrived`: the second would replace both while
-// threads were parked on the first, and the release would then close a channel nobody was waiting on
+// Two overlapping stops would share `resume` (and, until ADR 0074 deleted it, `arrived`; #1482): the
+// second would replace it while threads were parked on the first, and the release would then close a channel nobody was waiting on
 // while the parked threads waited on one nothing would close. So the second call is refused rather
 // than queued, and the refusal is asserted here because *the defect stated as the rule* is what a
 // comment alone would be — the guard is three lines and the failure it prevents is a hang.

@@ -380,6 +380,14 @@ cut only on Scott's separate word.
     `TestCloseEndsASyncSubtaskCancelWhoseHostNeverResolves`, `TestAStdioWriteThatCanBlockIsMadeWithTheLockReleased`
     and `TestOnlyAPairThatCannotBlockIsWrittenOnTheAgentsGoroutine`. Each was run against the base or watched failing
     under its neuter.
+- **A preview-1 module whose `mstart` is a re-exported import is refused at link, by name**
+  ([#1482](https://github.com/scttfrdmn/burroughs/issues/1482)). The door's doc said a wrong `mstart` is refused at
+  link, and its type check passed a re-exported `proc_exit`, or the door itself, since each has `mstart`'s type. Every
+  import of a preview-1 run is a host function, so such a module linked, and `Run` and `Start` failed at the guest's
+  first spawn with a host trap (ADR 0069's refusal of a host entry). They now refuse it as `ErrUnlinkable`, in the
+  words the component door already uses for a host `mstart`. Witnesses: two rows in
+  `TestTheSpawnDoorIsRefusedAtLinkWhenItsShapeIsWrong` and one in `TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap`,
+  each watched failing under its neuter.
 
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*

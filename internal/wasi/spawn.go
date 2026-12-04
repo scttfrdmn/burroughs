@@ -60,8 +60,15 @@ type spawnDoor struct {
 }
 
 // spawnDoorFor reports the module's spawn door, or nil if the module does not import one. A module that imports the
-// door with the wrong type, or without exporting an `mstart` of type `(i32) -> ()`, is refused at link, by name.
-// Without that check the guest would fail later, at its first spawn, with nothing to say why.
+// door with the wrong type, or without exporting an `mstart` of type `(i32) -> ()` that the module defines, is
+// refused at link, by name. Without that check the guest would fail later, at its first spawn, with nothing to say
+// why.
+//
+// **An imported `mstart` is refused here too** ([#1482](https://github.com/scttfrdmn/burroughs/issues/1482)). A
+// re-exported import can have the right type, as `proc_exit` or the door itself does. Every import of a preview-1
+// run is a host function, and `interp` refuses a host function as a thread entry only at the spawn (ADR 0069), so
+// such a module linked and failed at its first spawn, which is the late failure this check exists to prevent. The
+// component door refuses a host `mstart` at link in the same words (`adoptSpawnDoors`).
 //
 // **Each refusal is a link failure by identity, not only by its text** (grave
 // [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)): it wraps [ErrLink] and `interp.ErrLinkFailed`, in
@@ -103,6 +110,11 @@ func spawnDoorFor(m *bin.Module) (*spawnDoor, error) {
 		if !ok || !sameVals(et.Params, i32) || len(et.Results) != 0 {
 			return nil, fmt.Errorf("%w: the module imports \"burroughs\" \"spawn\", and its %q export must have "+
 				"type (i32) -> (), not %s (%w)", ErrLink, spawnEntry, sig(et), interp.ErrLinkFailed)
+		}
+		if ex.Index < importedFuncs {
+			return nil, fmt.Errorf("%w: the module imports \"burroughs\" \"spawn\", and its %q export is an imported "+
+				"function, a host function here, which runs no guest body (contract §5, ADR 0069; #1482) (%w)",
+				ErrLink, spawnEntry, interp.ErrLinkFailed)
 		}
 		return &spawnDoor{ft: ft, entry: ex.Index}, nil
 	}

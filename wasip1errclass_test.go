@@ -145,6 +145,18 @@ func TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap(t *testing.T) {
 			because: `exports no function "mstart"`,
 		},
 		{
+			// #1482: refused at the first spawn, as a *Trap, until the door's link check named it. NEUTER, run
+			// (2026-12-04, darwin/arm64): the check removed, and this row fails with "Run's error is not
+			// ErrUnlinkable …: trap: host function trapped: burroughs: thread entry must take one i32 and return
+			// nothing: function 0 is a host function, which runs no guest body …".
+			name: "the spawn door with an imported mstart",
+			src: `(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+				(import "burroughs" "spawn" (func $spawn (param i32))) (memory (export "memory") 1 1 shared)
+				(export "mstart" (func $exit)) (func (export "_start") (call $spawn (i32.const 1))))`,
+			class:   "ErrUnlinkable",
+			because: `"mstart" export is an imported function`,
+		},
+		{
 			name: "the spawn door imported with a type that is not a function type",
 			src: `(module (type $s (struct (field i32))) (import "burroughs" "spawn" (func (param i32)))
 				` + procExit + ` (memory (export "memory") 1 1 shared) (func (export "_start")))`,
