@@ -116,13 +116,15 @@ cut only on Scott's separate word.
     compiling it as `windows/amd64` with that tag.
   - **The Windows lane:** the race job builds with `-tags burroughs_noreserve`, so its guest memory stays on the Go
     heap where the detector sees it, and the 128-page cap still binds there. A new non-race job,
-    `windows-reserve`, runs the default build.
+    `windows-reserve`, runs the default build. The three cap-bound tests pass there and keep failing on the race
+    job, so their rows in `.github/windows-triage.tsv` now cite #1494, the race lane's cap, rather than #1165 and
+    #674.
   - **Witnesses:** `TestAReservationsMinimumIsCommittedAtAllocate` and
     `TestAGrownReservationIsCommittedBeforeItIsPublished` run their engine in a child process, so a missing commit
     is a reported access violation at a named step. `TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback`
-    covers the refusals. Their neuters are pre-registered and have not been run, because no host this project runs
-    on is Windows. `TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath` grows a shared memory past 128 pages
-    on every port with a reservation, with the fallback's refusal asserted beside it.
+    covers the refusals. Their four neuters were pre-registered, then run on the Windows lane, and each failed
+    with its registered message. `TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath` grows a shared
+    memory past 128 pages on every port with a reservation, with the fallback's refusal asserted beside it.
   - `reserve_unix_test.go` is now `reserve_mapped_test.go`, built on unix and Windows without `burroughs_noreserve`.
 
 - **`WASIP1Config.Run` classifies its refusals and traps as `Config.Instantiate` does, so `burroughs run` exits a

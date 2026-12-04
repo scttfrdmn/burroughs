@@ -28,9 +28,10 @@ import (
 // The parent reads the child's output and reports either survival, or the access violation **and the step the
 // child had begun**, or a failed assertion the child stated itself. The pattern is `reserve_raceband_test.go`'s.
 //
-// **Their neuters are pre-registered at the commit sites in `internal/interp/memory.go` and have not been run.**
-// No host this project runs on is windows, so the chair runs them on the Windows lane. Until then these two
-// witnesses have not been watched failing.
+// **Their neuters were pre-registered at the commit sites in `internal/interp/memory.go` before any ran**, and
+// each was run on the Windows lane through a throwaway dispatch of `stress.yml` (runs 47292679837 and
+// 47293014765, windows-latest, at 1b3291e5 plus one patch each). Each witness died under its neuter with the
+// message registered below. No host this project runs on is windows, so that lane is the only place they run.
 
 const (
 	commitChildEnv = "BURROUGHS_COMMIT_CHILD"
@@ -43,9 +44,9 @@ const (
 // minimum before `newMemory` publishes it. The child allocates a mapped memory of 2 pages reserving 1024, and
 // reads and writes both ends of its minimum.
 //
-// NEUTER, to be run on the Windows lane: `allocate` returns the mapping without committing it, and this test
-// fails with `the child died with an access violation (0xC0000005) at step "read the minimum's first byte"`.
-// Not yet run (see the file comment).
+// NEUTER, run on the Windows lane (run 47292679837): `allocate` returns the mapping without committing it, and
+// this test fails with `the child died with an access violation (0xC0000005) at step "read the minimum's first
+// byte"`.
 func TestAReservationsMinimumIsCommittedAtAllocate(t *testing.T) {
 	if os.Getenv(commitChildEnv) == "allocate" {
 		commitChildAllocate()
@@ -64,11 +65,11 @@ func TestAReservationsMinimumIsCommittedAtAllocate(t *testing.T) {
 // `commitReservation` with a wrapper that records the published length when the commit is made, which must
 // still be the length before the grow.
 //
-// NEUTER, to be run on the Windows lane: `grow` publishes without committing, and this test fails with `the
-// child died with an access violation (0xC0000005) at step "write page 1, the first page grown into"`. NEUTER,
-// to be run on the Windows lane: the commit moves after `m.img.Store`, and this test fails with
-// `commit-witness: FAIL: the range [65536, 131072) was committed while the published image was already 131072
-// bytes long`. Neither has been run yet (see the file comment).
+// NEUTER, run on the Windows lane (run 47293014765, this test alone): `grow` publishes without committing, and
+// this test fails with `the child died with an access violation (0xC0000005) at step "write page 1, the first
+// page grown into"`. NEUTER, run on the Windows lane (run 47292679837): the commit moves after `m.img.Store`,
+// and this test fails with `commit-witness: FAIL: the range [65536, 131072) was committed while the published
+// image was already 131072 bytes long`.
 func TestAGrownReservationIsCommittedBeforeItIsPublished(t *testing.T) {
 	if os.Getenv(commitChildEnv) == "grow" {
 		commitChildGrow()
@@ -80,8 +81,8 @@ func TestAGrownReservationIsCommittedBeforeItIsPublished(t *testing.T) {
 // TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback is decision 0153's failure arms, which no host
 // refuses on demand, so the seam stands in for one. In-process, because a refused commit touches nothing.
 //
-// NEUTER, to be run on the Windows lane: `grow` ignores the refusal and publishes, and this test fails with
-// `grow returned 1 after its commit was refused`. Not yet run (see the file comment).
+// NEUTER, run on the Windows lane (run 47292679837): `grow` ignores the refusal and publishes, and this test
+// fails with `grow returned 1 after its commit was refused`.
 func TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback(t *testing.T) {
 	was := commitReservation
 	t.Cleanup(func() { commitReservation = was })

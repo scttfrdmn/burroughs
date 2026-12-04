@@ -411,10 +411,10 @@ func allocate(lim binary.Limits, n uint64) (bs []byte, noMove, mapped bool, err 
 				// this slice's length the moment this returns, so the commit has to come first. On
 				// every other port `commitReservation` is a constant `true` and this `if` folds away.
 				//
-				// NEUTER, to be run on the Windows lane: return `full[:n:reserve]` without this commit,
-				// and TestAReservationsMinimumIsCommittedAtAllocate fails with `the child died with an
-				// access violation (0xC0000005) at step "read the minimum's first byte"`. It has not
-				// been run yet: no host this project runs on is windows, and the chair runs it there.
+				// NEUTER, run on the Windows lane (run 47292679837, windows-latest): return
+				// `full[:n:reserve]` without this commit, and TestAReservationsMinimumIsCommittedAtAllocate
+				// fails with `the child died with an access violation (0xC0000005) at step "read the
+				// minimum's first byte"`.
 				if commitReservation(full, 0, n) {
 					// Length is the guest's current size and capacity is the reservation, which
 					// is exactly the shape `grow`'s reslicing arm already expects. `noMove` is
@@ -967,13 +967,18 @@ func (m *memory) grow(delta uint64, self *thread) int64 {
 		// published, which the spec's failure value allows and `reservationCommitRefused` names. On
 		// every other port `commitReservation` is a constant `true` and this `if` folds away.
 		//
-		// NEUTER, to be run on the Windows lane: delete this `if`, and
+		// NEUTER, run on the Windows lane (run 47293014765, windows-latest): delete this `if`, and
 		// TestAGrownReservationIsCommittedBeforeItIsPublished fails with `the child died with an access
-		// violation (0xC0000005) at step "write page 1, the first page grown into"`. NEUTER, to be run on
-		// the Windows lane: move the commit after the `Store`, and the same test fails with
-		// `commit-witness: FAIL: the range [65536, 131072) was committed while the published image was
-		// already 131072 bytes long`. Neither has been run yet: no host this project runs on is windows,
-		// and the chair runs them there.
+		// violation (0xC0000005) at step "write page 1, the first page grown into"`. Run with the whole
+		// witness set instead (run 47292679837), the in-process
+		// TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath touches the uncommitted page first
+		// and the test binary dies with `fatal error: fault`, which is why the Windows workflow runs the
+		// child-process witnesses in their own invocation. NEUTER, run on the Windows lane (run
+		// 47292679837): move the commit after the `Store`, and the same test fails with `commit-witness:
+		// FAIL: the range [65536, 131072) was committed while the published image was already 131072
+		// bytes long`. NEUTER, run there too: drop the `return -1` below, and
+		// TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback fails with `grow returned 1 after its
+		// commit was refused`.
 		if m.mapped && !commitReservation(cur, uint64(len(cur)), n) {
 			reservationCommitRefused.Add(1)
 			return -1

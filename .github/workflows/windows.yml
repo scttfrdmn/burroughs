@@ -349,12 +349,21 @@ jobs:
         #
         # The first two run their engine in a child process, because a missing commit is an access violation
         # (`0xC0000005`) that the Go runtime does not recover from. The parent reports the step the child had
-        # begun when it died, so the verdict names what failed. Their neuters are pre-registered at the commit
-        # sites in `internal/interp/memory.go` and have not been run: this lane is where they run.
+        # begun when it died, so the verdict names what failed. Their neuters are registered at the commit sites
+        # in `internal/interp/memory.go`, and each was run on this lane before the job merged.
+        #
+        # **The child-process witnesses run in their own invocation, first.** Under the neuter that deletes
+        # `grow`'s commit, the in-process `TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath` touches the
+        # uncommitted page and the whole test binary dies with `fatal error: fault` before the named witness
+        # reports (run 47292679837). In one invocation the summary would show that crash rather than the step.
         run: |
           set +e
-          go test -run 'TestAReservationsMinimumIsCommittedAtAllocate|TestAGrownReservationIsCommittedBeforeItIsPublished|TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback|TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath' -count=1 -v ./internal/interp/ 2>&1 | tee commitwitness.log
-          status=${PIPESTATUS[0]}
+          go test -run '^(TestAReservationsMinimumIsCommittedAtAllocate|TestAGrownReservationIsCommittedBeforeItIsPublished)$' -count=1 -v ./internal/interp/ 2>&1 | tee commitwitness.log
+          child=${PIPESTATUS[0]}
+          go test -run '^(TestARefusedCommitFailsTheGrowAndSendsAllocateToTheFallback|TestASharedMemoryGrowsPastTheFallbacksCapOnTheDefaultPath)$' -count=1 -v ./internal/interp/ 2>&1 | tee -a commitwitness.log
+          inproc=${PIPESTATUS[0]}
+          status=$child
+          if [ "$status" -eq 0 ]; then status=$inproc; fi
           set -e
           {
             if [ "$status" -eq 0 ]; then
