@@ -115,6 +115,24 @@ run_native() {
 		exit 3
 	fi
 
+	# **The far side runs on go.mod's toolchain exactly (#1468).** Under the default GOTOOLCHAIN=auto, a host's
+	# installed go newer than the pin satisfies the `toolchain` line, so the janus A/Bs ran on janus's go1.27.0.
+	# The Makefile's export does not reach the task, because pueue captures the host's own environment. So the
+	# pin rides inside the queued command, as LAB_CONCURRENT does below. It is read the way the Makefile reads it,
+	# so no version is written here, and checked for shape because it is pasted into a far-side shell string.
+	# A host with no network must have the toolchain installed first: docs/laws/operations.md, "Lab runs use
+	# the pinned toolchain", has the recipe.
+	pin=$(awk '/^toolchain /{print $2; exit}' go.mod)
+	case "$pin" in
+	*[!0-9A-Za-z.+-]*) pin="" ;;
+	go[0-9]*) ;;
+	*) pin="" ;;
+	esac
+	if [ -z "$pin" ]; then
+		echo "xcheck: NOT RUN — go.mod has no usable 'toolchain' line, so $host would run whatever go it has installed." >&2
+		exit 4
+	fi
+
 	# **A fresh tree per invocation, extracted, checked and removed by the queued task itself (#1188).**
 	# The copy used to `rm -rf ~/$dest` and untar into it over plain ssh, then queue only the command.
 	# So an earlier xcheck task still queued or running in that tree had it replaced underneath it, and
@@ -169,6 +187,7 @@ print(sum(1 for t in tasks.values()
 ' 2>/dev/null) || concurrent=unknown
 	[ -n "$concurrent" ] || concurrent=unknown
 
+	echo "xcheck: the task runs under GOTOOLCHAIN=$pin, go.mod's toolchain line"
 	echo "xcheck: queueing into $host:$group — $concurrent task(s) running on that box at submit time"
 	echo "xcheck: follow it live with: ssh $host 'pueue follow <id>' (the id is printed below)"
 
@@ -183,9 +202,9 @@ print(sum(1 for t in tasks.values()
 	# so the string handed to `sh -c` is the same string the bare `ssh` used to hand a remote
 	# shell — argument boundaries intact, `-run 'A|B'` still one argument holding a `|`.
 	#
-	# LAB_CONCURRENT rides *inside* the command rather than being exported here: pueue captures
-	# the environment of the `pueue add` process on the far side, so a local export never
-	# reaches the task.
+	# LAB_CONCURRENT and GOTOOLCHAIN ride *inside* the command rather than being exported here:
+	# pueue captures the environment of the `pueue add` process on the far side, so a local export
+	# never reaches the task.
 	#
 	# stderr goes to a file and is replayed rather than piped through `tee`, because this is
 	# `/bin/sh` with no pipefail and the status of a pipeline belongs to its last command — the
@@ -195,7 +214,7 @@ print(sum(1 for t in tasks.values()
 	# `-w` is the far-side home, which exists when the task is added. The tree does not exist until
 	# the task's own preamble makes it.
 	LABRUN_DIR="$home" "$(dirname "$0")/labrun" "$host" "$group" -- \
-		sh -c "$pre LAB_CONCURRENT=$concurrent $cmd; $post" 2>"$labout" || st=$?
+		sh -c "$pre GOTOOLCHAIN=$pin LAB_CONCURRENT=$concurrent $cmd; $post" 2>"$labout" || st=$?
 	cat "$labout" >&2
 
 	if grep -q 'xcheck-copy: ' "$labout"; then
