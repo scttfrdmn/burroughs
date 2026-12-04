@@ -40,7 +40,9 @@ says what it now requires and what it gives up.
   enough, because every switch re-verifies the toolchain against `sum.golang.org`.
   [operations.md](docs/laws/operations.md#installing-the-pin-on-a-host-with-no-network) has the recipe. It
   stages the toolchain as a `file://` proxy, checks its hash, and links the pin onto `PATH`. It was rehearsed on
-  the dev box and has not yet run on janus, so until it does, a lab run there stops at its first `go` command.
+  the dev box and ran on janus before this entry merged, as two pueue `build` tasks that `operations.md` records:
+  one installed the pin and one read it back under pueue's captured environment. This sentence said it had not yet
+  run there, which was false at merge.
 - **A guest's spawn through the spawn door waits out a stop round, where it used to trap**
   ([#1476](https://github.com/scttfrdmn/burroughs/issues/1476), ADR 0151), W0 of the v0.18.0 plan. The WASIP1 spawn
   door runs inside its host call's blocked mark, so a stop round that began there made the spawn refuse with
