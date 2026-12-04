@@ -28,6 +28,29 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §3 SP-3 is discharged: the existing timer waits are its facility, and two controls read that no
+  timer's delivery writes linear memory while a stop is held**
+  ([ADR 0154](docs/decisions/0154-sp-3-is-discharged-by-the-existing-timer-waits-behind-a-census-of-every-engine-timer-site-and-a-held-stop-snapshot-which-pass-once-a-host-calls-own-write-waits-out-the-stop.md),
+  [#1047](https://github.com/scttfrdmn/burroughs/issues/1047), Scott's ruling in session on 2026-12-03). This is S3
+  of the v0.18.0 plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)).
+  - **The facility:** four existing waits. They are `poll_oneoff`'s clock subscriptions, WASI 0.3 `wait-for` and
+    `wait-until` (ADR 0121), `memory.wait`'s timeout, and the host wakes (ADR 0128).
+  - **The census**, `TestEveryEngineTimerDeliversOutsideLinearMemory`, covers every timer constructor in engine
+    code, 13 sites in 12 declarations. It follows each delivery's calls through its package to the ways engine code
+    writes guest memory. A new timer needs a row that says why its delivery writes nothing. The one write it allows
+    is a plain host call's own `Caller` write after a channel timer's wake, on a row marked `gated`: `poll_oneoff`'s
+    event count, which waits out the stop since grave [#1488](https://github.com/scttfrdmn/burroughs/issues/1488)'s
+    repair.
+  - **The held-stop snapshots** cover each kind of wake that reaches an agent: `poll_oneoff`, `memory.wait`'s
+    timeout and `wait-for`. Each one compares every byte of the memory from `Stop` to the place where the
+    timer's delivery has run to its end.
+  - **Each control was watched dying under its neuter.** The `poll_oneoff` arm's neuter is pre-registered: the count
+    written past the stop check, which reads the count changing during the stop. That was this row's first
+    reading, which recorded SP-3 as a named gap until the chair ruled the write an SP-2 violation (#1488).
+  - **Named, not decided:** the two HTTP-timeout `AfterFunc` sites cancel a round trip, whose own goroutine then
+    stores its result off any agent. That is ADR 0155's open question about host stores during a stop.
+  - The battery's SP-3 entry reads *"Blocked by: nothing"* and names the controls.
+
 - **The core `Instance` has a lifecycle: `Close`, `Fault`, `Stop` and `Resume`**
   ([#1477](https://github.com/scttfrdmn/burroughs/issues/1477), ADR 0150, on Scott's ruling on
   [#657](https://github.com/scttfrdmn/burroughs/issues/657), option A).
