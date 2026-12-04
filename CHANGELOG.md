@@ -19,12 +19,25 @@ the requirement **restated by ADR 0004's 2026-09-18 amendment**
 ([#795](https://github.com/scttfrdmn/burroughs/issues/795)) — the older wording
 here (*"the §4 litmus battery passing on both a TSO and a weakly-ordered
 platform"*) was satisfiable as written while misleading as read, and the amendment
-says what it now requires and what it gives up.
+says what it now requires and what it gives up. **ADR 0004's 2026-12-03 amendment**
+([#1139](https://github.com/scttfrdmn/burroughs/issues/1139)) adds that closing the v1
+phase is a `0.x` release: those conditions make `v1.0.0` eligible, and `v1.0.0` is
+cut only on Scott's separate word.
 
 ## [Unreleased]
 
 ### Changed
 
+- **ADR 0004 is amended: closing the v1 phase is a `0.x` release, and `v1.0.0` waits for Scott's separate word**
+  ([#1478](https://github.com/scttfrdmn/burroughs/issues/1478), Scott's ruling on
+  [#1139](https://github.com/scttfrdmn/burroughs/issues/1139), with his stamp on the text in session on 2026-12-03).
+  The 2026-09-18 amendment's four conditions stay necessary for `v1.0.0`, and are no longer sufficient. ADR 0004's
+  `Status:` line now names the 2026-09-18 and 2026-12-03 amendments; it omitted the first.
+- **ADR 0104 records SP-1 reading (a) as complete, and reading (b) as a named gap,** by Scott's rulings in session on
+  2026-12-03 ([#515](https://github.com/scttfrdmn/burroughs/issues/515),
+  [#1064](https://github.com/scttfrdmn/burroughs/issues/1064)). `array.new*`'s stop latency stays a named limit behind
+  `gate:gc` ([#1138](https://github.com/scttfrdmn/burroughs/issues/1138)). Reading (b) is not a condition of closing
+  v1, and its guest-requested-preemption design stays unmerged until the fork-side export exists.
 - **A lab A/B runs on `go.mod`'s toolchain, and `scripts/ab.sh` records and judges the toolchain that built each
   arm** ([#1468](https://github.com/scttfrdmn/burroughs/issues/1468)), M1 of the v0.18.0 plan
   ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)). The janus A/Bs ran on janus's installed go1.27.0,
