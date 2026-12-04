@@ -257,4 +257,4 @@ are not distinguishable from outside, and the error says which threads rather th
 
 ## Postscript, 2026-12-04 — `WASIP1Config.Run` ends on a guest-started thread's trap, and this is a pointer
 
-[ADR 0156](0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md) reverses this record's answer to a fault for `WASIP1Config.Run` only ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474)), and its `Status:` says whether that reversal is stamped; the handle and every other core instance keep this answer, and the text above is unchanged, as the record.
+[ADR 0156](0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md) reverses this record's answer to a fault for `WASIP1Config.Run` only ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474)), on Scott's stamp of 2026-12-04, which its `Status:` cites; the handle and every other core instance keep this answer, and the text above is unchanged, as the record.

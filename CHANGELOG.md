@@ -147,8 +147,8 @@ cut only on Scott's separate word.
     message is *"a stop round is in progress"*.
   - No public API changes.
 - **`WASIP1Config.Run` ends on the first trap of a thread its guest started, and returns it**
-  ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474), ADR 0156, on Scott's ruling there: *"End the run"*),
-  row B of the v0.18.0 plan. This reverses ADR 0071 for `Run` only. A trap in a thread started through the spawn door
+  ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474), ADR 0156, on Scott's ruling there, *"End the run"*,
+  and his stamp on ADR 0156's citation of it, in session on 2026-12-04), row B of the v0.18.0 plan. This reverses ADR 0071 for `Run` only. A trap in a thread started through the spawn door
   was recorded and reported to nobody: `Run` returned success if `_start` returned, and never returned if `_start`
   waited for the thread. Now the trap ends `_start` and every other thread, and `Run` returns `(0, err)`, where `err`
   is `ErrThreadFault` wrapping the thread's `*Trap`. `burroughs run` exits 4. A trap recorded as `_start` returns is

@@ -226,4 +226,4 @@ discriminator.
 
 ## Postscript, 2026-12-04 — amendment 4's consumer arrived for `WASIP1Config.Run`, and this is a pointer
 
-[ADR 0156](0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md) is the reversal of ADR 0071 amendment 4 said such a consumer would bring, for `WASIP1Config.Run` only ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474)), made by a declaration Run's own spawn door makes rather than by `interp`, and its `Status:` says whether it is stamped; amendment 4's predicate and the four arms are unchanged.
+[ADR 0156](0156-wasip1config-run-ends-on-the-first-trap-of-a-thread-its-guest-started-by-a-declaration-its-own-spawn-door-makes-while-the-handle-keeps-adr-0071s-answer.md) is the reversal of ADR 0071 amendment 4 said such a consumer would bring, for `WASIP1Config.Run` only ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474)), made by a declaration Run's own spawn door makes rather than by `interp`, on Scott's stamp of 2026-12-04, which its `Status:` cites; amendment 4's predicate and the four arms are unchanged.
