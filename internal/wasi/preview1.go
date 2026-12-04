@@ -338,6 +338,12 @@ func (h *host) imports() interp.Imports {
 // guest rather than a trap that terminates it — a bad pointer is the guest's error to hear about. The
 // error check therefore lives here, in a function with no error return, which is both the correct WASI
 // shape and why the `HostFunc` bodies below carry no `if err != nil` at all.
+//
+// **The same shape is what ends an agent whose access a `Close` refused as terminated rather than as a trap**
+// (ADR 0155's Choice 5, grave #1488). An access waiting out a stop round that `Close` ends is refused with an error
+// wrapping `interp.ErrClosed`; the host function returns its errno with a nil error, and `callHost`'s poll on the
+// way back ends the thread with `interp.ErrTerminated`, so the errno is never pushed. Returned as the host
+// function's error, the refusal would be a host trap, for the reason the spawn door's `ErrClosed` branch gives.
 
 func mRead(c *interp.Caller, ptr, n uint32) (data []byte, errno uint16) {
 	b, err := c.Read(uint64(ptr), uint64(n))
@@ -728,13 +734,23 @@ func (h *host) pollOneoff(c *interp.Caller, args []interp.Value) ([]interp.Value
 		events++
 	}
 	if haveClock && wait > 0 {
+		if pollWaitsForTest != nil {
+			pollWaitsForTest()
+		}
 		select {
 		case <-time.After(wait):
 		case <-c.Context().Done():
 		}
 	}
+	// The event count's write after the wait is grave #1488's specimen: it landed while a stop taken during the
+	// wait was held. It waits out the round inside `Caller.Write` now (ADR 0155), so nothing here changes.
 	return ret(mWriteU32(c, neventsPtr, events)), nil
 }
+
+// pollWaitsForTest, when set, is called inside `pollOneoff` after the subscriptions are read and the events
+// written, just before the clock's wait. It is where a witness takes a stop while the call waits, so the timer
+// expires while the stop is held (ADR 0155). It is nil in every non-test build.
+var pollWaitsForTest func()
 
 // clockDelay converts a clock subscription's timeout to a duration to wait: a relative timeout is the
 // duration itself; an absolute one is its distance from now on the named clock (0 if already past).

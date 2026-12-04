@@ -126,6 +126,20 @@ type Caller struct {
 	// Resolved once in `callHost` rather than on each access, because a `Caller` holds no `*Instance`
 	// to resolve through later, which is H-2 doing its job at a small cost in a field.
 	memErr error
+
+	// agent is the thread whose host call built this `Caller`, and the subject of its accesses' gate ([ADR 0155],
+	// grave #1488): `callHost` sets it, and a `CanonCaller`'s embedded `Caller` leaves it nil, so a canon access is
+	// ungated, because its agent executes while it runs and a stop waits for it. A pointer an embedder cannot reach,
+	// for `tid`'s containment reason: nothing exported reads it.
+	//
+	// [ADR 0155]: ../../docs/decisions/0155-a-host-functions-guest-memory-access-waits-out-a-stop-round-while-its-host-call-is-open-because-a-plain-host-call-holds-its-blocked-mark-across-the-access.md
+	agent *thread
+
+	// ended is set when the host call that built this `Caller` clears its blocked mark (`unmarkHostCall`), and from
+	// then on an access through it is ungated: a retained `Caller` is used outside any host call, so no stop of its
+	// agent's can be holding it. Guarded by `agent.w.mu` rather than atomic, because `callHost` sets it inside the
+	// critical section that already clears the mark, and it is read only by an access that found a stop requested.
+	ended bool
 }
 
 // Context is the thread's cancellation channel — §5 H-3's *"interruptible by engine shutdown"* half.
@@ -159,11 +173,21 @@ func (c *Caller) Thread() ThreadID { return c.tid }
 // threads proposal permits the guest's own racing accesses to tear, and classified as such in
 // `guestMemoryRegimes`. An out-of-bounds `Read` returns the identical `*Trap` a guest `i32.load` would
 // get, so an embedder's overrun and a guest's overrun are one error value rather than two dialects.
+//
+// **A read inside an open host call waits out a stop round** (`beginTouch`, [ADR 0155], grave #1488): §3 SP-2 says
+// the thread *"cannot touch guest memory"*, and a read made while a stopper moves bytes could see them half-moved.
+//
+// [ADR 0155]: ../../docs/decisions/0155-a-host-functions-guest-memory-access-waits-out-a-stop-round-while-its-host-call-is-open-because-a-plain-host-call-holds-its-blocked-mark-across-the-access.md
 func (c *Caller) Read(offset, n uint64) ([]byte, error) {
 	mem, err := c.guestMemory()
 	if err != nil {
 		return nil, err
 	}
+	t, err := c.beginTouch()
+	if err != nil {
+		return nil, err
+	}
+	defer t.endTouch()
 	return readUnderGrowthLock(mem, offset, n)
 }
 
@@ -221,11 +245,19 @@ func (c *Caller) guestMemory() (*memory, error) {
 // checked before a byte moves, so a refused `Write` leaves the memory as it was. A partial write followed
 // by an error would be the worst of the available behaviours, and it is the one `memory_trap.wast` reads
 // the memory back to exclude for the guest's stores.
+//
+// **A write inside an open host call waits out a stop round**, as `Read` does and for grave #1488's reason: it is
+// `poll_oneoff`'s event count and `fd_read`'s bytes, written while a stop was held.
 func (c *Caller) Write(offset uint64, buf []byte) error {
 	mem, err := c.guestMemory()
 	if err != nil {
 		return err
 	}
+	t, err := c.beginTouch()
+	if err != nil {
+		return err
+	}
+	defer t.endTouch()
 	return writeUnderGrowthLock(mem, offset, buf)
 }
 
@@ -265,12 +297,21 @@ func (c *Caller) Write(offset uint64, buf []byte) error {
 // the image header read, and a torn read could report a false bound"* — falsified by the measurement
 // above; the atomic pointer is what rules it out.
 //
+// **It is gated as `Read` is** (`beginTouch`), on uniformity's ground again: it copies nothing, but it is one of the
+// three ways a host function reaches guest memory, and an accessor that opts out of the gate is an exception the
+// next reader has to re-derive.
+//
 // [0073]: ../../docs/decisions/0073-grow-refuses-to-relocate-when-a-sibling-agent-could-hold-the-old-image-and-the-boundary-accessors-take-the-growth-lock.md
 func (c *Caller) CheckRange(offset, n uint64) error {
 	mem, err := c.guestMemory()
 	if err != nil {
 		return err
 	}
+	t, err := c.beginTouch()
+	if err != nil {
+		return err
+	}
+	defer t.endTouch()
 	return checkRangeUnderGrowthLock(mem, offset, n)
 }
 
@@ -528,8 +569,9 @@ var ErrCloseDeadline = errors.New("burroughs: close deadline expired before the 
 // and its acquire edge for *"host-call return"* — the site B-MM-1 names **first** and the engine has not
 // had (grave #645). Unannotated, so sequentially consistent under B-MM-4's convention in `boundary.go`.
 //
-// **The blocked mark.** `enterBlocked`/`leaveBlocked`, the same pair `memory.atomic.wait` uses, and the
-// line that makes three litmus rows true rather than hoped for. SP-1's predicate counts a caller as
+// **The blocked mark.** `enterBlocked` and `leaveHostCall`, which is `leaveBlocked` ending the `Caller` as well
+// (`hosttouch.go`, [ADR 0155]): the same pair `memory.atomic.wait` uses, and the line that makes three litmus
+// rows true rather than hoped for. SP-1's predicate counts a caller as
 // stopped when it is `blocked` or `parked` (ADR 0067's `callers` denominator, [ADR 0074]'s numerator): the
 // guest frame that made this call is still counted as a caller, so **without the mark a thread parked in an
 // embedder's `select` reads to `Stop` as running guest code** and the stop waits out its whole deadline.
@@ -547,7 +589,7 @@ var ErrCloseDeadline = errors.New("burroughs: close deadline expired before the 
 // established *before* `pushHostResults` touches guest state and a `defer` would run it after; the blocked
 // mark is straight-line beside it, and `enterCall`/`leaveCall` one layer out are straight-line for a
 // **measured** reason recorded at their own site (a second `defer` there took `defer leaveGuest()` off the
-// open-coded path — ADR 0067). So a panic out of `h.fn` skips `leaveBlocked`, `enterGuest`, and
+// open-coded path — ADR 0067). So a panic out of `h.fn` skips `leaveHostCall`, `enterGuest`, and
 // `leaveCall`.
 //
 // **And `blocked` and `callers` leak *together*, which is why nothing fires.** `Stop`'s walk panics on
@@ -575,6 +617,7 @@ var ErrCloseDeadline = errors.New("burroughs: close deadline expired before the 
 // `invoke` checks its callee's arity too, and for the same reason.
 //
 // [ADR 0074]: ../../docs/decisions/0074-stop-waits-on-sp-1s-own-predicate-over-the-caller-marks-because-an-arrival-is-a-caller-and-the-protocol-named-neither-end-of-it.md
+// [ADR 0155]: ../../docs/decisions/0155-a-host-functions-guest-memory-access-waits-out-a-stop-round-while-its-host-call-is-open-because-a-plain-host-call-holds-its-blocked-mark-across-the-access.md
 func (in *Instance) callHost(h *hostFunc, st *stack) error {
 	t := st.t
 	// **The world comes from the thread and not from `in`**, and the two differ on a cross-instance
@@ -596,12 +639,14 @@ func (in *Instance) callHost(h *hostFunc, st *stack) error {
 	// argument-marshalling error return below: on that path no crossing has been left open and no mark
 	// set, and an unconditional repair here would take `blocked` to -1.
 	embedderRunning := false
+	var c *Caller
 	defer func() {
 		if embedderRunning {
-			// `unmarkBlocked` and not `leaveBlocked`: no park on an unwinding thread, argued at that
-			// function. `enterGuest` closes the excursion this frame opened, so the crossing count is
-			// even again by the time `invokeIndex`'s own `defer leaveGuest()` runs above us.
-			t.unmarkBlocked()
+			// `unmarkHostCall` and not `leaveHostCall`: no park on an unwinding thread, argued at
+			// `unmarkBlocked`. It ends `c` as well, so a `Caller` the panicking function handed out is ungated
+			// from here on, as every other exit leaves it. `enterGuest` closes the excursion this frame opened,
+			// so the crossing count is even again by the time `invokeIndex`'s own `defer leaveGuest()` runs above us.
+			t.unmarkHostCall(c)
 			enterGuest()
 		}
 		w.endHostCall()
@@ -627,15 +672,22 @@ func (in *Instance) callHost(h *hostFunc, st *stack) error {
 			mem, memErr = nil, fmt.Errorf("%w: a memory-bound host function's bound memory is nil", ErrEngineInvariant)
 		}
 	}
-	c := &Caller{ctx: t.context(), tid: t.threadID(), mem: mem, memErr: memErr}
+	// **`agent` is what makes the mark below safe to hold across the function's accesses**: grave #1488,
+	// [ADR 0155]. The mark tells `Stop` this thread is at a safepoint for the whole of `h.fn`, and §3 SP-2 then requires
+	// that it touch no guest memory until it re-enters through a boundary that observes the stop. The poll in
+	// `leaveHostCall` was that boundary for the return, and nothing was for an access `h.fn` made before returning:
+	// `poll_oneoff`'s event count after its timer, and `fd_read`'s bytes, landed while a stop was held. Each access
+	// through `c` now waits out a round at `beginTouch`, and every exit below ends `c` (`unmarkHostCall`), so a
+	// retained one is ungated after the call.
+	c = &Caller{ctx: t.context(), tid: t.threadID(), mem: mem, memErr: memErr, agent: t}
 
 	leaveGuest()
 	t.enterBlocked()
 	embedderRunning = true
 	results, callErr := h.fn(c, args)
 	embedderRunning = false
-	// **`enterGuest` comes before `leaveBlocked`, and the order is a repair rather than a tidy-up.**
-	// `leaveBlocked` polls, and after [ADR 0071] a poll can *terminate* the thread — `Close` during a host
+	// **`enterGuest` comes before `leaveHostCall`, and the order is a repair rather than a tidy-up.**
+	// `leaveHostCall` polls, and after [ADR 0071] a poll can *terminate* the thread — `Close` during a host
 	// call is the ordinary way to reach it: the context is cancelled, the embedder returns here, and the
 	// safepoint this poll reaches is terminal. With the calls the other way round the sentinel would unwind
 	// with the excursion still open: `leaveGuest` above would have no `enterGuest` to pair with, and
@@ -657,7 +709,7 @@ func (in *Instance) callHost(h *hostFunc, st *stack) error {
 	// in that order, the terminal unwind discards `callErr` and the embedder is told `ErrTerminated` for a
 	// call that had already told it *why* — the specific cause replaced by the generic one.
 	//
-	// So the trap path takes `unmarkBlocked`, which is **ADR 0070's argument with "panic" replaced by
+	// So the trap path takes `unmarkHostCall`, which is **ADR 0070's argument with "panic" replaced by
 	// "trap"**: SP-2's second half — *"cannot touch guest memory until it re-enters through a boundary that
 	// observes the stop"* — has no subject on a thread that touches no guest memory on its way out. A trap
 	// is terminal for the invocation in this engine (the exception-handling family is validated and not
@@ -668,10 +720,10 @@ func (in *Instance) callHost(h *hostFunc, st *stack) error {
 	// next safepoint; a spawned one reaches `retire` with this trap as its record; the embedder's own gets
 	// this error back out of `Invoke`. Skipping the poll defers the termination, it does not decline it.
 	if callErr != nil {
-		t.unmarkBlocked()
+		t.unmarkHostCall(c)
 		return fmt.Errorf("%w: %w", ErrHostTrap, callErr)
 	}
-	t.leaveBlocked()
+	t.leaveHostCall(c)
 
 	return in.pushHostResults(st, h.ft.Results, results)
 }
@@ -752,7 +804,8 @@ func (in *Instance) callAdapter(h *hostFunc, st *stack, depth int) error {
 //
 // **The key is every input `newCanonCaller` takes.** The slot fixes two, the stack and the depth, and the other
 // five are compared. So a field added to `CanonCaller` or `Caller` must be added to the comparison, or two calls
-// that differ in it would share a caller. A call whose memory came with an error builds its own caller and takes no
+// that differ in it would share a caller. `Caller.agent` and `Caller.ended` are not inputs: `newCanonCaller` takes
+// neither, so every canon caller's are nil and false, and no two calls differ in them (ADR 0155). A call whose memory came with an error builds its own caller and takes no
 // slot, because comparing it would compare error values. The context is compared as an interface, which is sound
 // because a thread's is `context.WithCancel`'s or `context.Background()` (`thread.context`), and both are comparable.
 //

@@ -592,6 +592,43 @@ carries the per-frame resolution behind a trigger.
   > returned and before `Resume`) — the defect signature, not a release race, which is what the control
   > carries here since the pass was near-certain. Both models via CI; arbiter neither (value-observed, no
   > external arbiter).
+  >
+  > **The case covers the canonical-ABI shape only, and that was grave
+  > [#1488](https://github.com/scttfrdmn/burroughs/issues/1488).** Its agents park in `CanonCaller.Blocking` and
+  > write *after* `Blocking` returns, behind `leaveBlocked`'s poll. A plain `HostExtern` function runs inside
+  > `callHost`'s blocked mark for its whole body and touched guest memory *inside* it, with no gate: preview 1's
+  > `poll_oneoff` wrote its event count after its timer, during a held stop. The case below is that shape.
+
+#### Case `sp2-a-plain-host-calls-own-access-waits-out-the-stop`
+
+- **Discharges:** SP-2
+- **Allowed:** an agent inside a plain host call (`HostExtern`, dispatched by `callHost`) touches guest memory
+  through its `Caller` only while no stop is held. An access the function makes while a stop is held waits
+  until `Resume`. The two specimens are `poll_oneoff`'s event count, written after its timer expires during
+  the stop, and `fd_read`'s bytes, written after stdin delivers during the stop. Each word reads its
+  pre-stop value for as long as the stop is held, and the guest reads the written value after `Resume`.
+- **Forbidden:** the word changing while the stop is held. Also forbidden: `Stop` returning while an access
+  that passed its gate before the broadcast is still in flight, and a `Close` that ends the round letting the
+  access land, or ending the agent as a trap rather than as terminated.
+- **Witness:** the stop is taken inside the host call, at `pollOneoff`'s wait seam or inside stdin's `Read`,
+  and the delivery comes while it is held. The harness reads the word through the exported memory at the
+  place the access waits (`hostTouchWaitsForTest`), then resumes and reads the guest's exit code, which is the
+  word as the guest sees it.
+- **Floor:** every run must confirm that the access reached its wait (the seam fired) before the word is read.
+  A run where it did not is a FAIL that reports the word, not a pass.
+- **Arbiter:** neither, for the first case's reason: the forbidden outcome is the gate failing to observe the
+  stop, which a value read shows on any architecture.
+- **Status:** implemented — TestAPollOneoffEventCountWaitsOutAHeldStop
+
+  > Landed 2026-12-03 ([ADR 0155](decisions/0155-a-host-functions-guest-memory-access-waits-out-a-stop-round-while-its-host-call-is-open-because-a-plain-host-call-holds-its-blocked-mark-across-the-access.md),
+  > grave #1488). The `Caller` accessors wait out a round while their host call is open, and `Stop` drains
+  > the accesses already past their gate. The sibling witnesses are
+  > `TestAnFdReadDeliveredDuringAHeldStopLandsAfterResume` (stdin's bytes), and
+  > `TestACloseDuringAWaitingAccessEndsTheAgentAsTerminated` (a `Close` refuses the access, and the agent
+  > ends terminated). `TestStopWaitsForAHostAccessAlreadyInFlight` covers the drain. **Control watched
+  > dying**: with the gate removed, the event count read 1 and the buffer `0xa5a5a52a` while the stop was
+  > held, which is the grave's own signature. With the drain removed, `Stop` returned while a write that had
+  > passed its gate was held in flight.
 
 ### SP-3 — the timer channel is disjoint from guest sync state
 
