@@ -102,6 +102,16 @@ cut only on Scott's separate word.
     `TestAForkBuiltGoProgramRunsWithRealThreadsThroughTheHandle`, `TestAStopThroughTheHandleHoldsASpawnAndResumeAdmitsIt`,
     `TestAJoinWaitingWhenCloseEndsItsThreadAnswersThatThreadsStatus`, `TestJoinContextReturnsWhenItsContextEnds` and
     `TestThreadsNamesTheGuestsThreadsAndNoIDBeingWritten`. Each was watched failing under its neuter.
+- **C6, this release's witness** ([#1479](https://github.com/scttfrdmn/burroughs/issues/1479)): v1's public thread
+  surface, driven end to end through the public package alone (ADR 0081).
+  - **New in `c6_test.go`:** `TestC6AForkBuiltGoProgramIsStoppedAndResumedWithTheThreadsItStarted`. threads012, the
+    fork's committed Go guest, runs through `Start` and is stopped and resumed while `_start` is inside its first
+    write. `Threads` names the threads it started before and during the stop. The program then completes with the
+    output it would have had unstopped, `Wait` is 0, and `Close` is nil and empties `Threads`. Each of the five
+    methods was watched failing under its neuter.
+  - **Its other two parts are witnesses that landed with their mechanism**, and the file names them:
+    - the handle's whole sequence is `TestTheHandleJoinsFaultsStopsAndCloses`;
+    - `Run` and `burroughs run` on a guest-started thread's trap are row B's two witnesses, under Changed.
 
 ### Changed
 
