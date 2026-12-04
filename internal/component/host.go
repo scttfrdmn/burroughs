@@ -836,8 +836,10 @@ func (h *Host) blockingRead(_ *hostResources, c *interp.CanonCaller, self *input
 		// A direct blocking read inside the blocked excursion — the shape p1's `fd_read` uses (no engine
 		// goroutine, so no new concurrency to authorise). enterBlocked marks the agent at a safepoint for
 		// the read's duration (H-1: a Stop completes while it is parked), and the wake's poll ends it on
-		// Close (H-3) once the read returns. A reader that never returns is p1's own limitation, not this
+		// Close (H-3) once the read returns. A reader that never returns was p1's own limitation, not this
 		// slice's to lift; a mid-read-cancellable read would be a goroutine site behind its own decision.
+		// Preview 1 lifted it for its stdin (ADR 0157) and its FIFOs (ADR 0158), and this read keeps it: ADR
+		// 0158's census (`TestEveryBlockingHostCallIsInterruptibleByShutdown`) records it as a gap.
 		if err := c.Blocking(func() error {
 			m, rerr = self.r.Read(buf)
 			if rerr != nil && rerr != io.EOF {

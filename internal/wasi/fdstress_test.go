@@ -20,7 +20,7 @@ import (
 // # What it adds over the lock witness that already exists
 //
 // [TestFDTableIsSafeUnderConcurrentHostCalls] covers the table's lock, and states its own gap honestly. It
-// drives `addFD`/`dropFD`/`fdClose` over entries holding `writer: io.Discard`, so it never touches anything
+// drives `addFD`/`dropFD`/`fdClose` over entries holding a write stream over `io.Discard`, so it never touches anything
 // this slice built. Three properties are new and none of them is the lock:
 //
 //  1. **a `*os.Root` shared by every call through one grant** — Go documents `os.Root` as safe for concurrent

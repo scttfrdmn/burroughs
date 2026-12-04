@@ -1078,9 +1078,11 @@ func (c *CanonCaller) MayLeave() bool { return c.st == nil || c.st.mayNotLeave =
 // WASI 0.3's stdin is that site (internal/component's stream producer, ADR 0122), and it does not read
 // through Blocking: its Read runs on a goroutine of its own, so the guest suspends on a waitable set instead,
 // and Close abandons a Read that never returns rather than waiting for it. What the abandoned goroutine reads
-// is discarded. WASI 0.2's `blockingRead` keeps this bound, and so do preview 1's file reads. Preview 1's stdin
-// kept it until ADR 0157 (grave #1492) gave its `fd_read` the same site, one goroutine per read, with the call's
-// wait selecting on its context, so the p1 comparison above now holds for a file and not for stdin.
+// is discarded. WASI 0.2's `blockingRead` keeps this bound, and so do preview 1's reads of a regular file, which
+// are a disk's. Preview 1's stdin kept it until ADR 0157 (grave #1492) gave its `fd_read` the same site, one
+// goroutine per read, with the call's wait selecting on its context, and a FIFO's or a device's read until ADR 0158
+// (grave #1499) gave it the same stream, so the p1 comparison above now holds for a regular file only. ADR 0158's
+// census (`TestEveryBlockingHostCallIsInterruptibleByShutdown`) records `blockingRead` as a wait Close does not reach.
 //
 // **The calling agent's own realloc and post-return must not run inside fn.** The adapter lifts before
 // Blocking and lowers after it returns; guest allocation *in the caller's instance* while the agent is in the

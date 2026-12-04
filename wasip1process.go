@@ -179,14 +179,18 @@ func (p *WASIP1Process) Resume() { p.p.Instance().Resume() }
 // on the run's shutdown as well as on the source. The source's own Read is left running until it returns, and what it
 // returns then reaches no one: at most one read, of one iovec, that the guest never received.
 //
-// **One case it cannot end**: a thread blocked writing a [WASIP1Config.Stdout] or [WASIP1Config.Stderr] that does not
-// accept. The preview-1 host writes it as a plain [io.Writer], which nothing can interrupt, so Close waits out its
-// bound and returns ErrCloseIncomplete.
+// **So is a thread blocked writing a [WASIP1Config.Stdout] or [WASIP1Config.Stderr] that does not accept, or opening
+// or reading a FIFO in a [Preopen]** ([ADR 0158]). This said a blocked stdio write was the one case Close could not
+// end, until ADR 0158 gave the write the read's shape: the call waits on the run's shutdown as well as on the writer.
+// The writer's own Write is left running until it returns, with the whole of the one iovec it was given, and a FIFO's
+// open or read likewise. Every preview-1 function that can wait outside the engine is in `internal/testenv`'s census
+// (`TestEveryBlockingHostCallIsInterruptibleByShutdown`), with how Close reaches it.
 //
 // NEUTER, run (2026-12-03, darwin/arm64): return nil without forwarding, and TestTheHandleJoinsFaultsStopsAndCloses
 // fails with "after Close, Threads still names [4]: Close did not end the echo loop".
 //
 // [ADR 0157]: docs/decisions/0157-a-preview-1-fd-read-on-stdin-waits-on-its-context-while-a-goroutine-reads-only-what-it-asked-for-so-close-ends-a-thread-parked-there-and-a-cancelled-read-keeps-its-bytes.md
+// [ADR 0158]: docs/decisions/0158-every-preview-1-host-call-that-can-wait-outside-the-engine-waits-on-its-context-while-a-goroutine-makes-the-call-and-a-census-keyed-by-host-function-says-how-shutdown-reaches-each.md
 func (p *WASIP1Process) Close() error {
 	if err := p.p.Close(); err != nil {
 		return publicProcessError(err)
