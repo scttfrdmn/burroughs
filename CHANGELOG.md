@@ -412,6 +412,17 @@ cut only on Scott's separate word.
   words the component door already uses for a host `mstart`. Witnesses: two rows in
   `TestTheSpawnDoorIsRefusedAtLinkWhenItsShapeIsWrong` and one in `TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap`,
   each watched failing under its neuter.
+- **B's two spawntrap witnesses no longer fail a correct run at random** (grave
+  [#1512](https://github.com/scttfrdmn/burroughs/issues/1512)). `TestRunEndsWhenAGuestStartedThreadTraps` and
+  `cmd/burroughs`'s `TestRunExitsFourWhenAGuestStartedThreadTraps` first waited on the thread's `trapping` line or the
+  run's end, and failed if the end came first.
+  - The line is written on the thread's goroutine before its trap, so a run that ends before the test reaches its
+    `select` makes both cases ready, and `select` picks one at random. CI's arm64 lane failed a correct run that way.
+  - The end arriving first now fails a row only if the line was never written. With the wait held until the run had
+    ended, 48 of 80 rows failed before the repair and 0 of 80 after, and ADR 0156's neuter still fails all four rows
+    by name.
+  - The Windows triage map gains `TestForkWasip3PollMatchesWasmtime`, the third recurrence of
+    [#1486](https://github.com/scttfrdmn/burroughs/issues/1486)'s park.
 
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
