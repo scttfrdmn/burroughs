@@ -422,6 +422,23 @@ func TestTheParkBoundSeesTheNextRequest(t *testing.T) {
 // NEUTER, run (2026-11-30, darwin/arm64): hostWaitPendingLocked without the serveAwake term, and this witness fails
 // at its first decision, "the first task's park expired at its 20ms bound with the second request admitted to its
 // instance and not yet run", both gate states; row 5 passes beside it, since its door does not hold the window open.
+//
+// **The door is taken only once the first's park has decided at its bound once** (#1473). That decision reads the
+// door's premise, that the park is armed at the shortened bound and deciding, which the guest's line and the parked
+// predicate do not read. awaitEvent tells a park's start, where the predicate reads it parked, and then reads the
+// Thread table twice (the task's owner and its fault channel) before its loop. A door taken between the two holds the
+// park short of its first select, where its bound never decides: macOS CI read that once, as "decided nothing at its
+// 20ms bound within 1m0s". A decision is made only in the loop, past both reads. Each hang guard names the first
+// task's place (firstPlace).
+//
+// NEUTER, run (2026-12-04, darwin/arm64): the re-arm before the door dropped, with a 5 ms sleep (never committed)
+// between awaitEvent's start and its first read of the Thread table, to widen the gap CI's run fell into. This witness
+// fails at its hang guard 4 of 4 (both gate states, -cpu 1,2): "the first task's park decided nothing at its 20ms
+// bound within 1m0s, with the second request admitted and held: the instance's table lock (asyncHandles.mu) free; the
+// first task reads parked (1 of the instance's tasks awake, 1 of them held), so its park is held short of its bound's
+// decision by something this witness does not read". A goroutine dump puts the first task in threadTable.get, called
+// from awaitEvent, behind the door. With the re-arm in place and the same sleep it passes 200 of 200, and the witness
+// as it stood before failed 4 of 4 under the sleep, with CI's own line.
 func TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun(t *testing.T) {
 	for _, gate := range cmThreadsStates {
 		t.Run("cm-threads="+gate, func(t *testing.T) {
@@ -444,11 +461,24 @@ func TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun(t *testing.T) {
 			a := startServed(t, gate, servedFixture{wasm: serveParkWasm, ceiling: 2})
 			r1 := sendPark(t, a.serveArm)
 			waitParkedFirsts(t, a, 1)
+			q1 := servedSince(t, a.srv, map[*serveRequest]bool{})
+			si := liveInstance(t, a.srv, 1)
+			// The door's premise, read before it is taken: the first's park has decided at its bound once and kept the
+			// park, so it is armed at the shortened bound and deciding, inside its loop. Parked alone does not say so.
+			select {
+			case <-rearmed:
+			case <-expired:
+				t.Fatalf("the first task's park expired at its %s bound before the door, in an instance below its "+
+					"ceiling: %s", liftParkBound, firstPlace(si, q1, 0))
+			case <-time.After(p3serveGuard): // a harness hang guard
+				t.Fatalf("the first task's park decided nothing at its %s bound before the door, within %s: %s",
+					liftParkBound, p3serveGuard, firstPlace(si, q1, 0))
+			}
 			// The test door: the instance's Thread table, whose lock a task's implicit Thread is registered under before
 			// its first entry (newLiftTask). Held, it lets the second request be admitted, since the predicate reads
 			// neither it nor anything it guards, and stops the second task before it runs, while the first's park and
-			// its bound, which take only the instance's table lock, go on.
-			tt := liveInstance(t, a.srv, 1).in.w.threads
+			// its bound, which past the park's start take only the instance's table lock, go on.
+			tt := si.in.w.threads
 			tt.mu.Lock()
 			release := sync.OnceFunc(tt.mu.Unlock)
 			t.Cleanup(release)
@@ -472,7 +502,8 @@ func TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun(t *testing.T) {
 					t.Fatalf("the first task's park expired at its %s bound with the second request admitted to its "+
 						"instance and not yet run: the instance, at its ceiling, counted no waker", liftParkBound)
 				case <-time.After(p3serveGuard): // a harness hang guard
-					t.Fatalf("the first task's park decided nothing at its %s bound within %s", liftParkBound, p3serveGuard)
+					t.Fatalf("the first task's park decided nothing at its %s bound within %s, with the second request "+
+						"admitted and held: %s", liftParkBound, p3serveGuard, firstPlace(si, q1, 1))
 				}
 			}
 			release()
@@ -483,6 +514,43 @@ func TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+// firstPlace names where servepark's first task is when its park's bound has decided nothing (#1473), so a hang guard
+// names a place. It reads whether the instance's table lock is free, by TryLock with an immediate unlock, retried for
+// 100ms so a loop pass holding it for an instant does not read as held; whether the first task still reads parked,
+// from the instance's awake count, of which held is how many are other tasks admitted and held short of their first
+// park; and whether its task has ended.
+func firstPlace(si *servedInstance, q1 *serveRequest, held int) string {
+	h := si.in.w.async
+	lock := "held at every try for 100ms"
+	for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end); runtime.Gosched() {
+		if h.mu.TryLock() {
+			h.mu.Unlock()
+			lock = "free"
+			break
+		}
+	}
+	q1.mu.Lock()
+	done, terr := q1.taskDone, q1.taskErr
+	q1.mu.Unlock()
+	awake := int(si.awake.Load())
+	first := "reads parked"
+	switch {
+	case done:
+		first = fmt.Sprintf("has ended (%v)", terr)
+	case awake != held:
+		first = "is out of its park"
+	}
+	place := "so its park is held short of its bound's decision by something this witness does not read"
+	switch {
+	case lock != "free":
+		place = "so a goroutine holds the table lock the park's loop takes at each pass and decision"
+	case first != "reads parked":
+		place = "so its park has ended and no later one decided"
+	}
+	return fmt.Sprintf("the instance's table lock (asyncHandles.mu) %s; the first task %s (%d of the instance's tasks "+
+		"awake, %d of them held), %s", lock, first, awake, held, place)
 }
 
 // p3hold is F15's witness service (#1428), handed over for E3 (forkp3/PROVENANCE): an ordinary Go net/http service

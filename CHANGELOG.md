@@ -230,6 +230,27 @@ cut only on Scott's separate word.
 
     No site does either, and `WriteBoundaryMemory` is ungated.
 
+- **`TestTheParkBoundSeesAnAdmittedTaskThatHasNotRun` takes its door only once the first task's park has decided
+  at its bound, so the door can no longer hold that park short of its loop**
+  ([#1473](https://github.com/scttfrdmn/burroughs/issues/1473)), H1 of the v0.18.0 plan
+  ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)).
+  - **The defect:** the witness took its door, the instance's Thread table lock, as soon as the first task read
+    parked. `awaitEvent` tells a park's start, which is where the parked predicate reads it, and then reads the
+    Thread table twice, for the task's owner and its fault channel, before its loop. A door taken between the two
+    held the park short of its first select, so its 20 ms bound never decided. macOS CI read that once, as *"decided
+    nothing at its 20ms bound within 1m0s"*. The engine is not at fault: the park holds no slot there, the lock it
+    waits on is the door's, and no goroutine held `asyncHandles.mu` across the door.
+  - **The repair:** the witness waits for one re-arm before the door. A re-arm is made only inside the loop, past
+    both reads, so it reads the premise *"armed at the shortened bound and deciding"*. Each hang guard names the
+    first task's place (`firstPlace`): whether `asyncHandles.mu` is free, by `TryLock` with an immediate unlock, and
+    whether the first task reads parked, is out of its park, or has ended.
+  - **Measured** (darwin/arm64, `-tags burroughs_endtable`): a 5 ms sleep (never committed) that widens the gap made
+    the old witness fail 4 of 4 with CI's line, and a goroutine dump put the first task in `threadTable.get` behind
+    the door. Under the same sleep the repaired witness passed 200 of 200, and its neuter, the re-arm dropped,
+    failed 4 of 4 at the guard, naming the lock free and the first task parked. At runner-like settings
+    (`GOMAXPROCS=2`, `-cpu 1,2`, beside 14 or 28 spinning processes) both the old and the repaired witness passed
+    5,200 of 5,200. The natural window never opened there, so those counts show no regression, not the repair.
+
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
 
