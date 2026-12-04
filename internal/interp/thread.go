@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
@@ -179,6 +180,14 @@ type thread struct {
 	//
 	// [ADR 0071]: ../../docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
 	exitReq atomic.Bool
+
+	// touch is the barrier between a host function's guest-memory accesses and a stop ([ADR 0155], grave #1488). An
+	// access through an open `Caller` of this thread holds it read-shared for the access's duration, having read
+	// `stopReq` clear under it (`Caller.beginTouch`); `Stop` takes it exclusively once, after its broadcast
+	// (`drainTouches`). Per thread rather than per world, so agents' accesses do not share a cache line.
+	//
+	// [ADR 0155]: ../../docs/decisions/0155-a-host-functions-guest-memory-access-waits-out-a-stop-round-while-its-host-call-is-open-because-a-plain-host-call-holds-its-blocked-mark-across-the-access.md
+	touch sync.RWMutex
 
 	// blocked is contract §3 SP-2's mark: this thread is suspended and therefore *at a safepoint* —
 	// decision 0060's third choice.

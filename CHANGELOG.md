@@ -117,6 +117,34 @@ cut only on Scott's separate word.
   - The grave's other half, `publicError` dropping `ErrThreadFault`, needs a public `ErrThreadFault` to map onto,
     and lands with the core `Instance`'s lifecycle (#1477).
 
+- **A host function's guest-memory access waits out a stop round while its host call is open, so a held stop sees no
+  write from inside a host call** (grave [#1488](https://github.com/scttfrdmn/burroughs/issues/1488),
+  [ADR 0155](docs/decisions/0155-a-host-functions-guest-memory-access-waits-out-a-stop-round-while-its-host-call-is-open-because-a-plain-host-call-holds-its-blocked-mark-across-the-access.md)),
+  found by S3 of the v0.18.0 plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)).
+  - **The defect:** `callHost` marks its thread blocked for the whole host function, so `Stop` counts the thread as
+    stopped while the function runs (§3 SP-2). The only gate on the way out was the poll after the function
+    returned. An access the function made through its `Caller` before returning went straight to guest memory.
+  - **The effect:** preview 1's `poll_oneoff` wrote its event count while a stop taken during its wait was held, and
+    `fd_read` wrote stdin's bytes into the guest's buffer during the stop. Both are touches that §3 SP-2 forbids
+    until the stop ends. SP-2's case covered only the canonical-ABI shape, which writes after its poll.
+  - **The repair:** `Caller.Read`, `Write` and `CheckRange` wait out a round while their host call is open. An
+    access holds its thread's touch lock read-shared, and `Stop` drains every member's lock before it returns, so
+    no access that passed its gate is still running when `Stop` returns. A `Caller` whose call has returned is
+    ungated, and an access that was waiting on its call proceeds when the call returns. A `Close` during the wait
+    refuses the access, and a preview-1 agent then ends terminated, not as a trap. The canon path holds already
+    and gains no gate.
+  - **Witnesses:** in `internal/wasi`, `TestAPollOneoffEventCountWaitsOutAHeldStop`,
+    `TestAnFdReadDeliveredDuringAHeldStopLandsAfterResume` and
+    `TestACloseDuringAWaitingAccessEndsTheAgentAsTerminated`; in `internal/interp`,
+    `TestStopWaitsForAHostAccessAlreadyInFlight` and `TestARetainedCallerDoesNotWaitOnAStop`. Each was run with its
+    neuter. With the gate removed, the event count read 1 while the stop was held. The battery's SP-2 entry gains
+    the case.
+  - **Limits, named:**
+    - a stopper that touches memory through another agent's *open* `Caller` waits for a `Resume`;
+    - so does a host function that stops its own world and then touches memory through its own `Caller`.
+
+    No site does either, and `WriteBoundaryMemory` is ungated.
+
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
 

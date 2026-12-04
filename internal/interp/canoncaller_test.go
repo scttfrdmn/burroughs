@@ -142,13 +142,15 @@ func TestACanonCallersKeyIsEveryInputItsConstructorTakes(t *testing.T) {
 		sort.Strings(out)
 		return out
 	}
-	// Caller is the embedded one; the stack and the depth are the slot, and the rest are compared.
+	// Caller is the embedded one; the stack and the depth are the slot, and the rest are compared. `agent` and
+	// `ended` are `callHost`'s: `newCanonCaller` takes neither, so a canon caller's are always nil and false, and they
+	// are listed here without being in the key (ADR 0155).
 	for _, row := range []struct {
 		typ  reflect.Type
 		want []string
 	}{
 		{reflect.TypeOf(CanonCaller{}), []string{"Caller", "depth", "realloc", "st", "t"}},
-		{reflect.TypeOf(Caller{}), []string{"ctx", "mem", "memErr", "tid"}},
+		{reflect.TypeOf(Caller{}), []string{"agent", "ctx", "ended", "mem", "memErr", "tid"}},
 	} {
 		if got := fields(row.typ); !reflect.DeepEqual(got, row.want) {
 			t.Errorf("%s's fields are %v, and canonCaller's key was written for %v: add the new field to the "+

@@ -51,6 +51,12 @@ type world struct {
 	// cannot be missed by a thread that started waiting after the close.
 	resume chan struct{}
 
+	// hostCallEnded is closed when a host call of this world ends while an access through an open `Caller` is
+	// waiting out a round (`Caller.awaitTouch`, ADR 0155): the call that ended may be the one the access belongs
+	// to, and from then on its access is ungated. Made by the first such waiter and closed and nil'd by the next
+	// `unmarkHostCall`, so a world with no waiting access carries none, and a host call pays a nil test for it.
+	hostCallEnded chan struct{}
+
 	// stopped is closed when SP-1's promise holds for the round `resume` names: no agent of this world
 	// is executing guest code. Non-nil only while a round is waiting for one — a `Stop` over a world
 	// that is already at a safepoint allocates nothing.
@@ -896,6 +902,10 @@ func (in *Instance) Stop(deadline time.Duration) error {
 			"safepoint (contract §2 T-5.4, §5 H-3)", ErrClosed)
 	}
 	w.resume = make(chan struct{})
+	// The members this round's broadcast reaches, copied for `drainTouches` below, which runs outside the lock. A
+	// small world's copy stays on the stack.
+	var few [8]*thread
+	members := append(few[:0], w.live...)
 	for _, t := range w.live {
 		t.stopReq.Store(true)
 		// Zeroed here because the count belongs to *this* round, and the round's start is the only
@@ -925,6 +935,13 @@ func (in *Instance) Stop(deadline time.Duration) error {
 				"leaveCall (decision 0067)", t, t.blocked, t.callers))
 		}
 	}
+	// **No access a host function began before the broadcast is still running when this returns**, on any of
+	// the returns below: grave #1488 and ADR 0155's Choice 4. A thread in a host call is counted stopped by its
+	// blocked mark at once, and an access through its open `Caller` that read `stopReq` clear holds its touch lock
+	// until it is done; `drainTouches` takes each member's exclusively, after the unlock. Deferred, so the
+	// deadline's return is covered too: on it the round is held just the same.
+	defer drainTouches(members)
+
 	// Evaluated and acted on under the acquisition that installed `w.resume`, which is what makes the
 	// four release sites unable to miss their channel: any agent that satisfies the predicate after this
 	// point must take `mu` to do it, and finds `w.stopped` already there.
@@ -1088,10 +1105,16 @@ func (t *thread) unmarkBlocked() {
 	w := t.w
 
 	w.mu.Lock()
+	t.unmarkLocked()
+	w.mu.Unlock()
+}
+
+// unmarkLocked is the clear itself, shared by `unmarkBlocked` and `callHost`'s `unmarkHostCall`, so the two
+// cannot drift in how `executing` moves. `world.mu` held.
+func (t *thread) unmarkLocked() {
 	was := t.callers > t.blocked
 	t.blocked--
-	w.noteExecutingLocked(t, was)
-	w.mu.Unlock()
+	t.w.noteExecutingLocked(t, was)
 }
 
 // enterCall counts one caller as executing on this thread, and leaveCall uncounts it. Decision 0067's
