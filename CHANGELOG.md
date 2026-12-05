@@ -42,6 +42,34 @@ cut only on Scott's separate word.
     allocs/op includes those, so it cannot read zero.
   - Every guest's answer is asserted before and after the timed loop. `TestEveryRowComputesItsAnswer` runs each guest
     under `go test`, so CI checks the guests although no workflow passes `-bench`.
+- **`gate:stack-switching`'s harness: a third pinned reference authority and a lane off the board**
+  ([#1518](https://github.com/scttfrdmn/burroughs/issues/1518), [ADR 0007's 2026-12-05
+  amendment](docs/decisions/0007-opcode-table-authority.md#amendment-2026-12-05-1518-a-third-pin-consulted-for-named-arms-rather-than-a-region)).
+  This is harness, not a gate. No `Features` field exists yet, and D1
+  ([#1525](https://github.com/scttfrdmn/burroughs/issues/1525)) wires one.
+  - **The pin.** `WebAssembly/stack-switching` at `f0b43ef` (main, 2026-11-16) is fetched by
+    `scripts/fetch-stack-switching-ref.sh` (`make stack-switching-ref`) into `third_party/spec-stack-switching/`.
+    The fetch takes `decode.ml`, `lexer.mll`, `parser.mly` and the proposal's explainer. It also copies the four
+    vectors in `test/core/stack-switching/` into `testdata/spec/proposals/stack-switching/`, which the vendored
+    suite does not ship. Both destinations are gitignored. `ci.yml`, `stress.yml` and `windows.yml` fetch it
+    wherever they fetch the threads pin, and `make ci-gates` fetches it too.
+  - **Named-arm clauses in the generators, held.** `opcodegen`, `keywordgen` and `opgen` can now consult a pin for
+    named arms inside a region the base already owns: 0xe0–0xe6, their 13 keywords and their 7 grammar
+    constructors. A named arm that collides with a base arm is refused. The clauses compose over the real pins in
+    tests, but they are held, so the committed tables are unchanged. Two things hold them, and both are D1's:
+    `resume`, `resume_throw` and `resume_throw_ref` read a handler vector (`vec on_clause s`) the immediate
+    vocabulary does not know, so they extract one immediate short; and the seven arms have no gate-map rows.
+    `memarggen` declares the pin unconsulted, since it contributes no alignment rows. The hold is one fact on the
+    pin, `testenv.RefPin.Held`. The controls that require every pin to be read by a shipped table skip a held
+    pin, with its reason logged: `TestImmBytesCitationsResolve` in `internal/binary`, and the grammar reader that
+    `internal/text`'s `plaininstrShapes` and `idxPairLookupKinds` controls share. Each generator refuses to compose
+    when its clause and the field disagree.
+  - **The lane.** `TestStackSwitchingProposalLane` scores the four files under `DefaultFeatures` plus GC and
+    exception handling. Its per-file rows and total command count are pinned as a first reading, and it prints a
+    per-file board and a stratum census. Its door is a new `testenv.RequireFetchedProposal`, because
+    `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
+  - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
+    hyphenated proposal name. `stack` matched four unrelated prose sites.
 
 ### Changed
 

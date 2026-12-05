@@ -8,7 +8,9 @@ agent at [#512, comment
 amendment's scope is **the number of pinned authorities and the consultation rule over them**: the
 pin set is plural and independently dated, and consultation is clause-scoped rather than global. The
 2026-07-31 stamp covers the principle and mechanism B; it does not cover that, which is why the
-amendment carries a stamp of its own.
+amendment carries a stamp of its own. **Amended again 2026-12-05** (a third pin, the stack-switching
+proposal, consulted for named arms), accepted as row H1 of the v0.19.0 plan (#1517), approved by
+Scott in session on 2026-12-05.
 
 ## Decision
 
@@ -546,3 +548,123 @@ tripwire, deriving each pin's nickname from `RefPins()` so a third pin arrives c
 - Unqualified citations continue to mean the core pin, by every resolver in this tree, and
   that default is asserted rather than assumed: a pin set that stopped licensing the core
   validator would be routing citations at a file with no floor and no fetch behind it.
+
+## Amendment (2026-12-05, #1518): a third pin, consulted for named arms rather than a region
+
+Appended rather than edited in place, per the 0003 precedent. The **decision** is unaffected,
+and the 2026-08-28 amendment's rule is what this one applies: the pin set is plural, each pin is
+independently dated, and consultation is clause-scoped.
+
+**The acceptance.** The third pin is row H1 of the v0.19.0 plan (#1517), which Scott approved in
+session on 2026-12-05. That approval is recorded by the actor it was given to, so it has no
+independent provenance, and the commits resting on it are `Ratio-Class: carried`.
+
+| pin | revision | dated | fetched by |
+|---|---|---|---|
+| core spec | `bdd7164` | 2026-07-28 | `scripts/fetch-spec-ref.sh` (`make spec-ref`) |
+| threads proposal | `cc535ad` | 2026-07-30 | `scripts/fetch-threads-ref.sh` (`make threads-ref`) |
+| stack-switching proposal | `f0b43ef` | 2026-11-16 (main) | `scripts/fetch-stack-switching-ref.sh` (`make stack-switching-ref`) |
+
+### Why a third authority
+
+Contract §7 has no authority in the tree under the first two pins. At `bdd7164`, the core
+`decode.ml` holds no `cont_new`, no `resume` and no `on_clause`, and neither does the threads
+pin. The stack-switching pin's decoder holds the seven arms 0xe0–0xe6 (`cont.new`, `cont.bind`,
+`suspend`, `resume`, `resume_throw`, `resume_throw_ref`, `switch`) and the `on_clause` reader
+three of them use. Its lexer adds 13 keywords to the core's 589, and its grammar adds the seven
+instruction kinds. A hand-written 0xe0 region would reopen the hole this ADR exists to close, as
+the threads amendment said of 0xfe.
+
+### Named arms, the inverse of the threads clause
+
+The threads pin is an *older* baseline, consulted for a **region** the base lacks entirely
+(0xfe). The stack-switching pin is a *newer* baseline: a fork of a core later than `bdd7164`.
+Every instruction arm its decoder shares with core reads identically at the arm head, but the
+files differ elsewhere — its import descriptor reads `typeuse idx32 s` where core reads
+`typeuse idx s`. A wholesale read would re-source those core clauses from a core revision nobody
+pinned. It would also make the core pin's clauses agree with this pin only by the coincidence of
+today's two revisions.
+
+So the generators consult it for **named arms inside a region the base already owns**: 0x00's
+single-byte space, arms 0xe0–0xe6, and the keywords and grammar constructors that spell them.
+The clause refuses any named arm the base already declares, including a base arm the reference
+marks `illegal`. A collision is therefore an error, never an override:
+
+- `opcodegen.Overlay.Arms` grafts named arms and refuses a collision, a duplicate, an arm the
+  overlay lacks, and a region the base does not declare.
+- `keywordgen.ComposeNamed` does the same over keywords.
+- `opgen`'s `Authority.Constructors` narrows a pin to named grammar constructors, and refuses
+  one an earlier authority already supplies.
+
+Each generator has a witness that a colliding arm is refused and a non-colliding one grafts.
+
+### The clauses are held, and the committed tables are not regenerated
+
+The stack-switching clauses are present in all three generators and compose over the real pins
+in tests, but `BuildFromPins` holds them. `optable.go`, `keywords.go`, `opcodes.go` and
+`memarg.go` are byte-identical to `4c7887c`. Two findings hold the clauses, and both are D1's
+(#1525):
+
+- **The handler vector is outside the immediate vocabulary.** `resume`, `resume_throw` and
+  `resume_throw_ref` read `vec on_clause s` after their indices. `on_clause` is a tagged reader
+  (0x00 is a tag and a label, 0x01 a tag and `switch`) that no other arm uses. The extractor's
+  closed vocabulary does not know it, so the three arms extract as `[idx]`, `[idx idx]` and
+  `[idx]`, one immediate short each. A table committed that way would decode the handler vector
+  as the next instruction. This is the `laneidx16` class: a reader the vocabulary did not name,
+  found at the first arm that used it.
+- **The seven arms have no gate rows.** Decision 0008's gate map has no entry for them. A table
+  regenerated now would let a decoder with no stack-switching gate accept them, which is #48's
+  defect.
+
+D1 adds the `on_clause` vocabulary entry, the gate field and the gate rows, then releases the
+hold and regenerates, in the PR that wires `gate:stack-switching`.
+
+**The hold is one fact, and it is on the pin.** "A pin added here is covered on arrival" has two
+halves, and a pin that lands before its tables pulls them apart. The controls that check a pin
+is *fetched* fired at once, as they should. The controls that check a shipped table *reads*
+every pin fired too, and they were wrong to: `TestImmBytesCitationsResolve` in `internal/binary`
+wanted an `immBytes` citation into the new decoder, and two `internal/text` controls wanted
+`plaininstrShapes` and `idxPairLookupKinds` rows for `CONT_NEW`, `CONT_BIND`, `SUSPEND` and
+`SWITCH`. No shipped table can reach those yet. So `testenv.RefPin` gains `Held`, which names the
+slice that releases the pin. `TestImmBytesCitationsResolve` and `internal/text`'s shared
+grammar reader, `plaininstrAuthorities`, skip a held pin with its reason logged. Each generator
+refuses to compose when its own clause and `RefPin.Held` disagree. Releasing the clauses
+therefore means clearing the field in the same change, and the skipping controls start reading
+the pin on that commit.
+
+`memarggen` does not consult this pin at all: it is declared `unconsulted`, with its reason.
+Composed anyway, in a witness, it contributes 0 alignment rows over the consulted pins' 111, and
+the generator's contribution check would refuse it. A clause that contributes nothing is not
+written.
+
+### The corpus comes from the proposal, not the suite
+
+The vendored testsuite (`de54fd2`) has `proposals/threads/` and no `proposals/stack-switching/`.
+So the fetch copies the proposal's four vectors from `test/core/stack-switching/` into
+`testdata/spec/proposals/stack-switching/`, reconciled exactly and compared byte for byte on
+every run. The copy is untracked inside the suite's gitignored checkout and committed nowhere.
+
+That breaks `testenv.RequireProposal`'s premise that a proposal directory comes from the same
+checkout as the suite. So the lane has its own door, `testenv.RequireFetchedProposal`. An empty
+directory is a licensed skip naming `make stack-switching-ref`, and any other wrong count is a
+hard error.
+
+### The derived nickname over-matched on arrival
+
+The 2026-08-28 amendment ended on `TestReferenceCitationsNameTheirPinInThePath` deriving each
+pin's nickname from `RefPins()`, "so a third pin arrives covered". It arrived over-covered.
+Splitting `spec-stack-switching` on `-` produced the candidate `stack`, which matched four
+unrelated prose sites. The candidates are now the path segment and the whole proposal name, and
+never a fragment of it.
+
+### Consequences
+
+- Three pins, three `rev=` lines, three scripts. The stack-switching pin's `Why` names the
+  clause it is the authority for: the named arms and their text forms, and nothing else.
+- A named-arm clause is a second clause shape beside the region clause, and each generator's
+  `consultedClauses` says which shape a pin takes. In `opcodegen`, `keywordgen` and `opgen` a
+  pin listed in neither is an error at composition. `memarggen` reads every pin it is not told
+  to skip, and its contribution check refuses one that adds nothing.
+- Bumping the suite pin to a revision that ships `proposals/stack-switching/` will collide with
+  the untracked copy: `git checkout` refuses to overwrite untracked files. That bump is where the
+  copy should stop, and the lane's door should become `RequireProposal`.
