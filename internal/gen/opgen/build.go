@@ -81,7 +81,8 @@ type clause struct {
 	// is its own.
 	constructors []string
 	// held is opcodegen's clause.held, one generator over: why the clause is declared and not
-	// composed into the shipped table, naming the slice that composes it.
+	// composed into the shipped table, naming the slice that composes it. None is held since D1
+	// (#1525) released the stack-switching clause.
 	held string
 }
 
@@ -97,7 +98,6 @@ var consultedClauses = map[string]clause{
 		constructors: []string{
 			"cont_new", "cont_bind", "suspend", "resume", "resume_throw", "resume_throw_ref", "switch",
 		},
-		held: "D1 (#1525): the join's opcode and keyword halves are held in opcodegen and keywordgen",
 	},
 }
 

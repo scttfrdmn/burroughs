@@ -347,6 +347,18 @@ type instrCtx struct {
 	// this nil along with labelsOut.
 	catchesOut *Catches
 
+	// handlers stages `resume`, `resume_throw` and `resume_throw_ref`'s handler-clause vector
+	// (ADR 0163 (f)), on `catches`' discipline: the arm that reads it does not know the
+	// instruction's index, and `emit` does. `hasHandlers` distinguishes "no vector" from an empty
+	// one, which is legal — a `resume` handling nothing — for `hasCatches`' reason.
+	handlers    []Handler
+	hasHandlers bool
+
+	// handlersOut is where emit files a staged handler vector, or nil when this read is
+	// recognizing only. Nil in exactly `catchesOut`'s cases: no stack-switching instruction is
+	// const-legal.
+	handlersOut *Handlers
+
 	// heaps stages the heaptypes read by the current instruction, in wire order.
 	//
 	// **Deliberately not a reftype and deliberately not filed by `imms`.** The wire holds a bare
@@ -457,6 +469,18 @@ func (c *instrCtx) emit(prefix byte, op uint32) {
 			}
 			(*c.catchesOut)[idx] = cv
 		}
+		if c.hasHandlers && c.handlersOut != nil {
+			if *c.handlersOut == nil {
+				*c.handlersOut = Handlers{}
+			}
+			// Empty non-nil for a vector with no clauses, Catches' rule: HandlerVector's second
+			// result says "no vector", never len(x) == 0.
+			hv := c.handlers
+			if hv == nil {
+				hv = []Handler{}
+			}
+			(*c.handlersOut)[idx] = hv
+		}
 		if c.hasCasts && c.castsOut != nil {
 			if *c.castsOut == nil {
 				*c.castsOut = map[int][]ValType{}
@@ -486,6 +510,7 @@ func (c *instrCtx) emit(prefix byte, op uint32) {
 	c.imm0, c.imm1, c.immN = 0, 0, 0
 	c.labels, c.hasLabels = nil, false
 	c.catches, c.hasCatches = nil, false
+	c.handlers, c.hasHandlers = nil, false
 	c.selects, c.hasSelects = nil, false
 	// `heaps` is cleared here and not by `castTypes`, so an instruction that reads a heaptype and
 	// files nothing cannot leave one for the next instruction to inherit — the stale-field failure
@@ -1495,6 +1520,20 @@ func (c *instrCtx) imm(r *reader, im imm) error {
 			c.catches = append(c.catches, cl)
 			return nil
 		})
+	case immOnClauseVec:
+		// `vec on_clause s`, the handler list of resume, resume_throw and resume_throw_ref (ADR
+		// 0163 (f)), retained in `Func.Handlers` on immCatchVec's discipline and appended per
+		// element for grave #138's reason: a declared count bounds nothing until each element has
+		// consumed bytes.
+		c.hasHandlers = true
+		return c.d.decodeVec(r, func(r *reader) error {
+			h, err := decodeHandler(r)
+			if err != nil {
+				return err
+			}
+			c.handlers = append(c.handlers, h)
+			return nil
+		})
 	case immMemop:
 		return c.decodeMemop(r)
 	case immBlock:
@@ -1664,6 +1703,35 @@ func decodeCatch(r *reader) (Catch, error) {
 	default:
 		return Catch{}, fmt.Errorf("%w: %#02x", ErrMalformedCatch, kind)
 	}
+}
+
+// decodeHandler reads one `on_clause` as the stack-switching pin's decode.ml does: a byte, then
+// 0x00 → a tag index and a label index (`on $t $l`), 0x01 → a tag index (`on $t switch`), anything
+// else "malformed handler clause".
+func decodeHandler(r *reader) (Handler, error) {
+	kind, err := r.byte()
+	if err != nil {
+		return Handler{}, err
+	}
+	switch HandlerKind(kind) {
+	case OnLabel:
+		tag, err := r.u32()
+		if err != nil {
+			return Handler{}, err
+		}
+		label, err := r.u32()
+		if err != nil {
+			return Handler{}, err
+		}
+		return Handler{Kind: OnLabel, TagIndex: tag, LabelIndex: label}, nil
+	case OnSwitch:
+		tag, err := r.u32()
+		if err != nil {
+			return Handler{}, err
+		}
+		return Handler{Kind: OnSwitch, TagIndex: tag}, nil
+	}
+	return Handler{}, fmt.Errorf("%w: %#02x", ErrMalformedHandler, kind)
 }
 
 // decodeBlockType reads a blocktype (decode.ml:334-339).
@@ -1972,11 +2040,12 @@ func (d *Decoder) decodeFuncBody(r *reader) error {
 	var body []Instr
 	var labels map[int][]uint32
 	var catches Catches
+	var handlers Handlers
 	var casts map[int][]ValType
 	var selects map[int][]ValType
 	c := &instrCtx{
 		d: d, out: &body,
-		labelsOut: &labels, catchesOut: &catches, castsOut: &casts, selectsOut: &selects,
+		labelsOut: &labels, catchesOut: &catches, handlersOut: &handlers, castsOut: &casts, selectsOut: &selects,
 	}
 	if err := c.block(r); err != nil {
 		return err
@@ -2005,7 +2074,7 @@ func (d *Decoder) decodeFuncBody(r *reader) error {
 	// because the other half is not available until both sections are read — see
 	// Decoder.funcTypeIdx.
 	d.mod().Funcs = append(d.mod().Funcs,
-		Func{Locals: locals, Body: body, Labels: labels, Catches: catches, Casts: casts, Selects: selects})
+		Func{Locals: locals, Body: body, Labels: labels, Catches: catches, Handlers: handlers, Casts: casts, Selects: selects})
 	// Immediately below the append, and not one line higher: fileFuncEnds reads the body's
 	// length off the Func it is filing for, so filing first would file against the previous
 	// function. Its precondition says so; this is where the precondition is met.

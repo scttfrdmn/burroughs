@@ -6,9 +6,12 @@
 // Authority:  third_party/spec-threads/interpreter/text/parser.mly  (1 grammar rows)
 //             third_party/spec-threads/interpreter/text/lexer.mll  (66 lexer rows)
 //             at cc535ada1aa21cfaa3cabf3ac73b89acef78a0a0 — the threads proposal at cc535ad, and *only* its threads clauses — its baseline predates GC and memory64, so a wholesale read of any of its files deletes both: 102 of lexer.mll's keywords are core-only, against the 70 it adds
+// Authority:  third_party/spec-stack-switching/interpreter/text/parser.mly  (7 grammar rows)
+//             third_party/spec-stack-switching/interpreter/text/lexer.mll  (0 lexer rows)
+//             at f0b43efd4952e6520592e4d601f2c271ea6cd659 — the stack-switching proposal at f0b43ef, and *only* its named arms 0xe0-0xe6 and the text forms that spell them — its baseline is a newer core than bdd7164, so a wholesale read re-sources every core clause from a revision nobody pinned the core to
 // Via:         internal/binary/optable.go, on the reference's constructor names
 // Extractor:   opgen v2
-// Rows:        561 (grammar 59, lexer 502)
+// Rows:        568 (grammar 66, lexer 502)
 // Ambiguous:   3
 //
 // This table is a **join, not an extraction** (decision 0014). Neither authority states
@@ -83,6 +86,8 @@ var mnemonicOpcodes = map[string]opEncoding{
 	"call":                                {prefix: 0x00, code: 0x10, constructor: "call"},                                 // spec/parser.mly:569 (CALL)
 	"call_indirect":                       {prefix: 0x00, code: 0x11, constructor: "call_indirect"},                        // spec/parser.mly:690 (CALL_INDIRECT)
 	"call_ref":                            {prefix: 0x00, code: 0x14, constructor: "call_ref"},                             // spec/parser.mly:570 (CALL_REF)
+	"cont.bind":                           {prefix: 0x00, code: 0xe1, constructor: "cont_bind"},                            // spec-stack-switching/parser.mly:607 (CONT_BIND)
+	"cont.new":                            {prefix: 0x00, code: 0xe0, constructor: "cont_new"},                             // spec-stack-switching/parser.mly:606 (CONT_NEW)
 	"data.drop":                           {prefix: 0xfc, code: 0x9, constructor: "data_drop"},                             // spec/parser.mly:611 (DATA_DROP)
 	"drop":                                {prefix: 0x00, code: 0x1a, constructor: "drop"},                                 // spec/parser.mly:560 (DROP)
 	"elem.drop":                           {prefix: 0xfc, code: 0xd, constructor: "elem_drop"},                             // spec/parser.mly:591 (ELEM_DROP)
@@ -565,6 +570,9 @@ var mnemonicOpcodes = map[string]opEncoding{
 	"ref.is_null":                         {prefix: 0x00, code: 0xd1, constructor: "ref_is_null"},                          // spec/parser.mly:614 (REF_IS_NULL)
 	"ref.null":                            {prefix: 0x00, code: 0xd0, constructor: "ref_null"},                             // spec/parser.mly:612 (REF_NULL)
 	"ref.test":                            {prefix: 0xfb, code: 0x14, constructor: "ref_test"},                             // spec/parser.mly:616 (REF_TEST)
+	"resume":                              {prefix: 0x00, code: 0xe3, constructor: "resume"},                               // spec-stack-switching/parser.mly:763 (RESUME)
+	"resume_throw":                        {prefix: 0x00, code: 0xe4, constructor: "resume_throw"},                         // spec-stack-switching/parser.mly:768 (RESUME_THROW)
+	"resume_throw_ref":                    {prefix: 0x00, code: 0xe5, constructor: "resume_throw_ref"},                     // spec-stack-switching/parser.mly:774 (RESUME_THROW_REF)
 	"return":                              {prefix: 0x00, code: 0xf, constructor: "return"},                                // spec/parser.mly:568 (RETURN)
 	"return_call":                         {prefix: 0x00, code: 0x12, constructor: "return_call"},                          // spec/parser.mly:571 (RETURN_CALL)
 	"return_call_indirect":                {prefix: 0x00, code: 0x13, constructor: "return_call_indirect"},                 // spec/parser.mly:696 (RETURN_CALL_INDIRECT)
@@ -576,6 +584,8 @@ var mnemonicOpcodes = map[string]opEncoding{
 	"struct.new":                          {prefix: 0xfb, code: 0x0, constructor: "struct_new"},                            // spec/lexer.mll:344 (STRUCT_NEW)
 	"struct.new_default":                  {prefix: 0xfb, code: 0x1, constructor: "struct_new_default"},                    // spec/lexer.mll:345 (STRUCT_NEW)
 	"struct.set":                          {prefix: 0xfb, code: 0x5, constructor: "struct_set"},                            // spec/parser.mly:623 (STRUCT_SET)
+	"suspend":                             {prefix: 0x00, code: 0xe2, constructor: "suspend"},                              // spec-stack-switching/parser.mly:608 (SUSPEND)
+	"switch":                              {prefix: 0x00, code: 0xe6, constructor: "switch"},                               // spec-stack-switching/parser.mly:660 (SWITCH)
 	"table.copy":                          {prefix: 0xfc, code: 0xe, constructor: "table_copy"},                            // spec/parser.mly:585 (TABLE_COPY)
 	"table.fill":                          {prefix: 0xfc, code: 0x11, constructor: "table_fill"},                           // spec/parser.mly:584 (TABLE_FILL)
 	"table.get":                           {prefix: 0x00, code: 0x25, constructor: "table_get"},                            // spec/parser.mly:580 (TABLE_GET)

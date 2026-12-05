@@ -630,6 +630,12 @@ const (
 	// StackSwitchingRefParserMLY is its text parser: the productions that build the seven
 	// instructions and their handler lists.
 	StackSwitchingRefParserMLY = "third_party/spec-stack-switching/interpreter/text/parser.mly"
+	// StackSwitchingRefMnemonicsML is its instruction-constructor table, licensed for the seven
+	// bindings the 0xe0-0xe6 arms call (`cont_new` … `switch`) and nothing else in it, for the pin's
+	// named-arm reason. Licensed by D1 (#1525, ADR 0163) when those arms shipped and the
+	// const-legality join, which resolves each arm through its own pin's table, first had to answer
+	// for them; threadsRefFloors' operators.ml paragraph is the same step one pin over.
+	StackSwitchingRefMnemonicsML = "third_party/spec-stack-switching/interpreter/syntax/mnemonics.ml"
 )
 
 // Floors for the stack-switching pin, each stating the file's size at f0b43ef beside it — their own
@@ -641,18 +647,25 @@ const (
 	MinStackSwitchingRefLexerBytes = 22000
 	// MinStackSwitchingRefParserBytes is the floor for its parser.mly, 57922 bytes at f0b43ef.
 	MinStackSwitchingRefParserBytes = 35000
+	// MinStackSwitchingRefMnemonicsBytes is the floor for its mnemonics.ml, 28703 bytes at f0b43ef.
+	MinStackSwitchingRefMnemonicsBytes = 18000
 )
 
 // stackSwitchingRefFloors is the size floor per file of the stack-switching pin.
 //
-// Three entries, the grammar files the generators' named-arm clauses read. The proposal document
-// (`proposals/stack-switching/Explainer.md`) and the four vectors are fetched and asserted by the
-// script but are not licensed here: the document is reached through RequireProposalDoc, as every
-// gatemap citation target is, and the vectors through RequireProposal, as the threads lane's are.
+// Four entries: the three grammar files the generators' named-arm clauses read, and since D1
+// (#1525) the constructor table the const-legality join reads for the arms those clauses ship. The
+// proposal document (`proposals/stack-switching/Explainer.md`) and the four vectors are fetched and
+// asserted by the script but are not licensed here: the document is reached through
+// RequireProposalDoc, as every gatemap citation target is, and the vectors through
+// RequireProposal, as the threads lane's are. So are `valid/valid.ml` and `valid/match.ml`, which
+// ADR 0163 (g) took its typing rules from and cites by symbol: asserted on every fetch, licensed
+// for line citations by no control yet.
 var stackSwitchingRefFloors = map[string]int{
-	StackSwitchingRefDecodeML:  MinStackSwitchingRefDecodeBytes,
-	StackSwitchingRefLexerMLL:  MinStackSwitchingRefLexerBytes,
-	StackSwitchingRefParserMLY: MinStackSwitchingRefParserBytes,
+	StackSwitchingRefDecodeML:    MinStackSwitchingRefDecodeBytes,
+	StackSwitchingRefLexerMLL:    MinStackSwitchingRefLexerBytes,
+	StackSwitchingRefParserMLY:   MinStackSwitchingRefParserBytes,
+	StackSwitchingRefMnemonicsML: MinStackSwitchingRefMnemonicsBytes,
 }
 
 // coreRefFloors is the size floor per file of the **core** pin, keyed by the path
@@ -729,8 +742,9 @@ type RefPin struct {
 	// It exists because "a pin added here is covered on arrival" has two halves, and they come
 	// apart for a pin that lands before its tables: the controls that check a pin is *fetched*
 	// should fire at once, and the controls that check a shipped table *reads* every pin should
-	// not, because no shipped table reads this one yet. The stack-switching pin is the first
-	// (#1518): opcodegen, keywordgen and opgen hold their clauses for D1 (#1525). Without this
+	// not, because no shipped table reads this one yet. The stack-switching pin was the first
+	// (#1518): opcodegen, keywordgen and opgen held their clauses until D1 (#1525) released them
+	// with the decoder they waited for, and no pin is held since. Without this
 	// field, a control in internal/binary or internal/text would have to reach into a generator
 	// for the fact, or fail against tables that are correct for the pins they compose.
 	//
@@ -767,8 +781,6 @@ var refPins = []RefPin{{
 	Why: "the stack-switching proposal at f0b43ef, and *only* its named arms 0xe0-0xe6 and the " +
 		"text forms that spell them — its baseline is a newer core than bdd7164, so a wholesale " +
 		"read re-sources every core clause from a revision nobody pinned the core to",
-	Held: "D1 (#1525): the handler-vector immediate and the gate rows are D1's, so opcodegen, " +
-		"keywordgen and opgen hold this pin's clauses and no shipped table reads it",
 }}
 
 // RefPins returns every licensed authority pin.

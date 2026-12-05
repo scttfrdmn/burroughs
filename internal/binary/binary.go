@@ -134,6 +134,12 @@ var (
 	// Its first members are shared-everything-threads' `0x65` prefix, as a reference type and as a composite
 	// type. They were refused *"malformed reference type: 0x65"* and *"malformed definition type: 0x65"*, so the
 	// same proposal was refused two different ways depending on which encoding the decoder met first.
+	//
+	// **Its second shape is a proposal half-implemented** (ADR 0163 (i)): stack switching decodes and
+	// validates behind its gate, and the interpreter refuses its seven instructions at execution with an
+	// error wrapping this one (`interp.ErrContinuationUnimplemented`) until E1 (#1526) executes them. Here a
+	// gate does exist, and it is on; what the engine lacks is the execution, so the decline is this one, not
+	// ErrFeatureDisabled.
 	ErrUnimplementedProposal = errors.New("not implemented by this engine")
 
 	// ErrSharedTable is a tabletype whose limits flags set the shared bit — `require (not
@@ -267,7 +273,11 @@ var (
 	// binary-leb128.wast vectors turn on that ordering.
 	ErrMalformedMemopFlags = errors.New("malformed memop flags")
 	ErrMalformedCatch      = errors.New("malformed catch clause")
-	ErrMalformedTypeIndex  = errors.New("malformed type index")
+	// ErrMalformedHandler is a resume handler clause whose leading byte is neither 0x00 (`on $t $l`)
+	// nor 0x01 (`on $t switch`) — `on_clause`'s `| _ -> error s pos "malformed handler clause"` in the
+	// stack-switching pin's decode.ml, the reference's text verbatim (ADR 0163 (f)).
+	ErrMalformedHandler   = errors.New("malformed handler clause")
+	ErrMalformedTypeIndex = errors.New("malformed type index")
 
 	// ErrTooManyLocals is a function body whose local declarations sum to 2^32 or
 	// more (decode.ml:347-348).
@@ -453,6 +463,15 @@ type Module struct {
 
 	Version  uint32
 	Sections []Section
+
+	// StackSwitching records that the image was read with Features.StackSwitching on (ADR 0163
+	// (e)), set by DecodeModule from the decoder's gate. It is the one fact validation needs from
+	// the gate: the proposal relaxes core's tag rule, so `check_tagtype` in the stack-switching
+	// pin's valid.ml admits a tag type with results where core's requires none. Carried on the
+	// artifact rather than passed to validate.Module as an option, so the decoder and the validator
+	// cannot be configured apart for one image. A field per relaxation, deliberately not a copy of
+	// Features: validation reads no gate it is not argued for.
+	StackSwitching bool
 
 	// Types is the type index space, in index order — every accepted comptype, not just
 	// the functypes. See CompType on why the struct and array forms take slots they do
@@ -1023,7 +1042,7 @@ func (d *Decoder) DecodeModule(b []byte) (*Module, error) {
 		return nil, fmt.Errorf("%w: %d", ErrBadVersion, ver)
 	}
 
-	m := &Module{Version: ver}
+	m := &Module{Version: ver, StackSwitching: d.Features.StackSwitching}
 	// The descent writes retained fields here as it recognizes — see Decoder.m for why
 	// the producer is the descent rather than a second pass. Set after the preamble, so a
 	// module rejected on its magic or version never gets one.

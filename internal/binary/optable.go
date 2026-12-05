@@ -3,7 +3,7 @@
 // Authority:  WebAssembly/spec interpreter/binary/decode.ml
 // Revision:   bdd7164bfe18cf0bd5c3d90ef8cc3b8919fb9c0a
 // Extractor:  opcodegen v3
-// Arms:       610
+// Arms:       617
 //
 // This table is machine-derived from the reference interpreter, per decision 0007:
 // every spec-suite vector bearing on it is assert_malformed, so a table that wrongly
@@ -20,6 +20,12 @@
 //   authority   third_party/spec-threads/interpreter/binary/decode.ml
 //   revision    cc535ada1aa21cfaa3cabf3ac73b89acef78a0a0
 //   licence     testenv.ThreadsRefDecodeML — "the limits flags' shared bit, the shared-table refusal, and the 0xfe region"; contract §9 G-2
+//
+//   region 0x00  spec-stack-switching
+//   arms        0xe0 0xe1 0xe2 0xe3 0xe4 0xe5 0xe6
+//   authority   third_party/spec-stack-switching/interpreter/binary/decode.ml
+//   revision    f0b43efd4952e6520592e4d601f2c271ea6cd659
+//   licence     testenv.StackSwitchingRefDecodeML — "the 0xe0-0xe6 arms and `on_clause`"; contract §9 G-2; ADR 0007's 2026-12-05 amendment
 
 package binary
 
@@ -80,25 +86,26 @@ type opInfo struct {
 type imm string
 
 const (
-	immIdx        imm = "idx"
-	immMemop      imm = "memop"
-	immLaneIdx    imm = "laneidx"
-	immLane16     imm = "laneidx16"
-	immByte       imm = "byte"
-	immZeroByte   imm = "expect_zero"
-	immU32        imm = "u32"
-	immS32        imm = "s32"
-	immS64        imm = "s64"
-	immF32        imm = "f32"
-	immF64        imm = "f64"
-	immV128       imm = "v128"
-	immValType    imm = "valtype"
-	immHeapType   imm = "heaptype"
-	immBlockType  imm = "blocktype"
-	immVecValType imm = "vec_valtype"
-	immVecIdx     imm = "vec_idx"
-	immCatchVec   imm = "vec_catch"
-	immBlock      imm = "block"
+	immIdx         imm = "idx"
+	immMemop       imm = "memop"
+	immLaneIdx     imm = "laneidx"
+	immLane16      imm = "laneidx16"
+	immByte        imm = "byte"
+	immZeroByte    imm = "expect_zero"
+	immU32         imm = "u32"
+	immS32         imm = "s32"
+	immS64         imm = "s64"
+	immF32         imm = "f32"
+	immF64         imm = "f64"
+	immV128        imm = "v128"
+	immValType     imm = "valtype"
+	immHeapType    imm = "heaptype"
+	immBlockType   imm = "blocktype"
+	immVecValType  imm = "vec_valtype"
+	immVecIdx      imm = "vec_idx"
+	immCatchVec    imm = "vec_catch"
+	immOnClauseVec imm = "vec_on_clause"
+	immBlock       imm = "block"
 )
 
 // opTable — single-byte opcodes.
@@ -318,6 +325,13 @@ var opTable = map[uint32]opInfo{
 	0xd4: {mnemonic: "ref_as_non_null", refLine: 608},
 	0xd5: {mnemonic: "br_on_null", imms: []imm{immIdx}, refLine: 609},
 	0xd6: {mnemonic: "br_on_non_null", imms: []imm{immIdx}, refLine: 610},
+	0xe0: {mnemonic: "cont_new", imms: []imm{immIdx}, refLine: 630, refPath: "third_party/spec-stack-switching/interpreter/binary/decode.ml"},
+	0xe1: {mnemonic: "cont_bind", imms: []imm{immIdx, immIdx}, refLine: 631, refPath: "third_party/spec-stack-switching/interpreter/binary/decode.ml"},
+	0xe2: {mnemonic: "suspend", imms: []imm{immIdx}, refLine: 635, refPath: "third_party/spec-stack-switching/interpreter/binary/decode.ml"},
+	0xe3: {mnemonic: "resume", imms: []imm{immIdx, immOnClauseVec}, refLine: 636, refPath: "third_party/spec-stack-switching/interpreter/binary/decode.ml"},
+	0xe4: {mnemonic: "resume_throw", imms: []imm{immIdx, immIdx, immOnClauseVec}, refLine: 640, refPath: "third_party/spec-stack-switching/interpreter/binary/decode.ml"},
+	0xe5: {mnemonic: "resume_throw_ref", imms: []imm{immIdx, immOnClauseVec}, refLine: 645, refPath: "third_party/spec-stack-switching/interpreter/binary/decode.ml"},
+	0xe6: {mnemonic: "switch", imms: []imm{immIdx, immIdx}, refLine: 649, refPath: "third_party/spec-stack-switching/interpreter/binary/decode.ml"},
 	0xfb: {escape: true, refLine: 612},
 	0xfc: {escape: true, refLine: 658},
 	0xfd: {escape: true, refLine: 684},

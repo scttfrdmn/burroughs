@@ -59,6 +59,11 @@ const (
 	ImmVecIdx     Imm = "vec_idx"     // vec(idx) — br_table's label list
 	ImmCatchVec   Imm = "vec_catch"   // vec(catch) — try_table's handler list
 	ImmBlock      Imm = "block"       // a nested instruction sequence terminated by END
+	// ImmOnClauseVec is `vec on_clause s`, the handler list of resume, resume_throw and
+	// resume_throw_ref in the stack-switching pin's decoder (`on_clause`: 0x00 tag label,
+	// 0x01 tag). Added by ADR 0163 (f); before it, the three arms extracted one immediate
+	// short and were held for that reason.
+	ImmOnClauseVec Imm = "vec_on_clause"
 	// ImmLane16 is sixteen lane bytes, i8x16_shuffle's mask (decode.ml:699, the only
 	// `repeat n f s` in the decoder). It is its own vocabulary entry rather than
 	// sixteen ImmLaneIdx because the count is the fact: the first print-check reported
@@ -250,6 +255,7 @@ var vocab = []struct {
 	{"immVecValType", ImmVecValType},
 	{"immVecIdx", ImmVecIdx},
 	{"immCatchVec", ImmCatchVec},
+	{"immOnClauseVec", ImmOnClauseVec},
 	{"immBlock", ImmBlock},
 }
 
@@ -284,6 +290,7 @@ var immPatterns = []struct {
 	{regexp.MustCompile(`\brepeat\s+16\s+laneidx\s+s\b`), ImmLane16},
 	{regexp.MustCompile(`\bvec\s+\(at\s+idx\)\s+s\b`), ImmVecIdx},
 	{regexp.MustCompile(`\bvec\s+\(at\s+catch\)\s+s\b`), ImmCatchVec},
+	{regexp.MustCompile(`\bvec\s+on_clause\s+s\b`), ImmOnClauseVec},
 	{regexp.MustCompile(`\bvec\s+valtype\s+s\b`), ImmVecValType},
 	{regexp.MustCompile(`\bblocktype\s+s\b`), ImmBlockType},
 	{regexp.MustCompile(`\bheaptype\s+s\b`), ImmHeapType},

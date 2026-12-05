@@ -122,6 +122,13 @@ const (
 	HeapStruct   = byte(-0x15 & 0x7F) // struct
 	HeapArray    = byte(-0x16 & 0x7F) // array
 	HeapExn      = byte(-0x17 & 0x7F) // exn
+
+	// The stack-switching proposal's two (ADR 0163 (c)), gated on Features.StackSwitching, which
+	// make the abstract forms fourteen. They are the fifth hierarchy's top and bottom: `cont` is
+	// every continuation type's abstract supertype and `nocont` its bottom (the third pin's
+	// Explainer.md, *Heap Types*: `nocont` -0x0b, `cont` -0x18).
+	HeapNoCont = byte(-0x0B & 0x7F) // nocont
+	HeapCont   = byte(-0x18 & 0x7F) // cont
 )
 
 // kindIndexed tags the indexed reference form — `(ref $t)` / `(ref null $t)` — inside
@@ -290,8 +297,10 @@ func (t ValType) Kind() (byte, bool) {
 	return t.kind, true
 }
 
-// AbstractRefType constructs one of the twelve abstract reference forms — the heaptype named by
-// kind, with the given nullability — reporting false for a byte that is not one of the twelve.
+// AbstractRefType constructs one of the fourteen abstract reference forms — the heaptype named by
+// kind, with the given nullability — reporting false for a byte that is not one of the fourteen.
+// The "twelve" below is the count before ADR 0163 added `cont` and `nocont`, which the public
+// guard sweeps and refuses by name, having no public kind (Scott's ruling 2 on #1517).
 //
 // **refKind's exported sibling, and it exists because the space is not constructible from
 // outside this package.** The twelve `Heap*` kind bytes are exported, `RefType` builds the
@@ -390,6 +399,8 @@ var abstractHeapNames = map[byte]string{
 	HeapNoExtern: "noextern",
 	HeapFunc:     "func",
 	HeapExtern:   "extern",
+	HeapCont:     "cont",
+	HeapNoCont:   "nocont",
 }
 
 // HeapTypeName names an abstract heaptype form by its kind byte — `string_of_heaptype`
@@ -432,7 +443,8 @@ func (t ValType) IsRef() bool {
 	}
 	switch t.kind {
 	case FuncRef.kind, ExternRef.kind,
-		0x6E, 0x6D, 0x6C, 0x6B, 0x6A, 0x71, 0x73, 0x69, 0x74, 0x72:
+		0x6E, 0x6D, 0x6C, 0x6B, 0x6A, 0x71, 0x73, 0x69, 0x74, 0x72,
+		HeapCont, HeapNoCont: // contref, nullcontref (ADR 0163)
 		return true
 	}
 	return false
@@ -448,13 +460,18 @@ type FuncType struct {
 	Results []ValType
 }
 
-// CompKind distinguishes the three composite type forms — `comptype` (decode.ml:250-259).
+// CompKind distinguishes the composite type forms — `comptype` (decode.ml:250-259), and the
+// stack-switching proposal's fourth, `cont` (ADR 0163 (c)).
 type CompKind byte
 
 const (
 	CompFunc CompKind = iota
 	CompStruct
 	CompArray
+	// CompCont is `cont $ft`, a continuation type over the function type CompType.Cont names
+	// (the stack-switching pin's decode.ml, comptype's `-0x23` arm). Gated on
+	// Features.StackSwitching.
+	CompCont
 )
 
 func (k CompKind) String() string {
@@ -465,6 +482,8 @@ func (k CompKind) String() string {
 		return "struct"
 	case CompArray:
 		return "array"
+	case CompCont:
+		return "cont"
 	}
 	return "unknown"
 }
@@ -514,6 +533,12 @@ type CompType struct {
 	// no vector — a struct's `vec(fieldtype)` and an array's bare `fieldtype` are different
 	// productions, and this field's length reflects whichever one produced it).
 	Fields []FieldType
+
+	// Cont is the function type index a continuation type names, valid only when Kind is
+	// CompCont: `cont $ft`'s `typeuse s33`. Unresolved, for `Func.TypeIndex`'s reason — whether
+	// it names a function type is validation's question (`check_comptype`'s ContT arm, "non-function
+	// type N").
+	Cont uint32
 
 	// Supertypes is the subtype's declared supertype list, one type index per `typeuse` in
 	// `sub`/`sub final`'s `vec(typeuse u32)` (decode.ml:262-271) — empty for a bare comptype
@@ -715,6 +740,10 @@ type Func struct {
 	// shaped like Labels but for a clause that is a tag index plus a label rather than a
 	// bare label. See the Catches type for the full shape rationale.
 	Catches Catches
+
+	// Handlers holds `resume`, `resume_throw` and `resume_throw_ref`'s handler-clause vectors
+	// (ADR 0163 (f)), keyed as Catches is. See the Handlers type.
+	Handlers Handlers
 
 	// Casts holds the reference types an instruction names in its heaptype immediates —
 	// `ref.test`/`ref.cast`'s one, `br_on_cast`/`br_on_cast_fail`'s two, and `ref.null`'s one —
@@ -921,6 +950,49 @@ type Catches map[int][]Catch
 // clauses were absent rather than deliberately empty.
 func (f *Func) CatchVector(i int) ([]Catch, bool) {
 	v, ok := f.Catches[i]
+	return v, ok
+}
+
+// HandlerKind is the leading byte of a resume handler clause — `on_clause` in the stack-switching
+// pin's decode.ml (ADR 0163 (f)). The constants are the wire bytes.
+type HandlerKind byte
+
+const (
+	// OnLabel is wire byte 0x00: `(on $t $l)` — a tag index and a label index. A suspension
+	// to the tag is handled by branching to the label with the tag's payload and the
+	// suspended continuation.
+	OnLabel HandlerKind = 0x00
+
+	// OnSwitch is wire byte 0x01: `(on $t switch)` — a tag index only. The tag is a switch
+	// target, handled by `switch` rather than by a branch, so there is no label to retain.
+	OnSwitch HandlerKind = 0x01
+)
+
+// Handler is one resume handler clause, retained as `on_clause` reads it.
+type Handler struct {
+	// Kind is the wire byte: which of the two clause forms this is.
+	Kind HandlerKind
+
+	// TagIndex is the tag this clause handles, for both kinds.
+	TagIndex uint32
+
+	// LabelIndex is the branch target, for OnLabel only. Zero and meaningless for OnSwitch,
+	// whose wire form carries no label.
+	LabelIndex uint32
+}
+
+// Handlers holds the handler-clause vectors of `resume`, `resume_throw` and `resume_throw_ref`,
+// keyed by the instruction's index in Body — Catches' shape and staging discipline (0016). Nil
+// for every function that resumes nothing.
+//
+// **An empty vector is legal** — a `resume` that handles no tag — so, as for Catches, a consumer
+// reads through HandlerVector's two results and never through `len(x) == 0`.
+type Handlers map[int][]Handler
+
+// HandlerVector returns the handler-clause vector retained for the instruction at index i, and
+// whether one was retained at all — CatchVector's two-result form, for its reason.
+func (f *Func) HandlerVector(i int) ([]Handler, bool) {
+	v, ok := f.Handlers[i]
 	return v, ok
 }
 

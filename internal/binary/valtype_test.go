@@ -777,11 +777,16 @@ func TestHeapKindsAreWhatTheReaderProduces(t *testing.T) {
 		-0x15: {HeapStruct, "struct"},
 		-0x16: {HeapArray, "array"},
 		-0x17: {HeapExn, "exn"},
+		// The stack-switching pin's two (its decode.ml's heaptype: `-0x0b -> NoContHT`,
+		// `-0x18 -> ContHT`), admitted with every gate on since D1 (#1525, ADR 0163).
+		-0x0B: {HeapNoCont, "nocont"},
+		-0x18: {HeapCont, "cont"},
 	}
-	if len(want) != 12 {
-		t.Fatalf("table has %d rows, want 12 — the count is the spec's (decode.ml lists twelve "+
-			"abstract forms, the miscount `decodeHeapType`'s prose carried for three PRs), and a "+
-			"table that lost a row would still agree with a reader that lost the same arm", len(want))
+	if len(want) != 14 {
+		t.Fatalf("table has %d rows, want 14 — core's twelve (decode.ml lists twelve abstract "+
+			"forms, the miscount `decodeHeapType`'s prose carried for three PRs) and stack "+
+			"switching's two, and a table that lost a row would still agree with a reader that "+
+			"lost the same arm", len(want))
 	}
 
 	for _, prefix := range []struct {
@@ -836,8 +841,8 @@ func TestHeapKindsAreWhatTheReaderProduces(t *testing.T) {
 					"name map", prefix.name, form, vt.kind, name, ok, exp.name)
 			}
 		}
-		if accepted != 12 {
-			t.Errorf("%s: %d of 64 negative forms accepted, want 12 — a count of zero is the "+
+		if accepted != len(want) {
+			t.Errorf("%s: %d of 64 negative forms accepted, want 14 — a count of zero is the "+
 				"vacuous case (a wrapper whose own bytes stopped decoding agrees with any table)",
 				prefix.name, accepted)
 		}
@@ -881,11 +886,11 @@ func TestKindDeclinesTheZeroValType(t *testing.T) {
 			}
 		}
 	}
-	// 5 numeric/vector forms plus the twelve heaptypes in both nullabilities. Floored on the
-	// nose rather than as a minimum: a count that drifted would mean `AbstractRefType`'s
-	// predicate moved, and this test's second half would then be comparing over a domain
-	// nobody chose.
-	if want := 5 + 12*2; len(withByte) != want {
+	// 5 numeric/vector forms plus the fourteen heaptypes in both nullabilities (twelve until
+	// ADR 0163 added cont and nocont). Floored on the nose rather than as a minimum: a count that
+	// drifted would mean `AbstractRefType`'s predicate moved, and this test's second half would
+	// then be comparing over a domain nobody chose.
+	if want := 5 + 14*2; len(withByte) != want {
 		t.Fatalf("enumerated %d ValTypes with a kind byte, want %d — the derivation is the "+
 			"assertion's domain, so a wrong count invalidates every row below", len(withByte), want)
 	}
@@ -916,8 +921,11 @@ func TestAbstractRefTypeDerivesTheTwelve(t *testing.T) {
 			named[byte(b)] = true
 		}
 	}
-	if len(accepted) != 12 {
-		t.Errorf("AbstractRefType accepts %d of 256 bytes, want the twelve abstract heaptypes",
+	// Fourteen since D1 (#1525, ADR 0163) added `cont` and `nocont`. The test keeps its name
+	// because ADR 0029 cites it by that name, and a stamped record's citation is not this slice's to
+	// break; the count is the assertion and the name is the history.
+	if len(accepted) != 14 {
+		t.Errorf("AbstractRefType accepts %d of 256 bytes, want the fourteen abstract heaptypes",
 			len(accepted))
 	}
 	for b := range accepted {
@@ -998,11 +1006,13 @@ func TestTheExceptionGateAdmitsItsOwnValueType(t *testing.T) {
 		})
 	}
 
-	// GC's eight, derived. func/extern are Wasm 2.0's and ungated; exn/noexn are the pair above.
+	// GC's eight, derived. func/extern are Wasm 2.0's and ungated; exn/noexn are the pair above;
+	// cont/nocont are stack switching's (ADR 0163), and TestStackSwitchingIsRefusedByNameWithTheGateOff
+	// holds that pair to its own gate.
 	eight := 0
 	for kind, name := range abstractHeapNames {
 		switch kind {
-		case HeapFunc, HeapExtern, HeapExn, HeapNoExn:
+		case HeapFunc, HeapExtern, HeapExn, HeapNoExn, HeapCont, HeapNoCont:
 			continue
 		}
 		eight++
@@ -1020,8 +1030,8 @@ func TestTheExceptionGateAdmitsItsOwnValueType(t *testing.T) {
 		})
 	}
 	if eight != 8 {
-		t.Errorf("derived %d GC abstract forms, want 8 — twelve in `abstractHeapNames` minus "+
-			"func/extern (Wasm 2.0) minus exn/noexn (#395); a map that lost a row would make "+
-			"every sweep above agree with less of the space", eight)
+		t.Errorf("derived %d GC abstract forms, want 8 — fourteen in `abstractHeapNames` minus "+
+			"func/extern (Wasm 2.0) minus exn/noexn (#395) minus cont/nocont (ADR 0163); a map "+
+			"that lost a row would make every sweep above agree with less of the space", eight)
 	}
 }

@@ -312,6 +312,13 @@ var featureFlag = map[string]string{
 	// snapshot all along — that is how the corpus found the decoder rejecting them — so unlike
 	// every other gate here, the flag list and the corpus contents were never out of step.
 	"ExtendedConst": "",
+	// Empty for a third reason, neither SIMD's nor extended-const's: **wabt does not implement the
+	// stack-switching proposal**. Measured on wabt 1.0.42's `wast2json --help`, which lists no
+	// stack-switching, continuation or typed-continuations flag, so there is nothing to pass and the
+	// corpus holds no module this gate governs. Its accept direction is the proposal's own lane,
+	// TestStackSwitchingProposalLane, read under the gate (ADR 0163). A wabt that gains the flag is
+	// the trigger to set it here and re-cut.
+	"StackSwitching": "",
 }
 
 // extraFlags are tracked-union flags with no `Features` field of their own.

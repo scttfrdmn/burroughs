@@ -87,6 +87,8 @@ var (
 	// The threads pin's copy of the same table under its older name — see
 	// testenv.ThreadsRefOperatorsML on why the rename read as an absence for as long as it did.
 	refThreadsOperatorsML = filepath.Join("..", "..", testenv.ThreadsRefOperatorsML)
+	// The stack-switching pin's, for the seven arms it supplies by name (ADR 0163).
+	refStackSwitchingMnemonicsML = filepath.Join("..", "..", testenv.StackSwitchingRefMnemonicsML)
 )
 
 // mnemonicSources is the constructor table each pin supplies, keyed by the pin's short name.
@@ -98,9 +100,14 @@ var (
 // the threads pin's copy answer for *core* instructions, at a baseline three proposals old:
 // exactly the "stale snapshot silently wins" failure `opcodegen.Overlay`'s doc refuses, which is
 // why the join below resolves per region rather than against a union.
+//
+// **Per arm since the stack-switching pin**, which supplies seven arms *inside* region 0x00 by
+// name: an arm carrying its own refPath resolves through that pin's table (pinOfArm), every other
+// arm through its region's. The union is still refused, for the reason above one pin newer.
 var mnemonicSources = map[string]string{
-	"spec":         refMnemonicsML,
-	"spec-threads": refThreadsOperatorsML,
+	"spec":                 refMnemonicsML,
+	"spec-threads":         refThreadsOperatorsML,
+	"spec-stack-switching": refStackSwitchingMnemonicsML,
 }
 
 // isConstArms is `is_const`'s pattern, read from valid.ml and expanded.
@@ -307,6 +314,9 @@ func expandAlternatives(s string) []string {
 var mnemonicParseFloors = map[string]int{
 	"spec":         400,
 	"spec-threads": 380,
+	// 28703 bytes at f0b43ef, a newer core's whole table plus the seven; the floor is the threads
+	// pin's, since this file is at least that table's size.
+	"spec-stack-switching": 380,
 }
 
 // mnemonicConstructors is one pin's mnemonic→constructor map, normalized.
@@ -391,6 +401,24 @@ func pinOfRegion(tb testing.TB, prefix byte) string {
 	}
 	tb.Fatalf("region %#02x cites authority %q, which is no pin's licensed decoder: the pin set "+
 		"and the generated table disagree about where this region came from", prefix, path)
+	return ""
+}
+
+// pinOfArm is the pin whose constructor table answers for one arm: the pin whose decoder the arm's
+// own refPath names, where it carries one, and its region's otherwise — armAuthority's rule, applied
+// to the const join. The stack-switching arms are the first single-byte rows to carry a refPath, so
+// a region-only lookup would send them to the core pin's table, which has no such bindings.
+func pinOfArm(tb testing.TB, prefix byte, info opInfo) string {
+	tb.Helper()
+	if info.refPath == "" {
+		return pinOfRegion(tb, prefix)
+	}
+	for name, decoder := range decodersByPinName() {
+		if decoder == filepath.Join("..", "..", info.refPath) {
+			return name
+		}
+	}
+	tb.Fatalf("an arm in region %#02x cites %q, which is no pin's licensed decoder", prefix, info.refPath)
 	return ""
 }
 
@@ -480,7 +508,7 @@ func TestConstLegalSpaceMatchesIsConst(t *testing.T) {
 		// The arm's own region decides which constructor table answers for it. A union would
 		// resolve every atomic name *and* let the threads pin's three-proposal-old copy answer for
 		// core instructions it also happens to hold.
-		pin := pinOfRegion(t, byte(k[0]))
+		pin := pinOfArm(t, byte(k[0]), info)
 		rhs, ok := ctors[pin][info.mnemonic]
 		if !ok {
 			unjoined = append(unjoined, pin+"/"+info.mnemonic)
@@ -588,8 +616,11 @@ func TestConstLegalSpaceIsTheWholeDispatchableSpace(t *testing.T) {
 	// exactly, so the delta is fully attributed rather than "about right". The *silent*
 	// direction remains a fall, and it is the one the message names — a region leaving
 	// prefixRegions narrows every const walk in this file and no per-arm assertion says so.
+	//
+	// 192 → 199 when the stack-switching pin's seven named arms shipped (D1, #1525): 0xe0-0xe6,
+	// the clause's arm count exactly.
 	const (
-		wantSingle   = 192
+		wantSingle   = 199
 		wantPrefixed = 372
 	)
 	if single != wantSingle || prefixed != wantPrefixed {

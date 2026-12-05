@@ -248,15 +248,19 @@ var immBytes = map[imm]reader3{
 	//   immVecValType  a vec of the above.
 	//   immVecIdx      a vec of indices (br_table).
 	//   immCatchVec    a vec of catch clauses (try_table).
+	//   immOnClauseVec a vec of handler clauses (resume, resume_throw, resume_throw_ref),
+	//                  cited to the stack-switching pin's `on_clause` — this pin's first
+	//                  immBytes citation (ADR 0163 (f)).
 	//   immBlockType   a blocktype: an s33 that is either a valtype or a type index.
 	//   immBlock       structural — instr_block + end_, i.e. recursion.
-	immMemop:      {"spec/binary/decode.ml:324", "let memop s =", nil},
-	immValType:    {"spec/binary/decode.ml:220", "let valtype s =", nil},
-	immVecValType: {"spec/binary/decode.ml:123", "let vec f s = let n = len32 s in list f n s", nil},
-	immVecIdx:     {"spec/binary/decode.ml:123", "let vec f s = let n = len32 s in list f n s", nil},
-	immCatchVec:   {"spec/binary/decode.ml:123", "let vec f s = let n = len32 s in list f n s", nil},
-	immBlockType:  {"spec/binary/decode.ml:334", "let blocktype s =", nil},
-	immBlock:      {"spec/binary/decode.ml:967", "and instr_block' s es =", nil},
+	immMemop:       {"spec/binary/decode.ml:324", "let memop s =", nil},
+	immValType:     {"spec/binary/decode.ml:220", "let valtype s =", nil},
+	immVecValType:  {"spec/binary/decode.ml:123", "let vec f s = let n = len32 s in list f n s", nil},
+	immVecIdx:      {"spec/binary/decode.ml:123", "let vec f s = let n = len32 s in list f n s", nil},
+	immCatchVec:    {"spec/binary/decode.ml:123", "let vec f s = let n = len32 s in list f n s", nil},
+	immOnClauseVec: {"spec-stack-switching/binary/decode.ml:362", "let on_clause s =", nil},
+	immBlockType:   {"spec/binary/decode.ml:334", "let blocktype s =", nil},
+	immBlock:       {"spec/binary/decode.ml:967", "and instr_block' s es =", nil},
 }
 
 // reader3 is one enrolled entry: this package's reader for an immediate, plus the
@@ -438,10 +442,10 @@ func TestImmBytesCitationsResolve(t *testing.T) {
 	// cannot express — the same argument censusRegionFloors makes one directory over.
 	//
 	// **A held pin is exempt, by the field and not by name** (testenv.RefPin.Held): no shipped table
-	// reads it, so no reader here can cite it yet. The stack-switching pin is held until D1 (#1525)
-	// adds the handler-vector reader, which is the immBytes entry that will cite it. The generators
-	// refuse to release a clause while the pin says held, so the exemption ends on the commit that
-	// releases it.
+	// reads it, so no reader here can cite it yet. The stack-switching pin was held until D1 (#1525)
+	// added the handler-vector reader, which is the immBytes entry that cites it (immOnClauseVec).
+	// The generators refuse to release a clause while the pin says held, so the exemption ended on
+	// the commit that released it, and no pin is held now.
 	held := heldPinNames()
 	for name := range pins {
 		if reason, ok := held[name]; ok {
@@ -1294,11 +1298,15 @@ func TestEveryNonConstByteGetsTheRightVerdict(t *testing.T) {
 	// unchanged, which is the property that makes this partition worth pinning as five figures
 	// rather than as a total — a total cannot see a byte change verdict, and this delta is
 	// nothing but a byte changing verdict.
+	//
+	// `absent` 37 → 30 and `present` 179 → 186 with the stack-switching pin's seven named arms (D1,
+	// #1525): 0xe0-0xe6 moved from the catch-all to real non-const instructions, seven bytes between
+	// two buckets and the sum unchanged.
 	const (
-		wantAbsent    = 37  // no arm in decode.ml: the catch-all's territory
+		wantAbsent    = 30  // no arm in decode.ml: the catch-all's territory
 		wantEscape    = 4   // 0xfb, 0xfc, 0xfd, 0xfe: dispatch to a sub-table
 		wantIllegal   = 21  // an arm that explicitly rejects
-		wantPresent   = 179 // a real instruction that is simply not constant
+		wantPresent   = 186 // a real instruction that is simply not constant
 		wantDelimiter = 2   // 0x05, 0x0b: `block` stops on them
 	)
 	if absent != wantAbsent || escape != wantEscape || illegal != wantIllegal ||

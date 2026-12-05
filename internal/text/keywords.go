@@ -4,9 +4,11 @@
 //             at bdd7164bfe18cf0bd5c3d90ef8cc3b8919fb9c0a, 589 keywords — the core spec at bdd7164: every clause of the MVP and of the nine shipped proposals
 // Authority:  third_party/spec-threads/interpreter/text/lexer.mll
 //             at cc535ada1aa21cfaa3cabf3ac73b89acef78a0a0, 70 keywords — the threads proposal at cc535ad, and *only* its threads clauses — its baseline predates GC and memory64, so a wholesale read of any of its files deletes both: 102 of lexer.mll's keywords are core-only, against the 70 it adds
+// Authority:  third_party/spec-stack-switching/interpreter/text/lexer.mll
+//             at f0b43efd4952e6520592e4d601f2c271ea6cd659, 13 keywords — the stack-switching proposal at f0b43ef, and *only* its named arms 0xe0-0xe6 and the text forms that spell them — its baseline is a newer core than bdd7164, so a wholesale read re-sources every core clause from a revision nobody pinned the core to
 // Extractor:  keywordgen v2
-// Keywords:   659
-// Kinds:      183
+// Keywords:   672
+// Kinds:      196
 //
 // This table is machine-derived from the reference interpreters' text lexers, per the
 // argument of decision 0007 applied to the wat grammar: no spec-suite vector asserts
@@ -73,6 +75,7 @@ var keywords = map[string]keywordKind{
 	"assert_malformed":                    "ASSERT_MALFORMED",        // spec/lexer.mll:794
 	"assert_malformed_custom":             "ASSERT_MALFORMED_CUSTOM", // spec/lexer.mll:796
 	"assert_return":                       "ASSERT_RETURN",           // spec/lexer.mll:799
+	"assert_suspension":                   "ASSERT_SUSPENSION",       // spec-stack-switching/lexer.mll:822
 	"assert_trap":                         "ASSERT_TRAP",             // spec/lexer.mll:800
 	"assert_unlinkable":                   "ASSERT_UNLINKABLE",       // spec/lexer.mll:798
 	"atomic.fence":                        "ATOMIC_FENCE",            // spec-threads/lexer.mll:266
@@ -92,6 +95,10 @@ var keywords = map[string]keywordKind{
 	"catch_all":                           "CATCH_ALL",               // spec/lexer.mll:220
 	"catch_all_ref":                       "CATCH_ALL_REF",           // spec/lexer.mll:221
 	"catch_ref":                           "CATCH_REF",               // spec/lexer.mll:219
+	"cont":                                "CONT",                    // spec-stack-switching/lexer.mll:194
+	"cont.bind":                           "CONT_BIND",               // spec-stack-switching/lexer.mll:233
+	"cont.new":                            "CONT_NEW",                // spec-stack-switching/lexer.mll:232
+	"contref":                             "CONTREF",                 // spec-stack-switching/lexer.mll:185
 	"data":                                "DATA",                    // spec/lexer.mll:775
 	"data.drop":                           "DATA_DROP",               // spec/lexer.mll:243
 	"declare":                             "DECLARE",                 // spec/lexer.mll:777
@@ -610,17 +617,20 @@ var keywords = map[string]keywordKind{
 	"mut":                                 "MUT",                     // spec/lexer.mll:186
 	"nan:arithmetic":                      "NAN",                     // spec/lexer.mll:804
 	"nan:canonical":                       "NAN",                     // spec/lexer.mll:803
+	"nocont":                              "NOCONT",                  // spec-stack-switching/lexer.mll:184
 	"noexn":                               "NOEXN",                   // spec/lexer.mll:173
 	"noextern":                            "NOEXTERN",                // spec/lexer.mll:177
 	"nofunc":                              "NOFUNC",                  // spec/lexer.mll:169
 	"none":                                "NONE",                    // spec/lexer.mll:161
 	"nop":                                 "NOP",                     // spec/lexer.mll:191
 	"null":                                "NULL",                    // spec/lexer.mll:181
+	"nullcontref":                         "NULLCONTREF",             // spec-stack-switching/lexer.mll:186
 	"nullexnref":                          "NULLEXNREF",              // spec/lexer.mll:175
 	"nullexternref":                       "NULLEXTERNREF",           // spec/lexer.mll:179
 	"nullfuncref":                         "NULLFUNCREF",             // spec/lexer.mll:171
 	"nullref":                             "NULLREF",                 // spec/lexer.mll:162
 	"offset":                              "OFFSET",                  // spec/lexer.mll:778
+	"on":                                  "ON",                      // spec-stack-switching/lexer.mll:797
 	"output":                              "OUTPUT",                  // spec/lexer.mll:807
 	"param":                               "PARAM",                   // spec/lexer.mll:772
 	"quote":                               "QUOTE",                   // spec/lexer.mll:786
@@ -641,6 +651,9 @@ var keywords = map[string]keywordKind{
 	"ref.test":                            "REF_TEST",                // spec/lexer.mll:336
 	"register":                            "REGISTER",                // spec/lexer.mll:791
 	"result":                              "RESULT",                  // spec/lexer.mll:773
+	"resume":                              "RESUME",                  // spec-stack-switching/lexer.mll:235
+	"resume_throw":                        "RESUME_THROW",            // spec-stack-switching/lexer.mll:236
+	"resume_throw_ref":                    "RESUME_THROW_REF",        // spec-stack-switching/lexer.mll:237
 	"return":                              "RETURN",                  // spec/lexer.mll:204
 	"return_call":                         "RETURN_CALL",             // spec/lexer.mll:212
 	"return_call_indirect":                "RETURN_CALL_INDIRECT",    // spec/lexer.mll:214
@@ -658,6 +671,8 @@ var keywords = map[string]keywordKind{
 	"struct.set":                          "STRUCT_SET",              // spec/lexer.mll:349
 	"structref":                           "STRUCTREF",               // spec/lexer.mll:167
 	"sub":                                 "SUB",                     // spec/lexer.mll:187
+	"suspend":                             "SUSPEND",                 // spec-stack-switching/lexer.mll:234
+	"switch":                              "SWITCH",                  // spec-stack-switching/lexer.mll:238
 	"table":                               "TABLE",                   // spec/lexer.mll:770
 	"table.copy":                          "TABLE_COPY",              // spec/lexer.mll:234
 	"table.fill":                          "TABLE_FILL",              // spec/lexer.mll:233

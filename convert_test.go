@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
@@ -133,8 +134,9 @@ func engineTypeSpace(t *testing.T) []binary.ValType {
 		}
 		space = append(space, vt)
 	}
-	// The sweep: 256 bytes asked, twelve accepted. Derived rather than listed, so the day a
-	// thirteenth abstract heaptype decodes, it is in this domain without anyone adding it.
+	// The sweep: 256 bytes asked, fourteen accepted. Derived rather than listed, so the day a
+	// fifteenth abstract heaptype decodes, it is in this domain without anyone adding it — which is
+	// how the stack-switching pair arrived here (ADR 0163 (c)), and why the guard below names them.
 	refs := 0
 	for b := range 256 {
 		for _, null := range []bool{false, true} {
@@ -146,8 +148,8 @@ func engineTypeSpace(t *testing.T) []binary.ValType {
 			refs++
 		}
 	}
-	if refs != 12*2 {
-		t.Fatalf("the byte sweep found %d abstract reference forms, want 24 (twelve kinds in two "+
+	if refs != 14*2 {
+		t.Fatalf("the byte sweep found %d abstract reference forms, want 28 (fourteen kinds in two "+
 			"nullabilities); the reference space moved", refs)
 	}
 	space = append(space, binary.RefType(0, false), binary.RefType(7, true))
@@ -162,14 +164,27 @@ func engineTypeSpace(t *testing.T) []binary.ValType {
 // wrong type — `(ref null $3)` and `(ref $3)` differ in one bit that decides whether a null is a
 // legal value.
 func TestEveryEngineTypeConvertsBothWays(t *testing.T) {
-	converted := 0
+	converted, internalOnly := 0, 0
 	for _, vt := range engineTypeSpace(t) {
 		pub, err := typeFromInternal(vt)
 		if err != nil {
-			// The one documented exception, asserted as the only one: the zero ValType is not a
-			// value type and converting it would mean inventing one (grave #300).
-			if vt != binary.NoValType {
-				t.Errorf("typeFromInternal(%v) failed and it is not NoValType: %v", vt, err)
+			// Two documented exceptions, each asserted. The zero ValType is not a value type and
+			// converting it would mean inventing one (grave #300). And the stack-switching
+			// proposal's `cont`/`nocont` references have no public kind by Scott's ruling 2 on
+			// #1517 (internal only, ADR 0163 (a)): no public door can decode one, since the gate
+			// is unreachable from the API, so a public kind for them would be surface with no
+			// path to it. They must fail by name, never convert to something.
+			kind, _ := vt.Kind()
+			switch {
+			case vt == binary.NoValType:
+			case !vt.IsIndexed() && (kind == binary.HeapCont || kind == binary.HeapNoCont):
+				if !strings.Contains(err.Error(), "no public kind") {
+					t.Errorf("typeFromInternal(%v) failed without naming the missing public kind: %v", vt, err)
+				}
+				internalOnly++
+			default:
+				t.Errorf("typeFromInternal(%v) failed and it is neither NoValType nor an internal-only "+
+					"stack-switching reference: %v", vt, err)
 			}
 			continue
 		}
@@ -192,6 +207,10 @@ func TestEveryEngineTypeConvertsBothWays(t *testing.T) {
 	if want := 7 + 24 + 2; converted != want {
 		t.Errorf("converted %d engine types, want %d (seven named types with a wire byte, 24 "+
 			"abstract reference forms, two indexed forms)", converted, want)
+	}
+	if internalOnly != 4 {
+		t.Errorf("%d stack-switching reference forms were refused by name, want 4 (cont and nocont in "+
+			"two nullabilities)", internalOnly)
 	}
 }
 

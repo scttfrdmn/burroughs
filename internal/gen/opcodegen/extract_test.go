@@ -262,6 +262,12 @@ func TestEveryReaderIsCalledNotPassed(t *testing.T) {
 		// question the test asks unchanged — "who consumes this reader, and is that a
 		// binding" — with one more answer that is allowed.
 		"(match": true,
+		// `| 0xe0 -> cont_new (at idx s)` and `| 0xe2 -> suspend (at idx s)` — the stack-switching
+		// pin's one-immediate arms, shipped by D1 (#1525). The open paren starts the constructor's
+		// argument, and inside it the reader is applied to `s`: called once, its value the one
+		// immediate. Not the defect's class, where a reader is handed to a combinator
+		// (`repeat 16 laneidx s`, predecessor `16`); a paren is an application's left edge.
+		"(": true,
 	}
 	reLastTok := regexp.MustCompile(`([^\s]+)\s*$`)
 	scanned := 0
@@ -820,10 +826,22 @@ func TestEveryArmCitesItsOwnAuthority(t *testing.T) {
 	}
 	// The cross-region rows are the population this control exists for, and a zero here would
 	// mean it had been reduced to re-checking what a single extraction already guarantees. One
-	// per overlaid region: the escape arm.
-	if got, want := crossRegion, len(tab.Overlays); got != want {
+	// per whole-region overlay — its escape arm — and one per named arm of a named-arm overlay,
+	// whose rows sit in a region another pin declares (the stack-switching pin's seven since D1,
+	// #1525). Derived from the provenance rather than typed, so a clause's arm count moving moves
+	// the expectation with it.
+	want := 0
+	for _, ov := range tab.Overlays {
+		if len(ov.Arms) == 0 {
+			want++
+			continue
+		}
+		want += len(ov.Arms)
+	}
+	if got := crossRegion; got != want {
 		t.Errorf("%d arms whose authority differs from their region's, want %d (one escape arm per "+
-			"overlay) — at 0 this control is asserting only what a per-source version would", got, want)
+			"whole-region overlay, one row per named arm) — at 0 this control is asserting only "+
+			"what a per-source version would", got, want)
 	}
 	if len(sources) < 2 {
 		t.Errorf("resolved citations against %d file(s), want >=2: a composed table whose arms all "+
