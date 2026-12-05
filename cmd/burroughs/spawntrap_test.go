@@ -22,7 +22,11 @@ import (
 //
 // NEUTER, run (2026-12-04, darwin/arm64): `internal/wasi`'s `endRunOnFault` returning its argument, and both rows fail
 // at the second guard: "burroughs run did not exit within 30s of the thread's trap: `_start` is still waiting for
-// the thread that trapped (ADR 0090's hang, #1474)".
+// the thread that trapped (ADR 0090's hang, #1474)". Re-run after grave #1512's repair, with the same result.
+//
+// RACE, run (2026-12-04, darwin/arm64; grave #1512): the first wait held until the run had ended, so both of its
+// cases were ready. 26 of 40 rows failed with "exited 4 before the thread wrote its trapping line" before the
+// repair, and 0 of 40 after.
 func TestRunExitsFourWhenAGuestStartedThreadTraps(t *testing.T) {
 	const guard = 30 * time.Second
 	for _, fixture := range []string{"parked", "running"} {
@@ -41,8 +45,16 @@ func TestRunExitsFourWhenAGuestStartedThreadTraps(t *testing.T) {
 			select {
 			case <-out.seen:
 			case code := <-done:
-				t.Fatalf("burroughs run exited %d before the thread wrote its trapping line, so the row's subject was "+
-					"never reached (stderr: %q)", code, errOut.String())
+				// Both cases are ready when the run ends before this select is reached, since the line is written
+				// on the thread's goroutine before its trap, and select picks either at random (grave #1512). So
+				// the end arriving first fails the row only if the line was never written.
+				select {
+				case <-out.seen:
+					done <- code // the second wait reads it; done was just drained, so this cannot block
+				default:
+					t.Fatalf("burroughs run exited %d before the thread wrote its trapping line, so the row's subject "+
+						"was never reached (stderr: %q)", code, errOut.String())
+				}
 			case <-time.After(guard):
 				t.Fatalf("the thread did not write its trapping line within %s, so the row's subject was never reached",
 					guard)

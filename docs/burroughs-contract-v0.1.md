@@ -279,7 +279,19 @@ that spin is unnecessary.*
   point, which stays H-2's enforcement for the case H-2 is about.*
 - **H-3.** Cancellation: a thread parked in a blocking host call MUST be
   interruptible by engine shutdown and MAY be interruptible by a
-  guest-visible cancel primitive (open: §10.4).
+  guest-visible cancel primitive.
+  *§10.4 resolved by Scott's stamp on #13 (ADR 0160), dated 2026-12-04. The MUST
+  is met by `WASIP1Process.Close` (and the teardown `WASIP1Config.Run`
+  shares with it) and by `Component.Close`: every host call that can wait
+  outside the engine waits on its call's context, and a census keyed by host
+  function fails on one that does not (ADRs 0157–0159). The core `Instance`
+  links no host function, so the clause is vacuous there. One case is named
+  under T-5.4 rather than ended: a target swapped for a FIFO between an
+  open's `Stat` and the open itself is opened on the agent's thread, and
+  `Close` reports it as `ErrCloseIncomplete`. The MAY is v3's: on the
+  component path the guest-visible cancel is the Component Model's own
+  `subtask.cancel`, and this contract defines no primitive beside it, so that
+  one cancellation design is aligned with WASI 0.3 rather than two.*
 - **H-4.** The canonical built-ins `waitable-set.wait`, `waitable-set.poll`,
   `stream.read`, `stream.write`, `future.read`, `future.write`, and
   `subtask.cancel` may suspend the calling agent. These are guest-called
@@ -578,7 +590,10 @@ commits to that reading.*
    on #12 (ADR 0071); the answer is T-5.1–T-5.5. Kept in place rather than
    struck, because deleting an item renumbers every item below it and every
    citation to §10.4 (H-3) with them.
-4. Cancellation of blocked host calls (H-3).
+4. Cancellation of blocked host calls (H-3) — **resolved** by Scott's stamp
+   on #13 (ADR 0160): the MUST is engine shutdown, and the MAY is the
+   Component Model's `subtask.cancel`, a v3 matter. Kept in place for item
+   3's reason.
 5. The continuation walk interface for GC scanning (S-3) — cooperative
    metadata vs engine-maintained maps.
 6. **GOOS=wasip3 ABI negotiation**: which of §§2–8 become the reference

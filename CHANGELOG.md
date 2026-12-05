@@ -125,6 +125,20 @@ cut only on Scott's separate word.
   [#1064](https://github.com/scttfrdmn/burroughs/issues/1064)). `array.new*`'s stop latency stays a named limit behind
   `gate:gc` ([#1138](https://github.com/scttfrdmn/burroughs/issues/1138)). Reading (b) is not a condition of closing
   v1, and its guest-requested-preemption design stays unmerged until the fork-side export exists.
+- **Contract §10.4 is resolved: §5 H-3's MUST is engine shutdown, and its MAY is the Component Model's
+  `subtask.cancel`** ([#13](https://github.com/scttfrdmn/burroughs/issues/13),
+  [ADR 0160](docs/decisions/0160-contract-10-4-is-resolved-h-3s-must-is-engine-shutdown-on-every-public-door-that-makes-a-host-call-and-its-may-is-the-component-models-subtask-cancel.md),
+  on Scott's ruling of 2026-12-03 and his stamp on the text in session on 2026-12-04).
+  - **The contract text:** H-3 loses *"(open: §10.4)"* and gains a dated note. The MUST is met by
+    `WASIP1Process.Close`, the teardown `WASIP1Config.Run` shares with it, and `Component.Close` (ADRs 0157–0159).
+    The core `Instance` links no host function, so the clause is vacuous there. The MAY is v3's, and the contract
+    defines no cancel primitive beside `subtask.cancel`. §10 item 4 is marked resolved in place.
+  - **One case is named under T-5.4 rather than ended:** a target swapped for a FIFO between an open's `Stat` and
+    the open itself is opened on the agent's thread. `Close` reports it as `ErrCloseIncomplete`, and the public
+    `Close` docs of `WASIP1Process` and `Component` now name it. No signature changes.
+  - **The battery:** H-3's quotation follows the text, and the MAY half becomes case
+    `h3-a-guest-cancel-is-subtask-cancel`, witnessed by `TestWaitCancelMatchesWasmtime`.
+  - **The contract stays v0.1**, amended in place with a note, as on #12 (ADR 0004).
 - **A lab A/B runs on `go.mod`'s toolchain, and `scripts/ab.sh` records and judges the toolchain that built each
   arm** ([#1468](https://github.com/scttfrdmn/burroughs/issues/1468)), M1 of the v0.18.0 plan
   ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)). The janus A/Bs ran on janus's installed go1.27.0,
@@ -398,6 +412,17 @@ cut only on Scott's separate word.
   words the component door already uses for a host `mstart`. Witnesses: two rows in
   `TestTheSpawnDoorIsRefusedAtLinkWhenItsShapeIsWrong` and one in `TestWASIP1ConfigRunClassifiesEveryRefusalAndTrap`,
   each watched failing under its neuter.
+- **B's two spawntrap witnesses no longer fail a correct run at random** (grave
+  [#1512](https://github.com/scttfrdmn/burroughs/issues/1512)). `TestRunEndsWhenAGuestStartedThreadTraps` and
+  `cmd/burroughs`'s `TestRunExitsFourWhenAGuestStartedThreadTraps` first waited on the thread's `trapping` line or the
+  run's end, and failed if the end came first.
+  - The line is written on the thread's goroutine before its trap, so a run that ends before the test reaches its
+    `select` makes both cases ready, and `select` picks one at random. CI's arm64 lane failed a correct run that way.
+  - The end arriving first now fails a row only if the line was never written. With the wait held until the run had
+    ended, 48 of 80 rows failed before the repair and 0 of 80 after, and ADR 0156's neuter still fails all four rows
+    by name.
+  - The Windows triage map gains `TestForkWasip3PollMatchesWasmtime`, the third recurrence of
+    [#1486](https://github.com/scttfrdmn/burroughs/issues/1486)'s park.
 
 ## [0.17.0] - 2026-12-01
 *Implements contract v0.1.*
