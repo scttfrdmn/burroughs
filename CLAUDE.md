@@ -33,18 +33,24 @@ Ask the instrument: `go test ./internal/spec/ -run TestPhase1Files -v` prints th
 - **v2 — stack switching.** Contract §7: growable continuations, morestack analog.
 - **v3 — component model + WASI 0.3.** Contract §6.
 
-Current phase: **v1**, since the signed `v0.4.0` tag of 2026-08-28 — *"v0's closure set is
-complete"*, all twelve conditions discharged (#464, #499), the `v0 interpreter` milestone closed at 99
-issues. Do not reach ahead of the phase without a decision doc approving it. The
-ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the
-generated tables are how those artifacts are known to be right; they are never the deliverable.
+Current phase: **v2**, by Scott's word in session on 2026-12-04, after the signed `v0.18.0` tag discharged
+every closing condition of v1's plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)) and milestone 3
+closed at 33 issues ([0161](docs/decisions/0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md),
+superseding 0099). **No v2 artifact exists yet:** contract §7's work needs its own plan on milestone 4 (`v2 stack
+switching`), and a decision doc before any code. Do not reach ahead of the phase without a decision doc approving
+it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
+tables are how those artifacts are known to be right; they are never the deliverable.
 
-**v3's artifacts ran ahead of the phase line, by decision doc, while the phase stayed v1.**
+v1 was the phase from the signed `v0.4.0` tag of 2026-08-28 — *"v0's closure set is complete"*, all twelve
+conditions discharged (#464, #499), the `v0 interpreter` milestone closed at 99 issues — to 2026-12-04. The
+paragraphs below are v1's record, kept because they are where its lessons were paid for.
+
+**v3's artifacts ran ahead of the phase line, by decision doc, while the phase was v1.**
 [0086](docs/decisions/0086-the-async-canonical-abi-behind-gate-async-opens-phase-3.md) opened phase 3's work behind a
 gate, and [0099](docs/decisions/0099-the-project-is-in-the-threads-phase-recorded-outside-the-agent-brief-because-a-phase-claim-needs-a-citable-home.md)
-records that the phase is still v1. Since `v0.14.0` a component is served WASI 0.3, and since `v0.17.0`
-`burroughs serve` runs a Go `net/http` service with concurrent requests. Neither moved the phase line, which is
-Scott's to move.
+recorded the phase as v1 until 0161 superseded it. Since `v0.14.0` a component is served WASI 0.3, and since
+`v0.17.0` `burroughs serve` runs a Go `net/http` service with concurrent requests. Neither moved the phase line,
+which is Scott's to move. v3's work is still ahead of the phase line, now v2, and still by decision doc.
 
 **v1's artifacts have started, and this paragraph said they had not for as long as that was false.** It
 read *"the §§2–5 boundary work … has not started"* — true when written, and left standing across the
@@ -75,7 +81,8 @@ and SP-1's arrival protocol replaced by the predicate the marks already express,
 not"*: the flip's last outstanding half, then *"outstanding and no longer scheduled"* by Scott's #670 ruling.
 It was rescheduled and completed in [#1114](https://github.com/scttfrdmn/burroughs/pull/1114), as the paragraph
 below records. This paragraph went on saying it was outstanding after that, which is the shape it names. So the
-list's *"what is not"* holds none of the flip's condition, and what v1 still lacks is its public surface, below.
+list's *"what is not"* holds none of the flip's condition, and what v1 lacked last was its public surface, below,
+which `v0.18.0` landed.
 §8 M-1's address-space reservation is on main too
 ([#672](https://github.com/scttfrdmn/burroughs/issues/672),
 [0076](docs/decisions/0076-a-memory-reserves-address-space-through-an-anonymous-mapping-and-the-go-allocator-becomes-the-fallback-rather-than-the-mechanism.md)).
@@ -121,7 +128,9 @@ until the release that landed both of its entries:
 - §8 M-1 holds on Windows, through `VirtualAlloc`/`MEM_RESERVE`
   ([#674](https://github.com/scttfrdmn/burroughs/issues/674), ADR 0153).
 
-**The phase line stays at v1 until Scott moves it.** Discharged conditions are what a move rests on, not the move.
+**Scott moved the phase line to v2 on 2026-12-04, after the cut** (ADR 0161). This line read *"The phase line
+stays at v1 until Scott moves it"* from the release PR until his word. Discharged conditions are what the move
+rested on, not the move.
 
 ## Where the work is tracked
 
