@@ -108,13 +108,20 @@ no public path could start a second agent over a shared memory
 `"burroughs" "spawn"` and exports `mstart` starts agents on OS threads over its shared memory, through
 `WASIP1Config.Run` and `burroughs run`. Since [#1448](https://github.com/scttfrdmn/burroughs/issues/1448), its
 end-to-end witness asserts that parallelism at a rendezvous. This paragraph called them *"the next milestone's
-work"* for five releases after they landed. **What v1 still lacks is its public surface for hosts:**
-- §2's thread surface, and with it the host-side join T-5.2 requires, exists only on the internal
-  `interp.Instance`, so no embedder can reach it ([#657](https://github.com/scttfrdmn/burroughs/issues/657));
-- §8 M-1's gap on Windows, which needs `VirtualAlloc`/`MEM_RESERVE`
-  ([#674](https://github.com/scttfrdmn/burroughs/issues/674)).
+work"* for five releases after they landed.
 
-Closing them is the next milestone's work, by Scott's choice in session on 2026-12-03.
+**v1's public surface for hosts landed in `v0.18.0`, and with it every closing condition of v0.18.0's plan
+([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)) is discharged.** This list read *"what v1 still lacks"*
+until the release that landed both of its entries:
+- §2's thread surface, with the host-side join T-5.2 requires, is public for threads a guest starts.
+  `WASIP1Config.Start`'s handle joins, fault-checks, stops, resumes and closes them, and the core `Instance` has the
+  same lifecycle ([#657](https://github.com/scttfrdmn/burroughs/issues/657), ADRs 0150 and 0152). Scott's ruling
+  declined embedder host functions ([#804](https://github.com/scttfrdmn/burroughs/issues/804)) and a host-started
+  spawn, so B-MM-4, H-1 and H-2 stay vacuous for an embedder;
+- §8 M-1 holds on Windows, through `VirtualAlloc`/`MEM_RESERVE`
+  ([#674](https://github.com/scttfrdmn/burroughs/issues/674), ADR 0153).
+
+**The phase line stays at v1 until Scott moves it.** Discharged conditions are what a move rests on, not the move.
 
 ## Where the work is tracked
 

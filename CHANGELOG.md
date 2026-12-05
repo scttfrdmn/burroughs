@@ -26,6 +26,262 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-04
+*Implements contract v0.1.*
+
+**What this release is: v1's public surface, closed.** The threads phase's mechanism was on main before this release.
+What an embedder lacked was a way to reach it. Now a host can join, fault-check, stop, resume and close the threads a
+preview-1 guest starts, through `WASIP1Config.Start`'s handle (ADR 0152). The core `Instance` has the same lifecycle
+(ADR 0150). `WASIP1Config.Run`, which has no handle, ends on the first trap of a thread its guest started (ADR 0156).
+§8 M-1 holds on Windows, through `VirtualAlloc` (ADR 0153). The plan and Scott's rulings are on
+[#1480](https://github.com/scttfrdmn/burroughs/issues/1480).
+
+On the way, the H-3 census found host calls that `Close` could not end: a preview-1 stdin read, stdout write and FIFO
+open, and five component waits. Each is now ended (graves #1492, #1499 and #1502; ADRs 0157–0159). S3 found a
+host function's guest-memory write landing during a held stop, and it now waits the stop out (grave #1488, ADR
+0155). Those repairs made §5 H-3's MUST true on every public door that makes a host call, and contract §10.4 is
+resolved on that premise, on Scott's stamp ([#13](https://github.com/scttfrdmn/burroughs/issues/13), ADR 0160).
+
+**v1's closing conditions are discharged:**
+- #13, #515, #657, #674, #1165 and #1047 are shut, and milestone 3 (`v1 threads + safepoints`) is empty;
+- ADR 0004 is amended, so closing v1 is this `0.x` release and `v1.0.0` waits for Scott's separate word;
+- C6 is green on main on the Linux, macOS and Windows lanes.
+
+**The phase line stays at v1 until Scott moves it.** This release does not move it.
+
+The milestone's outcome witness is C6 ([#1479](https://github.com/scttfrdmn/burroughs/issues/1479)). threads012, a
+fork-built Go program with real threads, runs through `Start`. It is stopped and resumed while `_start` is inside its
+first write and the threads it started are named, and it completes with stock Go's output. **Every measured figure in
+this block was taken on janus (x86-64, i9-9960X), in pueue's `measured` group, on the pinned go1.26.11, as a benchstat
+A/B with a null arm. arm64 is unmeasured throughout, because orion did not resolve
+([#1467](https://github.com/scttfrdmn/burroughs/issues/1467)).**
+
+**What changes by default.** With no configuration:
+- **`WASIP1Config.Run` and `burroughs run` end on a guest-started thread's trap**
+  ([#1474](https://github.com/scttfrdmn/burroughs/issues/1474), ADR 0156, on Scott's ruling and his stamp). `Run`
+  returns `ErrThreadFault` wrapping the thread's `*Trap`, and the CLI exits 4. Before, `Run` reported success if
+  `_start` returned, and hung if `_start` waited for the thread. This reverses ADR 0071 for `Run` only.
+- **`burroughs run` exits a preview-1 trap with 4, and a refused preview-1 command with 3, where both exited 1**
+  (grave [#1475](https://github.com/scttfrdmn/burroughs/issues/1475)). `Run`'s errors are classified as
+  `Config.Instantiate`'s are.
+- **A spawned thread's trap is `ErrThreadFault` wrapping a `*Trap`**, no longer a bare `*Trap` that reads as the
+  call's own (#1475's second half).
+- **`Close` ends a preview-1 thread parked in a call that waits outside the engine:**
+  - a read of a stdin that never delivers (grave [#1492](https://github.com/scttfrdmn/burroughs/issues/1492), ADR 0157);
+  - a write to a stdout or stderr that never accepts, and an open or read of a FIFO in a preopen (grave
+    [#1499](https://github.com/scttfrdmn/burroughs/issues/1499), ADR 0158).
+  Before, `Close` waited out its bound and returned `ErrCloseIncomplete`. A write or read that can block now runs on a
+  goroutine of its own, one in flight per stream, and the call waits on it and on its context. A writer or reader in
+  memory, `io.Discard` or a regular file is still used on the agent's goroutine. **Its cost:** a write to a pipe costs
+  1.1 µs more from `_start` (+66%) and 6.8 µs more from a spawned thread (×4.4), and one to an inline writer about
+  50 ns more (task 308). The write-behind design that would buy the spawned thread's cost back is
+  [#1503](https://github.com/scttfrdmn/burroughs/issues/1503).
+- **`Component.Close` ends a call parked in a stdio write that never accepts, a WASI 0.2 stdin read that never
+  delivers, an `open-at` of a FIFO, or a sync `subtask.cancel` whose callee never resolves** (grave
+  [#1502](https://github.com/scttfrdmn/burroughs/issues/1502), ADR 0159), by preview 1's mechanisms. A WASI 0.3
+  write-via-stream no longer writes under the instance's lock, which `Close` takes first, so `Close` no longer hangs on
+  a writer that never returns. **Its cost** (tasks 310–312): a write to a pipe costs 1.4 µs more through WASI 0.2 and
+  1.5 µs more through WASI 0.3. A WASI 0.3 write to `io.Discard` costs 20 ns more (+3.7%), against a forecast of no
+  change, and the miss is recorded in ADR 0159. Serve's rows did not move.
+- **A host function's guest-memory access waits out a stop while its host call is open** (grave
+  [#1488](https://github.com/scttfrdmn/burroughs/issues/1488), ADR 0155). `poll_oneoff`'s event count and `fd_read`'s
+  bytes landed during a held stop, which §3 SP-2 forbids. Its forecast held, with no invokebench row significant
+  (tasks 304–306).
+- **A guest's spawn through the spawn door waits out a stop, where it trapped**
+  ([#1476](https://github.com/scttfrdmn/burroughs/issues/1476), ADR 0151). Its forecast held (tasks 299 and 300).
+- **On Windows, a linear memory reserves address space** ([#674](https://github.com/scttfrdmn/burroughs/issues/674),
+  [#1165](https://github.com/scttfrdmn/burroughs/issues/1165), ADR 0153). So `memory.grow` no longer copies, and a
+  shared memory is no longer capped at 128 pages: a threaded Go guest no longer runs out of memory there. On unix the
+  commit seam compiles away, and no growbench, membench or invokebench row rose significantly (tasks 301–303).
+- **A preview-1 module whose `mstart` is a re-exported import is refused at link, by name**
+  ([#1482](https://github.com/scttfrdmn/burroughs/issues/1482)). Before, it linked and failed at its first spawn.
+
+**Public API**, on Scott's ruling on [#657](https://github.com/scttfrdmn/burroughs/issues/657) (option A, in session,
+2026-12-03), with the signatures the actor's (#331):
+- **`Instance.Close() error`, `Instance.Fault() error`, `Instance.Stop(deadline time.Duration) error` and
+  `Instance.Resume()`** (ADR 0150). `Fault` is always nil on a core `Instance`, which has no thread its guest started.
+- **`WASIP1Config.Start(wasm []byte) (*WASIP1Process, error)`**, and on `*WASIP1Process`: `Wait() (int, error)`,
+  `Threads() []ThreadID`, `Join(ctx context.Context, tid ThreadID) error`, `Fault() error`,
+  `Stop(deadline time.Duration) error`, `Resume()` and `Close() error`, with **`type ThreadID`** (ADR 0152).
+- **Six sentinels:** `ErrThreadFault`, `ErrTerminated`, `ErrClosed`, `ErrStopDeadline`, `ErrStopInProgress` and
+  `ErrUnknownThread`. `ErrCloseIncomplete` now names an `Instance.Close` or `WASIP1Process.Close` that reached its
+  bound too.
+- **CLI exit codes `10`** (a stop's deadline passed) **and `11`** (a request the instance's state refused). Neither is
+  reachable from `burroughs run` today.
+
+The ruling declined **embedder host functions** ([#804](https://github.com/scttfrdmn/burroughs/issues/804)) and a
+**host-started spawn**. So contract §4 B-MM-4 and §5 H-1 and H-2 stay vacuous for an embedder: no public path lets one
+make a host call or start a thread. No other exported name, field, flag or subcommand is added.
+
+**Instruments:**
+- **C6's witness,** `c6_test.go`'s `TestC6AForkBuiltGoProgramIsStoppedAndResumedWithTheThreadsItStarted`, with a
+  neuter per method. Its other two parts are the witnesses that landed with their mechanism:
+  `TestTheHandleJoinsFaultsStopsAndCloses`, `TestWASIP1ConfigRunReportsAThreadsTrapAndAHostTrap`, and
+  `cmd/burroughs`'s `TestRunExitsFourWhenAGuestStartedThreadTraps`.
+- **The H-3 census,** `TestEveryBlockingHostCallIsInterruptibleByShutdown`. It lists every preview-1 function, derived
+  from the import table, and every component wait site, by declaration, with how `Close` reaches each. It fails on a
+  site no row lists, and no row is `none`.
+- **The SP-3 controls:** `TestEveryEngineTimerDeliversOutsideLinearMemory`, a census of every timer site, and the
+  held-stop snapshots (ADR 0154).
+- **Cost benchmarks:** `internal/wasi/writebench` and `internal/component/writebench`, a stdio write per call to
+  `io.Discard` and to a drained pipe.
+- **Windows:** the `windows-reserve` job, and child-process witnesses in which a missing commit is a reported access
+  violation at a named step.
+- **Witness repairs:** H1 and H2, two witnesses that now read their premises
+  ([#1473](https://github.com/scttfrdmn/burroughs/issues/1473), [#1458](https://github.com/scttfrdmn/burroughs/issues/1458)),
+  and B's two spawntrap witnesses, which failed a correct run at random when the run ended before their first wait
+  (grave [#1512](https://github.com/scttfrdmn/burroughs/issues/1512)).
+- **Lab tooling:** a lab A/B runs on `go.mod`'s toolchain, and `scripts/ab.sh` refuses arms built by two toolchains
+  ([#1468](https://github.com/scttfrdmn/burroughs/issues/1468)).
+
+**Platforms:** 64-bit Linux and macOS are built and tested. Windows is measured and unsupported, with each recurring
+failure mapped to an open issue in the triage map. It gains a non-race job on the default build, `windows-reserve`. The
+race job keeps `burroughs_noreserve`, the only lane with guest memory on the Go heap, so its 128-page cap still binds
+there. The three tests that reach it are mapped to
+[#1494](https://github.com/scttfrdmn/burroughs/issues/1494), and pass on `windows-reserve`.
+
+**The contract:** v0.1, with one clause amended in place on Scott's stamp on
+[#13](https://github.com/scttfrdmn/burroughs/issues/13), of 2026-12-04 (R2, PR
+[#1511](https://github.com/scttfrdmn/burroughs/pull/1511); ADR 0160). It is amended with a note rather than
+re-versioned, as on #12 (ADR 0004).
+- **§5 H-3 loses *"(open: §10.4)"* and gains a dated note.** Its MUST is met by `WASIP1Process.Close`, the teardown
+  `WASIP1Config.Run` shares with it, and `Component.Close`: every host call that can wait outside the engine waits on
+  its call's context, and a census keyed by host function fails on one that does not. The core `Instance` links no
+  host function, so the clause is vacuous there. One case is named under T-5.4 rather than ended, the first known
+  limit below. The MAY is v3's: on the component path the guest-visible cancel is the Component Model's own
+  `subtask.cancel`, and the contract defines no primitive beside it.
+- **§10 item 4 is marked resolved in place**, kept for item 3's reason: deleting it would renumber every citation
+  below it.
+
+**Board** (`make conformance`, suite pin de54fd27): unchanged from v0.17.0.
+- **Core:** 63769 pass, 0 fail, 0 unsupported, 1368 gated, 0 unimplemented, over 256 files.
+- **All gates on:** 65109 pass, 0 fail, 0 gated.
+- **Threads lane:** 576 pass, 41 fail, 2 bound, over 4 files. All 41 failures are superseded-corpus rows, with 0
+  engine defects.
+
+W0's spawn wait, ADR 0155's held-stop wait and the Windows commit seam are on the board's path, and each left every
+figure unchanged in every lane. The board's harness does not reach preview 1, the public handle or component code,
+so the rest of this release's subject is not on it. C6, the witnesses above and the janus A/Bs are its readings.
+
+**Known limits, open on default-on paths, each with its issue:**
+- **Shutdown:**
+  - **One host wait `Close` cannot end is named** (contract §2 T-5.4, ADR 0158): a path that `Stat`s as a regular
+    file or directory and is swapped for a FIFO before its open. `Close` then waits out its bound and returns
+    `ErrCloseIncomplete`.
+  - **A host call `Close` ended still runs:** the writer's `Write`, the reader's `Read`, or the FIFO's open runs until
+    it returns, and what it returns reaches no one.
+  - **A component call that `Close` ends at a parked wait reports `ErrTerminated` or a host trap
+    (`errThreadKilled`), by a race** ([#1508](https://github.com/scttfrdmn/burroughs/issues/1508)). Whether a public
+    caller ever sees the second as a `*Trap` is unread.
+  - **ADR 0155's limits:** a stopper that touches memory through another agent's open `Caller`, or a host function
+    that stops its own world and then touches memory through its own `Caller`, waits for a `Resume`. No site does
+    either.
+  - **ADR 0154's open question:** the two HTTP-timeout timers cancel a round trip whose own goroutine then stores its
+    result off any agent, during a stop.
+- **Cost:** a preview-1 write to a pipe from a spawned thread costs ×4.4
+  ([#1503](https://github.com/scttfrdmn/burroughs/issues/1503)). A served Go guest's p99 is its own GC cycle at
+  interpreter speed, which splits across two requests about once in 55 per instance, read locally by M3's ranking.
+  The levers are [#1505](https://github.com/scttfrdmn/burroughs/issues/1505).
+- **Preview 1:** `fd_read` allocates a host buffer of the guest's iovec length before it checks how much it will read
+  ([#1498](https://github.com/scttfrdmn/burroughs/issues/1498)).
+- **A WASI 0.3 fork guest's poll test has parked in `waitable-set.wait` with nothing pending**, on CI's Windows and
+  Linux race lanes, and its cause is unread ([#1486](https://github.com/scttfrdmn/burroughs/issues/1486)).
+- **Serve:**
+  - **Body accounting:** a response body the guest ends before its declared `Content-Length` reads as whole, and a
+    declared length never reached, such as a HEAD response's, is unread on wasmtime
+    ([#1438](https://github.com/scttfrdmn/burroughs/issues/1438)).
+  - **A response whose body is a stream the host produces**, such as a `client.send` response's body handed straight
+    back, is answered with the 500 page ([#1386](https://github.com/scttfrdmn/burroughs/issues/1386)), since a
+    host-to-host copy is not built ([#1273](https://github.com/scttfrdmn/burroughs/issues/1273)).
+  - **ADR 0149's drain:** a client that withholds the rest of a declared body until it has read the response's end
+    waits on the drain; past `net/http`'s bound the close still resets, as `net/http`'s does; `ReadTimeout` no longer
+    bounds a drain after a cut Read; and Close ends no drain already begun.
+  - **ADR 0137's postscript:** once every declared byte is written, a guest that keeps its stream open is waited on
+    after its client has gone. For a body its client cuts, Burroughs resolves the transmission future
+    `connection-terminated`, and for trailers resolved as an error, their own code, where wasmtime 49.0.3 resolves `ok`
+    for both.
+- **Components:** a nested component's core modules decode with the default feature set, not the configuration's
+  `Features` ([#1440](https://github.com/scttfrdmn/burroughs/issues/1440)).
+- **Tail calls into a canon lower:** a `return_call` to a canon-lowered import would dereference nil, since the
+  tail-call arm for a host import calls a function a canon adapter does not have. Tail calls are on by default, and no
+  fixture reaches it ([#1446](https://github.com/scttfrdmn/burroughs/issues/1446)).
+- **WASI 0.3 gaps:**
+  - **Guest-defined resources:** `resource.new` and `resource.rep` refuse at call ([#1251](https://github.com/scttfrdmn/burroughs/issues/1251)).
+  - **Sync streams:** a sync `stream.read` is refused at instantiate ([#1272](https://github.com/scttfrdmn/burroughs/issues/1272)),
+    and a sync `stream.write` is bound as the async form ([#1389](https://github.com/scttfrdmn/burroughs/issues/1389), item 1).
+  - **Host-to-host copy:** a host-produced stream handed to `write-via-stream` is refused at call (#1273), serve's
+    limit above.
+  - **Async host import results:** the result type isn't checked against the host's declaration ([#1279](https://github.com/scttfrdmn/burroughs/issues/1279)).
+  - **Zero-length reads:** a zero-length read of a host-produced stream diverges from wasmtime ([#1302](https://github.com/scttfrdmn/burroughs/issues/1302)).
+- **Futures and streams** ([#1389](https://github.com/scttfrdmn/burroughs/issues/1389), items 2–4), carried from
+  v0.16.0:
+  - a passed stream handle stays in the guest's table, where the pin's lift removes it;
+  - `future.write`'s `def:GuestBuffer` alignment and range traps aren't modelled;
+  - `waitable.join`'s sync-waiter check covers future ends only, not a waiting sync `subtask.cancel`.
+- **Canonopt validation:** three rules that need flattening at load are unenforced: the post-return type, the lift
+  callee's type, and memory or realloc required by the signature
+  ([#1321](https://github.com/scttfrdmn/burroughs/issues/1321)). The pin's "realloc is required" rule is not enforced
+  at instantiate for any canon, so a string-carrying `stream.read` that declares none fails at the first name it
+  lowers, and `future.read`'s realloc is dropped at decode ([#1393](https://github.com/scttfrdmn/burroughs/issues/1393)).
+- **Error classes:** a `flags` type with no labels or more than 32, and a cross-component handle refusal, reach an
+  embedder unclassified through some doors, so `burroughs run` exits 1 for the first
+  ([#1331](https://github.com/scttfrdmn/burroughs/issues/1331)). `ErrUnsupportedForm`'s doc says it is unreachable
+  from outside, and `burroughs run` reaches it ([#1346](https://github.com/scttfrdmn/burroughs/issues/1346)).
+- **Stdin:** a stdin producer blocked in `Read` at `Close` consumes one more chunk of the reader. A cancellable
+  reader is a public-API question ([#1274](https://github.com/scttfrdmn/burroughs/issues/1274)).
+- **Sockets:** IPv6 and wildcard listeners, the listen backlog, and the remaining accept errors are unmeasured
+  ([#1285](https://github.com/scttfrdmn/burroughs/issues/1285)). Name lookup does no IDNA or percent-decoding
+  ([#1287](https://github.com/scttfrdmn/burroughs/issues/1287)). UDP's named limits are ADR 0140's: a send blocks its
+  agent when the kernel cannot take the datagram at once, wasmtime's Linux and Windows readings are unmeasured, and
+  `disconnect` is `not-supported` on the BSDs but darwin.
+- **`wasi:http`:** the client diverges from wasmtime 49.0.3 in a `DNS-error`'s `rcode`, which is none where wasmtime's
+  is a string, in response header order, which is sorted since Go's `Header` is a map, and in a value carried through
+  a transmission future, whose strings are made none. Several of its error rows are unmeasured
+  ([#1395](https://github.com/scttfrdmn/burroughs/issues/1395)). When the host calls an async export, `task.cancel`
+  resolves the caller at the task's exit, where the pin resolves at the call, and only a top-level own argument
+  crosses (ADR 0136).
+- **`wasi:filesystem`:** an append is not atomic against another process's (ADR 0138), and `wasi:filesystem@0.2`'s
+  `get-directories` still answers an empty list.
+- **Cross-component calls:** borrow, stream, future, nested and async-arm handles are refused by name rather than
+  moved ([#1317](https://github.com/scttfrdmn/burroughs/issues/1317)). A sync cross-component caller waiting for its
+  callee's run slot counts as executing, so a Stop of the caller would wait on it
+  ([#1406](https://github.com/scttfrdmn/burroughs/issues/1406)).
+- **Close:** a stackless park has no Close arm, so a delivery that Close's stop drops would leave its waiter parked
+  until the 30 s park bound. No result store is such a delivery today
+  ([#1405](https://github.com/scttfrdmn/burroughs/issues/1405)).
+- **ADR 0128's limit:** after a guest wait ends, an embedder program that later deadlocks outside any guest wait
+  may hang where it would have died with Go's fatal, because the wait's stopped timer stays in a P's heap for a
+  while.
+- **Carried from earlier releases, still open:**
+  - a Phase 4 fork guest whose goroutine spins without allocating is never preempted ([#1064](https://github.com/scttfrdmn/burroughs/issues/1064));
+  - a Go runtime fatal on CI's arm64 runner in `internal/spec`, specific to that runner's CPU so far as anything has measured ([#1089](https://github.com/scttfrdmn/burroughs/issues/1089)).
+- **Behind `MaxInstanceTasks` above one, which is off by default.** These are not on a default-on path:
+  - **F15's guest-side neuters are not read on Burroughs**, ADR 0148's row 7, deferred by Scott's ruling because the
+    neuter builds were never made ([#1453](https://github.com/scttfrdmn/burroughs/issues/1453)).
+  - **The guest's support is asserted, not checked** (ADR 0148), and serve has no public place for a park, so C5
+    asserts that eight requests share an instance and not that they share it promptly. Tasks of one instance never
+    run in parallel.
+- **Behind `gate:cm-shared-memory`, which is off by default.** These are not on a default-on path, and all are
+  carried from v0.16.0. Its Windows limit is gone: the 128-page cap no longer binds on the default build (ADR 0153).
+  - **A loop with no call holds off a stop-the-world** in a multi-threaded wasip3 guest until it ends, as in a
+    wasip1 one: Go's wasm `blockGeneric`, hashing one large write, is such a loop, and C3 hashes in 4 KiB writes for
+    that reason ([#1064](https://github.com/scttfrdmn/burroughs/issues/1064)).
+  - **Refused by name, not built** (ADR 0130): a spawned agent's late result store that would need `cabi_realloc`
+    off its own goroutine, and a spawned agent's `thread.new-indirect`, `thread.resume-later`, `thread.suspend` and
+    switching calls.
+  - **The spawn door must be imported by the core module that exports `mstart`**; another shape is refused at link
+    (ADR 0131).
+  - **ADR 0132's named limit:** an agent's exit or trap tears down its own core instance's agents. A run lifted from
+    another core instance and parked inside this one's code is not reached. No committed guest has that shape.
+  - **A host goroutine's list-carrying result store is refused** in an instance whose agents run free: a UDP
+    receive's datagram and a name lookup's address list go through `offAgentHeap`, which refuses a realloc. The
+    receive's refusal is now measured and pinned by `TestAUDPReceiveInAFreeInstanceIsRefusedAtItsStore`, and its
+    repair is not designed. A resolution there can also still land before the lower's status check
+    ([#1417](https://github.com/scttfrdmn/burroughs/issues/1417)).
+- **Behind `gate:gc`, which is off by default:** `array.new*`'s backing allocation is not polled, so a `Stop` can
+  exceed 1 ms on a large array ([#1138](https://github.com/scttfrdmn/burroughs/issues/1138)), a named limit by
+  Scott's ruling of 2026-12-03 that SP-1 reading (a) is complete.
+
 ### Added
 
 - **Contract §3 SP-3 is discharged: the existing timer waits are its facility, and two controls read that no
@@ -23710,7 +23966,8 @@ conformance claim is made for this version.*
   different condition (duplicate or misordered sections), now named as such
   and tracked as not-yet-enforced.
 
-[Unreleased]: https://github.com/scttfrdmn/burroughs/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/scttfrdmn/burroughs/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/scttfrdmn/burroughs/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/scttfrdmn/burroughs/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/scttfrdmn/burroughs/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/scttfrdmn/burroughs/compare/v0.14.0...v0.15.0
