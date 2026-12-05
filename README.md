@@ -104,8 +104,8 @@ it does not show.
 
 *Written against `v0.18.0`.*
 
-- **The threads phase**, v1 (decision 0099). The MVP core suite is green. v1's closing conditions are discharged in
-  `v0.18.0`, and the phase line moves when Scott moves it.
+- **The stack-switching phase**, v2, since 2026-12-04 (decision 0161). None of it is built yet. v1, threads and
+  safepoints, closed with `v0.18.0`. The MVP core suite is green.
 - **On by default:** threads, SIMD, relaxed SIMD, extended constant expressions, tail calls, multi-memory, memory64,
   and the component model. Exception handling and GC stay off.
 - **WASI preview 1** runs, with explicit preopens and no default grant. A guest can start its own threads on that

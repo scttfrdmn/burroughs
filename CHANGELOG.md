@@ -26,6 +26,19 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Changed
+
+- **The phase line moves from v1 to v2, stack switching**
+  ([ADR 0161](docs/decisions/0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md)).
+  Scott made the move in session on 2026-12-04, after `v0.18.0` discharged every closing condition of v1's plan,
+  and it is recorded on [#1514](https://github.com/scttfrdmn/burroughs/issues/1514).
+  - ADR 0161 supersedes ADR 0099, which gains a section saying so, with its body kept as written.
+  - `CLAUDE.md`'s *Current phase* and the README's status name v2, and the `v0.18.0` block's phase sentence gains a
+    marker.
+  - **No v2 artifact exists.** Contract §7's work needs its own plan on milestone 4 and a decision doc before any
+    code. v3's work stays ahead of the phase line, behind its gates. `v1.0.0` still waits for Scott's separate word
+    (ADR 0004).
+
 ## [0.18.0] - 2026-12-04
 *Implements contract v0.1.*
 
@@ -48,6 +61,12 @@ resolved on that premise, on Scott's stamp ([#13](https://github.com/scttfrdmn/b
 - C6 is green on main on the Linux, macOS and Windows lanes.
 
 **The phase line stays at v1 until Scott moves it.** This release does not move it.
+
+> **Superseded on 2026-12-04, after the cut, by [ADR
+> 0161](docs/decisions/0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md).**
+> Scott moved the phase line to v2 in session that day (#1514). The sentence above is left exactly as written. It
+> was true when the tag was cut, and the tag's copy is unchanged. *"This release does not move it"* stays true:
+> the release discharged the conditions, and Scott's word moved the line.
 
 The milestone's outcome witness is C6 ([#1479](https://github.com/scttfrdmn/burroughs/issues/1479)). threads012, a
 fork-built Go program with real threads, runs through `Start`. It is stopped and resumed while `_start` is inside its

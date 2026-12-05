@@ -74,3 +74,17 @@ whatever the answer, because the finding — that #534 holds no such ruling — 
 (Found on the chair's #938 review, in the sweep that also found eleven `Ratio-Class: ordered` trailers
 citing work items rather than approvals. Same shape, one level up: a citation that resolves, to
 something that is not an approval of the thing citing it.)
+
+## Superseded, 2026-12-04: the project is in the v2 stack-switching phase (ADR 0161)
+
+**This record is superseded** by
+[ADR 0161](0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md),
+as its own Consequences said a phase change would do. Scott moved the phase line from v1 to v2 in session on
+2026-12-04, after `v0.18.0` discharged every closing condition of v1's plan
+([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)), and it is recorded on
+[#1514](https://github.com/scttfrdmn/burroughs/issues/1514).
+
+The body above and its `Status:` are kept as written. It was true from 2026-10-08 to 2026-12-04, and the record
+shows what was decided and on what premise. The Consequences bullet about §4's litmus battery being *"not currently
+scheduled"* was overtaken before this supersession: the battery was rescheduled and completed in #1114, and
+`gate:threads` flipped on it (ADR 0106).
