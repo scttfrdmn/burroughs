@@ -69,6 +69,30 @@ func declineLanes() []declineLane {
 			(tag (param))
 			(func))`,
 		floor: 700,
+	}, {
+		// D1 (#1525, ADR 0163 (j)): the stack-switching gate is off by default and internal, so no
+		// flip is conditioned on this lane yet; it is here because the gate *admits* seven opcodes,
+		// and an admitted opcode reaching a decline arm is this control's defect whichever gate
+		// admits it. GC and exception handling are on with it, the lane the proposal's suite runs on,
+		// since `cont` is a GC-style defined type and the resume forms name tags.
+		name: "gate:stack-switching",
+		features: withGate(func(f *binary.Features) {
+			f.GC = true
+			f.ExceptionHandling = true
+			f.StackSwitching = true
+		}),
+		wat: `(module
+			(type (func))
+			(type (cont 0))
+			(memory 1 1 shared)
+			(table 1 funcref)
+			(global (mut i32) (i32.const 0))
+			(elem declare func 0)
+			(data "")
+			(tag (param))
+			(func))`,
+		// The gc lane's floor: this lane admits a superset of that one's opcodes.
+		floor: 700,
 	}}
 }
 

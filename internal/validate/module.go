@@ -302,18 +302,23 @@ func checkSubtype(m *binary.Module, scope, x int) error {
 		}
 	}
 	// `check_comptype c ct at`.
-	return checkCompType(scope, ct)
+	return checkCompType(m, scope, ct)
 }
 
 // checkCompType is `check_comptype` (valid.ml:150-159) — its three arms, each reducing to
-// `check_valtype` over the type references the form carries.
+// `check_valtype` over the type references the form carries, and the stack-switching pin's fourth.
 //
 // A struct's fields and an array's single field both go through `check_fieldtype` →
 // `check_storagetype`, whose `PackStorageT` arm is `()`: a packed i8/i16 width names no type, so it is
 // skipped here rather than being routed through a valtype it has no representation as (`StorageType`
 // keeps the wire's own storage-versus-value boundary, per 0021).
-func checkCompType(scope int, ct binary.CompType) error {
+//
+// The module is a parameter for the fourth arm alone, which is the first comptype rule to ask what
+// a reference *resolves to* rather than only whether it is in scope: see checkContType.
+func checkCompType(m *binary.Module, scope int, ct binary.CompType) error {
 	switch ct.Kind {
+	case binary.CompCont:
+		return checkContType(m, scope, ct.Cont)
 	case binary.CompFunc:
 		// `check_resulttype` over both halves, params first — the reference's order, and it is
 		// observable on a functype whose params and results are both unresolvable.
@@ -336,6 +341,34 @@ func checkCompType(scope int, ct binary.CompType) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// checkContType is the stack-switching pin's `check_comptype` arm for a continuation type (ADR
+// 0163 (g)), cited by symbol because that pin's validator is asserted by its fetch but not licensed
+// for line citations:
+//
+//	| ContT ut ->
+//	  let _ft = func_type c (idx_of_typeuse ut @@ at) in ()
+//
+// `func_type` is `type_ c x` and then the kind check, so the two refusals are `unknown type` for an
+// index past the group's scope and `non-function type N` for one that resolves to anything but a
+// function. The scope is the group's, as every comptype reference's is: `c` here is check_rectype's
+// `c'`, so `(type $ct (cont $ct))` resolves to itself, a continuation, and is the second refusal
+// (`cont.wast`'s `non-function type 0` row) rather than the first.
+//
+// **A new sentinel rather than funcType's**, whose kind check reports `type mismatch` and which ADR
+// 0032 records as an open disagreement with the reference's `non-function type`. That disagreement
+// had no witness in the core suite; this arm has two in `cont.wast`, both wanting the reference's
+// text, so this is where the reference's string is spelled. funcType itself is untouched: changing
+// a landed slice's message is not this slice's subject, and none of its call sites has a vector.
+func checkContType(m *binary.Module, scope int, idx uint32) error {
+	if uint64(idx) >= uint64(scope) {
+		return fmt.Errorf("%w %d (%d in scope)", ErrUnknownType, idx, scope)
+	}
+	if k := m.Types[idx].Kind; k != binary.CompFunc {
+		return fmt.Errorf("%w %d (a %s)", ErrNonFunctionType, idx, k)
 	}
 	return nil
 }

@@ -401,9 +401,12 @@ func TestTheSingleByteOpcodeSpaceIsFullyTyped(t *testing.T) {
 	// drains it.
 	got, named := singleByteDeclines()
 
+	// 192 → 199 when D1 (#1525, ADR 0163) released the stack-switching clause into `optable.go`:
+	// seven named rows, 0xe0-0xe6, each typed by `cont.go` in the same PR, so the emptiness below
+	// held across the move rather than being re-pointed at it.
 	const (
 		namedRowFloor = 150
-		namedRowExact = 192
+		namedRowExact = 199
 	)
 	if named < namedRowFloor {
 		t.Fatalf("walked only %d named single-byte rows, want ≥%d — the domain derivation stopped "+

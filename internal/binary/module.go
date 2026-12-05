@@ -96,14 +96,15 @@ type ValType struct {
 	idx uint32
 }
 
-// The twelve abstract heaptype forms' `kind` bytes.
+// The abstract heaptype forms' `kind` bytes: the core's twelve, and stack switching's two at the
+// end of the block.
 //
 // **Each derived from its own `sleb(7)` wire form by the same arithmetic `decodeHeapType` uses**
 // — `form & 0x7F` — rather than transcribed as a hex literal. That is the difference between two
 // places computing one fact from one number and two places agreeing by copy: the sleb form is the
 // spec's own value (decode.ml:602-620), it appears once per line here, and a reader can check the
 // line against the spec without knowing this type's packing. `TestHeapKindsAreWhatTheReaderProduces`
-// closes the loop from the other end, decoding all twelve forms and comparing.
+// closes the loop from the other end, decoding all fourteen forms and comparing.
 //
 // Exported because the subtype lattice is the *interpreter's* — `match_heaptype` (match.ml:76-105)
 // names these twelve forms explicitly and `ref.test`/`ref.cast` evaluate it — while the mapping from

@@ -138,12 +138,23 @@ func tagTypeAt(m *binary.Module, idx uint32) (binary.FuncType, error) {
 // The parameters are not checked here, and that is the reference's own asymmetry rather than an
 // omission: `func_type` has already resolved the type index, so an ill-formed parameter type is
 // `check_type`'s verdict on the type section and not this phase's.
+//
+// # The require is the core pin's, and the stack-switching pin drops it
+//
+// That pin's `check_tagtype` is the first two lines alone: a tag there is also a *suspension*
+// signature, whose results are what `suspend` returns when the continuation is resumed, so a tag
+// with results is legal (`validation_gc.wast`'s `(tag $t (result (ref func)))`). ADR 0163 (e)
+// carries the gate to this one rule as binary.Module.StackSwitching, set by the decoder from the
+// Features it decoded under, because this is the only rule the proposal *relaxes* rather than
+// adds — every other construct is refused at the decoder with the gate off, and a relaxation has no
+// construct to refuse. With the gate off the require stands, so `tag.wast`'s two rows keep their
+// verdict on the board.
 func checkTagType(m *binary.Module, typeIdx uint32) error {
 	ft, err := funcType(m, typeIdx)
 	if err != nil {
 		return err
 	}
-	if len(ft.Results) != 0 {
+	if len(ft.Results) != 0 && !m.StackSwitching {
 		return fmt.Errorf("%w: type %d returns %s", ErrNonEmptyTagResult, typeIdx, typeList(ft.Results))
 	}
 	return nil

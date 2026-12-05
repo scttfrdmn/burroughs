@@ -80,7 +80,12 @@ func TestEveryOperandPopIsFatalToItsArm(t *testing.T) {
 		// operands are resolved into a `sig` before the pop, exactly as `vecInstr` and `bulkInstr`
 		// resolve theirs. A slice adding a region and *not* moving this number by one would be a
 		// region whose operands are popped somewhere this control cannot see.
-		wantArms        = 63
+		//
+		// 63 → 68 for D1's stack-switching family (#1525, `cont.go`), which is not a region and so
+		// has no single arm: five sites, one per distinct operand shape — `contNew`, `contBind`,
+		// `suspend`, `switchInstr`, and `popContAndPush`, which the three resume forms share because
+		// their pops differ only in the types below the continuation.
+		wantArms        = 68
 		wantDelegations = 2 // popExpect and popExpectAll, each one line over popSeqExpect
 	)
 

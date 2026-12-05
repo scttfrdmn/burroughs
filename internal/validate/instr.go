@@ -257,6 +257,12 @@ func (v *validator) instr(i int, in binary.Instr) error {
 
 	case opTryTable:
 		return v.tryTable(i, in)
+
+	// D1 (#1525, ADR 0163 (g)): the stack-switching proposal's seven, in `cont.go`. They widen the
+	// single-byte space this switch covers from 192 named rows to 199, and the switch still covers
+	// all of it — `ref_test.go`'s emptiness control is the claim, re-based rather than renamed.
+	case opContNew, opContBind, opSuspend, opResume, opResumeThrow, opResumeThrowRef, opSwitch:
+		return v.contInstr(i, in)
 	}
 
 	// Not structural: the numeric, comparison, conversion and memory-access families, whose
