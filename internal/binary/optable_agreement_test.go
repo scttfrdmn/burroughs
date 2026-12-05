@@ -436,7 +436,18 @@ func TestImmBytesCitationsResolve(t *testing.T) {
 	// Per pin, not a total: a mapping with two pins in it and every citation aimed at one of
 	// them resolves perfectly and leaves the second file unread. That is the shape a total
 	// cannot express — the same argument censusRegionFloors makes one directory over.
+	//
+	// **A held pin is exempt, by the field and not by name** (testenv.RefPin.Held): no shipped table
+	// reads it, so no reader here can cite it yet. The stack-switching pin is held until D1 (#1525)
+	// adds the handler-vector reader, which is the immBytes entry that will cite it. The generators
+	// refuse to release a clause while the pin says held, so the exemption ends on the commit that
+	// releases it.
+	held := heldPinNames()
 	for name := range pins {
+		if reason, ok := held[name]; ok {
+			t.Logf("pin %q is held, so its decoder is not required to be cited: %s", name, reason)
+			continue
+		}
 		if cited[name] == 0 {
 			t.Errorf("no immBytes citation resolves against pin %q: its decoder is loaded and "+
 				"never read, so a wrong path for it would not fail this test", name)
@@ -454,6 +465,18 @@ func TestImmBytesCitationsResolve(t *testing.T) {
 // telling the two decode.ml authorities apart (see consultedClauses on why not the index or a
 // literal). Derived from refPins, so a third pin is in scope on arrival, and unlike
 // refDecodersML this keeps the key: a citation has to say *which*.
+// heldPinNames is every held pin (testenv.RefPin.Held), keyed by decodersByPinName's short name,
+// with its reason.
+func heldPinNames() map[string]string {
+	out := map[string]string{}
+	for _, pin := range testenv.RefPins() {
+		if pin.Held != "" {
+			out[strings.TrimSuffix(strings.TrimPrefix(pin.Dest, "third_party/"), "/")] = pin.Held
+		}
+	}
+	return out
+}
+
 func decodersByPinName() map[string]string {
 	out := map[string]string{}
 	for _, pin := range testenv.RefPins() {

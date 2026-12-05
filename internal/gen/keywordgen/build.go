@@ -45,9 +45,76 @@ func LexerFor(pin testenv.RefPin) (string, bool) {
 // Composing in the other direction deletes core clauses rather than adding proposal ones —
 // see Compose for the measurements.
 func BuildFromPins() (*Table, error) {
+	tab, _, err := compose(false)
+	return tab, err
+}
+
+// BuildWithHeld is BuildFromPins with every held clause composed after the shipped ones —
+// opcodegen.BuildWithHeld, one grammar over, and exported for the same consumer: opgen's join over
+// a held pin. No generator command calls it; the committed table is BuildFromPins'.
+func BuildWithHeld() (*Table, error) {
+	tab, held, err := compose(true)
+	if err != nil {
+		return nil, err
+	}
+	if held == 0 {
+		return nil, fmt.Errorf("%w: no clause is held, so a held build is the shipped build and a "+
+			"control comparing the two compares a table with itself", ErrVacuous)
+	}
+	return tab, nil
+}
+
+// clause is what one proposal pin's lexer is consulted for.
+type clause struct {
+	// keywords names the keywords this pin contributes (ComposeNamed). Nil means the difference
+	// rule (Compose), which is the threads pin's clause and is right for it — see Compose.
+	keywords []string
+	// held, when set, is why the clause is declared and not yet composed into the shipped table,
+	// naming the slice that composes it — opcodegen's clause.held, one grammar over, and checked
+	// the same way: TestHeldClausesComposeOverTheRealPins composes it on every run.
+	held string
+}
+
+// consultedClauses is the licence per proposal pin, keyed by the pin's `Dest` for opcodegen's
+// reason: it is the field that already tells the pins' same-named files apart.
+//
+// **Every pin after the base must have an entry**, which is opcodegen's rule adopted here when the
+// third pin arrived. While the pin set was {core, threads} the difference rule applied to whatever
+// lexer a pin licensed, and that was correct for the one pin it ever met; a pin with a newer
+// baseline would have been read through it without anyone choosing to. Declared, the threads
+// entry says the difference rule is its clause, and a fourth pin cannot arrive composed by a rule
+// written for the second.
+var consultedClauses = map[string]clause{
+	"third_party/spec-threads/": {},
+	// The 13 keywords the pin's lexer adds at f0b43ef, every one the proposal's: the two heap
+	// types and their abbreviations, the seven instructions, the handler clause's `on`, and the
+	// script command `assert_suspension`.
+	"third_party/spec-stack-switching/": {
+		keywords: []string{
+			"assert_suspension", "cont", "cont.bind", "cont.new", "contref", "nocont",
+			"nullcontref", "on", "resume", "resume_throw", "resume_throw_ref", "suspend", "switch",
+		},
+		// The text half ships with the decode half, for the decode half's reason one layer up:
+		// opcodegen holds 0xe0-0xe6 until D1, and these keywords lexing with no parser shape and no
+		// opcode behind them would change what the reader says about a module rather than what it
+		// can read — `unknown operator resume` becoming some later refusal, with nothing gained.
+		held: "D1 (#1525): the seven instructions' opcodes are held in opcodegen, and the text " +
+			"shapes for `cont` types and handler clauses are D1's",
+	},
+}
+
+// compose builds the table over the pin set, with the held clauses applied after the shipped
+// ones when withHeld is set, and returns how many held clauses it applied.
+//
+// One function for both, so the held composition a control runs is the shipped composition plus
+// the held clauses and nothing else — a separately written loop would be the control exercising a
+// copy of the path ([controls.md](../../../docs/laws/controls.md)).
+func compose(withHeld bool) (*Table, int, error) {
 	var (
-		tab  *Table
-		seen int
+		tab    *Table
+		seen   int
+		held   int
+		parked []func(*Table) (*Table, error)
 	)
 	for _, pin := range testenv.RefPins() {
 		path, ok := LexerFor(pin)
@@ -56,15 +123,40 @@ func BuildFromPins() (*Table, error) {
 		}
 		next, meta, err := extractPin(pin, path)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		seen++
 		if tab == nil {
+			seen++
 			tab = next.WithSource(meta)
 			continue
 		}
-		if tab, err = Compose(tab, next, meta); err != nil {
-			return nil, err
+		cl, licensed := consultedClauses[pin.Dest]
+		if !licensed {
+			return nil, 0, fmt.Errorf("%w: pin %s licenses a %s and has no entry in consultedClauses "+
+				"— a lexer composed by a rule nobody chose for it is the wholesale read; declare its "+
+				"clause, or drop the file from the pin's licence", ErrVacuous, pin.Dest, lexerPinSuffix)
+		}
+		// opcodegen.pinSources' agreement check, one generator over: testenv.RefPin.Held is what
+		// the controls outside the generators read.
+		if (cl.held != "") != (pin.Held != "") {
+			return nil, 0, fmt.Errorf("%w: pin %s is held=%t in refPins and its clause here is "+
+				"held=%t — release or hold both, in the same change", ErrVacuous, pin.Dest,
+				pin.Held != "", cl.held != "")
+		}
+		apply := func(base *Table) (*Table, error) {
+			if cl.keywords == nil {
+				return Compose(base, next, meta)
+			}
+			return ComposeNamed(base, next, meta, cl.keywords)
+		}
+		if cl.held != "" {
+			held++
+			parked = append(parked, apply)
+			continue
+		}
+		seen++
+		if tab, err = apply(tab); err != nil {
+			return nil, 0, err
 		}
 	}
 
@@ -74,12 +166,22 @@ func BuildFromPins() (*Table, error) {
 	// place. A `refPins` whose threads entry lost its lexer licence would compose one
 	// authority, emit a table 70 keywords short, and drift-check clean against a file
 	// regenerated the same way — the shape this package's Floor doc is about, one level up.
+	// Counted over *composed* pins, so a held pin cannot stand in for the threads pin.
 	if seen < 2 {
-		return nil, fmt.Errorf("%w: only %d pin licenses a %s, want >=2 (core and threads); a "+
-			"table built from one authority omits a tracked proposal's grammar and reads as "+
-			"complete", ErrVacuous, seen, lexerPinSuffix)
+		return nil, 0, fmt.Errorf("%w: only %d pin licenses a composed %s, want >=2 (core and "+
+			"threads); a table built from one authority omits a tracked proposal's grammar and reads "+
+			"as complete", ErrVacuous, seen, lexerPinSuffix)
 	}
-	return tab, nil
+	if !withHeld {
+		return tab, 0, nil
+	}
+	for _, apply := range parked {
+		var err error
+		if tab, err = apply(tab); err != nil {
+			return nil, 0, err
+		}
+	}
+	return tab, held, nil
 }
 
 // extractPin reads one pin's lexer at that pin's own revision.

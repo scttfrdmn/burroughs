@@ -730,7 +730,7 @@ func TestVacuityIsCaughtByTheNamedMechanism(t *testing.T) {
 func composeOverMutatedBase(tb testing.TB, base *Table) (*Table, error) {
 	tb.Helper()
 	requireEveryPinFetched(tb)
-	real_, overlays, err := pinSources()
+	real_, overlays, _, err := pinSources()
 	if err != nil {
 		tb.Fatalf("pinSources: %v", err)
 	}

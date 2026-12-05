@@ -90,6 +90,11 @@ var licensed = map[string]string{
 	// keywordgen's citation check and TestEverySkipSiteIsLicensed failed the build.
 	// Twice now the mechanism has caught an author who knew the rule.
 	"internal/testenv/testenv.go:RequireSuiteFile": "local dev on a clone without `make spec-tests`, revoked by BURROUGHS_NO_SKIP=1",
+	// A door for a corpus that sits inside the suite's checkout and is written by a different
+	// fetch (#1518): RequireProposal decides "not vendored" from the suite's count, which says
+	// nothing about a directory `make stack-switching-ref` copies in. Its own question, its own
+	// remedy, so its own line.
+	"internal/testenv/testenv.go:RequireFetchedProposal": "local dev on a clone without the owning pin's fetch (`make stack-switching-ref`), revoked by BURROUGHS_NO_SKIP=1",
 	// The fifth door (see the header): the first entry that is not an absent-corpus
 	// precondition, and the first that does not route through testenv. Two conditions under one
 	// key, because the inventory is keyed by *function* and both guards live in

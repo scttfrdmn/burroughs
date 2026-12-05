@@ -72,6 +72,8 @@ jobs:
         run: make spec-ref
       - name: vendor the threads reference
         run: make threads-ref
+      - name: vendor the stack-switching reference
+        run: make stack-switching-ref
 
       - name: build the test binary (${{ inputs.target }}, ${{ matrix.arm }})
         run: |

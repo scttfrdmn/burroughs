@@ -149,12 +149,23 @@ func plaininstrProduction(t *testing.T, path, src string) string {
 // `refPins` whose threads entry lost its parser licence would compose one authority, find the seven
 // atomic kinds missing from the reference, and report drift against a `plaininstrShapes` that is
 // right. That failure names the wrong subject, so it is caught here where the subject is the fetch.
+//
+// **A held pin is skipped, by the field and not by name** (testenv.RefPin.Held). The hand tables
+// these controls check are the grammar the shipped keyword and opcode tables can reach, and no
+// shipped table reads a held pin, so its arms are kinds the lexer cannot produce yet. The
+// stack-switching pin is held until D1 (#1525), whose text forms are the rows it will need. The
+// generators refuse to release a clause while the pin says held, so this skip ends on the commit
+// that releases it.
 func plaininstrAuthorities(t *testing.T) []plaininstrAuthority {
 	t.Helper()
 	var out []plaininstrAuthority
 	for _, pin := range testenv.RefPins() {
 		path, ok := opgen.ParserFor(pin)
 		if !ok {
+			continue
+		}
+		if pin.Held != "" {
+			t.Logf("%s is held, so its grammar is not composed here: %s", path, pin.Held)
 			continue
 		}
 		src := testenv.RequireSpecRef(t, path)

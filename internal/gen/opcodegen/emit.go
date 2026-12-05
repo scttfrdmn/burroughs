@@ -261,8 +261,18 @@ func overlayHeader(ovs []OverlayProvenance) string {
 		"// consultation is clause-scoped, never wholesale; a symmetric read of any of these\n" +
 		"// pins deletes shipped proposals their baselines predate):\n")
 	for _, ov := range ovs {
-		fmt.Fprintf(&b, "//\n//   region %#02x  %s\n//   authority   %s\n//   revision    %s\n//   licence     %s\n",
-			ov.Region, ov.Name, ov.Path, ov.SHA, ov.Clause)
+		fmt.Fprintf(&b, "//\n//   region %#02x  %s\n", ov.Region, ov.Name)
+		if len(ov.Arms) > 0 {
+			// A named-arm clause says which arms, so the header cannot read as a licence for the
+			// region: the region's other arms are the base's (Overlay.Arms).
+			codes := make([]string, len(ov.Arms))
+			for i, c := range ov.Arms {
+				codes[i] = fmt.Sprintf("%#02x", c)
+			}
+			fmt.Fprintf(&b, "//   arms        %s\n", strings.Join(codes, " "))
+		}
+		fmt.Fprintf(&b, "//   authority   %s\n//   revision    %s\n//   licence     %s\n",
+			ov.Path, ov.SHA, ov.Clause)
 	}
 	return b.String()
 }

@@ -257,6 +257,83 @@ func TestRequireProposal(t *testing.T) {
 	})
 }
 
+// TestRequireFetchedProposal watches the fetched-proposal door fail in each of the ways it can,
+// and pass in the one way it must, over built trees, as TestRequireProposal does.
+//
+// The arm that says why it exists is the first: a suite present at its pinned count with the
+// proposal's directory empty is a *missing fetch* here, licensed and naming its own make target,
+// where RequireProposal would call the same tree a corpus that disagrees.
+func TestRequireFetchedProposal(t *testing.T) {
+	const proposal = "stack-switching"
+	authority := testenv.StackSwitchingRefDecodeML
+
+	t.Run("an empty directory under a present suite is the owning fetch not run", func(t *testing.T) {
+		root := present(t)
+
+		t.Setenv(testenv.NoSkipEnv, "")
+		r := &recorder{TB: t}
+		if got := testenv.RequireFetchedProposal(r, root, proposal, authority, 4); got != nil {
+			t.Errorf("paths=%v over an absent proposal corpus", got)
+		}
+		if !r.skipped || r.failed {
+			t.Fatalf("absent proposal corpus with license intact: skipped=%v failed=%v", r.skipped, r.failed)
+		}
+		if !strings.Contains(r.msg, "make stack-switching-ref") {
+			t.Errorf("message %q does not name the owning pin's fetch: the suite's `make spec-tests` "+
+				"cannot write this directory", r.msg)
+		}
+
+		t.Setenv(testenv.NoSkipEnv, "1")
+		r = &recorder{TB: t}
+		testenv.RequireFetchedProposal(r, root, proposal, authority, 4)
+		if !r.failed || r.skipped {
+			t.Fatalf("absent proposal corpus with %s=1: skipped=%v failed=%v", testenv.NoSkipEnv, r.skipped, r.failed)
+		}
+	})
+
+	t.Run("the extent is exact and is never a skip", func(t *testing.T) {
+		for _, tc := range []struct{ have, want int }{{3, 4}, {5, 4}} {
+			root := proposalTree(t, proposal, tc.have)
+			for _, v := range []string{"", "1"} {
+				t.Setenv(testenv.NoSkipEnv, v)
+				r := &recorder{TB: t}
+				if got := testenv.RequireFetchedProposal(r, root, proposal, authority, tc.want); got != nil {
+					t.Errorf("%d files against a pin of %d returned %v", tc.have, tc.want, got)
+				}
+				if !r.failed || r.skipped {
+					t.Fatalf("%d files against a pin of %d with %s=%q: skipped=%v failed=%v, want a "+
+						"hard failure", tc.have, tc.want, testenv.NoSkipEnv, v, r.skipped, r.failed)
+				}
+			}
+		}
+	})
+
+	t.Run("an authority no pin licenses is a failure, not a skip", func(t *testing.T) {
+		t.Setenv(testenv.NoSkipEnv, "")
+		r := &recorder{TB: t}
+		testenv.RequireFetchedProposal(r, present(t), proposal, "third_party/nowhere/decode.ml", 4)
+		if !r.failed || r.skipped {
+			t.Fatalf("unregistered authority: skipped=%v failed=%v", r.skipped, r.failed)
+		}
+	})
+
+	t.Run("the exact extent passes, sorted, and a sidecar does not count", func(t *testing.T) {
+		root := proposalTree(t, proposal, 4, "._v0.wast")
+		for _, v := range []string{"", "1"} {
+			t.Setenv(testenv.NoSkipEnv, v)
+			r := &recorder{TB: t}
+			paths := testenv.RequireFetchedProposal(r, root, proposal, authority, 4)
+			if r.failed || r.skipped {
+				t.Fatalf("four vectors and a sidecar with %s=%q: skipped=%v failed=%v (%s)",
+					testenv.NoSkipEnv, v, r.skipped, r.failed, r.msg)
+			}
+			if len(paths) != 4 || !slices.IsSorted(paths) {
+				t.Fatalf("returned %v, want four sorted vectors", paths)
+			}
+		}
+	})
+}
+
 func TestSuiteFiles(t *testing.T) {
 	empty := t.TempDir()
 

@@ -175,6 +175,7 @@ jobs:
           make spec-tests
           make spec-ref
           make threads-ref
+          make stack-switching-ref
 
       - name: go test -race
         # `-race` needs cgo, and whether `windows-latest` ships a usable C compiler is a question for
@@ -335,6 +336,7 @@ jobs:
           make spec-tests
           make spec-ref
           make threads-ref
+          make stack-switching-ref
 
       - name: go test (the reservation path)
         # The whole module, so a defect in the commit shows wherever a guest touches memory, not only in the

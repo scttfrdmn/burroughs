@@ -199,6 +199,12 @@ type Authority struct {
 	// Scope is why this authority is consulted, in one clause, carried from the pin's `Why`.
 	// Present because *consultation is clause-scoped, never wholesale* — see keywordgen.Source.
 	Scope string
+	// Constructors, when non-nil, names the constructors this authority is consulted for, and
+	// only rows built from them are taken from it (narrowTo). Nil is the first-wins merge every
+	// authority had before the stack-switching pin, whose baseline is a newer core than the base:
+	// read that way it would supply nothing new today and, the day it diverged, re-source a core
+	// kind from a proposal pin by declaration order alone.
+	Constructors []string
 }
 
 // Source is one authority's contribution to a composed table: its provenance, plus how many
@@ -404,6 +410,11 @@ func ExtractFrom(auths []Authority, kws []Keyword, ops OpTable) (*Table, error) 
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", a.LexerPath, err)
 		}
+		if a.Constructors != nil {
+			if g, l, err = narrowTo(a, g, l, byGrammar, byLexer); err != nil {
+				return nil, err
+			}
+		}
 		pTag, lTag := gen.SourceTag(a.ParserPath), gen.SourceTag(a.LexerPath)
 		if pTag == lTag {
 			return nil, fmt.Errorf("%w: %s and %s share the tag %q, so a row's citation cannot say "+
@@ -563,6 +574,64 @@ func ExtractFrom(auths []Authority, kws []Keyword, ops OpTable) (*Table, error) 
 		return tab.Ambiguous[i].Operator < tab.Ambiguous[j].Operator
 	})
 	return tab, nil
+}
+
+// narrowTo applies a named-constructor clause (Authority.Constructors) to one authority's two
+// readings, before they are merged with the earlier authorities'.
+//
+// The clause is the join's form of opcodegen.Overlay.Arms, and it is checked in the same two
+// directions: every named constructor must be one this authority's files name (a clause citing a
+// constructor its files cannot supply consults nothing), and none may be one an earlier authority
+// already supplies. The second is the case the first-wins merge below would otherwise settle by
+// order — a kind both pins name is kept from the base and the overlay's copy dropped unread, which
+// is the right answer for a wholesale pin and no answer at all for a clause that *names* the
+// constructor: a name in the clause is a claim that this pin is its authority.
+func narrowTo(a Authority, g, l, byGrammar, byLexer map[string]named) (grammar, lexer map[string]named, err error) {
+	want := make(map[string]bool, len(a.Constructors))
+	for _, c := range a.Constructors {
+		if want[c] {
+			return nil, nil, fmt.Errorf("%w: the clause for %s names constructor %q twice",
+				ErrUnrecognized, a.ParserPath, c)
+		}
+		want[c] = true
+	}
+	earlier := map[string]named{}
+	for _, m := range []map[string]named{byGrammar, byLexer} {
+		for _, n := range m {
+			earlier[n.ctor] = n
+		}
+	}
+	found := map[string]bool{}
+	keep := func(in map[string]named) (map[string]named, error) {
+		out := map[string]named{}
+		for k, n := range in {
+			if !want[n.ctor] {
+				continue
+			}
+			if e, dup := earlier[n.ctor]; dup {
+				return nil, fmt.Errorf("%w: the clause for %s names constructor %q, which an earlier "+
+					"authority already supplies (%s:%d) — a named clause grafts what the base lacks",
+					ErrPartition, a.ParserPath, n.ctor, e.from, e.line)
+			}
+			found[n.ctor] = true
+			out[k] = n
+		}
+		return out, nil
+	}
+	if grammar, err = keep(g); err != nil {
+		return nil, nil, err
+	}
+	if lexer, err = keep(l); err != nil {
+		return nil, nil, err
+	}
+	for _, c := range a.Constructors {
+		if !found[c] {
+			return nil, nil, fmt.Errorf("%w: the clause for %s and %s names constructor %q, which "+
+				"neither file names — the clause cites a constructor its authority cannot supply",
+				ErrUnrecognized, a.ParserPath, a.LexerPath, c)
+		}
+	}
+	return grammar, lexer, nil
 }
 
 // named is a constructor and where it was read from.

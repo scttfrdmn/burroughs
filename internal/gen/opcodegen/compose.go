@@ -43,6 +43,25 @@ type Overlay struct {
 	// consulted for two clauses declares two overlays, so that each carries its own
 	// citation and each is checked separately.
 	Region byte
+	// Arms, when non-empty, narrows the clause from the whole region to these codes within it,
+	// and **inverts which side must declare the region**: a whole-region clause grafts a region
+	// the base lacks, a named-arm clause grafts single arms into a region the base already
+	// declares, refusing any code the base already has an arm for.
+	//
+	// # Why a second clause shape rather than a wider first one
+	//
+	// The stack-switching pin's seven instructions are 0xe0-0xe6, single-byte opcodes in region
+	// 0x00 — the core pin's own region, so the whole-region rule refuses the overlay outright,
+	// correctly: grafting region 0x00 from that pin would re-source every core single-byte arm
+	// from a revision nobody bumped the core to. Measured at f0b43ef, that pin's decode.ml yields
+	// every single-byte arm bdd7164's does, with identical mnemonics and immediates, plus the
+	// seven; agreement today is exactly what makes a wholesale read invisible the day it stops
+	// agreeing. So the clause names the arms it is consulted for, and both directions are
+	// checked: every named code must be an arm in the overlay (a clause citing an arm the file
+	// does not have is consulting nothing), and none may be an arm in the base — illegal arms
+	// included, since an `illegal` arm is the authority's own answer for that byte (Arm.Illegal)
+	// and a graft over it would be a second authority overruling the first.
+	Arms []uint32
 	// Clause cites where the licence is written down.
 	Clause string
 	// Table is the overlay pin's own extraction.
@@ -80,6 +99,12 @@ func Compose(base *Table, overlays ...Overlay) (*Table, error) {
 	for _, ov := range overlays {
 		if ov.Table == nil {
 			return nil, fmt.Errorf("%w: overlay %q has no table", ErrCompose, ov.Name)
+		}
+		if len(ov.Arms) > 0 {
+			if err := graftArms(out, ov); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if slices.Contains(out.Regions, ov.Region) {
 			return nil, fmt.Errorf("%w: overlay %q is consulted for region %#02x, which the base "+
@@ -151,6 +176,63 @@ func Compose(base *Table, overlays ...Overlay) (*Table, error) {
 	return out, nil
 }
 
+// graftArms applies one named-arm clause (Overlay.Arms) to the table being composed.
+//
+// It runs against `out` rather than the original base, so a second named-arm overlay sees the
+// first one's grafts as base arms and a collision between two proposals is refused rather than
+// last-wins. The region's reader and its floor are the base's and stay so: a named-arm clause
+// adds rows to a region, it does not re-declare it, which is also why no escape arm crosses.
+func graftArms(out *Table, ov Overlay) error {
+	if !slices.Contains(out.Regions, ov.Region) {
+		return fmt.Errorf("%w: overlay %q names arms of region %#02x, which the base does not "+
+			"declare — a named-arm clause adds rows to a region the base owns; a region the base "+
+			"lacks is a whole-region clause, with its escape arm and its floor (%s)",
+			ErrCompose, ov.Name, ov.Region, ov.Clause)
+	}
+	have := map[uint32]Arm{}
+	for _, a := range out.Arms {
+		if a.Prefix == ov.Region {
+			have[a.Code] = a
+		}
+	}
+	theirs := map[uint32]Arm{}
+	for _, a := range ov.Table.Arms {
+		if a.Prefix == ov.Region {
+			theirs[a.Code] = a
+		}
+	}
+	seen := map[uint32]bool{}
+	for _, code := range ov.Arms {
+		if seen[code] {
+			return fmt.Errorf("%w: overlay %q names arm %#02x/%#x twice", ErrCompose, ov.Name,
+				ov.Region, code)
+		}
+		seen[code] = true
+		if b, collides := have[code]; collides {
+			what := b.Mnemonic
+			if b.Illegal {
+				what = "an explicit `illegal` arm"
+			}
+			return fmt.Errorf("%w: overlay %q names arm %#02x/%#x, which the base already has "+
+				"(%s at %s:%d) — a named-arm clause grafts what the base lacks, and an arm on both "+
+				"sides is two authorities answering for one byte with nothing to say which wins (%s)",
+				ErrCompose, ov.Name, ov.Region, code, what, b.Path, b.Line, ov.Clause)
+		}
+		a, held := theirs[code]
+		if !held {
+			return fmt.Errorf("%w: overlay %q names arm %#02x/%#x, which %s at %s does not have — "+
+				"the clause cites an arm the file it was read from cannot supply (%s)",
+				ErrCompose, ov.Name, ov.Region, code, ov.Path, ov.SHA, ov.Clause)
+		}
+		out.Arms = append(out.Arms, a)
+	}
+	out.Overlays = append(out.Overlays, OverlayProvenance{
+		Name: ov.Name, Path: ov.Path, SHA: ov.SHA, Region: ov.Region,
+		Arms: slices.Clone(ov.Arms), Clause: ov.Clause,
+	})
+	return nil
+}
+
 // Authority is the decoder that defined each region, repo-relative and keyed by prefix.
 //
 // # Why this is data and not only a header comment
@@ -172,6 +254,12 @@ func (t *Table) Authority() map[byte]string {
 		out[p] = t.SourcePath
 	}
 	for _, ov := range t.Overlays {
+		// A named-arm clause does not move its region's authority: the region is the base's and
+		// so is every arm in it the clause did not name. The grafted arms carry their own file in
+		// Arm.Path, which is what the emitted `refPath` field is for.
+		if len(ov.Arms) > 0 {
+			continue
+		}
 		out[ov.Region] = ov.Path
 	}
 	return out
