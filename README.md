@@ -102,13 +102,16 @@ it does not show.
 
 ## Status
 
-*Written against `v0.17.0`.*
+*Written against `v0.18.0`.*
 
-- **The threads phase**, v1 (decision 0099). The MVP core suite is green.
+- **The threads phase**, v1 (decision 0099). The MVP core suite is green. v1's closing conditions are discharged in
+  `v0.18.0`, and the phase line moves when Scott moves it.
 - **On by default:** threads, SIMD, relaxed SIMD, extended constant expressions, tail calls, multi-memory, memory64,
   and the component model. Exception handling and GC stay off.
 - **WASI preview 1** runs, with explicit preopens and no default grant. A guest can start its own threads on that
-  path.
+  path. A host that starts the program with `WASIP1Config.Start` can join, fault-check, stop, resume and close
+  them through the handle it returns. `WASIP1Config.Run` and `burroughs run` end on the first trap of a
+  thread the guest started.
 - **WASI 0.3** is served to a component: `wasi:cli`, `wasi:clocks`, `wasi:random`, `wasi:filesystem`, `wasi:sockets`
   TCP, UDP and name lookup, and `wasi:http` outgoing and incoming. Each grant is denied unless given: a directory with
   `--dir` (read-only) or `--scratch` (writable), the network with `--inherit-network` (TCP and UDP) or
@@ -123,8 +126,7 @@ it does not show.
 - **WASI 0.3 across more than one thread** is behind `gate:cm-shared-memory`, off by default
   (`BURROUGHS_CM_SHARED_MEMORY=1`). With it on, a fork-built Go program at GOMAXPROCS 4 runs inside a component on
   four agents at once, and its output matches stock Go's byte for byte. It is a Burroughs-only extension: the
-  Canonical ABI requires an unshared canonical memory, so no other engine accepts such a component. It does not run
-  on Windows ([#1165](https://github.com/scttfrdmn/burroughs/issues/1165)).
+  Canonical ABI requires an unshared canonical memory, so no other engine accepts such a component.
 - **Platforms:** 64-bit Linux and macOS are built and tested. Windows is measured and unsupported: a non-gating lane
   runs the suite, and each recurring failure is mapped to an open issue in the
   [triage map](.github/windows-triage.tsv).
