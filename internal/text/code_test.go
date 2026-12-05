@@ -370,10 +370,15 @@ func TestSelectOpcodesMatchTheDecodersOpinion(t *testing.T) {
 //
 // **`idxLookupKinds`' comment cited this test before it existed**, same class and same finder as
 // `opEnd`'s above.
+//
+// # Composed over the pin set, base-wins, since D1
+//
+// This read the core pin's `plaininstr` alone until D1 (#1525) gave `idxLookupKinds` rows from the
+// stack-switching pin — `cont.new`, `cont.bind`, `suspend`, `switch` — which a core-only reader
+// reports as rows "passing no lookup category in any arm": the control calling the table drifted
+// for an authority outside its domain. It now walks `plaininstrAuthorities`, `positionalLookups`'
+// composition, so the two controls over this one production read the same set of grammars.
 func TestIdxLookupKindsMatchTheReference(t *testing.T) {
-	src := testenv.RequireSpecRef(t, testenv.RefParserMLY)
-	body := productionBody(t, src, "plaininstr")
-
 	// The category as the reference spells it, in an action. Note `type_`: OCaml reserves `type`, so
 	// the reference's identifier carries the underscore, and the alternation is written out and
 	// `\b`-anchored rather than being a general `c (\w+)` — a loose pattern would match `c x` in some
@@ -391,25 +396,33 @@ func TestIdxLookupKindsMatchTheReference(t *testing.T) {
 	// when the table is right. Two rows out of 47, and both of them the ones the table's comment
 	// exists to warn about: the arm order in the file is not the disambiguation order.
 	perKind := map[keywordKind][][]string{}
+	owner := map[keywordKind]string{}
 	arms := 0
-	for chunk := range strings.SplitSeq(body, "\n  | ") {
-		fields := strings.Fields(chunk)
-		if len(fields) == 0 {
-			continue
+	for _, auth := range plaininstrAuthorities(t) {
+		body := productionBody(t, auth.src, auth.production)
+		for chunk := range strings.SplitSeq(body, "\n  | ") {
+			fields := strings.Fields(chunk)
+			if len(fields) == 0 {
+				continue
+			}
+			kind := keywordKind(fields[0])
+			if kind != keywordKind(strings.ToUpper(string(kind))) {
+				continue // a lowercase leader is a nonterminal, not a mnemonic arm
+			}
+			if prev, claimed := owner[kind]; claimed && prev != auth.path {
+				continue // base-wins, positionalLookups' rule and for its reason
+			}
+			owner[kind] = auth.path
+			cats := []string{}
+			for _, m := range reCategory.FindAllStringSubmatch(chunk, -1) {
+				cats = append(cats, m[1])
+			}
+			if len(cats) == 0 {
+				continue // an arm passing no category: no immediate, or a non-idx one
+			}
+			arms++
+			perKind[kind] = append(perKind[kind], cats)
 		}
-		kind := keywordKind(fields[0])
-		if kind != keywordKind(strings.ToUpper(string(kind))) {
-			continue // a lowercase leader is a nonterminal, not a mnemonic arm
-		}
-		cats := []string{}
-		for _, m := range reCategory.FindAllStringSubmatch(chunk, -1) {
-			cats = append(cats, m[1])
-		}
-		if len(cats) == 0 {
-			continue // an arm passing no category: no immediate, or a non-idx one
-		}
-		arms++
-		perKind[kind] = append(perKind[kind], cats)
 	}
 
 	// Vacuity, per partition rather than one total: arms *and* kinds, because a reader that stopped

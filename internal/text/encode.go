@@ -140,10 +140,22 @@ const (
 // vector that forces the signedness, and its `-0x21`/`-0x22` case arms are the already-merged
 // decoder-side authority these three bytes are verified against). Written as bytes because that
 // is what a minimal sleb(7) of each negative form is.
+//
+// tagCont is the stack-switching pin's fourth, 0x5d/-0x23 (`ContT ut -> s7 (-0x23); typeuse s33
+// ut`, spec-stack-switching/encode.ml:181), verified against decodeCompType's gated `-0x23` arm.
 const (
 	tagFunc   byte = 0x60
 	tagStruct byte = 0x5f
 	tagArray  byte = 0x5e
+	tagCont   byte = 0x5d
+)
+
+// onLabelByte and onSwitchByte are a resume handler clause's two leading bytes, `on_clause`'s arms
+// in the stack-switching pin's encode.ml, taken from the decoder's own constants so the writer and
+// the reader cannot disagree (resumeInstr; binary.HandlerKind).
+const (
+	onLabelByte  = byte(binary.OnLabel)
+	onSwitchByte = byte(binary.OnSwitch)
 )
 
 // tagSubNoFinal and tagSubFinal are `subtype`'s two explicit wrapper forms — 0x50/-0x30 (may be
@@ -651,6 +663,15 @@ func (p *parser) encodableOrErr() error {
 						i, j, f.storage.val)
 				}
 			}
+		case compCont:
+			// A continuation type is one type index and always encodable — unless its signature was
+			// written inline, which `conttype` reads and this refuses: interning it would move every
+			// later type index, and the pin's grammar marks the bare-params arm as broken (D1,
+			// ADR 0163 (h); see conttype).
+			if ct.contInline {
+				return fmt.Errorf("cannot yet encode type %d: a continuation type written with an "+
+					"inline signature rather than a type index (#1525)", i)
+			}
 		}
 	}
 	return nil
@@ -757,6 +778,10 @@ func (p *parser) subType(w *writer, x uint32) {
 		// Exactly one field, per arraytype's own arity (comptype parses it that way, and
 		// `resolveFields` never changes a slice's length) — bare, no count.
 		w.fieldType(ct.fields[0])
+	case compCont:
+		// `typeuse s33`, the same signed form a heap type's index takes.
+		w.byte1(tagCont)
+		w.bytes(typeuseIdxBytes(ct.cont))
 	}
 }
 
@@ -1399,6 +1424,9 @@ var absoluteHeaptypeBytes = func() map[keywordKind]byte {
 		kwNoexn:    0x74,       // -0x0c
 		kwExtern:   externByte, // -0x11
 		kwNoextern: 0x72,       // -0x0e
+		// The stack-switching pin's two (D1, ADR 0163 (h)), from its own encode.ml.
+		kwCont:   0x68, // -0x18
+		kwNocont: 0x75, // -0x0b
 	}
 }()
 

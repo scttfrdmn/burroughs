@@ -153,9 +153,8 @@ func plaininstrProduction(t *testing.T, path, src string) string {
 // **A held pin is skipped, by the field and not by name** (testenv.RefPin.Held). The hand tables
 // these controls check are the grammar the shipped keyword and opcode tables can reach, and no
 // shipped table reads a held pin, so its arms are kinds the lexer cannot produce yet. The
-// stack-switching pin is held until D1 (#1525), whose text forms are the rows it will need. The
-// generators refuse to release a clause while the pin says held, so this skip ends on the commit
-// that releases it.
+// stack-switching pin was held until D1 (#1525) released it with the text forms it needed, so the
+// skip is vacuous today and is kept for the next pin that lands before its tables.
 func plaininstrAuthorities(t *testing.T) []plaininstrAuthority {
 	t.Helper()
 	var out []plaininstrAuthority
@@ -612,41 +611,56 @@ func TestPlaininstrShapesMatchTheReference(t *testing.T) {
 // Vacuity: `expr1` has ten arms at bdd7164, and a comparison against an empty set agrees perfectly.
 // A reader that stopped working — a renamed production, a changed indentation — yields no arms, and
 // every loop below then passes by asking nothing. The floor is the control on the control.
+//
+// **Composed over every pin's grammar since D1 (#1525).** `resume`, `resume_throw` and
+// `resume_throw_ref` lead expr1 arms only in the stack-switching pin, so a core-only reading calls
+// them too wide. The leaders are the union, because a leader is a yes/no fact with nothing to
+// disagree on. The threads pin's expr1 is an older subset of the core's, spelled over
+// `plain_instr`, so each pin's flat-instruction arm is recognised by its own production name. The
+// floors stay on the core pin's reading, which is the one they were measured against.
 func TestExpr1LeadersMatchTheReference(t *testing.T) {
-	src := testenv.RequireSpecRef(t, testenv.RefParserMLY)
-	arms := productionArms(t, src, "expr1")
-
-	// 10 arms at bdd7164: `plaininstr expr_list`, SELECT, CALL_INDIRECT ×2, RETURN_CALL_INDIRECT ×2,
-	// BLOCK, LOOP, IF, TRY_TABLE. A floor rather than an equality, so an arm added upstream fails
-	// the direction checks below with a real message instead of failing here with a count.
-	if len(arms) < 8 {
-		t.Fatalf("extracted %d expr1 arms, want >=8 (10 at bdd7164); the extractor is not reading "+
-			"the production and every check below would agree with an empty set", len(arms))
-	}
-
-	// The reference's leaders, minus the one lowercase (nonterminal) arm — `plaininstr expr_list`,
-	// whose leaders are the mnemonics shapeOf already answers.
 	refLeaders := map[keywordKind]bool{}
-	sawPlaininstr := false
-	for _, arm := range arms {
-		leader := strings.Fields(arm)[0]
-		if leader == "plaininstr" {
-			sawPlaininstr = true
-			continue
+	for i, auth := range plaininstrAuthorities(t) {
+		arms := productionArms(t, auth.src, "expr1")
+		if i == 0 {
+			// 10 arms at bdd7164: `plaininstr expr_list`, SELECT, CALL_INDIRECT ×2,
+			// RETURN_CALL_INDIRECT ×2, BLOCK, LOOP, IF, TRY_TABLE. A floor rather than an equality, so
+			// an arm added upstream fails the direction checks below with a real message instead of
+			// failing here with a count.
+			if len(arms) < 8 {
+				t.Fatalf("extracted %d expr1 arms from %s, want >=8 (10 at bdd7164); the extractor is "+
+					"not reading the production and every check below would agree with an empty set",
+					len(arms), auth.path)
+			}
 		}
-		if leader != strings.ToUpper(leader) {
-			t.Errorf("expr1 has an arm led by the nonterminal %q, which this control does not "+
-				"model; startsInstruction cannot answer for a production it has not read", leader)
-			continue
+
+		// The reference's leaders, minus the one lowercase (nonterminal) arm — `plaininstr
+		// expr_list`, whose leaders are the mnemonics shapeOf already answers.
+		sawPlaininstr := false
+		leaders := 0
+		for _, arm := range arms {
+			leader := strings.Fields(arm)[0]
+			if leader == auth.production {
+				sawPlaininstr = true
+				continue
+			}
+			if leader != strings.ToUpper(leader) {
+				t.Errorf("%s's expr1 has an arm led by the nonterminal %q, which this control does "+
+					"not model; startsInstruction cannot answer for a production it has not read",
+					auth.path, leader)
+				continue
+			}
+			refLeaders[keywordKind(leader)] = true
+			leaders++
 		}
-		refLeaders[keywordKind(leader)] = true
-	}
-	if !sawPlaininstr {
-		t.Error("expr1 no longer has a `plaininstr expr_list` arm; startsInstruction's whole " +
-			"first branch — shapeOf's domain — rests on that arm existing")
-	}
-	if len(refLeaders) < 5 {
-		t.Fatalf("only %d non-plaininstr leaders extracted, want >=5 (7 at bdd7164)", len(refLeaders))
+		if !sawPlaininstr {
+			t.Errorf("%s's expr1 no longer has a `%s expr_list` arm; startsInstruction's whole "+
+				"first branch — shapeOf's domain — rests on that arm existing", auth.path, auth.production)
+		}
+		if i == 0 && leaders < 5 {
+			t.Fatalf("only %d non-plaininstr leaders extracted from %s, want >=5 (7 at bdd7164)",
+				leaders, auth.path)
+		}
 	}
 
 	for kind := range refLeaders {

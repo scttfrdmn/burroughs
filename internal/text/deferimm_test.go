@@ -74,9 +74,19 @@ import (
 // index 00→01 was rejected (`expected (ref $type), found anyref`). A leg that cannot fail is not a
 // leg, so that is the part that had to be watched rather than argued
 // (`docs/laws/controls.md`, "a control isn't born until it's watched die").
+//
+// **A third authority, [authorityWasmTools], for the one stack-switching row (D1, #1525).** The
+// pinned wabt reads no `cont` type and no `resume`, so neither of the two above can produce the
+// image. `wasm-tools parse`, with `strip -a` to drop the name section it emits, writes a byte
+// image this package did not produce. Both field orders gave the same bytes, and
+// `wasm-tools validate --features all` accepts them. The row has a decoy tag at index 0, so a
+// clause tag resolved one slot off is a different module. That mutant (clause tag 01→00) was
+// refused: `type mismatch between tag type and label type`. The row asserts byte-identity, like the
+// wabt rows.
 const (
-	authorityWabt     = "wabt 1.0.41, wat2wasm --enable-all"
-	authorityWasmtime = "wasmtime 47.0.3, run --invoke f == 7"
+	authorityWabt      = "wabt 1.0.41, wat2wasm --enable-all"
+	authorityWasmtime  = "wasmtime 47.0.3, run --invoke f == 7"
+	authorityWasmTools = "wasm-tools 1.258.0, parse | strip -a"
 )
 
 // deferredImmRow is one index space's use-before-definition module, written both ways.
@@ -180,6 +190,15 @@ var deferredImmRows = []deferredImmRow{{
 	useFirst:  `(module (func (export "f") (result i32) (struct.get $s 0 (block $l (result (ref $s)) (br_on_cast $l anyref (ref $s) (struct.new $s (i32.const 7))) (unreachable)))) (type $s (struct (field i32))))`,
 	wantHex:   "0061736d010000000109025f017f006000017f03020101070501016600000a180116000264004107fb0000fb1801006e00000bfb0200000b",
 	authority: authorityWasmtime,
+}, {
+	// `resume`'s handler clause, where the tag index sits between the clause's kind byte and its
+	// label, so a symbolic tag defers the whole clause (handlerClauses' shape, in resumeInstr).
+	name:      "resume clause tag",
+	site:      "resumeInstr",
+	declFirst: `(module (type $f (func)) (type $k (cont $f)) (tag $u (param i32)) (tag $t) (func (param $c (ref $k)) (drop (block $h (result (ref $k)) (resume $k (on $t $h) (local.get $c)) (unreachable)))))`,
+	useFirst:  `(module (type $f (func)) (type $k (cont $f)) (tag $u (param i32)) (func (param $c (ref $k)) (drop (block $h (result (ref $k)) (resume $k (on $t $h) (local.get $c)) (unreachable)))) (tag $t))`,
+	wantHex:   "0061736d01000000010f046000005d0060017f006001640100030201030d0502000200000a120110000264012000e30101000100000b1a0b",
+	authority: authorityWasmTools,
 }}
 
 // TestDeferredImmediatesSurviveEitherFieldOrder runs both legs over every row.
@@ -187,8 +206,8 @@ func TestDeferredImmediatesSurviveEitherFieldOrder(t *testing.T) {
 	// The exact row count, not a floor. A floor catches a deleted file and nothing smaller, and
 	// what would go wrong here is one row quietly dropped while the rest keep the test green
 	// (`docs/laws/evidence-and-instruments.md`, floors bound the catastrophic case only).
-	if got := len(deferredImmRows); got != 11 {
-		t.Fatalf("row count %d, want 11 — a row was added or dropped without moving this bound", got)
+	if got := len(deferredImmRows); got != 12 {
+		t.Fatalf("row count %d, want 12 — a row was added or dropped without moving this bound", got)
 	}
 	for _, row := range deferredImmRows {
 		t.Run(row.name, func(t *testing.T) {
@@ -334,11 +353,12 @@ func TestDeferredImmediateSitesAreAllNamed(t *testing.T) {
 	// `retainIdxIn` holds two, the locals-offset arm and the eight-space arm, and a third added
 	// inside it would leave the function count untouched. The row table distinguishes the two arms
 	// where the scan cannot, so the site count is what stands in for that granularity.
-	if len(found) != 5 {
-		t.Fatalf("found %d deferring functions %v, want 5 — either a deferral site moved or this scan stopped seeing them", len(found), found)
+	// Six functions and seven deferrals since D1 (#1525): resumeInstr's handler clause joined.
+	if len(found) != 6 {
+		t.Fatalf("found %d deferring functions %v, want 6 — either a deferral site moved or this scan stopped seeing them", len(found), found)
 	}
-	if sites != 6 {
-		t.Errorf("found %d deferrals across %v, want 6 — a deferral was added or removed inside a function that already had one", sites, found)
+	if sites != 7 {
+		t.Errorf("found %d deferrals across %v, want 7 — a deferral was added or removed inside a function that already had one", sites, found)
 	}
 	for _, site := range found {
 		if !named[site] {

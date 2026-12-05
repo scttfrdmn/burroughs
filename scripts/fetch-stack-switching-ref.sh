@@ -89,8 +89,10 @@ fi
 # syntax/mnemonics.ml joined with D1 (#1525): the const-legality join reads the seven arms'
 # constructors from it. valid/valid.ml and valid/match.ml joined in the same change as extras, the
 # authority ADR 0163 (g) took the typing rules from, so the files those rules cite are checked
-# present on every fetch.
+# present on every fetch. binary/encode.ml joined with D1's text half: the heap type bytes for
+# `cont` and `nocont` are checked against it.
 authorities='interpreter/binary/decode.ml
+interpreter/binary/encode.ml
 interpreter/text/lexer.mll
 interpreter/text/parser.mly
 interpreter/syntax/mnemonics.ml

@@ -636,6 +636,11 @@ const (
 	// const-legality join, which resolves each arm through its own pin's table, first had to answer
 	// for them; threadsRefFloors' operators.ml paragraph is the same step one pin over.
 	StackSwitchingRefMnemonicsML = "third_party/spec-stack-switching/interpreter/syntax/mnemonics.ml"
+	// StackSwitchingRefEncodeML is its encoder, licensed by D1 (#1525, ADR 0163 (h)) for the two heap
+	// type bytes the text encoder writes and the core pin's encoder has no arm for — `ContHT` and
+	// `NoContHT` — so `absoluteHeaptypeBytes` is machine-checked against an authority for all
+	// fourteen rows rather than for the core's twelve.
+	StackSwitchingRefEncodeML = "third_party/spec-stack-switching/interpreter/binary/encode.ml"
 )
 
 // Floors for the stack-switching pin, each stating the file's size at f0b43ef beside it — their own
@@ -649,12 +654,15 @@ const (
 	MinStackSwitchingRefParserBytes = 35000
 	// MinStackSwitchingRefMnemonicsBytes is the floor for its mnemonics.ml, 28703 bytes at f0b43ef.
 	MinStackSwitchingRefMnemonicsBytes = 18000
+	// MinStackSwitchingRefEncodeBytes is the floor for its encode.ml, 46127 bytes at f0b43ef.
+	MinStackSwitchingRefEncodeBytes = 28000
 )
 
 // stackSwitchingRefFloors is the size floor per file of the stack-switching pin.
 //
-// Four entries: the three grammar files the generators' named-arm clauses read, and since D1
-// (#1525) the constructor table the const-legality join reads for the arms those clauses ship. The
+// Five entries: the three grammar files the generators' named-arm clauses read, and since D1
+// (#1525) the constructor table the const-legality join reads for the arms those clauses ship and
+// the encoder the text package's heap type bytes are checked against. The
 // proposal document (`proposals/stack-switching/Explainer.md`) and the four vectors are fetched and
 // asserted by the script but are not licensed here: the document is reached through
 // RequireProposalDoc, as every gatemap citation target is, and the vectors through
@@ -666,6 +674,7 @@ var stackSwitchingRefFloors = map[string]int{
 	StackSwitchingRefLexerMLL:    MinStackSwitchingRefLexerBytes,
 	StackSwitchingRefParserMLY:   MinStackSwitchingRefParserBytes,
 	StackSwitchingRefMnemonicsML: MinStackSwitchingRefMnemonicsBytes,
+	StackSwitchingRefEncodeML:    MinStackSwitchingRefEncodeBytes,
 }
 
 // coreRefFloors is the size floor per file of the **core** pin, keyed by the path

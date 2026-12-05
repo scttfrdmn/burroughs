@@ -195,6 +195,9 @@ const (
 	compFunc compKind = iota
 	compStruct
 	compArray
+	// compCont is the stack-switching pin's `(cont $ft)` (D1, ADR 0163 (h)), mirroring
+	// `binary.CompCont`. Its content is one type reference, `compType.cont`.
+	compCont
 )
 
 // storageType is a fieldtype's storage, unresolved (parser.mly:404-406): a value type, or one of
@@ -265,6 +268,13 @@ type compType struct {
 	fieldNames map[string]uint32
 	final      bool
 	supertypes []idxRef
+
+	// cont is a continuation type's function type reference, unresolved, meaningful only when
+	// `kind` is `compCont` — the `supertypes` convention, since `(cont $ft)` may name a type defined
+	// later in its rec group. contInline marks a conttype written with an inline signature, which
+	// `conttype` reads and `encodableOrErr` refuses (see conttype for why).
+	cont       idxRef
+	contInline bool
 }
 
 // recExtent is one `rectype` field's extent in the explicit type space: the index of its first
@@ -847,6 +857,11 @@ type resolvedComp struct {
 	// through), final unchanged — there is nothing to resolve in a bool.
 	final      bool
 	supertypes []uint32
+
+	// cont and contInline are compType's, resolved: the function type index a `compCont` names,
+	// and whether it was written with an inline signature, in which case `cont` was not resolved.
+	cont       uint32
+	contInline bool
 }
 
 // defineType records an explicit type definition's content at its index.
@@ -1228,6 +1243,16 @@ func (c *context) runDeferred() error {
 			c.typeCtx = append(c.typeCtx, resolvedComp{
 				kind: ct.kind, fields: fields, final: ct.final, supertypes: supertypes,
 			})
+		case compCont:
+			rc := resolvedComp{kind: compCont, final: ct.final, supertypes: supertypes, contInline: ct.contInline}
+			if !ct.contInline {
+				idx, err := c.resolveTypeIdx(ct.cont)
+				if err != nil {
+					return err
+				}
+				rc.cont = idx
+			}
+			c.typeCtx = append(c.typeCtx, rc)
 		}
 	}
 	// Indexed rather than ranged: an operation may append an implicit type, and while nothing
