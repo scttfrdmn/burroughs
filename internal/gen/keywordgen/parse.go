@@ -258,6 +258,89 @@ func Compose(base, overlay *Table, overlayMeta Source) (*Table, error) {
 	return t, nil
 }
 
+// ComposeNamed widens base with exactly the named keywords from overlay, and is Compose's
+// clause-scoped sibling: the named-arm clause opcodegen.Overlay.Arms states for decode.ml, one
+// grammar over.
+//
+// # Why the difference rule is not enough for the third pin
+//
+// Compose takes every keyword the base lacks, which is right for the threads pin because the
+// difference *is* its clause: the 70 keywords it adds are its own, and it holds none of core's
+// later ones. The stack-switching pin inverts that. It branched from a newer core, so at f0b43ef
+// its lexer holds every one of core's 589 keywords with the same kinds, plus 13. The 13 are all
+// the proposal's, but that is a measurement: nothing in the difference rule tells a keyword the
+// proposal adds from one a newer core added, so the day the fork carries a core keyword our core
+// pin lacks, the difference rule ships it sourced from a proposal pin and nothing in the
+// composition says so. So the clause names its keywords, and both directions are checked:
+// a named keyword must be in the overlay (a clause citing a keyword the file lacks consults
+// nothing), and must not be in the base (two authorities answering for one token, which is the
+// collision Compose's base-wins rule resolves *silently* and this refuses loudly).
+func ComposeNamed(base, overlay *Table, overlayMeta Source, keywords []string) (*Table, error) {
+	if base == nil || overlay == nil {
+		return nil, fmt.Errorf("%w: compose needs two tables", ErrVacuous)
+	}
+	if len(base.Sources) == 0 {
+		return nil, fmt.Errorf("%w: base table carries no provenance to compose onto", ErrVacuous)
+	}
+	if len(keywords) == 0 {
+		// Not a degenerate success: an empty clause is a composition equal to its base, which is
+		// Compose's `added == 0` failure arriving through the other door.
+		return nil, fmt.Errorf("%w: a named-keyword clause for %s names no keywords", ErrVacuous,
+			overlayMeta.Path)
+	}
+	have := make(map[string]Arm, len(base.Arms))
+	for _, a := range base.Arms {
+		have[a.Keyword] = a
+	}
+	theirs := make(map[string]Arm, len(overlay.Arms))
+	for _, a := range overlay.Arms {
+		theirs[a.Keyword] = a
+	}
+
+	arms := slices.Clone(base.Arms)
+	tag := gen.SourceTag(overlayMeta.Path)
+	seen := map[string]bool{}
+	for _, kw := range keywords {
+		if seen[kw] {
+			return nil, fmt.Errorf("%w: the clause for %s names %q twice", errUnrecognized,
+				overlayMeta.Path, kw)
+		}
+		seen[kw] = true
+		if b, collides := have[kw]; collides {
+			return nil, fmt.Errorf("%w: the clause for %s names %q, which the base already has "+
+				"(kind %s, from %q line %d) — a named-keyword clause grafts what the base lacks, and a "+
+				"keyword on both sides is two authorities answering for one token",
+				errUnrecognized, overlayMeta.Path, kw, b.Kind, b.From, b.Line)
+		}
+		a, held := theirs[kw]
+		if !held {
+			return nil, fmt.Errorf("%w: the clause for %s names %q, which that lexer at %s does "+
+				"not have — the clause cites a keyword its file cannot supply",
+				errUnrecognized, overlayMeta.Path, kw, overlayMeta.SHA)
+		}
+		a.From = tag
+		arms = append(arms, a)
+	}
+
+	overlayMeta.Contributed = len(keywords)
+	t := &Table{
+		Sources:         append(slices.Clone(base.Sources), overlayMeta),
+		Arms:            arms,
+		fallthroughLine: base.fallthroughLine,
+	}
+	slices.SortFunc(t.Arms, func(a, b Arm) int { return strings.Compare(a.Keyword, b.Keyword) })
+	if err := t.checkFloor(); err != nil {
+		return nil, err
+	}
+	if err := t.checkDuplicates(); err != nil {
+		return nil, err
+	}
+	if err := t.checkShape(); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
 // checkFloor is the vacuity control. Read the doc on Floor for why it is not a sanity
 // check but the control on a specific failure errUnrecognized is blind to.
 func (t *Table) checkFloor() error {

@@ -236,6 +236,73 @@ func RequireProposal(tb testing.TB, suiteDir, proposal string, want int) []strin
 	return paths
 }
 
+// RequireFetchedProposal is RequireProposal for a proposal corpus the suite checkout does not
+// ship, which another pin's fetch copies in beside the ones it does.
+//
+// # Why RequireProposal cannot be the door
+//
+// RequireProposal's separation of its two failures rests on one premise, and it states it:
+// `proposals/<name>/` comes out of the *same checkout* as the core vectors, so a suite present at
+// its pinned count means the directory is present too. The stack-switching vectors break that
+// premise. The vendored testsuite has no `proposals/stack-switching/`; the four files are copied
+// there by `fetch-stack-switching-ref.sh` from the proposal's own repository (#1518). Through
+// RequireProposal, a clone that ran `make spec-tests` and not `make stack-switching-ref` would
+// fail hard with testimony that is false — *"the suite is vendored at its pinned count, so this
+// is not a missing fetch"* — when a missing fetch is exactly what it is. *An error message is
+// testimony.*
+//
+// # The same two failures, decided by the directory itself
+//
+// The corpus is copied whole and reconciled by the fetch script, which refuses to finish on a
+// partial copy. So an **empty** directory is the fetch not having run, and carries the skip
+// license, revoked by BURROUGHS_NO_SKIP=1; a directory holding some other number of vectors is a
+// fetch that ran and disagrees, and is a hard error in both modes, for RequireProposal's reason.
+// The remedy is the make target of the pin that owns `authority`, read from refPins rather than
+// passed, so the message names the fetch that writes this directory and not the suite's.
+//
+// `authority` is a path the pin licenses (e.g. StackSwitchingRefDecodeML). An unregistered one is
+// a failure, not a skip: a door that cannot say which fetch it is waiting for has no remedy to
+// print.
+func RequireFetchedProposal(tb testing.TB, suiteDir, proposal, authority string, want int) []string {
+	tb.Helper()
+
+	pin, _, known := PinFor(authority)
+	if !known {
+		tb.Fatalf("RequireFetchedProposal: %q is not a path any pin in refPins licenses, so "+
+			"the door cannot name the fetch that writes %s", authority, ProposalDir(suiteDir, proposal))
+		return nil
+	}
+
+	dir := ProposalDir(suiteDir, proposal)
+	paths, err := ProposalPaths(suiteDir, proposal)
+	if err != nil {
+		tb.Fatalf("selecting %s's vectors in %s: %v", proposal, dir, err)
+		return nil
+	}
+	if len(paths) == 0 {
+		reason := fmt.Sprintf("%s corpus not vendored: %s holds no .wast files, want %d (run: make %s)",
+			proposal, dir, want, pin.Target)
+		// if/else for grave #32's reason; see RequireSuite.
+		if NoSkip() {
+			tb.Fatalf("%s\n\t%s=1 revokes skip licenses: a lane that skips reports a board over "+
+				"a corpus it never read", reason, NoSkipEnv)
+		} else {
+			tb.Skip(reason)
+		}
+		return nil
+	}
+	if len(paths) != want {
+		tb.Fatalf("%s holds %d .wast files, but this lane is pinned to %d.\n\t"+
+			"The directory is not empty, so `make %s` has run: either the pin moved the "+
+			"proposal's population and the lane's per-file counts are now about a corpus nobody "+
+			"measured, or a file arrived from somewhere else. A board over it would name a corpus "+
+			"it did not measure.", dir, len(paths), want, pin.Target)
+		return nil
+	}
+	sort.Strings(paths)
+	return paths
+}
+
 // SuiteFiles returns the vendored .wast paths, or nil when the corpus is absent.
 //
 // For seeders rather than tests: a fuzz target with no corpus is weaker, not
@@ -537,6 +604,57 @@ var threadsRefFloors = map[string]int{
 	ThreadsRefOperatorsML: MinThreadsRefOperatorsBytes,
 }
 
+// The **stack-switching proposal's** reference interpreter, pinned separately at f0b43ef — the
+// third authority, by ADR 0007's 2026-12-05 amendment (H1 of the v0.19.0 plan, #1518).
+//
+// # What this pin is licensed for, and what it is not
+//
+// **Licensed:** the stack-switching clauses. Concretely, at this revision: the seven single-byte
+// arms 0xe0-0xe6 (`cont.new` … `switch`, decode.ml:630-652), the handler clauses `resume` reads
+// (`on_clause`, decode.ml:362-371), and the text forms that spell them in lexer.mll and parser.mly.
+//
+// **Not licensed:** anything else in those files, and the reason is the mirror image of the threads
+// pin's. That pin branched from an *older* core and lacks clauses ours has; this one branched from a
+// *newer* core and holds every one of ours at a different revision, so a wholesale read would not
+// delete features — it would silently re-source every core arm from a pin nobody bumped the core to.
+// Measured at f0b43ef: its decode.ml yields every single-byte, 0xfb, 0xfc and 0xfd arm of bdd7164's
+// with the same mnemonic and immediates, plus exactly 0xe0-0xe6. So it is consulted by **named arm**
+// rather than by region (opcodegen.Overlay.Arms), and 0xe0-0xe6 sit inside region 0x00, which the core
+// pin declares — the threads pin's whole-region clause cannot express it.
+const (
+	// StackSwitchingRefDecodeML is the proposal's decoder: the 0xe0-0xe6 arms and `on_clause`.
+	StackSwitchingRefDecodeML = "third_party/spec-stack-switching/interpreter/binary/decode.ml"
+	// StackSwitchingRefLexerMLL is its text lexer: the `cont`/`nocont` type keywords and the
+	// seven instruction mnemonics, plus `on` for a handler clause.
+	StackSwitchingRefLexerMLL = "third_party/spec-stack-switching/interpreter/text/lexer.mll"
+	// StackSwitchingRefParserMLY is its text parser: the productions that build the seven
+	// instructions and their handler lists.
+	StackSwitchingRefParserMLY = "third_party/spec-stack-switching/interpreter/text/parser.mly"
+)
+
+// Floors for the stack-switching pin, each stating the file's size at f0b43ef beside it — their own
+// constants for the threads floors' reason: a floor is a fact about one file at one revision.
+const (
+	// MinStackSwitchingRefDecodeBytes is the floor for its decode.ml, 39029 bytes at f0b43ef.
+	MinStackSwitchingRefDecodeBytes = 24000
+	// MinStackSwitchingRefLexerBytes is the floor for its lexer.mll, 37267 bytes at f0b43ef.
+	MinStackSwitchingRefLexerBytes = 22000
+	// MinStackSwitchingRefParserBytes is the floor for its parser.mly, 57922 bytes at f0b43ef.
+	MinStackSwitchingRefParserBytes = 35000
+)
+
+// stackSwitchingRefFloors is the size floor per file of the stack-switching pin.
+//
+// Three entries, the grammar files the generators' named-arm clauses read. The proposal document
+// (`proposals/stack-switching/Explainer.md`) and the four vectors are fetched and asserted by the
+// script but are not licensed here: the document is reached through RequireProposalDoc, as every
+// gatemap citation target is, and the vectors through RequireProposal, as the threads lane's are.
+var stackSwitchingRefFloors = map[string]int{
+	StackSwitchingRefDecodeML:  MinStackSwitchingRefDecodeBytes,
+	StackSwitchingRefLexerMLL:  MinStackSwitchingRefLexerBytes,
+	StackSwitchingRefParserMLY: MinStackSwitchingRefParserBytes,
+}
+
 // coreRefFloors is the size floor per file of the **core** pin, keyed by the path
 // constants above.
 //
@@ -605,6 +723,23 @@ type RefPin struct {
 	// the instruction resolves to nothing. TestEveryPinsFetchScriptAssertsItsAuthorities
 	// checks each one against the Makefile instead.
 	Target string
+	// Held is non-empty while the pin is fetched and asserted but **no shipped table consults
+	// it**, and it names the slice that releases it. Empty for a pin whose clauses are composed.
+	//
+	// It exists because "a pin added here is covered on arrival" has two halves, and they come
+	// apart for a pin that lands before its tables: the controls that check a pin is *fetched*
+	// should fire at once, and the controls that check a shipped table *reads* every pin should
+	// not, because no shipped table reads this one yet. The stack-switching pin is the first
+	// (#1518): opcodegen, keywordgen and opgen hold their clauses for D1 (#1525). Without this
+	// field, a control in internal/binary or internal/text would have to reach into a generator
+	// for the fact, or fail against tables that are correct for the pins they compose.
+	//
+	// **One fact, checked from both sides.** Each generator decides held-ness from its own
+	// clause, and each refuses to compose when its clause and this field disagree. So releasing
+	// a generator's clause without clearing this field is an error, and clearing this field
+	// without releasing the clauses is too. The controls that exempt a held pin therefore start
+	// reading it on the commit that releases it.
+	Held string
 }
 
 // refPins is every reference authority, and the *derived* domain every control over them
@@ -624,6 +759,16 @@ var refPins = []RefPin{{
 	Why: "the threads proposal at cc535ad, and *only* its threads clauses — its baseline " +
 		"predates GC and memory64, so a wholesale read of any of its files deletes both: " +
 		"102 of lexer.mll's keywords are core-only, against the 70 it adds",
+}, {
+	Script: "scripts/fetch-stack-switching-ref.sh",
+	Dest:   "third_party/spec-stack-switching/",
+	Target: "stack-switching-ref",
+	Floors: stackSwitchingRefFloors,
+	Why: "the stack-switching proposal at f0b43ef, and *only* its named arms 0xe0-0xe6 and the " +
+		"text forms that spell them — its baseline is a newer core than bdd7164, so a wholesale " +
+		"read re-sources every core clause from a revision nobody pinned the core to",
+	Held: "D1 (#1525): the handler-vector immediate and the gate rows are D1's, so opcodegen, " +
+		"keywordgen and opgen hold this pin's clauses and no shipped table reads it",
 }}
 
 // RefPins returns every licensed authority pin.

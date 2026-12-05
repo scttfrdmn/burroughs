@@ -259,6 +259,12 @@ jobs:
         # of the pin, not a follow-up to it.
         run: make threads-ref
 
+      - name: vendor the stack-switching reference
+        # The **third authority pin** (ADR 0007's 2026-12-05 amendment), and that sentence
+        # applied to itself: the step lands with the pin. After the suite step, because the
+        # pin's four vectors are copied into the suite's checkout for the stack-switching lane.
+        run: make stack-switching-ref
+
       - name: every corpus is vendored
         # Guard the guard, for all three — the suite and both authority pins. A skip is
         # impossible under NO_SKIP, but a
@@ -295,9 +301,9 @@ jobs:
             echo "::error::expected ≥250 .wast files, found $n — the suite fetch is broken"
             exit 1
           fi
-          # Both authority pins, each named with its own floor rather than sharing one.
+          # Every authority pin, each named with its own floor rather than sharing one.
           # The pins are independently dated, so a guard that checked one of them would
-          # report a vendored tree on a fetch that produced half of it — and the two files
+          # report a vendored tree on a fetch that produced part of it — and the files
           # have the same basename, which is precisely how a citation to them went to the
           # wrong pin (grave #517).
           # `fail` accumulates rather than exiting at the first miss: *a FAIL names a site,
@@ -309,6 +315,7 @@ jobs:
           for spec in \
             "third_party/spec/interpreter/binary/decode.ml:20000" \
             "third_party/spec-threads/interpreter/binary/decode.ml:20000" \
+            "third_party/spec-stack-switching/interpreter/binary/decode.ml:24000" \
           ; do
             d="${spec%:*}"; floor="${spec##*:}"
             b="$(wc -c <"$d" 2>/dev/null | tr -d ' ' || echo 0)"
@@ -718,6 +725,12 @@ jobs:
         # controls that read the threads pin.
         run: make threads-ref
 
+      - name: vendor the stack-switching reference
+        # The third pin, on the same precondition reasoning: the drift checks read its
+        # grammar files on every run, though its clauses are held out of the committed
+        # tables until D1 (#1525), and the stack-switching lane reads its four vectors.
+        run: make stack-switching-ref
+
       - name: every reference is vendored
         # Guard the guard, same as the suite step above and for the same reason: the
         # drift check's Go-level door skips when the authority is absent, so a broken
@@ -738,6 +751,8 @@ jobs:
             "third_party/spec/interpreter/text/lexer.mll:20000" \
             "third_party/spec-threads/interpreter/binary/decode.ml:20000" \
             "third_party/spec-threads/interpreter/valid/valid.ml:14000" \
+            "third_party/spec-stack-switching/interpreter/binary/decode.ml:24000" \
+            "third_party/spec-stack-switching/interpreter/text/lexer.mll:22000" \
           ; do
             d="${spec%:*}"; floor="${spec##*:}"
             n="$(wc -c <"$d" 2>/dev/null | tr -d ' ' || echo 0)"

@@ -65,6 +65,10 @@ type OverlayProvenance struct {
 	SHA string
 	// Region is the one prefix region this pin was consulted for.
 	Region byte
+	// Arms is the named-arm clause's codes within Region, and empty for a whole-region clause
+	// (Overlay.Arms). Carried so the header states the narrower licence rather than reading as
+	// though the pin had been consulted for its region.
+	Arms []uint32
 	// Clause is where the licence for that consultation is written down, so the header
 	// carries the citation rather than the reader having to find it.
 	Clause string

@@ -465,12 +465,12 @@ func TestThreadsProposalLane(t *testing.T) {
 	t.Logf("directives by head: %s", headsLine(tot.Heads))
 
 	// The sibling proposal directories, named by a glob rather than by this comment, so the
-	// gap this lane does *not* close is priced rather than implied. Threads is the one with a
-	// milestone; the others have no lane and no figures anywhere.
+	// gap this lane does *not* close is priced rather than implied. Threads and stack-switching
+	// (stackswitching_lane_test.go, #1518) have lanes; the others have no figures anywhere.
 	if others, err := filepath.Glob(filepath.Join(suiteDir, "proposals", "*")); err == nil {
 		var unlaned []string
 		for _, d := range others {
-			if filepath.Base(d) != threadsProposal {
+			if b := filepath.Base(d); b != threadsProposal && b != stackSwitchingProposal {
 				unlaned = append(unlaned, filepath.Base(d))
 			}
 		}

@@ -36,8 +36,12 @@ Ask the instrument: `go test ./internal/spec/ -run TestPhase1Files -v` prints th
 Current phase: **v2**, by Scott's word in session on 2026-12-04, after the signed `v0.18.0` tag discharged
 every closing condition of v1's plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)) and milestone 3
 closed at 33 issues ([0161](docs/decisions/0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md),
-superseding 0099). **No v2 artifact exists yet:** contract §7's work needs its own plan on milestone 4 (`v2 stack
-switching`), and a decision doc before any code. Do not reach ahead of the phase without a decision doc approving
+superseding 0099). **v2's first plan exists, and no v2 artifact has landed yet:** contract §7's engine half is the
+v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517), milestone 18, approved by Scott in session
+on 2026-12-05), with a decision doc before each design's code; §7 work it does not schedule stays on milestone 4
+(`v2 stack switching`). Its first rows are harness — the stack-switching proposal's pin and lane (#1518) and a
+Wasm-to-Wasm call benchmark (#1519) — so neither is an artifact, and the first artifact's PR rewrites this sentence.
+Do not reach ahead of the phase without a decision doc approving
 it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
 tables are how those artifacts are known to be right; they are never the deliverable.
 

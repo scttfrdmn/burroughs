@@ -61,7 +61,7 @@ SHELL := /bin/bash -o pipefail
 # anything globally.
 TOOL = $(GO) tool -modfile=tools/go.mod
 
-.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test ratio cite close spec-tests spec-ref threads-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
+.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test ratio cite close spec-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
 
 # The default gate. `check` is what must be green before a report — it is the
 # local mirror of CI, so a surprise in CI means a bug in this line, not a bug in
@@ -270,7 +270,7 @@ ci:
 	exit $$rc
 
 ci-gates:
-	@$(MAKE) --no-print-directory spec-tests spec-ref threads-ref
+	@$(MAKE) --no-print-directory spec-tests spec-ref threads-ref stack-switching-ref
 	@failed=""; \
 	for g in $(CI_GATES); do \
 		[ -n "$$failed" ] && continue; \
@@ -1146,6 +1146,14 @@ spec-ref:
 threads-ref:
 	./scripts/fetch-threads-ref.sh
 
+# The stack-switching proposal's reference interpreter and its four vectors — the *third* authority
+# pin (ADR 0007's 2026-12-05 amendment, H1 of the v0.19.0 plan). Its own target and its own `rev=`
+# for threads-ref's reason. Listed after `spec-tests` wherever both run: the vectors are copied into
+# the suite's checkout (`testdata/spec/proposals/stack-switching/`), a directory that checkout does
+# not have at de54fd2, so the copy is untracked there and is the lane's population alone.
+stack-switching-ref:
+	./scripts/fetch-stack-switching-ref.sh
+
 # Regenerate the Canonical ABI differential fixtures from the pinned reference model (ADR 0084, slice 2).
 # It fetches `definitions.py` @ the pin into a gitignored vendor dir and drives it over gen/cases.json.
 # Run offline when the cases or the pin change; the output (testdata/fixtures.json) is committed and CI
@@ -1180,7 +1188,7 @@ canon-builtins:
 
 # Regenerate the opcode table from the vendored reference (decision 0007). The output
 # is committed, so this is run when the pin moves, not on every build.
-opcodes: spec-ref threads-ref
+opcodes: spec-ref threads-ref stack-switching-ref
 	$(GO) run ./internal/gen/opcodegen/cmd/opcodegen -o internal/binary/optable.go
 	@echo "regenerated internal/binary/optable.go"
 
@@ -1202,12 +1210,19 @@ opcodes: spec-ref threads-ref
 # *both* pins' decoders, so a tree holding only the core pin fails on a `refPins` walk whose
 # message is about vacuity, and sends the reader to re-run the target they already ran. Which
 # pin a recipe needs is not a fact the recipe can infer — it is stated, per pin.
+#
+# The stack-switching pin is guarded too, though its clause is held out of the committed table
+# until D1 (#1525): the generator still extracts it on every run (opcodegen's clause.held), so a
+# tree without it fails on that read rather than on anything about the shipped table.
 opcode-drift:
 	@if [ ! -f third_party/spec/interpreter/binary/decode.ml ]; then \
 		echo "reference not vendored; run: make spec-ref"; exit 1; \
 	fi
 	@if [ ! -f third_party/spec-threads/interpreter/binary/decode.ml ]; then \
 		echo "threads reference not vendored; run: make threads-ref"; exit 1; \
+	fi
+	@if [ ! -f third_party/spec-stack-switching/interpreter/binary/decode.ml ]; then \
+		echo "stack-switching reference not vendored; run: make stack-switching-ref"; exit 1; \
 	fi
 	$(STRICT) $(GO) test -v -shuffle=on -count=1 ./internal/gen/opcodegen/
 
@@ -1247,7 +1262,7 @@ gate-census:
 # two authorities (decode.ml, lexer.mll), two extractors, two committed tables, and a
 # single target would make "regenerate the binary table" and "regenerate the text table"
 # indistinguishable in a log and in a diff.
-keywords: spec-ref threads-ref
+keywords: spec-ref threads-ref stack-switching-ref
 	$(GO) run ./internal/gen/keywordgen/cmd/keywordgen -o internal/text/keywords.go
 	@echo "regenerated internal/text/keywords.go"
 
@@ -1274,6 +1289,9 @@ keyword-drift:
 	@if [ ! -f third_party/spec-threads/interpreter/text/lexer.mll ]; then \
 		echo "threads reference not vendored; run: make threads-ref"; exit 1; \
 	fi
+	@if [ ! -f third_party/spec-stack-switching/interpreter/text/lexer.mll ]; then \
+		echo "stack-switching reference not vendored; run: make stack-switching-ref"; exit 1; \
+	fi
 	@if [ ! -f testdata/spec/obsolete-keywords.wast ]; then \
 		echo "spec suite not vendored; run: make spec-tests"; exit 1; \
 	fi
@@ -1291,7 +1309,7 @@ keyword-drift:
 # Named `opcodes-text` rather than `optable` or `opcodes-wat` because the pair it belongs to
 # is (`opcodes`, `opcodes-text`): same fact, two directions — one says what a byte decodes
 # to, the other what a mnemonic encodes to.
-opcodes-text: spec-ref threads-ref
+opcodes-text: spec-ref threads-ref stack-switching-ref
 	$(GO) run ./internal/gen/opgen/cmd/opgen -o internal/text/opcodes.go
 	@echo "regenerated internal/text/opcodes.go"
 
@@ -1323,6 +1341,11 @@ opcodes-text-drift:
 	    [ ! -f third_party/spec-threads/interpreter/text/lexer.mll ]; then \
 		echo "threads reference not vendored; run: make threads-ref"; exit 1; \
 	fi
+	@if [ ! -f third_party/spec-stack-switching/interpreter/binary/decode.ml ] || \
+	    [ ! -f third_party/spec-stack-switching/interpreter/text/parser.mly ] || \
+	    [ ! -f third_party/spec-stack-switching/interpreter/text/lexer.mll ]; then \
+		echo "stack-switching reference not vendored; run: make stack-switching-ref"; exit 1; \
+	fi
 	$(STRICT) $(GO) test -v -shuffle=on -count=1 ./internal/gen/opgen/
 
 # Regenerate the natural-alignment table (#127). Fourth generator, third reader of lexer.mll,
@@ -1338,7 +1361,7 @@ opcodes-text-drift:
 # **Both pins, and the atomic rows are where the argument is strongest** (#524). For every one of the
 # threads pin's 66 mnemonics the natural alignment is also the *only legal* one, an atomic access
 # having to be naturally aligned, so a wrong row there is not a slow module but a rejected one.
-memarg: spec-ref threads-ref
+memarg: spec-ref threads-ref stack-switching-ref
 	$(GO) run ./internal/gen/memarggen/cmd/memarggen -o internal/text/memarg.go
 	@echo "regenerated internal/text/memarg.go"
 
@@ -1365,6 +1388,9 @@ memarg-drift:
 	fi
 	@if [ ! -f third_party/spec-threads/interpreter/text/lexer.mll ]; then \
 		echo "threads reference not vendored; run: make threads-ref"; exit 1; \
+	fi
+	@if [ ! -f third_party/spec-stack-switching/interpreter/text/lexer.mll ]; then \
+		echo "stack-switching reference not vendored; run: make stack-switching-ref"; exit 1; \
 	fi
 	$(STRICT) $(GO) test -v -shuffle=on -count=1 ./internal/gen/mllex/ ./internal/gen/memarggen/
 

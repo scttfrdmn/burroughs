@@ -947,6 +947,16 @@ func TestBareContinuationCitationsAreBounded(t *testing.T) {
 // same rule, and this is why the derivation is not a list: a list would have been written for the pin
 // set that existed when the grave was dug.
 //
+// **The candidates are the segment and the proposal's name whole — never one word of a multi-word
+// name — and the third pin is what taught that.** The rule as first written made every hyphen token a
+// candidate, which was the same thing for `spec-threads`, whose proposal name is one word. For
+// `spec-stack-switching` it made `stack` and `switching` nicknames, and `stack` is the operand stack:
+// four citations to `valid.ml` that say "the stack" in the sentence before them were reported as
+// naming the stack-switching pin, which licenses no `valid.ml` at all, and the remedy printed for each
+// was a bare line number. So a proposal name is a nickname only as the phrase a reader would write for
+// the pin — `stack-switching` — while the hyphen split still decides what is *claimed*, which is what
+// keeps the core pin's `spec` from becoming a nickname now that it is claimed by three pins.
+//
 // # Adjacency, and what the window deliberately does not count
 //
 // The nickname must sit within `refNickWindow` words of the citation, reading the previous line and the
@@ -1024,10 +1034,19 @@ func TestReferenceCitationsNameTheirPinInThePath(t *testing.T) {
 	// first draft of this control printed exactly that — a pin directory with the middle of the
 	// authority's path deleted, offered to the author as the form to write.
 	form := map[string]string{}
+	// candidate is the set a nickname may come from: each pin's segment and its proposal name whole
+	// (the segment after its first hyphen). See the doc above for the `stack` it keeps out.
+	candidate := map[string]bool{}
 	for _, p := range pins {
 		seg := path.Base(strings.TrimSuffix(p.Dest, "/"))
 		segs[seg] = p.Dest
-		for _, tok := range append([]string{seg}, strings.Split(seg, "-")...) {
+		candidate[seg] = true
+		toks := append([]string{seg}, strings.Split(seg, "-")...)
+		if _, name, ok := strings.Cut(seg, "-"); ok {
+			candidate[name] = true
+			toks = append(toks, name)
+		}
+		for _, tok := range toks {
 			if claims[tok] == nil {
 				claims[tok] = map[string]bool{}
 			}
@@ -1041,7 +1060,7 @@ func TestReferenceCitationsNameTheirPinInThePath(t *testing.T) {
 	}
 	nick := map[string]string{}
 	for tok, owners := range claims {
-		if len(owners) != 1 {
+		if len(owners) != 1 || !candidate[tok] {
 			continue
 		}
 		for d := range owners {

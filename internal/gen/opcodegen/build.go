@@ -30,7 +30,19 @@ func DecodeMLFor(pin testenv.RefPin) (string, bool) {
 // citation licensing it.
 type clause struct {
 	region byte
-	cite   string
+	// arms narrows the clause to named codes within region — Overlay.Arms, and the only way a
+	// pin can be consulted for single-byte opcodes, region 0x00 being the base's.
+	arms []uint32
+	cite string
+	// held, when set, is why this clause is declared and not yet composed, naming the slice
+	// that composes it. A held clause is extracted and checked on every build — pinSources
+	// returns it, and TestHeldClausesComposeOverTheRealPins grafts it over the real base — so
+	// what is held back is the *shipped table's* change, never the clause's verification.
+	//
+	// It exists for the stack-switching pin (H1 of the v0.19.0 plan, #1518), and the reason is a
+	// measurement rather than a schedule: the clause composes cleanly today and ships three arms
+	// with the wrong width. See the entry below.
+	held string
 }
 
 // consultedClauses is the licence, keyed by the pin's `Dest` — one entry per proposal pin
@@ -52,6 +64,27 @@ var consultedClauses = map[string]clause{
 		cite: "testenv.ThreadsRefDecodeML — \"the limits flags' shared bit, the shared-table " +
 			"refusal, and the 0xfe region\"; contract §9 G-2",
 	},
+	// Seven single-byte arms of region 0x00, by name: the whole-region clause cannot say this,
+	// since the region is the core pin's (Overlay.Arms). The codes are the proposal's opcode table
+	// (spec-stack-switching/proposals/stack-switching/Explainer.md:1185-1195).
+	"third_party/spec-stack-switching/": {
+		region: 0x00,
+		arms:   []uint32{0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6},
+		cite: "testenv.StackSwitchingRefDecodeML — \"the 0xe0-0xe6 arms and `on_clause`\"; " +
+			"contract §9 G-2; ADR 0007's 2026-12-05 amendment",
+		// **Held, and the reason is the laneidx16 defect, found again by printing what the
+		// extractor returns.** `resume`, `resume_throw` and `resume_throw_ref` each read a handler
+		// vector, `vec on_clause s` (spec-stack-switching/binary/decode.ml:638, :643, :647), and
+		// that reader is outside the closed vocabulary — so the three arms extract as [idx],
+		// [idx idx] and [idx], silently a whole immediate short. Shipped, the decoder would read a
+		// `resume` and treat its handler count as the next opcode: every subsequent byte shifted,
+		// and no board able to see it, every vector bearing on it being assert_malformed (§9 G-3).
+		// The vocabulary entry is a decoder reader in internal/binary and its side table, which is
+		// D1's handler-clause work; and the seven arms need gatemap rows before they ship, or a
+		// gate-off decoder accepts them (#48's defect). Both are D1's, so D1 composes this.
+		held: "D1 (#1525): the handler-vector immediate `vec on_clause s` is not in the " +
+			"vocabulary, so 0xe3-0xe5 extract short, and the seven arms have no gatemap rows yet",
+	},
 }
 
 // BuildFromPins composes the opcode table over the pin set, in the order refPins declares.
@@ -61,11 +94,29 @@ var consultedClauses = map[string]clause{
 // BuildFromPins for why a generator and its drift check must call one function rather than
 // each composing the table their own way.
 func BuildFromPins() (*Table, error) {
-	base, overlays, err := pinSources()
+	base, overlays, _, err := pinSources()
 	if err != nil {
 		return nil, err
 	}
 	return Compose(base, overlays...)
+}
+
+// BuildWithHeld is BuildFromPins with every held clause (clause.held) composed after the shipped
+// ones: the table the held slices will ship, built today so that the clauses are checked today.
+//
+// Exported for opgen, whose join over a held pin needs the opcodes that pin's constructors encode
+// to. **No generator command calls it**, and that is the hold: the committed table is
+// BuildFromPins', and this is what a control composes to prove the held clauses still compose.
+func BuildWithHeld() (*Table, error) {
+	base, overlays, held, err := pinSources()
+	if err != nil {
+		return nil, err
+	}
+	if len(held) == 0 {
+		return nil, fmt.Errorf("%w: no clause is held, so a held build is the shipped build and a "+
+			"control comparing the two compares a table with itself", ErrCompose)
+	}
+	return Compose(base, append(overlays, held...)...)
 }
 
 // pinSources is everything BuildFromPins does except the composition: the base pin's table,
@@ -81,12 +132,13 @@ func BuildFromPins() (*Table, error) {
 // control exercises a copy of the path and reports on the path
 // ([controls.md](../../../docs/laws/controls.md)): the copy cannot drift into disagreement with
 // the original, because there would no longer be an original.
-func pinSources() (*Table, []Overlay, error) {
-	var (
-		base     *Table
-		overlays []Overlay
-		seen     int
-	)
+//
+// **Held clauses come back separately** (clause.held), extracted from their pin exactly as a
+// composed one is, so the only difference between a held clause and a shipped one is which slice
+// BuildFromPins hands to Compose. A held clause that stopped extracting — a moved file, an arm
+// renamed upstream — fails here on every build, not on the day it is released.
+func pinSources() (base *Table, overlays, held []Overlay, err error) {
+	seen := 0
 	for _, pin := range testenv.RefPins() {
 		path, ok := DecodeMLFor(pin)
 		if !ok {
@@ -94,7 +146,7 @@ func pinSources() (*Table, []Overlay, error) {
 		}
 		tab, sha, err := extractPin(pin, path)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		seen++
 		if base == nil {
@@ -103,32 +155,47 @@ func pinSources() (*Table, []Overlay, error) {
 		}
 		cl, licensed := consultedClauses[pin.Dest]
 		if !licensed {
-			return nil, nil, fmt.Errorf("%w: pin %s licenses a %s and has no entry in consultedClauses — "+
+			return nil, nil, nil, fmt.Errorf("%w: pin %s licenses a %s and has no entry in consultedClauses — "+
 				"an authority in the tree that contributes nothing reads as one that was consulted; "+
 				"declare the region and its citation, or drop the file from the pin's licence",
 				ErrCompose, pin.Dest, decodePinSuffix)
 		}
-		overlays = append(overlays, Overlay{
+		// The clause and the pin must agree on whether it is held: testenv.RefPin.Held is what the
+		// controls outside the generators read, so a clause released here while the pin still says
+		// held would leave them exempting a pin a shipped table now reads.
+		if (cl.held != "") != (pin.Held != "") {
+			return nil, nil, nil, fmt.Errorf("%w: pin %s is held=%t in refPins and its clause here is "+
+				"held=%t — release or hold both, in the same change", ErrCompose, pin.Dest,
+				pin.Held != "", cl.held != "")
+		}
+		ov := Overlay{
 			Name:   strings.TrimSuffix(strings.TrimPrefix(pin.Dest, "third_party/"), "/"),
 			Path:   path,
 			SHA:    sha,
 			Region: cl.region,
+			Arms:   cl.arms,
 			Clause: cl.cite,
 			Table:  tab,
-		})
+		}
+		if cl.held != "" {
+			held = append(held, ov)
+			continue
+		}
+		overlays = append(overlays, ov)
 	}
 
 	// A floor on the *pin set*, for keywordgen's reason: Compose catches an overlay that
 	// contributes nothing and checkFloors catches an extraction that reads nothing, but
 	// neither can see a pin set that never offered the overlay. A `refPins` whose threads
 	// entry lost its decoder licence would emit a four-region table and drift-check clean
-	// against a file regenerated the same way.
-	if seen < 2 {
-		return nil, nil, fmt.Errorf("%w: only %d pin licenses a %s, want >=2 (core and threads); a table "+
-			"built from one authority omits a tracked proposal's region and reads as complete",
-			ErrVacuous, seen, decodePinSuffix)
+	// against a file regenerated the same way. Counted over *composed* overlays, so a held
+	// pin cannot stand in for the threads pin it does not replace.
+	if seen-len(held) < 2 {
+		return nil, nil, nil, fmt.Errorf("%w: only %d pin licenses a composed %s, want >=2 (core and "+
+			"threads); a table built from one authority omits a tracked proposal's region and reads as "+
+			"complete", ErrVacuous, seen-len(held), decodePinSuffix)
 	}
-	return base, overlays, nil
+	return base, overlays, held, nil
 }
 
 // extractPin reads one pin's decoder at that pin's own revision.

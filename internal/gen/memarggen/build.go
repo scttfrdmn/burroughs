@@ -24,11 +24,28 @@ import (
 // lexer contributes no alignments and is skipped — which is how a future pin whose authority is a
 // decoder or a corpus stays out of this table without naming itself here.
 func BuildFromPins() (*Table, error) {
-	auths, err := pinAuthorities()
+	auths, _, err := pinAuthorities()
 	if err != nil {
 		return nil, err
 	}
 	return ExtractFrom(auths)
+}
+
+// unconsulted is every proposal pin whose lexer this table is declared *not* to read, keyed by
+// `Dest`, with the reason.
+//
+// A declaration rather than a skip, because a skip is how an authority joins the tree and
+// contributes nothing while looking consulted (opcodegen's consultedClauses). This one is checked
+// the other way round: TestUnconsultedPinsWouldContributeNothing composes each entry anyway and
+// requires its contribution to be zero, so the reason is a measurement that stops holding loudly.
+//
+// The stack-switching pin is the first entry. Its proposal adds no memory instruction, and its
+// lexer, a newer core's, carries the same alignment arms as ours — so read, it would contribute
+// nothing, and checkContributions would refuse the whole table, correctly, over an authority that
+// has no alignment clause to be consulted for.
+var unconsulted = map[string]string{
+	"third_party/spec-stack-switching/": "the stack-switching proposal adds no memory instruction, " +
+		"so its lexer has no alignment clause (ADR 0007's 2026-12-05 amendment)",
 }
 
 // pinAuthorities reads each pin's lexer at that pin's own revision, in declaration order.
@@ -36,8 +53,10 @@ func BuildFromPins() (*Table, error) {
 // Split from BuildFromPins for the reason composeRows is split from ExtractFrom: a control cannot
 // measure a count through a gate that refuses on that count, and
 // TestEveryFloorIsBelowItsMeasuredCount needs the composed rows with the floors *not* applied.
-func pinAuthorities() ([]Authority, error) {
-	var auths []Authority
+//
+// The pins declared unconsulted come back as the second result, read exactly as the others, so the
+// control that checks the declaration reads what the composition would have read.
+func pinAuthorities() (auths, skipped []Authority, err error) {
 	for _, pin := range testenv.RefPins() {
 		path, ok := keywordgen.LexerFor(pin)
 		if !ok {
@@ -45,11 +64,11 @@ func pinAuthorities() ([]Authority, error) {
 		}
 		script, err := gen.FromRoot(pin.Script)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		sha, err := gen.PinnedRev(script)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// Resolved from the repo root for the *read* while `path` stays repo-relative for the
 		// emitted header and for every row's citation: the generator runs from the root and the
@@ -57,26 +76,30 @@ func pinAuthorities() ([]Authority, error) {
 		// caller used would make one table emit two provenances (keywordgen.extractPin, verbatim).
 		abs, err := gen.FromRoot(path)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		src, err := os.ReadFile(abs)
 		if err != nil {
-			return nil, fmt.Errorf("%w (run: make %s)", err, pin.Target)
+			return nil, nil, fmt.Errorf("%w (run: make %s)", err, pin.Target)
 		}
-		auths = append(auths, Authority{
-			LexerPath: path, Lexer: string(src), SHA: sha, Scope: pin.Why,
-		})
+		a := Authority{LexerPath: path, Lexer: string(src), SHA: sha, Scope: pin.Why}
+		if _, skip := unconsulted[pin.Dest]; skip {
+			skipped = append(skipped, a)
+			continue
+		}
+		auths = append(auths, a)
 	}
 
 	// A floor on the *pin set*, not on the table: checkContributions catches an authority that
 	// contributes nothing and checkFloors catches an extraction that reads nothing, but neither
 	// can see a pin set that never offered the overlay in the first place. A `refPins` whose
 	// threads entry lost its lexer licence would compose one authority, emit a table 66 rows
-	// short, and drift-check clean against a file regenerated the same way.
+	// short, and drift-check clean against a file regenerated the same way. Counted over the
+	// consulted pins, so an unconsulted one cannot stand in for the threads pin.
 	if len(auths) < 2 {
-		return nil, fmt.Errorf("%w: only %d pin licenses a text lexer, want >=2 (core and threads); "+
-			"a table built from one authority omits a tracked proposal's alignments and reads as "+
-			"complete", ErrVacuous, len(auths))
+		return nil, nil, fmt.Errorf("%w: only %d pin licenses a consulted text lexer, want >=2 (core "+
+			"and threads); a table built from one authority omits a tracked proposal's alignments and "+
+			"reads as complete", ErrVacuous, len(auths))
 	}
-	return auths, nil
+	return auths, skipped, nil
 }

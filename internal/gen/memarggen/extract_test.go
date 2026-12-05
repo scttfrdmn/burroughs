@@ -228,7 +228,7 @@ func TestEmitRefusesASourcelessTable(t *testing.T) {
 // control cannot measure a count through a gate that refuses on that count.
 func TestEveryFloorIsBelowItsMeasuredCount(t *testing.T) {
 	requireRef(t)
-	auths, err := pinAuthorities()
+	auths, _, err := pinAuthorities()
 	if err != nil {
 		t.Fatalf("pinAuthorities: %v", err)
 	}
@@ -579,7 +579,7 @@ func TestAnUndeclaredKindWithAnAlignmentIsAnErrorNotASkip(t *testing.T) {
 // grammar.
 func TestEveryAlignmentArmIsRead(t *testing.T) {
 	requireRef(t)
-	auths, err := pinAuthorities()
+	auths, _, err := pinAuthorities()
 	if err != nil {
 		t.Fatalf("pinAuthorities: %v", err)
 	}
