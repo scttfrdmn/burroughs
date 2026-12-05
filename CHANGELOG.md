@@ -26,6 +26,23 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+
+- **`internal/interp/callbench`, the base arm for the frame-stack slices**
+  ([#1519](https://github.com/scttfrdmn/burroughs/issues/1519), row F0 of the v0.19.0 plan,
+  [#1517](https://github.com/scttfrdmn/burroughs/issues/1517)). No bench here priced a Wasm→Wasm call, and F1 to F4
+  ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521)–[#1524](https://github.com/scttfrdmn/burroughs/issues/1524))
+  are each A/B'd against this one on janus.
+  - `BenchmarkCall` has eight rows. Each op is one `Invoke` of a guest that makes a fixed number of calls, and each
+    row reports its own unit: `Leaf`, `Nested`, `Fib`, `Indirect`, `Ref` and `TailChain` in `ns/call`, `LeafNull` in
+    `ns/trip`, and `ThrowAcross8` in `ns/throw`.
+  - `LeafNull` is Leaf with the call replaced by the callee's body, so Leaf minus LeafNull is the call. `Ref` decodes
+    with every gate on, and `ThrowAcross8` with exception handling on.
+  - `TailChain` also reports `allocs/call`: the allocations per tail call, without the ones made once per `Invoke`.
+    allocs/op includes those, so it cannot read zero.
+  - Every guest's answer is asserted before and after the timed loop. `TestEveryRowComputesItsAnswer` runs each guest
+    under `go test`, so CI checks the guests although no workflow passes `-bench`.
+
 ### Changed
 
 - **The phase line moves from v1 to v2, stack switching**
