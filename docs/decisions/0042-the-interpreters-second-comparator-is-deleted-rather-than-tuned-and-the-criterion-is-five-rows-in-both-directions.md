@@ -34,7 +34,7 @@ delegates to `matchDeftype` (`:799`), a hand-reduced `match_deftype` with its ow
 (`sameDeftype`, `:903`), its own innermost equality (`compTypeEqual`, `:959`, and
 `structFuncTypeEqual`, `:982`), and disjunct 3 inlined into the walk at `:865`. `internal/validate`
 computes the same relation from the reference's own structure (ADR 0031's port of `match.ml`) and
-**exports it**: `MatchDefType` (`internal/validate/match.go:699`).
+**exports it**: `MatchDefType` (`internal/validate/match.go:724`).
 
 The duplicate diverges from the reference **in both directions at once**, measured on the all-gates-on
 lane at `65092 pass, 17 fail, 0 gated` — five of those seventeen rows, verbatim from the board:
@@ -92,7 +92,7 @@ directly, comparing nothing. That is correct behaviour, not a missing check (the
 nothing there either; the validator owns it), which is precisely why the claim went unchallenged.
 
 `compTypeAt` (`:943`) is **not** in the deletion set — `castop.go:308`, `gcobj.go:382` and
-`value.go:1133` call it, and `internal/validate` has its own copy (`match.go:681`). Two bounds-checked
+`value.go:1133` call it, and `internal/validate` has its own copy (`match.go:706`). Two bounds-checked
 accessors are a duplicated three-line lookup, not a duplicated *judgement*, and collapsing them is not
 what the one-authority law is about.
 

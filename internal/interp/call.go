@@ -759,8 +759,8 @@ func (in *Instance) resolveCallIndirect(ins binary.Instr, st *stack) (funcTarget
 	// structs with different-but-related declared supertypes compare equal, two false
 	// positives on `br_on_cast.wast`. Grave 0003's direction: an index naming nothing is
 	// `false` rather than a panic, because every call site here has already resolved both
-	// sides. Both properties hold of `validate`'s relation (`match.go:305`'s disjunct split,
-	// `match.go:373-378`'s resolution arm); they are restated rather than re-derived, so the
+	// sides. Both properties hold of `validate`'s relation (`match.go:320`'s disjunct split,
+	// `match.go:388-393`'s resolution arm); they are restated rather than re-derived, so the
 	// graves are not re-dug by a future reader who finds no record of them.
 	if !validate.MatchDefType(target.mod, fn.TypeIndex, in.mod, uint32(typeIdx)) {
 		// **The trap names both types because the reference's does** — `eval.ml:278-280` is
@@ -920,7 +920,7 @@ func (in *Instance) declaredFuncType(idx uint64) (*binary.FuncType, error) {
 // for a struct or array index, which was right while the only relation was over functypes and is
 // wrong now that `ref.cast` asks about the other two: a filter here would make every struct cast
 // answer *no* for a reason that reads as an out-of-range index. The kinds are compared where they
-// are actually a comparison — `validate.sameCompType`'s first line (`match.go:467`), which as of
+// are actually a comparison — `validate.sameCompType`'s first line (`match.go:482`), which as of
 // 0042 is where the deleted `compTypeEqual` used to do it — so a functype and a structtype are
 // unequal rather than unresolvable, and #9's layering debt keeps exactly one meaning at this seam.
 func compTypeAt(mod *binary.Module, idx uint32) (*binary.CompType, bool) {

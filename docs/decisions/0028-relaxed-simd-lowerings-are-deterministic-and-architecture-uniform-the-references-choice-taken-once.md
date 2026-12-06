@@ -47,7 +47,7 @@ loud in two ways that #275 measured:
   all in `relaxed_dot_product.wast` (`:18`, `:24`, `:41`, `:49`), on 2 of the 16 opcodes that have
   vectors at all.
 - **The value content is 32 `(either …)` vectors the harness cannot read** — 32 occurrences
-  corpus-wide, matching the `unsupported` count one for one per file. `internal/spec/wast.go:1254`
+  corpus-wide, matching the `unsupported` count one for one per file. `internal/spec/wast.go:1319`
   records the form as **0** answerable.
 
 Contract §0 is *correctness-neutral*, which says **conform**; here conforming leaves a choice, so

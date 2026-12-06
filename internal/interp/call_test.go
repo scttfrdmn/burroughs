@@ -398,7 +398,7 @@ func TestFuncTypeStringIsTheReferenceSpelling(t *testing.T) {
 // weaker test but a vacuous one.** A deftype is a whole rec group plus the member's ordinal
 // (`binary.CompType`'s own note on why those two fields are the type's identity), so
 // `MatchDefType`'s equality disjunct compares group length and ordinal *before* it compares
-// anything structural (`internal/validate/match.go:379`). Leaving both fields zero gives every type
+// anything structural (`internal/validate/match.go:394`). Leaving both fields zero gives every type
 // a group of length zero, the member loop never runs, and the disjunct degenerates to `got ==
 // want` — the fixtures would then agree with these assertions for a reason having nothing to do
 // with what they assert. A bare declaration is a singleton group (`RecStart` = own index, `RecLen`
@@ -564,21 +564,21 @@ func TestCallIndirectComparisonDeclaredSupertypeWalkFalsification(t *testing.T) 
 //
 // That is exactly what `RecStart`/`RecLen` on these fixtures buy, and it is the reason the
 // assertion could flip without anyone touching the comparison at this call site: `MatchDefType`
-// walks both groups member by member (`match.go:384`) and `sameRef` asks, of each supertype
+// walks both groups member by member (`match.go:399`) and `sameRef` asks, of each supertype
 // reference, whether it points inside its own group — one in, one out is a mismatch
-// (`match.go:443-449`). The old reduction had nothing to ask that question with.
+// (`match.go:458-464`). The old reduction had nothing to ask that question with.
 //
 // # Birth requirement, and the mutation that did not fire
 //
 // Two mutations were run, each over the whole `internal/interp` package and over the all-on corpus
 // lane, and **the first one was the wrong line**:
 //
-//   - `sameDefType`'s ordinal-and-group-length condition (`match.go:379-381`) replaced by `if
+//   - `sameDefType`'s ordinal-and-group-length condition (`match.go:394-396`) replaced by `if
 //     false`: `internal/interp` stays green — this test does **not** fire. It cannot: M10/M11's two
 //     groups are both length 2 and the two compared members are both ordinal 0, so that condition
 //     is satisfied either way and never decides this fixture. The corpus does see it (all-on
 //     7 → 11 fails), so the condition is covered — just not here.
-//   - the cross-group refusal (`match.go:445-447`, with the intra-group arm's guard widened so the
+//   - the cross-group refusal (`match.go:460-462`, with the intra-group arm's guard widened so the
 //     variable stays live) removed, letting a mismatched-membership pair fall through to structural
 //     comparison: this test fails with the message below, and it is the **only** failure in
 //     `internal/interp`. The corpus goes 7 → 18.
