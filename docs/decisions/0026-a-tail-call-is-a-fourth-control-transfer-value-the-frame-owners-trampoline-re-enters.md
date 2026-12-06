@@ -7,6 +7,14 @@ citation to an approval (the ruling on #142); the interval stays in the record r
 tidied into an ADR that looks as though it was always accepted. The grounds Scott cited are recorded
 under **Stamp** below.
 
+**Superseded in part by [ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md),
+from F3 ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523))** (2026-12-06, on Scott's stamp of 0162,
+recorded on [#1520](https://github.com/scttfrdmn/burroughs/issues/1520#issuecomment-7464214814)). 0162 takes this
+record's option C, the explicit frame stack, on the trigger this record named for it, v2's §7 continuations. The
+trampoline and the `*tailCall` sentinel are what 0162 retires. Properties 1, 2 and 4, the budget finding and the
+discarded handlers survive, and property 3's one loop becomes one frame loop for every driver. Until F3 lands, the
+text below describes the code. It is left as written.
+
 Filed against **#237** (`type:decision`, `gate:gc`) and milestone **v0.2.0 GC gate**. Scott ruled
 this into scope on #235 and scheduled it on #250: the document is scoped to **both** gates and lands
 before `gate:gc`'s flip, not deferred to the tail-call milestone. One frame-reuse mechanism, two

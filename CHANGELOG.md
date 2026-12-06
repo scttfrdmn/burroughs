@@ -96,6 +96,18 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **A wasm frame becomes a record on its stack, decided and stamped** (ADR 0162, Scott's stamp of 2026-12-06,
+  recorded on [#1520](https://github.com/scttfrdmn/burroughs/issues/1520#issuecomment-7464214814)). The record
+  takes ADR 0026's option C, the explicit frame stack, on the trigger 0026 named for it, v2's §7 continuations.
+  - Calls, returns and tail calls become turns of one frame loop over `st.recs`, so a continuation can be
+    captured. It lands in four slices: F1 through F4 (#1521–#1524), each with a measured A/B against a forecast
+    the record wrote before any figure existed.
+  - F3 carries a fallback agreed in advance: the root stack keeps recursion, and only continuations run the
+    record loop.
+  - ADR 0026 is superseded in part, from F3, and gains a pointer saying so. Its trampoline and `*tailCall`
+    sentinel are what F3 retires, and its text is left as written.
+  - No code changes in this entry, no contract text changes, and no public surface is added.
+
 - **Four sentences D1 falsified now say what D1 did**
   ([#1525](https://github.com/scttfrdmn/burroughs/issues/1525)). Each was true when written and false from the
   commit that landed D1:
