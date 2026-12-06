@@ -133,7 +133,7 @@ var trapExhaustion = &Trap{Reason: "call stack exhausted"}
 // said *"a call allocates the locals and nothing else"*, and it was false twice over until then: the
 // labels were a `runFrame` local grown from nil by append, and the locals were a heap frame.
 //
-// It is stated rather than left implicit because v1's stack switching (contract §7) needs the
+// It is stated rather than left implicit because v2's stack switching (contract §7) needs the
 // explicit form: a continuation cannot be captured out of the Go stack. So this shape has a known
 // expiry, and the expiry is a phase rather than a defect.
 //
@@ -145,7 +145,10 @@ var trapExhaustion = &Trap{Reason: "call stack exhausted"}
 // rather than a fresh stack per frame, and it is also the one place a wrong reading is invisible on
 // most vectors — a call taking zero arguments behaves identically either way, which is most calls
 // in the numeric corpus.
-func (in *Instance) call(idx uint32, st *stack, depth int) error {
+//
+// `kind` is the record the callee's frame gets (ADR 0162, `recKind`): `recFrame` from `opCall`, and
+// `recRoot` from the start function, which is its stack's first frame. A host callee gets none.
+func (in *Instance) call(idx uint32, st *stack, depth int, kind recKind) error {
 	if depth >= callBudget {
 		return trapExhaustion
 	}
@@ -163,7 +166,7 @@ func (in *Instance) call(idx uint32, st *stack, depth int) error {
 		}
 		return c.inst.callHost(c.host, st)
 	}
-	return c.inst.invoke(c.fn, c.ft, st, depth)
+	return c.inst.invoke(c.fn, c.ft, st, depth, kind)
 }
 
 // funcTarget is what a function index finally names once the import chain has been walked: either a
@@ -292,8 +295,14 @@ func (in *Instance) importedFunc(idx uint32) (*Extern, error) {
 // the callee can end but a panic, and a panic ends the run (see `stack.ctrl`). A tail callee keeps its
 // heap frame: `tailFrom` builds it while the dying frame's window is the region's top.
 //
+// **`kind` is the record `enterFrame` pushes for the callee** ([ADR 0162], `recKind`), and only the caller
+// knows it: `recFrame` from a call arm (`call`, `callIndirect`, `callRef`), `recRoot` from a stack's first
+// frame (the start function's `call`, `runEntry`), and `recBarrier` from `CanonCaller.Realloc`, which runs
+// guest code under a host call on the caller's stack.
+//
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
-func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, depth int) error {
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, depth int, kind recKind) error {
 	total, err := frameFits(fn, ft, st)
 	if err != nil {
 		return err
@@ -321,7 +330,7 @@ func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, dept
 	// wrong, and a shared counter cannot tell the two apart.
 	numBase, refBase := len(st.num), len(st.refs)
 	wantNum, wantRef := countByArray(ft.Results)
-	err = in.enterFrame(fn, locals, st, wantNum, wantRef, depth+1)
+	err = in.enterFrame(fn, locals, st, wantNum, wantRef, depth+1, kind)
 	st.locals = st.locals[:mark]
 	st.giveFrame(locals)
 	if err != nil {
@@ -648,7 +657,7 @@ func (in *Instance) callIndirect(ins binary.Instr, st *stack, depth int) error {
 	if depth >= callBudget {
 		return trapExhaustion
 	}
-	return t.inst.invoke(t.fn, ft, st, depth)
+	return t.inst.invoke(t.fn, ft, st, depth, recFrame)
 }
 
 // resolveCallIndirect is `callIndirect`'s half that answers *which function* — the table read, the
@@ -846,7 +855,7 @@ func (in *Instance) callRef(st *stack, depth int) error {
 	if depth >= callBudget {
 		return trapExhaustion
 	}
-	return t.inst.invoke(t.fn, ft, st, depth)
+	return t.inst.invoke(t.fn, ft, st, depth, recFrame)
 }
 
 // resolveCallRef is `callRef`'s half that answers *which function* — pop the operand, trap on null,

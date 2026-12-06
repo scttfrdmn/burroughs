@@ -923,7 +923,7 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 	// Assigned to the named result rather than declared, which is not a style choice: the `defer` above
 	// writes `err` on the sentinel path, and a `:=` here would shadow nothing but would make the two
 	// writers two variables to a later reader.
-	err = in.invoke(fn, ft, st, 0)
+	err = in.invoke(fn, ft, st, 0, recRoot)
 	guestRunning = false
 	t.leaveCall()
 	return err

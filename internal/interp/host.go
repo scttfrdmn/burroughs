@@ -1033,10 +1033,14 @@ func (c *CanonCaller) Realloc(origPtr, origSize, align, newSize uint32) (uint32,
 	// internal/component's TestP3SysMatchesWasmtime traps out of bounds after its first get-random-bytes,
 	// and TestReallocRunsWithItsOwnContext reads 0xdead << 16 | 12345 where wasmtime reads 12345 << 16 | 0.
 	// Removing the zeroing alone, or the restore alone, fails the second as well.
+	//
+	// **The realloc's frame is a barrier record** (ADR 0162, `recBarrier`): it runs under a host call, so its
+	// records sit above the adapter's caller's with this function's Go frames between them, and are put back
+	// before this returns.
 	saved := c.st.ctxSlots
 	c.st.ctxSlots = [2]uint32{}
 	c.st.mayNotLeave++
-	err = target.inst.invoke(target.fn, ft, c.st, c.depth)
+	err = target.inst.invoke(target.fn, ft, c.st, c.depth, recBarrier)
 	c.st.mayNotLeave--
 	c.st.ctxSlots = saved
 	if err != nil {

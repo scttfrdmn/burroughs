@@ -426,7 +426,7 @@ func (in *Instance) build() *Trap {
 		// `t: &in.host` — propagation site 2 of 3 (decision 0050). The start function runs on the
 		// host's thread by definition: no guest code has run yet, so nothing could have asked for a
 		// second thread even once T-1's spawn lands.
-		if err := in.call(m.Start, &stack{t: &in.host}, 0); err != nil {
+		if err := in.call(m.Start, &stack{t: &in.host}, 0, recRoot); err != nil {
 			if t := asTrap(err); t != nil {
 				return t
 			}

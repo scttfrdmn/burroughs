@@ -178,6 +178,19 @@ func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack,
 // being a local of a `runFrame` that has returned — and the put-back starts a tail callee where the
 // dying frame started, so a tail chain of any length holds one frame's labels.
 //
+// # Every frame it runs has a record on the stack ([ADR 0162])
+//
+// **Each turn pushes the frame's record, and the top is put back beside the label top** when `runFrame`
+// returns, so a frame has a record for as long as it runs, however it ends but a panic. The push is before
+// the poll, so a stop that parks the agent at a frame's entry finds that frame's record. A tail call is the
+// dying frame's record put back and the callee's pushed at the same index, with this loop's `depth` and
+// `kind`: the record keeps its place and its depth, and names the callee's function and instance at the
+// callee's entry. A call made under the frame, by a call arm or by a realloc under a host call, pushes
+// above it and is put back before control returns to it.
+//
+// `kind` is why the frame is on the stack, and it is the caller's to say: `recRoot` from `run`, a spawned
+// agent's entry and the start function, `recBarrier` from a realloc, and `recFrame` from a call arm.
+//
 // # The sentinel is looked for only on a non-nil return
 //
 // `errors.As(err, &t)` takes `&t` as an `any`, so escape analysis moves `t` to the heap where it is
@@ -190,17 +203,25 @@ func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack,
 //
 // [ADR 0059]: ../../docs/decisions/0059-the-safepoint-poll-is-guarded-at-the-pc-assignment-because-a-back-edge-is-a-runtime-comparison-and-straight-line-code-pays-nothing.md
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
-func (in *Instance) enterFrame(fn *binary.Func, locals *frame, st *stack, results, refResults, depth int) error {
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (in *Instance) enterFrame(fn *binary.Func, locals *frame, st *stack, results, refResults, depth int, kind recKind) error {
 	owner := in
 	ctrlTop := st.ctrlTop
 	st.roomForLabels(ctrlTop)
 	for {
+		// The room is made here rather than in pushRec: with the growth inside it, pushRec is past the inliner's
+		// budget, and every frame entry would pay a call for it.
+		if len(st.recs) == cap(st.recs) {
+			st.growRecs()
+		}
+		rec := st.pushRec(owner, fn, depth, kind)
 		st.t.poll()
 		err := owner.runFrame(fn, locals, st, results, refResults, depth)
 		// NEUTER, run (2026-11-29, darwin/arm64): put the top back only when err is nil, and
 		// TestATailChainHoldsOneFramesLabels reads the label array at cap 262144 against a one-call chain's 32, while
 		// the board and every gate lane stay green.
 		st.ctrlTop = ctrlTop
+		st.recs = st.recs[:rec]
 		// NEUTER, run (2026-11-29, darwin/arm64): `var t *tailCall` and errors.As ahead of this test, as before ADR
 		// 0143, and TestAWarmCallAllocatesNoLabelsOrLocals reads 1.00 allocations a call.
 		if err == nil {

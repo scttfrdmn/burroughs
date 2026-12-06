@@ -63,7 +63,7 @@ import (
 // not the exotic case it might read as. The const-expression callers reach the same loop and never
 // exercise it, a constant expression having no call opcodes.
 func (in *Instance) run(fn *binary.Func, locals *frame, st *stack, results, refResults int) error {
-	return in.enterFrame(fn, locals, st, results, refResults, 0)
+	return in.enterFrame(fn, locals, st, results, refResults, 0, recRoot)
 }
 
 // runFrame is `run` at a known call depth. See run for the loop's design; `depth` counts the frames
@@ -544,7 +544,10 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels read "function body ended without END", and the
 			// reentrancy row reads run(1) as surviving 2 trapping re-entries for 1: a callee may have replaced the array.
 			st.ctrlTop = base.ctrl + len(ctrl)
-			if err := in.call(uint32(ins.Imm0), st, depth); err != nil {
+			// **And the call goes into this frame's record before it is made** (ADR 0162, `publishCall`), as it does
+			// at every call arm, host callees included: at a stop, the record is where this frame is.
+			st.publishCall(pc, ctrl)
+			if err := in.call(uint32(ins.Imm0), st, depth, recFrame); err != nil {
 				// **The one place a *callee's* thrown exception meets this frame's own
 				// ctrl** — `call`'s own body recurses into `runFrame` and either returns nil,
 				// a trap/layering-debt error, or a `*thrown` that escaped every handler
@@ -622,6 +625,10 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				// and its results must be *kept*, so two of the three steps invert; reusing it would
 				// mean a fourth mode inside a function whose doc comment is an argument about why
 				// its order is load-bearing.
+				//
+				// The host call is where this frame is suspended until it returns, so it is published as
+				// every call arm's is (opCall's line).
+				st.publishCall(pc, ctrl)
 				if herr := c.inst.callHost(c.host, st); herr != nil {
 					return herr
 				}
@@ -634,6 +641,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 
 		case opCallIndirect:
 			st.ctrlTop = base.ctrl + len(ctrl) // opCall's line, for opCall's reason
+			st.publishCall(pc, ctrl)           // opCall's line, for opCall's reason
 			if err := in.callIndirect(ins, st, depth); err != nil {
 				// opCall's own reasoning: the callee's runFrame may have returned a
 				// *thrown that escaped every handler inside it, and this frame's own ctrl
@@ -692,6 +700,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 
 		case opCallRef: // 0x14 — `eval.ml:266-270` (`gate:gc`, #172 rung 1)
 			st.ctrlTop = base.ctrl + len(ctrl) // opCall's line, for opCall's reason
+			st.publishCall(pc, ctrl)           // opCall's line, for opCall's reason
 			if err := in.callRef(st, depth); err != nil {
 				// opCall's own reasoning, and it applies here for the same reason it applies
 				// to opCallIndirect: this is a *non*-tail call, so the callee's runFrame may

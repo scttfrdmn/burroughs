@@ -96,6 +96,24 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **Every wasm frame is a record on its stack, while calls still recurse**
+  ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521), F1 of ADR 0162). A walk of a stack's records at a
+  §3 stop now names each frame's function and where it resumes. Before, a parked agent's frames were Go locals of
+  its goroutine, which nothing in the engine can read.
+  - `enterFrame` pushes a `callRec` onto `st.recs` at each frame's entry and puts the top back beside the label top
+    when the frame ends. A tail call's callee takes the dying frame's place, with its depth and kind.
+  - Every call arm writes the call's `pc+1` and its label view into the frame's record before the call, host
+    callees included. It is a store at a call and never at an instruction: `runFrame` still reads `pc` and `ctrl`
+    only from its locals (ADR 0143's constraint).
+  - A record's kind says why its frame is there. The boundary, a constant expression, a spawned agent's entry and
+    the start function push a `root`. A canon lower's realloc pushes a `barrier`, above the adapter's caller's
+    records. Every other frame is a `frame`.
+  - A stack's first record is stored in the stack itself, so an `Invoke` whose first frame makes no call allocates
+    no record array. A warm call still allocates nothing.
+  - `TestEveryFrameIsARecordAtAStop` is the witness: a guest parked three frames deep, each frame named by its
+    record. `TestAReallocsRecordsSitAboveItsCallersOnABarrier` walks the stack from inside a realloc.
+  - `call`'s doc called §7 *"v1's stack switching"*. It is v2's.
+
 - **A wasm frame becomes a record on its stack, decided and stamped** (ADR 0162, Scott's stamp of 2026-12-06,
   recorded on [#1520](https://github.com/scttfrdmn/burroughs/issues/1520#issuecomment-7464214814)). The record
   takes ADR 0026's option C, the explicit frame stack, on the trigger 0026 named for it, v2's §7 continuations.
