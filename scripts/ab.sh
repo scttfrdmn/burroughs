@@ -443,21 +443,15 @@ set --
 for a in $ARMS; do set -- "$@" "$a=$OUTDIR/$a.txt"; done
 benchstat "$@" || die "benchstat failed over $OUTDIR"
 
-# The per-round values, one column per arm, with the load each round started at. Each arm's Benchmark lines
-# are in round order, because one round appends one line per arm.
+# The per-round values, one block per benchmark and one column per arm, with the load each round started at.
+# scripts/abrounds.sh keys them by name and round, not by line (#1534): a round writes one line per matched
+# benchmark, so a package with several rows writes several lines per round. A refusal there leaves benchstat's
+# table above standing, so it is said and the run goes on to the toolchain trailer.
 printf '\nab.sh: per-round sec/op (ns) and the 1-minute load each round started at:\n\n'
-printf 'round\tload'
-for a in $ARMS; do printf '\t%s' "$a"; done
-printf '\n'
-r=1
-while [ "$r" -le "$ROUNDS" ]; do
-	printf '%s\t%s' "$r" "$(sed -n "${r}p" "$OUTDIR/loads.txt")"
-	for a in $ARMS; do
-		printf '\t%s' "$(grep '^Benchmark' "$OUTDIR/$a.txt" | sed -n "${r}p" | awk '{for (i = 1; i < NF; i++) if ($(i+1) == "ns/op") print $i}')"
-	done
-	printf '\n'
-	r=$((r + 1))
-done
+set --
+for a in $ARMS; do set -- "$@" "$a=$OUTDIR/$a.txt"; done
+sh "$(dirname "$0")/abrounds.sh" "$ROUNDS" "$OUTDIR/loads.txt" "$@" ||
+	printf 'ab.sh: NOTE the per-round table was refused (above). benchstat'\''s table does not depend on it.\n'
 ncpu="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
 awk -v n="$ncpu" '$1 > n / 4 { busy = 1 } END { exit !busy }' "$OUTDIR/loads.txt" &&
 	printf '\nab.sh: NOTE a round started with the 1-minute load above a quarter of the %s CPUs: the host was not\n       quiet, and a wide ± here is the box, not the arms. Re-run on a quiet host before quoting it.\n' "$ncpu"

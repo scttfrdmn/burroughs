@@ -116,6 +116,22 @@ cut only on Scott's separate word.
     doc before any code. v3's work stays ahead of the phase line, behind its gates. `v1.0.0` still waits for Scott's
     separate word (ADR 0004).
 
+### Fixed
+
+- **`scripts/ab.sh`'s per-round table names each row's rounds, for a package that writes several rows per
+  round** ([#1534](https://github.com/scttfrdmn/burroughs/issues/1534)). The table took an arm's r-th `Benchmark`
+  line to be round r. A round runs each arm once, and every matched sub-benchmark writes its row in that run, so
+  F0's callbench, with eight rows, had its round 1 printed as rounds 1–8 of one row. benchstat's table was never
+  affected.
+  - The table is now `scripts/abrounds.sh`: one block per benchmark, in the order names first appear, with a row's
+    round being its occurrence count in its arm's log.
+  - An arm that wrote a row some number of times other than the round count is refused by name, with no table,
+    and ab.sh says so and goes on to its toolchain trailer.
+  - Witness: `TestABRoundsKeysEachRowByNameAndRound`, over fake arm logs whose every value encodes its arm, row
+    and round. It reads the script before running it, so `go test`'s cache keys on the script. The test's first
+    neuter run, a direct `go test -run`, passed on a cached verdict. The gates pass `-shuffle=on`, which is outside
+    the cacheable flag set, so they were never exposed.
+
 ## [0.18.0] - 2026-12-04
 *Implements contract v0.1.*
 
