@@ -22,6 +22,17 @@ type declineLane struct {
 	// question, and the control would read that as a rule it never got to.
 	wat string
 	// floor is the fewest admitted opcodes the lane can have and still be the lane its name says.
+	//
+	// **Each floor is the lane's distinct count at #1538's re-base, rounded down to ten.** Before
+	// #1538, `AdmittedOpcodes` returned every single-byte opcode twice, and the floors had been set on
+	// that count. Old and new, per lane:
+	//   - default: 711 counted, 526 distinct, floor 400 → 520;
+	//   - gate:gc: 754 counted, 563 distinct, floor 700 → 560;
+	//   - gate:exceptions: 717 counted, 529 distinct, floor 700 → 520;
+	//   - gate:stack-switching: 774 counted, 573 distinct, floor 700 → 570.
+	//
+	// The default's floor rises, deliberately: it sat 311 rows under the inflated count. A floor
+	// close to the count catches a lost region, not only an empty population.
 	floor int
 }
 
@@ -41,7 +52,7 @@ func declineLanes() []declineLane {
 			(elem declare func 0)
 			(data "")
 			(func))`,
-		floor: 400,
+		floor: 520,
 	}, {
 		name:     "gate:gc",
 		features: withGate(func(f *binary.Features) { f.GC = true }),
@@ -55,7 +66,7 @@ func declineLanes() []declineLane {
 			(elem declare func 0)
 			(data "")
 			(func))`,
-		floor: 700,
+		floor: 560,
 	}, {
 		name:     "gate:exceptions",
 		features: withGate(func(f *binary.Features) { f.ExceptionHandling = true }),
@@ -68,7 +79,7 @@ func declineLanes() []declineLane {
 			(data "")
 			(tag (param))
 			(func))`,
-		floor: 700,
+		floor: 520,
 	}, {
 		// D1 (#1525, ADR 0163 (j)): the stack-switching gate is off by default and internal, so no
 		// flip is conditioned on this lane yet; it is here because the gate *admits* seven opcodes,
@@ -91,8 +102,8 @@ func declineLanes() []declineLane {
 			(data "")
 			(tag (param))
 			(func))`,
-		// The gc lane's floor: this lane admits a superset of that one's opcodes.
-		floor: 700,
+		// Above the gc lane's: this lane admits a superset of that one's opcodes.
+		floor: 570,
 	}}
 }
 

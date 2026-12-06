@@ -392,7 +392,10 @@ func (f Features) AdmittedOpcodes() []AdmittedOpcode {
 			out = append(out, AdmittedOpcode{Prefix: prefix, Op: op, Label: label})
 		}
 	}
-	add(0, opTable)
+	// prefixRegions holds the single-byte table too, as its 0x00 entry, so ranging over it is every
+	// table once. A separate add(0, opTable) before this loop returned each single-byte opcode twice
+	// (#1538): 711 rows on the default lane, 526 of them distinct, which inflated the decline
+	// control's counts and the floors set against them.
 	for prefix, region := range prefixRegions {
 		add(prefix, region)
 	}
