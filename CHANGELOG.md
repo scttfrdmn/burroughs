@@ -118,6 +118,22 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **`binary.Features.AdmittedOpcodes` returns each opcode once**
+  ([#1538](https://github.com/scttfrdmn/burroughs/issues/1538)). `prefixRegions` already holds the single-byte table
+  as its 0x00 entry, and the function also added that table on its own first, so every single-byte opcode came
+  back twice. The decline control (`TestNoAdmittedOpcodeReachesADeclineArm`) counts what this returns, and its
+  floors had been set on the inflated count.
+  - Per lane, the count moves from inflated to distinct, and the floor moves to the distinct count rounded down
+    to ten:
+    - default: 711 → 526, floor 400 → 520;
+    - gate:gc: 754 → 563, floor 700 → 560;
+    - gate:exceptions: 717 → 529, floor 700 → 520;
+    - gate:stack-switching: 774 → 573, floor 700 → 570.
+  - The default's floor rises, deliberately: it had sat 311 rows under the inflated count.
+  - No lane's verdict changes: each still has 0 opcodes reaching a decline arm.
+  - Witness: `TestAdmittedOpcodesAreDistinct`, over the default and every-gate-on `Features`. Its neuter (the
+    duplicate `add` restored) fails both arms, naming `0x00 0x00`.
+
 - **`scripts/ab.sh`'s per-round table names each row's rounds, for a package that writes several rows per
   round** ([#1534](https://github.com/scttfrdmn/burroughs/issues/1534)). The table took an arm's r-th `Benchmark`
   line to be round r. A round runs each arm once, and every matched sub-benchmark writes its row in that run, so

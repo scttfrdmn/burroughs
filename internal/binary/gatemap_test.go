@@ -580,3 +580,54 @@ func TestGateDeclineYieldsToMalformed(t *testing.T) {
 			"passes, the size-mismatch assertion above proves nothing about ordering", err)
 	}
 }
+
+// TestAdmittedOpcodesAreDistinct is #1538's witness: `AdmittedOpcodes` returns each opcode once.
+//
+// It returned every single-byte opcode twice, because `prefixRegions` holds the single-byte table as
+// its 0x00 entry and the function also added that table on its own first. The decline control in
+// `internal/validate` counts what this returns and holds each lane above a floor, so the duplicate
+// counted 711 rows on the default lane where 526 opcodes exist, and the floors were set on that count.
+//
+// Both ends of the gate range are asked, the default and every gate on, and each must hold at least one
+// single-byte and one prefixed opcode, so an empty or one-region answer cannot pass by having nothing to
+// repeat.
+//
+// **Neuter, run** (2026-12-06, darwin/arm64): the removed `add(0, opTable)` restored ahead of the loop.
+// Both arms fail, naming `0x00 0x00` (`unreachable`) as returned twice.
+func TestAdmittedOpcodesAreDistinct(t *testing.T) {
+	for _, arm := range []struct {
+		name string
+		f    Features
+	}{
+		{"default", DefaultFeatures()},
+		{"all gates on", featuresAllOn(t)},
+	} {
+		t.Run(arm.name, func(t *testing.T) {
+			type key struct {
+				prefix byte
+				op     uint32
+			}
+			seen := map[key]string{}
+			single, prefixed := 0, 0
+			for _, op := range arm.f.AdmittedOpcodes() {
+				k := key{op.Prefix, op.Op}
+				if first, dup := seen[k]; dup {
+					t.Fatalf("%#02x %#02x (%s) is returned twice, first as %q: a consumer counting "+
+						"admitted opcodes counts it twice", op.Prefix, op.Op, op.Label, first)
+				}
+				seen[k] = op.Label
+				if op.Prefix == 0 {
+					single++
+				} else {
+					prefixed++
+				}
+			}
+			if single == 0 || prefixed == 0 {
+				t.Fatalf("%d single-byte and %d prefixed opcodes admitted: an answer missing a whole "+
+					"kind has nothing to repeat, so its distinctness says nothing", single, prefixed)
+			}
+			t.Logf("%s: %d distinct admitted opcodes (%d single-byte, %d prefixed)",
+				arm.name, len(seen), single, prefixed)
+		})
+	}
+}
