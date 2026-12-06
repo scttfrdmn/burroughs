@@ -212,6 +212,12 @@ func (s speller) comptype(ct binary.CompType, scope recSpan, depth int) string {
 			return "array"
 		}
 		return "array " + s.fieldtype(ct.Fields[0], scope, depth)
+	case binary.CompCont:
+		// The stack-switching pin's arm, `ContT ut -> "cont " ^ string_of_typeuse ut` (its types.ml,
+		// `string_of_comptype`; ADR 0163 (d)). Before it, a continuation fell to the `default` below
+		// and was spelled as a function with an empty signature. The typeuse is one level deeper,
+		// as heaptype's is.
+		return "cont " + s.typeuse(ct.Cont, scope, depth+1)
 	default:
 		return "func " + s.resulttype(ct.Func.Params, scope, depth) + " -> " +
 			s.resulttype(ct.Func.Results, scope, depth)
