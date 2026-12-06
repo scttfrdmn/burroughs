@@ -125,3 +125,10 @@ So a module command in `cont.wast` or `resume_throw.wast` decodes, validates and
 ## Rollback
 
 Revert the slice. The gate is off by default and internal, so nothing outside the lanes and internal tests observes it; the generators' clauses return to held, and the tables regenerate to their `dbfa7b02` bytes.
+
+## Amendment (2026-12-05, #1525): what the implementation found that this record did not say
+
+Appended rather than edited in place, per the 0003 precedent. No decision above changes.
+
+- **(j)'s `TestAllGatesOnLeavesNothingGated` line is wrong about the all-on lane.** It said the all-on board would not move because the board holds no stack-switching construct. But (e) is a *relaxation* of a core rule, not new syntax, so it reaches core vectors. The all-on lane turns every gate on, this one included, and `tag.wast:18` and `:22` (`non-empty tag result type`) validate there, as the proposal says they should: the pin's own `test/core/exceptions/tag.wast` comments both out with "NOTE(dhil): This test is invalid as our proposal allows non-empty". So the all-on lane's pass floor falls by 2 and its fail ceiling rises from 0 to 2. `TestGrave206KnownFailures` pre-registers the two lines with that citation. `Gated` stays 0, and the default board does not move, because there the gate is off and both vectors are still refused. Leaving the gate out of the all-on lane was the alternative. It was not taken because it would hide exactly this effect, which is what the lane exists to show.
+- **(f)'s re-pointed control is named `TestTheStackSwitchingClauseShipsAtFullWidth`.** It is the release's control, and `TestHeldClausesComposeOverTheRealPins` no longer exists.

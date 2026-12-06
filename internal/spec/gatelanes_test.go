@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
+	"github.com/scttfrdmn/burroughs/internal/testenv"
 )
 
 // laneTotals is one lane's board over the board files: the sums of RunGated's counters with features f.
@@ -21,12 +22,23 @@ func (lt laneTotals) sum() int {
 
 func runLane(t *testing.T, f binary.Features, files []string) laneTotals {
 	t.Helper()
+	paths := make([]string, len(files))
+	for i, name := range files {
+		paths[i] = filepath.Join(suiteDir, name)
+	}
+	return runLaneAt(t, f, paths)
+}
+
+// runLaneAt is runLane over paths rather than board file names, for a population outside the board
+// (offBoardGates).
+func runLaneAt(t *testing.T, f binary.Features, paths []string) laneTotals {
+	t.Helper()
 	_, engineFor := gateLane(f)
 	var lt laneTotals
-	for _, name := range files {
-		s, err := ParseFile(filepath.Join(suiteDir, name))
+	for _, p := range paths {
+		s, err := ParseFile(p)
 		if err != nil {
-			t.Errorf("%s: parse: %v", name, err)
+			t.Errorf("%s: parse: %v", filepath.Base(p), err)
 			continue
 		}
 		r := s.RunGated(engineFor())
@@ -149,6 +161,11 @@ func TestEachFlippedGateMovesOnlyItsOwnVectors(t *testing.T) {
 // default-off gates failed the answered-none arm. Every lane's counters also balance against the default lane
 // (`sum`). That check exists because the first draft omitted `Bound`, and six of EH's answered vectors read as
 // vanished.
+//
+// **A gate whose vectors are a lane's rather than the board's is a declared off-board row** (offBoardGates, ADR
+// 0163 (j)). On the board it must answer **exactly** none and fail nothing, which is the stronger statement than
+// skipping it. Its answered-none arm is relocated to where its subject is: on the named lane, with the lane's
+// other gates on, turning it on must answer declined vectors and fail none the gate-off lane does not.
 func TestEachDefaultOffGateOnItsOwnLane(t *testing.T) {
 	requireSuite(t)
 	files := boardFiles(t)
@@ -159,6 +176,7 @@ func TestEachDefaultOffGateOnItsOwnLane(t *testing.T) {
 
 	dv := reflect.ValueOf(def)
 	lanes := 0
+	offBoardSeen := map[string]bool{}
 	for i := range dv.NumField() {
 		field := dv.Type().Field(i)
 		if field.Type.Kind() != reflect.Bool {
@@ -183,6 +201,16 @@ func TestEachDefaultOffGateOnItsOwnLane(t *testing.T) {
 			t.Errorf("gate %s alone fails %d vectors the default lane does not: a flip of it would ship them",
 				field.Name, got.fail-base.fail)
 		}
+		if ob, ok := offBoardGates[field.Name]; ok {
+			if answered != 0 || got.fail != base.fail {
+				t.Errorf("gate %s is declared off-board (its vectors are %s's), yet on the board it answers %d "+
+					"declined vectors and moves fail by %d; want exactly 0 and 0", field.Name, ob.lane, answered,
+					got.fail-base.fail)
+			}
+			checkOffBoardLane(t, field.Name, ob)
+			offBoardSeen[field.Name] = true
+			continue
+		}
 		if answered <= 0 {
 			t.Errorf("gate %s alone answers none of the default lane's %d declined vectors: the board cannot see "+
 				"this gate, so a forecast for it has no subject", field.Name, base.gated)
@@ -190,5 +218,66 @@ func TestEachDefaultOffGateOnItsOwnLane(t *testing.T) {
 	}
 	if lanes == 0 {
 		t.Fatal("no default-off gate was found, so this test read nothing")
+	}
+	for name, ob := range offBoardGates {
+		if !offBoardSeen[name] {
+			t.Errorf("offBoardGates declares %s (on %s), which is not a default-off Features field: the row "+
+				"outlived its gate, or the gate flipped and the row was not removed", name, ob.lane)
+		}
+	}
+}
+
+// offBoardLane is where a default-off gate's vectors are: the lane's name, its population, and the gates the lane
+// turns on beside it.
+type offBoardLane struct {
+	lane  string
+	paths func(t *testing.T) []string
+	with  func(f *binary.Features)
+}
+
+// offBoardGates is each default-off gate whose corpus is a lane off the board, so the board cannot see it by
+// construction. Keyed by the binary.Features field name.
+var offBoardGates = map[string]offBoardLane{
+	// ADR 0163 (j): the stack-switching vectors are the four files of TestStackSwitchingProposalLane, which runs
+	// them with GC and exception handling on, since the proposal's encodings sit on both.
+	"StackSwitching": {
+		lane: "TestStackSwitchingProposalLane",
+		paths: func(t *testing.T) []string {
+			t.Helper()
+			return testenv.RequireFetchedProposal(t, suiteDir, stackSwitchingProposal,
+				testenv.StackSwitchingRefDecodeML, stackSwitchingLaneFiles)
+		},
+		with: func(f *binary.Features) { f.GC, f.ExceptionHandling = true, true },
+	},
+}
+
+// checkOffBoardLane is the answered-none and fails-nothing arms for an off-board gate, on its own lane: the lane's
+// features with the gate off against the same with it on.
+func checkOffBoardLane(t *testing.T, field string, ob offBoardLane) {
+	t.Helper()
+	paths := ob.paths(t)
+	off := binary.DefaultFeatures()
+	ob.with(&off)
+	on := off
+	fv := reflect.ValueOf(&on).Elem().FieldByName(field)
+	if !fv.IsValid() || fv.Kind() != reflect.Bool {
+		t.Fatalf("offBoardGates names %q, which is not a bool field of binary.Features", field)
+	}
+	fv.SetBool(true)
+	a, b := runLaneAt(t, on, paths), runLaneAt(t, off, paths)
+	answered := b.gated - a.gated
+	t.Logf("gate %s on %s (%d files): off %d pass, %d fail, %d gated; on %d pass, %d fail, %d gated "+
+		"(-%d answered), %d unimplemented, %d bound", field, ob.lane, len(paths), b.pass, b.fail, b.gated,
+		a.pass, a.fail, a.gated, answered, a.unimplemented, a.bound)
+	if a.sum() != b.sum() {
+		t.Errorf("gate %s on %s: the two runs scored %d and %d vectors: a counter is missing from laneTotals",
+			field, ob.lane, a.sum(), b.sum())
+	}
+	if a.fail > b.fail {
+		t.Errorf("gate %s on %s fails %d vectors the gate-off lane does not", field, ob.lane, a.fail-b.fail)
+	}
+	if answered <= 0 {
+		t.Errorf("gate %s answers none of %s's %d declined vectors: a gate its own lane cannot see",
+			field, ob.lane, b.gated)
 	}
 }

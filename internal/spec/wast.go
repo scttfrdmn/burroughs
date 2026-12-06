@@ -210,6 +210,7 @@ const (
 	KindAssertInvalidQuote              // (assert_invalid (module quote …) "text") — assembles, then must fail validation
 	KindModuleDefinition                // (module definition $M? <fields>) — validates and does *not* instantiate, #426
 	KindModuleInstance                  // (module instance $I $M) — instantiates a definition, generatively, #426
+	KindAssertSuspension                // (assert_suspension (invoke "f" arg*) "text") — an unhandled suspension, ADR 0163 (h)
 	KindUnsupported                     // anything phase 1 cannot execute
 )
 
@@ -297,6 +298,8 @@ func (k Kind) String() string {
 		return "module definition"
 	case KindModuleInstance:
 		return "module instance"
+	case KindAssertSuspension:
+		return "assert_suspension"
 	default:
 		// **Bracketed, because this Kind has no head atom and must not read as though it did.**
 		// It is not a suite form — it is the harness saying it recognized nothing — and the corpus
@@ -410,6 +413,15 @@ func (k Kind) wantsException() bool {
 	return k == KindAssertException
 }
 
+// wantsSuspension is wantsTrap's question for stack switching's outcome: the expectation is an
+// error that is an *unhandled suspension*, carrying text matched as a prefix (the pin's runner.ml,
+// `AssertSuspension (act, re)`, which matches `exception Suspension (_, msg)` with
+// `assert_message`). One member, for wantsException's reason: the corpus has no named form (all
+// five uses, every one in the stack-switching pin's cont.wast, are `(invoke "f")`).
+func (k Kind) wantsSuspension() bool {
+	return k == KindAssertSuspension
+}
+
 // Capability is an engine component a command may require before it can be
 // answered. The registry is closed: a command may only be scored `unimplemented`
 // via a registered capability, so a gap the harness invented is a loud
@@ -469,6 +481,18 @@ const (
 	// lacks an interpreter, and would put the fourth verdict's own accounting behind a
 	// component the question does not need.
 	CapValidator Capability = "validator"
+
+	// CapContinuations is the interpreter's continuations: executing stack switching's seven
+	// instructions (ADR 0163 (i), #1526).
+	//
+	// **The first capability the engine reports at run time rather than the classifier at
+	// parse time.** A command cannot be said to need it from its shape: an `assert_return` over a
+	// function that happens to reach `cont.new` reads exactly like one that does not. So no
+	// command's `Needs` is ever this, and the run loop books it from the engine's own answer
+	// (Engine.IsUnimplemented) after an action has run. Its registry entry says so with
+	// `RunTime`, and TestEveryNeededCapabilityIsRegistered's used-members arm skips it for that
+	// reason, logged. Its population is the stack-switching lane's, which pins it per file.
+	CapContinuations Capability = "continuations"
 )
 
 // capEntry is a registry entry: what tracks the gap, and what ends it.
@@ -479,9 +503,15 @@ const (
 // have to be temporal instead: an entry states the condition under which it must be
 // deleted, and a test enforces that the condition, once met, was acted on. An entry
 // may not outlive its component (ruling: chat-Claude, PR #58).
+//
+// RunTime marks an entry booked from the engine's answer to an action
+// (Engine.IsUnimplemented) rather than from a command's `Needs`. The run loop books a
+// run-time capability only when its entry says RunTime, and a parse-time one never from
+// the engine, so the two routes into the fourth column cannot be crossed (ADR 0163 (i)).
 type capEntry struct {
 	Issue   string
 	Retires string
+	RunTime bool
 }
 
 // capabilityIssues is the registry, and both the tracking issue and the retirement
@@ -492,9 +522,9 @@ type capEntry struct {
 // number is an intention. The map is what TestEveryNeededCapabilityIsRegistered
 // reads, so an unregistered capability cannot reach the board.
 //
-// **Empty, and that emptiness is a retirement rather than an absence.** It held exactly
-// one entry — CapWatReader, #53 — from the fourth verdict's creation (0010) until the wat
-// reader landed. Its stated condition was "when a wat reader is wired and
+// **It was empty, and that emptiness was a retirement rather than an absence.** It held
+// exactly one entry — CapWatReader, #53 — from the fourth verdict's creation (0010) until the
+// wat reader landed. Its stated condition was "when a wat reader is wired and
 // engineCapabilities declares CapWatReader: this entry is deleted in the same commit, and
 // unimplemented(wat-reader) must be 0 — every one of its vectors converted to pass or
 // fail, none left behind". That is what happened, in one commit, and guard 6's control
@@ -502,9 +532,22 @@ type capEntry struct {
 // asserted here: it fails if a declared capability is still registered, and it fails if a
 // declared capability left any of its population behind.
 //
-// This is the intended ending, and it is the same shape as the deadcode allowlist's:
+// That was the intended ending, and it is the same shape as the deadcode allowlist's:
 // a deferral retired by a component landing, not by an entry outliving the reason for it.
-var capabilityIssues = map[Capability]capEntry{}
+//
+// **CapContinuations is the second entry, since D1 (#1525)**, and the first run-time one:
+// see its constant. The board holds no stack-switching construct and the gate is off there,
+// so the board's fourth column stays at zero. The entry's population is the stack-switching
+// lane's.
+var capabilityIssues = map[Capability]capEntry{
+	CapContinuations: {
+		Issue: "#1526",
+		Retires: "when E1-E3 (#1526, #1527, #1528) execute the seven stack-switching instructions: " +
+			"interp's ErrContinuationUnimplemented arm is deleted, this entry with it, and the " +
+			"stack-switching lane's unimplemented column reads 0",
+		RunTime: true,
+	},
+}
 
 // engineCapabilities is what the engine actually has, stated explicitly rather than left
 // to omission: guard 1 of decision 0010 says the classifier computes what a command needs
@@ -580,6 +623,13 @@ func CapabilityIssue(c Capability) (string, bool) {
 func CapabilityRetirement(c Capability) (string, bool) {
 	e, ok := capabilityIssues[c]
 	return e.Retires, ok
+}
+
+// CapabilityIsRunTime reports whether a registered capability is booked from the engine's
+// answer to an action rather than from a command's Needs (capEntry.RunTime). False for an
+// unregistered capability.
+func CapabilityIsRunTime(c Capability) bool {
+	return capabilityIssues[c].RunTime
 }
 
 // Script is a parsed .wast file.
@@ -1107,6 +1157,21 @@ func classify(n node, src []byte) Command {
 		if len(n.list) == 3 && n.list[1].isList() && n.list[2].isS {
 			if c, ok := invokeAction(n.list[1]); ok {
 				c.Kind, c.Line, c.Head = KindAssertExhaustion, n.line, head
+				c.Expect = string(n.list[2].str)
+				return c
+			}
+		}
+		return Command{Kind: KindUnsupported, Line: n.line, Head: head}
+
+	case "assert_suspension":
+		// `(assert_suspension action "text")`, the stack-switching pin's grammar
+		// (`LPAR ASSERT_SUSPENSION action STRING RPAR` in its parser.mly), so `assert_exhaustion`'s
+		// shape exactly: three elements, the trailing string matched as a prefix by the runner's
+		// `assert_message`. ADR 0163 (h). The unnamed action only, for the same measured reason as
+		// that arm: the corpus's five uses are all `(invoke "f")`.
+		if len(n.list) == 3 && n.list[1].isList() && n.list[2].isS {
+			if c, ok := invokeAction(n.list[1]); ok {
+				c.Kind, c.Line, c.Head = KindAssertSuspension, n.line, head
 				c.Expect = string(n.list[2].str)
 				return c
 			}
@@ -2288,6 +2353,24 @@ type TrapFunc func(error) bool
 // mirrors for what a missing predicate must never do (#201 rung 2a).
 type ExceptionFunc func(error) bool
 
+// SuspensionFunc reports whether an engine error is an *unhandled suspension*: a `suspend` or
+// `switch` that found no handler and escaped to the call boundary, stack switching's own
+// outcome (the pin's runner.ml matches `exception Suspension (_, msg)`). TrapFunc's reasoning,
+// one Kind over: no text sniffing, and the caller answers with `errors.As`. Required by the
+// assert_suspension arm alone (ADR 0163 (h)).
+type SuspensionFunc func(error) bool
+
+// UnimplementedFunc maps an action's error to the capability the engine says it lacks, or
+// CapNone when the error is not that (ADR 0163 (i)).
+//
+// **The fourth verdict's second route in.** Until this, `unimplemented` was booked only from a
+// command's Needs at classification, so an engine that reached something it does not implement
+// while running an action could only score a fail. The capability returned must be registered
+// with RunTime set, which the run loop checks before booking, so an engine cannot grow the
+// column by naming a capability the registry does not carry: guard 2's rule, extended to this
+// arm.
+type UnimplementedFunc func(error) Capability
+
 // ValidateFunc runs the engine's validator over a module command's payload and reports
 // whether the module type-checks.
 //
@@ -2603,6 +2686,15 @@ type Engine struct {
 	// (#201 rung 2a).
 	IsException ExceptionFunc
 
+	// IsSuspension is IsException's reasoning for stack switching's outcome, required by the
+	// assert_suspension arm alone (ADR 0163 (h)).
+	IsSuspension SuspensionFunc
+
+	// IsUnimplemented is consulted by the action arm after the gate check and before any
+	// expectation is judged (ADR 0163 (i)). Nil means the engine reports no run-time gap, which
+	// is every caller but the board's.
+	IsUnimplemented UnimplementedFunc
+
 	// Validate and IsDeclined are the validator's halves, required together by CapValidator
 	// and by the assert_invalid arm alone.
 	//
@@ -2745,6 +2837,31 @@ func (s *Script) run(opts runOpts) *Result {
 	// rather than declines to notice.
 	isException := func(err error) bool {
 		return err != nil && opts.IsException != nil && opts.IsException(err)
+	}
+	// And one Kind further, for stack switching's outcome.
+	isSuspension := func(err error) bool {
+		return err != nil && opts.IsSuspension != nil && opts.IsSuspension(err)
+	}
+	// The run-time route into the fourth column (ADR 0163 (i)). CapNone when the engine names no
+	// gap, and a panic, before anything is booked, when it names one the registry does not carry
+	// as run-time or one the engine declares: either would let the column grow without an owner.
+	unimplementedCap := func(path string, line int, err error) Capability {
+		if err == nil || opts.IsUnimplemented == nil {
+			return CapNone
+		}
+		c := opts.IsUnimplemented(err)
+		if c == CapNone {
+			return CapNone
+		}
+		if _, ok := capabilityIssues[c]; !ok || !capabilityIssues[c].RunTime {
+			panic(fmt.Sprintf("%s:%d: the engine reports it lacks %q, which is not registered as a "+
+				"run-time capability; register it in capabilityIssues with RunTime, a tracking issue "+
+				"and a retirement condition, or the fourth verdict grows without an owner", path, line, c))
+		}
+		if engineCapabilities[c] {
+			panic(fmt.Sprintf("%s:%d: the engine reports it lacks %q, which it also declares", path, line, c))
+		}
+		return c
 	}
 	// isDeclined's defaulting is isGated's, not isTrap's, and the difference matters here.
 	// A nil predicate answering "no" makes a decline fall through to the prefix match — the
@@ -3960,7 +4077,7 @@ func (s *Script) run(opts runOpts) *Result {
 
 		case KindAssertReturn, KindInvoke, KindAssertTrapAction,
 			KindNamedAssertReturn, KindNamedInvoke, KindNamedAssertTrap, KindAssertException,
-			KindAssertExhaustion:
+			KindAssertExhaustion, KindAssertSuspension:
 			// **Eight kinds, one arm, and the sharing is the point.** All eight call an exported
 			// function on an instance, so they need the same instance lookup, the same
 			// no-instance accounting, the same gate handling, and the same panic on a
@@ -4035,6 +4152,13 @@ func (s *Script) run(opts runOpts) *Result {
 				panic(fmt.Sprintf("%s:%d: CapInterpreter declared but no ExceptionFunc was supplied; "+
 					"an assert_exception action cannot be judged without one, and judging it anyway "+
 					"would score any error as the exception", s.Path, c.Line))
+			}
+			// And one Kind further: an assert_suspension with no SuspensionFunc would score a
+			// non-suspension error quoting the expected text as the suspension it wants.
+			if c.Kind.wantsSuspension() && opts.IsSuspension == nil {
+				panic(fmt.Sprintf("%s:%d: CapInterpreter declared but no SuspensionFunc was supplied; "+
+					"an assert_suspension action cannot be judged without one, and judging it anyway "+
+					"would score a non-suspension error as the suspension", s.Path, c.Line))
 			}
 			// The fourth component, required by a **verb** rather than by a Kind, which is the
 			// only structural difference between this tripwire and the three above it (#323).
@@ -4133,6 +4257,46 @@ func (s *Script) run(opts runOpts) *Result {
 			out, err := opts.action(target, c)
 			if isGated(err) {
 				r.gate(c)
+				continue
+			}
+			// **The run-time route into the fourth column, after the gate and before any
+			// expectation** (ADR 0163 (i)). The engine reached something it does not implement, so
+			// the question was asked and could not be answered: neither the vector's expectation
+			// nor the error's text says anything about the engine's correctness. Before this line
+			// such an action could only be a fail.
+			if missing := unimplementedCap(s.Path, c.Line, err); missing != CapNone {
+				r.Unimplemented++
+				r.UnimplementedByCapability[missing]++
+				continue
+			}
+			if c.Kind.wantsSuspension() {
+				// wantsTrap's shape: the suspension *is* the expected result, it must be a real
+				// one (`isSuspension` before the prefix match, for `isTrap`'s reason), and its text
+				// must match as a prefix (ADR 0045, and `assert_message` in the pin's runner).
+				got := ""
+				if err != nil {
+					got = err.Error()
+				}
+				if err != nil && isSuspension(err) && expectMatches(c, StratumExec, got) {
+					r.Pass++
+					continue
+				}
+				r.Fail++
+				// wantsTrap's three failure modes and keys.
+				key := "assert_suspension expected: " + c.Expect
+				switch {
+				case err == nil:
+					got = fmt.Sprintf("the call returned %d results (%s) without suspending",
+						len(out), joinVals(out))
+				case !isSuspension(err):
+					key = got
+				default:
+					key += " (suspended with other text)"
+				}
+				r.Buckets[key] = append(r.Buckets[key], Failure{
+					Line: c.Line, Expect: c.Expect, Got: got, Kind: c.Kind,
+					Stratum: StratumExec,
+				})
 				continue
 			}
 			if c.Kind.wantsTrap() {

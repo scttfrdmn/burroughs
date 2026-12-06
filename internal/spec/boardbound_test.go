@@ -89,7 +89,7 @@ import (
 //	unimplementedCeiling     0        at terminal   —       0, and 0004 fixes it there
 //	encodeFailCeiling        46       exact re-base  0      drains as the encoder learns forms
 //	execFailCeiling          81       exact re-base  0      drains as the interpreter lands rules
-//	allOnFailCeiling         0        at terminal   —       drained by #471; was the work plan
+//	allOnFailCeiling         2        exact re-base  0      tag.wast:18,22 under stack switching (D1)
 //	validateFailCeiling      492      exact re-base  0      the whole validator stratum
 //	validateDeclineCeiling   389      exact re-base  0      its declines, named per opcode
 //	validateAdmitCeiling     103      exact re-base  0      its admissions — the accept direction
@@ -189,6 +189,11 @@ import (
 // rider, and `docs/laws/boards-and-buckets.md`'s pre-registered caution for a column reaching zero).
 // The consequence for this table is concrete: the next bound to arrive here will not come from a fail
 // column emptying, because there is no longer one to empty.
+//
+// **It left that kind again with D1 (#1525), by a population rather than by a regression.** The
+// stack-switching gate joined the all-on lane and relaxes core's tag rule, so `tag.wast:18` and `:22`
+// validate there. The ceiling is 2, exact, over two lines TestGrave206KnownFailures names, and it
+// returns to terminal when the gate leaves the lane or the board's pin carries the proposal's change.
 //
 // **Vacuity floors are exempt on purpose, and this is the distinction that matters most.**
 // `totalFloor`/`filesFloor` in TestBareModuleSpansAreNonEmptyAndPlausible are *plausibility*

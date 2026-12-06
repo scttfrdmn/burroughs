@@ -79,7 +79,7 @@ func mustSucceedKind(k Kind) bool {
 	case KindAssertReturn, KindNamedAssertReturn,
 		KindAssertTrapAction, KindNamedAssertTrap,
 		KindInvoke, KindNamedInvoke,
-		KindAssertException, KindAssertExhaustion,
+		KindAssertException, KindAssertExhaustion, KindAssertSuspension,
 		KindRegister, KindUnsupported:
 		return false
 	}

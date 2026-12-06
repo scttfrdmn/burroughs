@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/scttfrdmn/burroughs/internal/testenv"
 )
 
 // kindsPastUnsupported is how far this file probes above KindUnsupported to check that the enum
@@ -30,7 +32,12 @@ const kindsPastUnsupported = 8
 // `assert_invalid` and collides with no other rendering, so the name-derived scan does not pick it
 // up by accident. Recorded because this bound's whole purpose is to force that reading — a Kind
 // added inside the block would otherwise shrink every domain in this file in silence.
-const kindCount = 22 // KindModuleBinary(0) … KindUnsupported(21)
+//
+// **22 → 23 for `KindAssertSuspension` (D1, #1525)**, re-read the same way: it is not an
+// `assert_invalid` form, it renders `assert_suspension`, which shares no prefix with
+// `assert_invalid` and collides with no other rendering, and its head atom is in the corpus the
+// vocabulary scan below reads once that scan includes the stack-switching lane.
+const kindCount = 23 // KindModuleBinary(0) … KindUnsupported(22)
 
 // TestAssertInvalidKindsAreExactlyTheAssertInvalidForms is the name-derived second mechanism for
 // `Kind.isAssertInvalid`, whose body is a three-way equality test written by hand.
@@ -172,6 +179,12 @@ var commandHeadRE = regexp.MustCompile(`(?m)^\(([a-z_][a-z_0-9]*)`)
 // of three. The added word is legibility bought against fidelity, and it is declared here — in the
 // control that would otherwise be assumed to have checked it — rather than left for a reader to
 // discover by grepping the suite for `(module text` and finding nothing.
+//
+// **The corpus is the board's files plus the stack-switching lane's, since D1 (#1525).**
+// `assert_suspension` is a command head only the stack-switching pin's vectors write, so a scan of
+// the board's 256 files alone would call `KindAssertSuspension` a form no `.wast` file spells. The
+// lane's files are read through the same door the lane uses, so the scan cannot widen to a
+// directory nothing else reconciles.
 func TestKindStringsSpeakTheSuitesVocabulary(t *testing.T) {
 	requireSuite(t)
 
@@ -180,6 +193,8 @@ func TestKindStringsSpeakTheSuitesVocabulary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	files = append(files, testenv.RequireFetchedProposal(t, suiteDir, stackSwitchingProposal,
+		testenv.StackSwitchingRefDecodeML, stackSwitchingLaneFiles)...)
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {
