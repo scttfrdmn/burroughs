@@ -3481,15 +3481,11 @@ func (p *parser) resumeInstr(place instrPlacement, tail func() error) error {
 		if p.c.atKeyword(kwSwitch) {
 			p.c.next()
 			kindByte = onSwitchByte
-		} else {
-			d, err := p.labelIdxValue()
-			if err != nil {
-				return err
-			}
-			depth = d
-		}
-		if err := p.rpar(); err != nil {
+		} else if depth, err = p.labelIdxValue(); err != nil {
 			return err
+		}
+		if perr := p.rpar(); perr != nil {
+			return perr
 		}
 		if !p.retaining() {
 			continue
@@ -3501,9 +3497,9 @@ func (p *parser) resumeInstr(place instrPlacement, tail func() error) error {
 			cl.byte1(kindByte)
 			idx := tagRef.idx
 			if tagRef.isVar {
-				resolved, err := p.ctx.tags.resolveSpaceIdx(tagRef)
-				if err != nil {
-					return nil, err
+				resolved, rerr := p.ctx.tags.resolveSpaceIdx(tagRef)
+				if rerr != nil {
+					return nil, rerr
 				}
 				idx = resolved
 			}

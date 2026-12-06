@@ -743,8 +743,8 @@ func (v *validator) refTest(i int) error {
 	if err != nil {
 		return err
 	}
-	if err := v.checkCast(ts[0]); err != nil {
-		return err
+	if cerr := v.checkCast(ts[0]); cerr != nil {
+		return cerr
 	}
 	top, err := v.topOf(ts[0])
 	if err != nil {
@@ -764,8 +764,8 @@ func (v *validator) refCast(i int) error {
 	if err != nil {
 		return err
 	}
-	if err := v.checkCast(ts[0]); err != nil {
-		return err
+	if cerr := v.checkCast(ts[0]); cerr != nil {
+		return cerr
 	}
 	top, err := v.topOf(ts[0])
 	if err != nil {
@@ -918,8 +918,8 @@ func (v *validator) brOnCast(i int, depth uint32, onFail bool) error {
 	rt1, rt2 := ts[0], ts[1]
 	// The stack-switching pin's `check_cast c rt2`, after both check_reftypes and before the match —
 	// the cast's *target* only (cont.go, ErrInvalidContCast).
-	if err := v.checkCast(rt2); err != nil {
-		return err
+	if cerr := v.checkCast(rt2); cerr != nil {
+		return cerr
 	}
 	if !v.matches(rt2, rt1) {
 		return fmt.Errorf("%w on cast: type %s does not match %s", ErrTypeMismatch, rt2, rt1)

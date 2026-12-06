@@ -95,12 +95,11 @@ func TestStackSwitchingIsRefusedByNameWithTheGateOff(t *testing.T) {
 				t.Errorf("stack switching off: %q does not name %q — §9 G-2 asks for the feature "+
 					"by name", err, r.what)
 			}
-			if err != nil {
-				for _, banned := range []string{"malformed", "illegal opcode"} {
-					if strings.Contains(err.Error(), banned) {
-						t.Errorf("stack switching off: %q says %q, the spec's word for an image it "+
-							"calls broken, about one it calls well-formed", err, banned)
-					}
+			// err is non-nil here: the nil case Fatals above.
+			for _, banned := range []string{"malformed", "illegal opcode"} {
+				if strings.Contains(err.Error(), banned) {
+					t.Errorf("stack switching off: %q says %q, the spec's word for an image it "+
+						"calls broken, about one it calls well-formed", err, banned)
 				}
 			}
 		})
