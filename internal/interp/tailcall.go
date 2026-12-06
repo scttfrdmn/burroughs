@@ -180,16 +180,23 @@ func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack,
 //
 // # Every frame it runs has a record on the stack ([ADR 0162])
 //
-// **Each turn pushes the frame's record, and the top is put back beside the label top** when `runFrame`
-// returns, so a frame has a record for as long as it runs, however it ends but a panic. The push is before
-// the poll, so a stop that parks the agent at a frame's entry finds that frame's record. A tail call is the
-// dying frame's record put back and the callee's pushed at the same index, with this loop's `depth` and
-// `kind`: the record keeps its place and its depth, and names the callee's function and instance at the
-// callee's entry. A call made under the frame, by a call arm or by a realloc under a host call, pushes
-// above it and is put back before control returns to it.
+// **The frame's record is pushed once, before the loop, and popped when the frame ends**, beside the label
+// top's put-back, so a frame has a record for as long as it runs, however it ends but a panic. The push is
+// before the poll, so a stop that parks the agent at a frame's entry finds that frame's record. A tail call
+// rewrites the record in place (`tailRec`): it keeps its index, its depth and its kind, and names the callee's
+// function and instance at the callee's entry, at pc 0 with no labels. A call made under the frame, by a call
+// arm or by a realloc under a host call, pushes above it and is popped before control returns to it.
 //
-// `kind` is why the frame is on the stack, and it is the caller's to say: `recRoot` from `run`, a spawned
-// agent's entry and the start function, `recBarrier` from a realloc, and `recFrame` from a call arm.
+// **Pushed before the loop, with a full array leaving through `enterFrameGrown`, which is part of the repair
+// for #1521's cost, read from the compiler's code.** A push in the loop that grew a full array and fell through
+// held the arguments live across the grow's call, and the register allocator placed their spills on the path
+// every call takes, so the fast path paid the slow path's. Returning through `enterFrameGrown`, which grows the
+// array and enters again, leaves the fast path no call before `runFrame`'s but the poll's, whose spills stay on
+// its own slow path. A tail call needs no push, its record being the dying frame's.
+//
+// The kind is why the frame is on the stack: `recRoot` for a stack's first driver (`run`, a spawned agent's
+// entry and the start function), `recBarrier` for a realloc, and `recFrame` for a call arm. A driver says it
+// through `stack.floorKind`, which the push takes (`stack.takeFloorKind`), and a call arm says nothing.
 //
 // # The sentinel is looked for only on a non-nil return
 //
@@ -204,33 +211,42 @@ func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack,
 // [ADR 0059]: ../../docs/decisions/0059-the-safepoint-poll-is-guarded-at-the-pc-assignment-because-a-back-edge-is-a-runtime-comparison-and-straight-line-code-pays-nothing.md
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
 // [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
-func (in *Instance) enterFrame(fn *binary.Func, locals *frame, st *stack, results, refResults, depth int, kind recKind) error {
+func (in *Instance) enterFrame(fn *binary.Func, locals *frame, st *stack, results, refResults, depth int) error {
+	recs, i := st.recs, len(st.recs)
+	if i >= cap(recs) {
+		return in.enterFrameGrown(fn, locals, st, results, refResults, depth)
+	}
+	st.recs = st.recs[:i+1]
+	recs[:i+1][i].enter(in, fn, depth, st.takeFloorKind())
 	owner := in
 	ctrlTop := st.ctrlTop
 	st.roomForLabels(ctrlTop)
 	for {
-		// The room is made here rather than in pushRec: with the growth inside it, pushRec is past the inliner's
-		// budget, and every frame entry would pay a call for it.
-		if len(st.recs) == cap(st.recs) {
-			st.growRecs()
-		}
-		rec := st.pushRec(owner, fn, depth, kind)
 		st.t.poll()
 		err := owner.runFrame(fn, locals, st, results, refResults, depth)
 		// NEUTER, run (2026-11-29, darwin/arm64): put the top back only when err is nil, and
 		// TestATailChainHoldsOneFramesLabels reads the label array at cap 262144 against a one-call chain's 32, while
 		// the board and every gate lane stay green.
 		st.ctrlTop = ctrlTop
-		st.recs = st.recs[:rec]
 		// NEUTER, run (2026-11-29, darwin/arm64): `var t *tailCall` and errors.As ahead of this test, as before ADR
 		// 0143, and TestAWarmCallAllocatesNoLabelsOrLocals reads 1.00 allocations a call.
 		if err == nil {
+			st.popRec()
 			return nil
 		}
 		var t *tailCall
 		if !errors.As(err, &t) {
+			st.popRec()
 			return err
 		}
 		owner, fn, locals = t.inst, t.fn, t.locals
+		st.tailRec(owner, fn)
 	}
+}
+
+// enterFrameGrown is `enterFrame` when the stack's record array is full: it grows the array (`growRecs`) and enters
+// the frame there.
+func (in *Instance) enterFrameGrown(fn *binary.Func, locals *frame, st *stack, results, refResults, depth int) error {
+	st.growRecs()
+	return in.enterFrame(fn, locals, st, results, refResults, depth)
 }

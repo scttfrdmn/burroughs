@@ -154,12 +154,13 @@ func onlyCallAt(t *testing.T, in *Instance, idx, op uint32) int {
 // NEUTERS, each run (2026-12-06, darwin/arm64):
 //   - drop `opCallIndirect`'s `publishCall`, the subject: "record 0 names function 4 at pc 0, depth 0, root, 0
 //     labels, want function 4 at pc 3, depth 0, root, 1 labels", and the other two records still match;
-//   - push every turn of `enterFrame`'s loop with its first instance and function, so a tail call leaves the dying
-//     frame's in its record: "record 1 names function 3 at pc 3, depth 1, frame, 2 labels, want function 2 at pc 3,
-//     depth 1, frame, 2 labels";
-//   - leave `enterFrame`'s put-back of the record top out: the tail call's dying frame keeps its record, so `$mid`'s
-//     and `$inner`'s are one place up, "record 3 names function 1 at pc 4, depth 2, frame, 3 labels, and there
-//     should be none", and "after run returned its stack holds 4 records, want 0".
+//   - `stack.tailRec` leaves the instance and function alone, so a tail call leaves the dying frame's in its
+//     record: "record 1 names function 3 at pc 3, depth 1, frame, 2 labels, want function 2 at pc 3, depth 1,
+//     frame, 2 labels";
+//   - `stack.takeFloorKind` leaves the driver's kind set, so every push takes it: "record 1 names function 2 at pc
+//     3, depth 1, root, 2 labels, want function 2 at pc 3, depth 1, frame, 2 labels", and record 2 likewise;
+//   - leave `enterFrame`'s pop out on a frame's nil return: the walk at the stop still matches, no frame having
+//     returned before it, and "after run returned its stack holds 3 records, want 0".
 func TestEveryFrameIsARecordAtAStop(t *testing.T) {
 	// The function index space: the import, then the definitions in order.
 	const inner, mid, run = 1, 2, 4
@@ -254,7 +255,7 @@ func TestEveryFrameIsARecordAtAStop(t *testing.T) {
 		t.Fatal("run did not return 30s after the gate opened")
 	}
 	if n := len(st.recs); n != 0 {
-		t.Errorf("after run returned its stack holds %d records, want 0: every frame's record is put back", n)
+		t.Errorf("after run returned its stack holds %d records, want 0: every frame's record is popped", n)
 	}
 }
 
@@ -280,11 +281,13 @@ const reallocRecordsSrc = `(module
 // host call, and the realloc's barrier, each suspended at its call.
 //
 // NEUTERS, each run (2026-12-06, darwin/arm64):
-//   - `CanonCaller.Realloc` invokes with `recFrame`: "record 2 names function 3 at pc 3, depth 2, frame, 2 labels,
-//     want function 3 at pc 3, depth 2, barrier, 2 labels".
-//   - `enterFrame` does not put the top back: "after the realloc returned the stack holds 3 records, want the 2 it
-//     held before". TestReentryOnOneStackKeepsEveryFramesLabels, which re-enters through a realloc at every depth
-//     up to six, stays green under it, since nothing it reads is a record.
+//   - `CanonCaller.Realloc` does not set `stack.floorKind`, so its frame is pushed as a call arm's: "record 2 names
+//     function 3 at pc 3, depth 2, frame, 2 labels, want function 3 at pc 3, depth 2, barrier, 2 labels".
+//   - `stack.takeFloorKind` leaves the boundary's kind set: "record 1 names function 2 at pc 2, depth 1, root, 1
+//     labels, want function 2 at pc 2, depth 1, frame, 1 labels".
+//   - `enterFrame` does not pop on a frame's nil return: "after the realloc returned the stack holds 3 records, want
+//     the 2 it held before". TestReentryOnOneStackKeepsEveryFramesLabels, which re-enters through a realloc at every
+//     depth up to six, stays green under it, since nothing it reads is a record.
 func TestAReallocsRecordsSitAboveItsCallersOnABarrier(t *testing.T) {
 	const f, cabiRealloc, run = 2, 3, 4
 

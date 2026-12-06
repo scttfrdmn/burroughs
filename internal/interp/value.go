@@ -317,6 +317,20 @@ type stack struct {
 	// component package allocate on first use without a second flag.
 	cmThreadIdx uint32
 
+	// floorKind is the kind the next record pushed on this stack takes, when a driver has said one ([ADR 0162],
+	// `recKind`), and zero otherwise, when the push takes `recFrame`. The push clears it. A stack's creator sets
+	// `recRoot`, since the four `stack` literals outside the tests are the four root drivers, and
+	// `CanonCaller.Realloc` sets `recBarrier` around its invoke.
+	//
+	// **It is a field rather than a parameter of `call`, `invoke` and `enterFrame`, read from the compiler's code
+	// (#1521).** As a parameter it was one more register argument, and a register argument's spill slot is in the
+	// caller's frame: `run`, `call`, `callIndirect` and `callRef` each had a frame a word larger on amd64 than
+	// before records, and as a field each has that frame again. Here the push reads one byte, and only a driver
+	// writes it. It sits in the padding after cmThreadIdx, so no field moves and the struct keeps its size.
+	//
+	// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+	floorKind recKind
+
 	// mayNotLeave counts how deep this stack is inside a `cabi_realloc` call (#990): the reference's
 	// `may_leave = False`, which `LiftLowerContext.reallocate` sets around the call, and which every canon
 	// built-in but five, and every `canon_lower`, trap on. Raised by `CanonCaller.Realloc` and by
@@ -383,8 +397,8 @@ type stack struct {
 	// are.
 
 	// recs is the record of every wasm frame on this stack, the oldest first ([ADR 0162], `callRec`). Its length is
-	// the top: `enterFrame` pushes a frame's record and puts the length back where it found it when the frame ends,
-	// beside the label top. So a panic skips the put-back as it skips `ctrlTop`'s, and for `ctrlTop`'s reason that
+	// the top: `enterFrame` pushes a frame's record at its entry and pops it when the frame ends, beside the label
+	// top's put-back. So a panic skips the pop as it skips `ctrlTop`'s put-back, and for `ctrlTop`'s reason that
 	// needs no repair: every `recover` on a non-test path ends the run whose stack it unwound. Nothing resets the
 	// stores above between runs either, since each `stack` literal outside the tests makes a stack for the run it
 	// starts, and a pool that reused stacks would have to empty this first. The array is reached by index, grows
@@ -395,7 +409,9 @@ type stack struct {
 
 	// recRoot is the first record's storage, so a run whose first frame makes no call takes no record array. A
 	// stack is made per `Invoke`, and an array made at its first push would be an allocation on every `Invoke`,
-	// which `invokebench`'s `Empty` row would read.
+	// which `invokebench`'s `Empty` row would read. `invokeIndex` and `runEntry` install it as they make the stack, so
+	// the root push takes `enterFrame`'s fast path; the start function and a constant expression, which run at
+	// instantiation, take it through `growRecs`.
 	recRoot [1]callRec
 }
 
@@ -662,7 +678,10 @@ type callRec struct {
 	owner *Instance
 	// fn is the function the frame runs. A tail call replaces it (and owner) and keeps the record.
 	fn *binary.Func
-	// ctrl is the frame's label view as of its last call, nil at its entry.
+	// ctrl is the frame's label view as of its last call, empty at its entry. **Its length is the view, and nothing
+	// reads past it**: a push empties the view in place (`enter`) rather than storing nil, so at a frame's entry its
+	// array and capacity can be the last frame's to hold the slot. Storing nil was a pointer store and two more, on
+	// every call, and it bought only the release of a label array this stack already holds or held.
 	ctrl []label
 	// pc is where the frame resumes: its last call's pc+1, or 0 at its entry. **A back-edge poll does not publish
 	// it** (ADR 0162), so at a stop the running frame's record names its last call or its entry, and every record
@@ -698,21 +717,33 @@ const (
 // minLabels: enough for a run that makes a few calls, doubling from there.
 const minRecs = 16
 
-// pushRec puts a record on top of the stack for a frame at its entry, and returns its index: where the frame's
-// driver, `enterFrame`, puts the top back when the frame ends ([ADR 0162]). A frame at its entry resumes at 0
-// and has no labels. The caller has made room (`growRecs`).
+// enter writes a frame's record at its entry, for `enterFrame`'s push ([ADR 0162]): the frame resumes at 0 and has no
+// labels.
+//
+// **The order of the stores is the cost of the push on amd64, read from its code.** The two pointers go last, so
+// nothing else is live across their write barrier's call, which clobbers a register: with the kind or the view's
+// address held across it, `enterFrame`'s frame grew by a spill slot. The view is emptied by a statement of its own,
+// which the compiler writes as one store to its length.
 //
 // [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
-func (s *stack) pushRec(owner *Instance, fn *binary.Func, depth int, kind recKind) int {
-	i := len(s.recs)
-	s.recs = s.recs[:i+1]
-	r := &s.recs[i]
-	r.owner, r.fn, r.ctrl, r.pc, r.depth, r.kind = owner, fn, nil, 0, depth, kind
-	return i
+func (r *callRec) enter(owner *Instance, fn *binary.Func, depth int, kind recKind) {
+	r.kind, r.depth, r.pc = kind, depth, 0
+	r.ctrl = r.ctrl[:0]
+	r.owner, r.fn = owner, fn
 }
 
-// growRecs makes room for one more record, for `pushRec`: the stack's own root record first, then an array of
-// minRecs, then twice the last.
+// takeFloorKind is the kind of the record being pushed: the one a driver has said (`stack.floorKind`), which it
+// clears, or `recFrame`.
+func (s *stack) takeFloorKind() recKind {
+	if k := s.floorKind; k != 0 {
+		s.floorKind = 0
+		return k
+	}
+	return recFrame
+}
+
+// growRecs makes room for one more record, for `enterFrame`'s push (`enterFrameGrown`): the stack's own root record
+// first, then an array of minRecs, then twice the last.
 //
 // **The records are copied into the new array, which the locals region and the label array never do.** A frame
 // holds its own window and its own view, so those stores can leave the frames below in the old array. Nothing
@@ -727,6 +758,31 @@ func (s *stack) growRecs() {
 	n := make([]callRec, len(s.recs), max(2*cap(s.recs), minRecs))
 	copy(n, s.recs)
 	s.recs = n
+}
+
+// tailRec enters a tail call's callee in the dying frame's record, the top one ([ADR 0162]): the record keeps its
+// index, its depth and its kind, and names the callee's function and instance at the callee's entry.
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (s *stack) tailRec(owner *Instance, fn *binary.Func) {
+	r := &s.recs[len(s.recs)-1]
+	r.pc = 0
+	r.ctrl = r.ctrl[:0]
+	r.owner, r.fn = owner, fn
+}
+
+// popRec takes the top record off, which is the frame's when its driver, `enterFrame`, ends it: every record a
+// callee pushed was popped before its own driver returned.
+//
+// **The empty case is tested rather than left to the slice expression's bounds check**, which would have to load
+// the capacity: with the length known to be positive, the compiler proves the slice in bounds and the pop is a
+// load, a test and a store. An empty stack here is an engine bug, so it panics either way.
+func (s *stack) popRec() {
+	n := len(s.recs)
+	if n == 0 {
+		panic("interp: a frame's driver popped a record from an empty stack (ADR 0162)")
+	}
+	s.recs = s.recs[:n-1]
 }
 
 // publishCall writes the call a frame is about to make into its own record, the top one: the frame resumes at

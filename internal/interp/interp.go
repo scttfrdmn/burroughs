@@ -425,8 +425,8 @@ func (in *Instance) build() *Trap {
 	if m.HasStart {
 		// `t: &in.host` — propagation site 2 of 3 (decision 0050). The start function runs on the
 		// host's thread by definition: no guest code has run yet, so nothing could have asked for a
-		// second thread even once T-1's spawn lands.
-		if err := in.call(m.Start, &stack{t: &in.host}, 0, recRoot); err != nil {
+		// second thread even once T-1's spawn lands. Its first record is a root (`stack.floorKind`).
+		if err := in.call(m.Start, &stack{t: &in.host, floorKind: recRoot}, 0); err != nil {
 			if t := asTrap(err); t != nil {
 				return t
 			}
@@ -1071,7 +1071,15 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 		// here: `interp` owns no Thread table. Zero for every caller that has no Thread, which the
 		// reference's reserved index 0 makes an unambiguous "none".
 		cmThreadIdx: cmThread,
+
+		// The boundary is a stack's first driver, so its first record is a root (ADR 0162, `stack.floorKind`).
+		floorKind: recRoot,
 	}
+	// The root record's storage is installed here rather than at the push, so the push takes `enterFrame`'s
+	// fast path and the root frame's `runFrame` is reached from `run` through one `enterFrame`, as it was before
+	// records. Through `enterFrameGrown` it would be reached through three Go frames, at a stack offset of its
+	// own, on every `Invoke` (#1521).
+	st.recs = st.recRoot[:0]
 	if mayNotLeave {
 		st.mayNotLeave = 1 // a lift's realloc, entered through InvokeMayNotLeave (#990)
 	}

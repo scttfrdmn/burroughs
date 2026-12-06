@@ -63,7 +63,7 @@ import (
 // not the exotic case it might read as. The const-expression callers reach the same loop and never
 // exercise it, a constant expression having no call opcodes.
 func (in *Instance) run(fn *binary.Func, locals *frame, st *stack, results, refResults int) error {
-	return in.enterFrame(fn, locals, st, results, refResults, 0, recRoot)
+	return in.enterFrame(fn, locals, st, results, refResults, 0)
 }
 
 // runFrame is `run` at a known call depth. See run for the loop's design; `depth` counts the frames
@@ -547,7 +547,7 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// **And the call goes into this frame's record before it is made** (ADR 0162, `publishCall`), as it does
 			// at every call arm, host callees included: at a stop, the record is where this frame is.
 			st.publishCall(pc, ctrl)
-			if err := in.call(uint32(ins.Imm0), st, depth, recFrame); err != nil {
+			if err := in.call(uint32(ins.Imm0), st, depth); err != nil {
 				// **The one place a *callee's* thrown exception meets this frame's own
 				// ctrl** — `call`'s own body recurses into `runFrame` and either returns nil,
 				// a trap/layering-debt error, or a `*thrown` that escaped every handler
@@ -882,11 +882,16 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				}
 				bHi, bLo := st.popV128()
 				aHi, aLo := st.popV128()
-				if cond != 0 {
-					st.pushV128(aHi, aLo)
-				} else {
-					st.pushV128(bHi, bLo)
+				// **One push, of the operand chosen, rather than one in each branch** (#1521). With two, `pushV128` is
+				// inlined twice and each copy's `seq` is a named variable with a stack slot of its own whenever the
+				// register allocator spills both. It did once ADR 0162's `publishCall` joined the call arms: amd64's
+				// `runFrame` frame grew by those 8 bytes, and every slot at or above the second moved with it. One
+				// copy has one slot, and the frame and every slot offset in it are as they were before records, on
+				// amd64 and arm64, read from `-gcflags=-S`.
+				if cond == 0 {
+					aHi, aLo = bHi, bLo
 				}
+				st.pushV128(aHi, aLo)
 				break
 			}
 			b := st.popNum()

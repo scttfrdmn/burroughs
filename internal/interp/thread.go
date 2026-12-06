@@ -904,7 +904,11 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 		num: make([]uint64, 0, max(stackHint, len(fn.Body))),
 		// A component agent's Thread index (#1336, ADR 0130), so its canon calls find its own record.
 		cmThreadIdx: cmThread,
+		// A spawned agent's entry is its stack's first driver, so its first record is a root (ADR 0162).
+		floorKind: recRoot,
 	}
+	// The root record's storage, installed so the push takes `enterFrame`'s fast path, as `invokeIndex`'s is.
+	st.recs = st.recRoot[:0]
 	// T-1's single i32 argument, as the operand `buildFrame` will pop into local 0. Through
 	// `pushI32` rather than written into the frame directly, so a negative arg gets the same
 	// `uint64(uint32(...))` widening it would through any other boundary.
@@ -923,7 +927,7 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 	// Assigned to the named result rather than declared, which is not a style choice: the `defer` above
 	// writes `err` on the sentinel path, and a `:=` here would shadow nothing but would make the two
 	// writers two variables to a later reader.
-	err = in.invoke(fn, ft, st, 0, recRoot)
+	err = in.invoke(fn, ft, st, 0)
 	guestRunning = false
 	t.leaveCall()
 	return err

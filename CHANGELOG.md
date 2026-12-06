@@ -100,16 +100,23 @@ cut only on Scott's separate word.
   ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521), F1 of ADR 0162). A walk of a stack's records at a
   §3 stop now names each frame's function and where it resumes. Before, a parked agent's frames were Go locals of
   its goroutine, which nothing in the engine can read.
-  - `enterFrame` pushes a `callRec` onto `st.recs` at each frame's entry and puts the top back beside the label top
-    when the frame ends. A tail call's callee takes the dying frame's place, with its depth and kind.
+  - `enterFrame` pushes a `callRec` onto `st.recs` once, at a frame's entry, and pops it when the frame ends, beside
+    the label top's put-back. A tail call rewrites the dying frame's record in place: the callee takes its index, its
+    depth and its kind.
   - Every call arm writes the call's `pc+1` and its label view into the frame's record before the call, host
     callees included. It is a store at a call and never at an instruction: `runFrame` still reads `pc` and `ctrl`
     only from its locals (ADR 0143's constraint).
   - A record's kind says why its frame is there. The boundary, a constant expression, a spawned agent's entry and
     the start function push a `root`. A canon lower's realloc pushes a `barrier`, above the adapter's caller's
-    records. Every other frame is a `frame`.
+    records. Every other frame is a `frame`. A driver says its kind through `stack.floorKind`, which the push takes,
+    and a call arm says nothing.
   - A stack's first record is stored in the stack itself, so an `Invoke` whose first frame makes no call allocates
     no record array. A warm call still allocates nothing.
+  - The record's cost on a call is its own stores, read from `-gcflags=-S` on linux/amd64 and linux/arm64 and not
+    yet measured: `runFrame`, `enterFrame`, `invoke`, `call`, `callIndirect`, `callRef` and `run` have the frames
+    they had before records, and the last five the same instructions. A full record array leaves `enterFrame`
+    through `enterFrameGrown`, so the fast path pays no spill for the grow's call, and `v128` `select` pushes the
+    chosen operand once, so `runFrame`'s second inlined `pushV128` no longer takes a stack slot.
   - `TestEveryFrameIsARecordAtAStop` is the witness: a guest parked three frames deep, each frame named by its
     record. `TestAReallocsRecordsSitAboveItsCallersOnABarrier` walks the stack from inside a realloc.
   - `call`'s doc called §7 *"v1's stack switching"*. It is v2's.
