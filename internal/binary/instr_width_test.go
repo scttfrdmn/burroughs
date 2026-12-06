@@ -184,6 +184,9 @@ var immStagedBits = map[imm]int{
 	immVecIdx:   0,
 	immCatchVec: 0,
 	immHeapType: 0,
+	// `resume`'s handler vector (ADR 0163 (f)) → `Func.Handlers`/`HandlerVector`, immCatchVec's
+	// shape for a clause whose label is optional.
+	immOnClauseVec: 0,
 
 	// **One bit, since #196/#197 — no longer 0.** The full vector is still read and
 	// dropped for `immVecVecValType`'s own stated reason (a vector cannot live in a

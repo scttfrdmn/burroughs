@@ -298,6 +298,11 @@ func matchHeapType(a, b heapType) bool {
 			return matchHeapType(b, abstractHeap(binary.HeapExn))
 		case binary.HeapNoExtern:
 			return matchHeapType(b, abstractHeap(binary.HeapExtern))
+		case binary.HeapNoCont:
+			// The stack-switching pin's fifth bottom arm, `NoContHT, t when t <> BotHT ->
+			// match_heaptype c t ContHT` (ADR 0163). Reachable only behind the gate, and no cast
+			// reaches it there either: `check_cast` refuses a continuation target.
+			return matchHeapType(b, abstractHeap(binary.HeapCont))
 		}
 	}
 
@@ -333,6 +338,10 @@ func matchConcreteAbstract(a heapType, kind byte) bool {
 		return kind == binary.HeapAny || kind == binary.HeapEq || kind == binary.HeapArray
 	case binary.CompFunc:
 		return kind == binary.HeapFunc
+	case binary.CompCont:
+		// The stack-switching pin's `ContT _, ContHT -> true` (ADR 0163): a continuation type is
+		// in the `cont` hierarchy and no other.
+		return kind == binary.HeapCont
 	}
 	return false
 }
@@ -498,7 +507,7 @@ func castTypeAt(fn *binary.Func, pc int, site string) (binary.ValType, error) {
 // `trapNullStruct` and friends.
 //
 // `subst_reftype` is the substitution this engine does not have (the scope note is `sameRef`'s doc
-// comment, `internal/validate/match.go:428-441`, as of 0042 — it used to be `matchDeftype`'s);
+// comment, `internal/validate/match.go:443-456`, as of 0042 — it used to be `matchDeftype`'s);
 // what stands in for it is that both sides carry their own module, so a rec-group-relative index
 // never needs canonicalizing to be resolved — only to be compared *across* rec groups, which is the
 // documented boundary.

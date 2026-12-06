@@ -1532,6 +1532,12 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				st.pushI32(int32(mem.grow(uint64(uint32(st.popI32())), st.t)))
 			}
 
+		case opContNew, opContBind, opSuspend, opResume, opResumeThrow, opResumeThrowRef, opSwitch:
+			// Stack switching's seven, declined by name until E1 (#1526): see
+			// ErrContinuationUnimplemented. Reached only under Features.StackSwitching, which no
+			// public door turns on.
+			return continuationUnimplemented{op: ins.Op}
+
 		default:
 			return unsupported(ins)
 		}

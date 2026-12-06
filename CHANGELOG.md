@@ -70,6 +70,29 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **`gate:stack-switching`, added off by default and internal only**
+  ([#1525](https://github.com/scttfrdmn/burroughs/issues/1525), row D1 of the v0.19.0 plan,
+  [ADR 0163](docs/decisions/0163-stack-switching-decodes-validates-and-reads-as-text-behind-an-internal-gate-and-the-interpreter-declines-its-seven-instructions-by-name-until-e1.md)).
+  It is `binary.Features.StackSwitching`, with no environment variable and no public `Feature`, by Scott's ruling 2
+  on [#1517](https://github.com/scttfrdmn/burroughs/issues/1517). No public door can turn it on, so nothing an
+  embedder runs changes. This releases the generator clauses that #1518's entry above describes as held.
+  - **Decode.** The `cont` composite type, the `cont` and `nocont` heap types, and the seven instructions at
+    0xe0–0xe6, with `resume`'s handler clauses read into `Func.Handlers`. With the gate off, each is refused by an
+    error that names stack switching (§9 G-2).
+  - **Validate.** The seven instructions are typed by the stack-switching pin's `valid.ml`, and subtyping gains the
+    continuation hierarchy. A cast to a continuation type is refused, and a tag type may have results when the
+    module was decoded under the gate.
+  - **Text.** `(cont $ft)`, `contref`, `nullcontref` and the seven instructions read and encode, folded and flat,
+    with `(on $t $l)` and `(on $t switch)` clauses. A `cont` type written with an inline signature is refused at
+    encode, by name.
+  - **The interpreter does not execute them.** Each of the seven returns
+    `interp.ErrContinuationUnimplemented`, naming the instruction, until E1
+    ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526)).
+  - **The harness** reads `assert_suspension` and books an action the engine cannot run as `unimplemented`, against
+    a new run-time capability, `continuations` (#1526). The stack-switching lane goes from 0 pass, 157 fail and
+    5 unsupported to 112 pass, 0 fail, 0 unsupported and 47 unimplemented, plus 3 bound. `validation.wast` and
+    `validation_gc.wast` pass whole. The 256-file board does not move. The all-gates-on lane fails `tag.wast:18`
+    and `:22`, because the proposal allows tag results; both are pre-registered (ADR 0163's amendment).
 
 ### Changed
 

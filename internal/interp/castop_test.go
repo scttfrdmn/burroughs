@@ -381,23 +381,23 @@ func TestConcreteSubtypingIsDeclaredNotStructural(t *testing.T) {
 //
 // It used to name `matchDeftype`/`sameDeftype`'s two cycle guards. Those functions are deleted and
 // the rows now run through `internal/validate`, whose guards are **not the same mechanism**: a
-// `depth` bound against the two type spaces' combined size (`match.go:370` in `sameDefType`,
-// `match.go:556` in `matchDeclaredSupertypes`) rather than repeat detection. The verdicts are
+// `depth` bound against the two type spaces' combined size (`match.go:385` in `sameDefType`,
+// `match.go:575` in `matchDeclaredSupertypes`) rather than repeat detection. The verdicts are
 // unchanged, which is the only reason this reads as a re-pointing at all.
 //
 // **Which disjunct each row reaches was re-measured with a probe, not re-derived by reading**, and
 // all three moved — the `guard` column below is that measurement:
 //
-//   - row 1 reaches disjunct **1**, same-module index identity (`match.go:305`). The cycle is never
+//   - row 1 reaches disjunct **1**, same-module index identity (`match.go:320`). The cycle is never
 //     entered: source and target are the same index in the same module, so the short-circuit
 //     answers before any walk starts. It witnesses no guard at all now, and says so.
 //   - row 2 reaches `sameDefType`'s **depth bound** (which returns *false*, so disjunct 2 no longer
-//     answers this row) and then disjunct **3**'s `c.same() && sup == want` (`match.go:564`), which
+//     answers this row) and then disjunct **3**'s `c.same() && sup == want` (`match.go:583`), which
 //     is what returns true.
 //   - row 3 reaches `matchDeclaredSupertypes`'s **depth bound** and returns false.
 //
 // Row 2 carries a fact about `internal/validate` worth stating here because this is where it was
-// found: the rolled-form story — *"the cycles have become ordinals"* (`match.go:323`) — covers
+// found: the rolled-form story — *"the cycles have become ordinals"* (`match.go:338`) — covers
 // **intra-group** cycles only. Two separately-declared singleton types whose supertypes point at
 // each other are cross-group references at every rung, so `sameDefType` recurses and it is the
 // `depth` bound, not the rolling, that stops it. And **that bound's only witness in the tree is
@@ -417,7 +417,7 @@ func TestConcreteSubtypingIsDeclaredNotStructural(t *testing.T) {
 // incapable of asking about, which is the definition of a control that has to be written by hand.
 //
 // The modules are accepted here because the decoder has no validator behind it — the same layering
-// debt `internal/validate`'s own scope notes cite (`match.go:542-551` — the bound is there because
+// debt `internal/validate`'s own scope notes cite (`match.go:561-570` — the bound is there because
 // the property that makes the walk finite is established by a check this build may not have run
 // yet), reached from the direction that demonstrates it.
 //
@@ -450,7 +450,7 @@ func TestCyclicSupertypeChainTerminatesWithTheReferenceVerdict(t *testing.T) {
 	}{
 		{
 			name:  "self-referential type, equal comptypes",
-			guard: "disjunct 1, same-module index identity (match.go:305) — measured",
+			guard: "disjunct 1, same-module index identity (match.go:320) — measured",
 			src: `(module (type $t (sub $t (struct)))
   (func (export "c") (result i32) (ref.test (ref $t) (struct.new_default $t))))`,
 			want: 1,
@@ -459,8 +459,8 @@ func TestCyclicSupertypeChainTerminatesWithTheReferenceVerdict(t *testing.T) {
 		},
 		{
 			name: "two-cycle, equal comptypes",
-			guard: "disjunct 3's sup == want (match.go:564), after sameDefType's depth bound " +
-				"returns false (match.go:370) — measured",
+			guard: "disjunct 3's sup == want (match.go:583), after sameDefType's depth bound " +
+				"returns false (match.go:385) — measured",
 			src: `(module (type $a (sub $b (struct))) (type $b (sub $a (struct)))
   (func (export "c") (result i32) (ref.test (ref $b) (struct.new_default $a))))`,
 			want: 1,
@@ -470,7 +470,7 @@ func TestCyclicSupertypeChainTerminatesWithTheReferenceVerdict(t *testing.T) {
 		},
 		{
 			name:  "two-cycle with unequal comptypes, unrelated target",
-			guard: "matchDeclaredSupertypes's depth bound (match.go:556) — measured",
+			guard: "matchDeclaredSupertypes's depth bound (match.go:575) — measured",
 			src: `(module (type $a (sub $b (struct (field i32)))) (type $b (sub $a (struct)))
   (type $c (sub (struct (field f64))))
   (func (export "c") (result i32) (ref.test (ref $c) (struct.new_default $a))))`,

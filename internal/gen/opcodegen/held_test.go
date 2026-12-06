@@ -9,27 +9,38 @@ import (
 	"github.com/scttfrdmn/burroughs/internal/testenv"
 )
 
-// heldStackSwitching returns the stack-switching pin's held overlay from the real pin set, and
-// the shipped composition it is held back from.
+// stackSwitchingClause returns the stack-switching pin's overlay from the real pin set, the base,
+// and every other composed overlay — the shipped composition with that one clause left out.
 //
 // Read through pinSources, never assembled here, so the overlay a case below mutates is the one
-// BuildWithHeld composes — a control building its own would exercise a copy of the path.
-func heldStackSwitching(tb testing.TB) (base *Table, overlays []Overlay, ss Overlay) {
+// BuildFromPins composes — a control building its own would exercise a copy of the path. Until D1
+// (#1525) it came from pinSources' held result; the clause ships now, so it comes from the
+// composed one, and the shipped composition minus it is the base the named-arm cases graft onto.
+func stackSwitchingClause(tb testing.TB) (base *Table, others []Overlay, ss Overlay) {
 	tb.Helper()
 	requireEveryPinFetched(tb)
 	base, overlays, held, err := pinSources()
 	if err != nil {
 		tb.Fatalf("pinSources: %v", err)
 	}
-	for _, ov := range held {
-		if ov.Path == testenv.StackSwitchingRefDecodeML {
-			return base, overlays, ov
-		}
+	if len(held) != 0 {
+		tb.Fatalf("pinSources held %d clause(s); none is held since D1 (#1525), and a held clause "+
+			"is a table change this witness does not know about", len(held))
 	}
-	tb.Fatalf("pinSources held %d clause(s) and none reads %s — the stack-switching clause is "+
-		"either composed into the shipped table already or not declared at all, and a named-arm "+
-		"case over neither exercises nothing", len(held), testenv.StackSwitchingRefDecodeML)
-	return nil, nil, Overlay{}
+	found := false
+	for _, ov := range overlays {
+		if ov.Path == testenv.StackSwitchingRefDecodeML {
+			ss, found = ov, true
+			continue
+		}
+		others = append(others, ov)
+	}
+	if !found {
+		tb.Fatalf("pinSources composed %d overlay(s) and none reads %s — the stack-switching clause "+
+			"is held again or not declared at all, and a named-arm case over neither exercises nothing",
+			len(overlays), testenv.StackSwitchingRefDecodeML)
+	}
+	return base, others, ss
 }
 
 // TestNamedArmClauseRefusesACollisionAndGraftsWhatTheBaseLacks is the named-arm clause's
@@ -41,7 +52,7 @@ func heldStackSwitching(tb testing.TB) (base *Table, overlays []Overlay, ss Over
 // it expects by message, since every arm of graftArms returns ErrCompose and `errors.Is` alone
 // cannot tell a test which one fired.
 func TestNamedArmClauseRefusesACollisionAndGraftsWhatTheBaseLacks(t *testing.T) {
-	base, overlays, ss := heldStackSwitching(t)
+	base, overlays, ss := stackSwitchingClause(t)
 
 	// A base illegal arm the overlay also has, found rather than typed: `illegal` is the
 	// authority's own answer for a byte, so a graft over it is the collision that looks least
@@ -101,16 +112,16 @@ func TestNamedArmClauseRefusesACollisionAndGraftsWhatTheBaseLacks(t *testing.T) 
 
 	// And the clause as declared grafts, which is what makes the refusals above a property of the
 	// collision rather than of the clause shape: the same overlay, the same base, seven codes the
-	// base lacks.
-	shipped, err := Compose(base, overlays...)
+	// base lacks. `without` is the shipped composition minus this clause.
+	without, err := Compose(base, overlays...)
 	if err != nil {
-		t.Fatalf("Compose (shipped): %v", err)
+		t.Fatalf("Compose (without the clause): %v", err)
 	}
 	composed, err := Compose(base, append(slices.Clone(overlays), ss)...)
 	if err != nil {
 		t.Fatalf("Compose with the declared clause %x: %v", ss.Arms, err)
 	}
-	if got, want := len(composed.Arms)-len(shipped.Arms), len(ss.Arms); got != want {
+	if got, want := len(composed.Arms)-len(without.Arms), len(ss.Arms); got != want {
 		t.Fatalf("the clause grafted %d arms, want %d (one per named code)", got, want)
 	}
 	for _, code := range ss.Arms {
@@ -126,70 +137,52 @@ func TestNamedArmClauseRefusesACollisionAndGraftsWhatTheBaseLacks(t *testing.T) 
 	}
 	// A named-arm clause does not move its region: region 0x00's authority is still the core pin,
 	// so the emitted regionAuthority is unchanged and only the grafted rows carry a refPath.
-	if got, want := composed.Authority(), shipped.Authority(); !mapsEqual(got, want) {
-		t.Errorf("the named-arm clause moved a region's authority: %v, shipped %v", got, want)
+	if got, want := composed.Authority(), without.Authority(); !mapsEqual(got, want) {
+		t.Errorf("the named-arm clause moved a region's authority: %v, without it %v", got, want)
 	}
 }
 
-// TestHeldClausesComposeOverTheRealPins is the hold's control: every held clause composes today,
-// the shipped table carries none of it, and the reason the stack-switching clause is held is
-// pinned as the reading it is.
+// TestTheStackSwitchingClauseShipsAtFullWidth is the release's control (ADR 0163 (f)): the
+// shipped table carries the seven arms, each extracted at the width its source text reads, and
+// the three that read a handler vector end in ImmOnClauseVec.
 //
-// # Why the reason is asserted rather than left in a comment
+// # Why the widths are pinned rather than left to the agreement tests
 //
-// `clause.held` says the clause is held because three of its arms extract a whole immediate
-// short. That is a measurement, and a measurement in a comment is true until the day it is not,
-// with nothing to say so. Asserted, the day D1 (#1525) adds the handler-vector reader to the
-// vocabulary this test fails, naming the arms whose width moved — which is the signal that the
-// clause can stop being held, delivered by the instrument rather than remembered by an author.
-func TestHeldClausesComposeOverTheRealPins(t *testing.T) {
-	_, _, ss := heldStackSwitching(t)
+// Until D1 (#1525) this was the hold's control, and it pinned the *short* reading — 0xe3-0xe5
+// extracting one immediate fewer than their source reads, because `vec on_clause s` was outside
+// the vocabulary. That reading is what the hold existed for, so its reversal is asserted here
+// arm by arm: a vocabulary regression that dropped the reader again would make these three arms
+// extract short with the drift check still green, since it compares a table with a table
+// regenerated the same way.
+func TestTheStackSwitchingClauseShipsAtFullWidth(t *testing.T) {
+	_, _, ss := stackSwitchingClause(t)
 
 	shipped, err := BuildFromPins()
 	if err != nil {
 		t.Fatalf("BuildFromPins: %v", err)
 	}
-	held, err := BuildWithHeld()
-	if err != nil {
-		t.Fatalf("BuildWithHeld: %v — a held clause that no longer composes is broken now, not on "+
-			"the day it is released", err)
+	if _, herr := BuildWithHeld(); !errors.Is(herr, ErrCompose) || !strings.Contains(herr.Error(), "no clause is held") {
+		t.Errorf("BuildWithHeld with nothing held returned %v, want ErrCompose naming that no clause "+
+			"is held: a held build equal to the shipped one compares a table with itself", herr)
 	}
 
-	key := func(a Arm) [2]uint32 { return [2]uint32{uint32(a.Prefix), a.Code} }
-	inShipped := map[[2]uint32]bool{}
-	for _, a := range shipped.Arms {
-		inShipped[key(a)] = true
-	}
-	var grafted []Arm
-	for _, a := range held.Arms {
-		if !inShipped[key(a)] {
-			grafted = append(grafted, a)
-		}
-	}
-	for _, code := range ss.Arms {
-		if inShipped[[2]uint32{0x00, code}] {
-			t.Errorf("the shipped table already has 0x00/%#x, which the stack-switching clause holds: "+
-				"the hold is not holding, and the committed table carries an arm with no gatemap row", code)
-		}
-	}
-	if len(grafted) != len(ss.Arms) {
-		t.Fatalf("the held build adds %d arms over the shipped one, want %d — a held composition "+
-			"that differs from the shipped one by anything but the held clauses is a second "+
-			"implementation of the composition", len(grafted), len(ss.Arms))
-	}
-
-	// The reading, printed and then pinned. Every arm's immediates as the extractor returned them,
-	// beside whether its source text reads the handler vector the vocabulary does not have.
-	lines := strings.Split(testenv.RequireSpecRef(t, ss.Path), "\n")
 	wantMnemonic := map[uint32]string{
 		0xe0: "cont_new", 0xe1: "cont_bind", 0xe2: "suspend", 0xe3: "resume",
 		0xe4: "resume_throw", 0xe5: "resume_throw_ref", 0xe6: "switch",
 	}
-	// What each arm reads *before* its handler vector, and the extractor's whole answer today.
-	wantShort := map[uint32][]Imm{
-		0xe3: {ImmIdx}, 0xe4: {ImmIdx, ImmIdx}, 0xe5: {ImmIdx},
+	wantImms := map[uint32][]Imm{
+		0xe0: {ImmIdx}, 0xe1: {ImmIdx, ImmIdx}, 0xe2: {ImmIdx},
+		0xe3: {ImmIdx, ImmOnClauseVec}, 0xe4: {ImmIdx, ImmIdx, ImmOnClauseVec},
+		0xe5: {ImmIdx, ImmOnClauseVec}, 0xe6: {ImmIdx, ImmIdx},
 	}
-	for _, a := range grafted {
+	lines := strings.Split(testenv.RequireSpecRef(t, ss.Path), "\n")
+	got := 0
+	for _, a := range shipped.Arms {
+		want, named := wantImms[a.Code]
+		if a.Prefix != 0x00 || !named {
+			continue
+		}
+		got++
 		// The arm's own span: its head line through the line before the next arm head. A fixed
 		// window was the first draft, and it charged 0xe3's handler vector to 0xe2, a one-line arm
 		// sitting directly above it — a citation resolving to the neighbour.
@@ -198,34 +191,36 @@ func TestHeldClausesComposeOverTheRealPins(t *testing.T) {
 			span = append(span, lines[i])
 		}
 		readsHandlers := strings.Contains(strings.Join(span, " "), "vec on_clause s")
-		t.Logf("held 0x00/%#x %-16s imms=%v line=%d reads `vec on_clause s`=%v",
+		t.Logf("shipped 0x00/%#x %-16s imms=%v line=%d reads `vec on_clause s`=%v",
 			a.Code, a.Mnemonic, a.Imms, a.Line, readsHandlers)
+		if a.Path != ss.Path {
+			t.Errorf("0x00/%#x ships citing %q, want %q", a.Code, a.Path, ss.Path)
+		}
 		if a.Mnemonic != wantMnemonic[a.Code] {
 			t.Errorf("0x00/%#x extracted as %q, want %q", a.Code, a.Mnemonic, wantMnemonic[a.Code])
 		}
-		short, isShort := wantShort[a.Code]
-		if readsHandlers != isShort {
-			t.Errorf("0x00/%#x: reads the handler vector = %v, pinned %v — the arms that read one "+
-				"moved upstream, and clause.held's reason names three that may no longer be the three",
-				a.Code, readsHandlers, isShort)
+		if !slices.Equal(a.Imms, want) {
+			t.Errorf("0x00/%#x ships %v, pinned %v", a.Code, a.Imms, want)
 		}
-		if isShort && !slices.Equal(a.Imms, short) {
-			t.Errorf("0x00/%#x now extracts %v, pinned %v (everything *before* its handler vector). "+
-				"If the vocabulary has gained the handler-vector reader, this is the change clause.held "+
-				"was waiting for: re-pin this arm with the reader in it, and the clause's hold is D1's "+
-				"to release with the gatemap rows", a.Code, a.Imms, short)
+		endsInHandlers := len(a.Imms) > 0 && a.Imms[len(a.Imms)-1] == ImmOnClauseVec
+		if readsHandlers != endsInHandlers {
+			t.Errorf("0x00/%#x: its source reads the handler vector = %v, its shipped immediates end "+
+				"in one = %v — a handler vector the table does not carry is every later byte shifted",
+				a.Code, readsHandlers, endsInHandlers)
 		}
+	}
+	if got != len(ss.Arms) {
+		t.Fatalf("the shipped table carries %d of the clause's %d arms", got, len(ss.Arms))
 	}
 
 	// The emitted header states the narrower licence, so a reader of the file cannot take the pin
-	// to have been consulted for region 0x00. Emitted from the held table because the shipped one
-	// has no named-arm clause to state.
-	src, err := held.Emit()
+	// to have been consulted for region 0x00.
+	src, err := shipped.Emit()
 	if err != nil {
-		t.Fatalf("Emit (held): %v", err)
+		t.Fatalf("Emit: %v", err)
 	}
 	if !strings.Contains(src, "//   arms        0xe0 0xe1 0xe2 0xe3 0xe4 0xe5 0xe6\n") {
-		t.Errorf("the held table's header does not name the clause's arms; a header reading " +
+		t.Errorf("the shipped table's header does not name the clause's arms; a header reading " +
 			"`region 0x00  spec-stack-switching` alone claims the whole single-byte space")
 	}
 }

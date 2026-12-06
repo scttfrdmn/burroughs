@@ -56,9 +56,16 @@ func (p *parser) heaptype() (heapRef, error) {
 // atHeaptypeStart is a predicate over exactly this set, and two lists would be two places to
 // forget an arm. TestHeaptypeStartAgreesWithHeaptype holds them together, derived from the
 // keyword table rather than from either list.
+//
+// **Fourteen since D1** (#1525, ADR 0163 (h)): `cont` and `nocont`, the stack-switching pin's two
+// arms (spec-stack-switching/parser.mly:374-375). This stratum reads them unconditionally, as it
+// reads every GC heap type: the gate is the decoder's (§9 G-2), and a text front end that refused
+// them would be spoofing the decoder's configuration one layer up — heapTypeBytes' paragraph on
+// that layering, applied to a fifth hierarchy.
 var absoluteHeaptypes = []keywordKind{
 	kwAny, kwNone, kwEq, kwI31, kwStruct, kwArray,
 	kwFunc, kwNofunc, kwExn, kwNoexn, kwExtern, kwNoextern,
+	kwCont, kwNocont,
 }
 
 // atHeaptypeStart reports whether the cursor is at something heaptype can begin with.
@@ -112,6 +119,10 @@ var abbreviatedReftypes = []struct {
 	{kwNullexnref, kwNoexn},       // :387  (Null, NoExnHT)
 	{kwExternref, kwExtern},       // :388  (Null, ExternHT)
 	{kwNullexternref, kwNoextern}, // :389  (Null, NoExternHT)
+
+	// The stack-switching pin's two sugar arms (D1, ADR 0163 (h)), both `/* Sugar */` in its grammar.
+	{kwContref, kwCont},       // spec-stack-switching/parser.mly:392  (Null, ContHT)
+	{kwNullcontref, kwNocont}, // spec-stack-switching/parser.mly:393  (Null, NoContHT)
 }
 
 // reftype parses a reference type (parser.mly:376-389).
@@ -481,9 +492,73 @@ func (p *parser) comptype() (compType, error) {
 			return compType{}, err
 		}
 		return compType{kind: compFunc, ft: ft}, p.rpar()
+	case p.c.at(LParen) && p.c.peek2Keyword(kwCont):
+		// The stack-switching pin's fourth arm, `LPAR CONT conttype RPAR` (D1, ADR 0163 (h)).
+		if err := p.lpar(kwCont); err != nil {
+			return compType{}, err
+		}
+		ct, err := p.conttype()
+		if err != nil {
+			return compType{}, err
+		}
+		return ct, p.rpar()
 	default:
 		return compType{}, p.unexpected()
 	}
+}
+
+// conttype parses the stack-switching pin's `conttype`: the function type a continuation type is
+// over, in one of three spellings —
+//
+//	| typeuse conttype_params    `(cont (type $ft))`, optionally re-stating the signature
+//	| conttype_params            `(cont (param i32) (result i32))`, an inline signature
+//	| idx  /* Sugar */           `(cont $ft)`
+//
+// **The sugar arm is the one the corpus writes** — every one of the lane's 163 continuation types —
+// and it and the bare typeuse arm are the same fact, an index, so both are retained exactly. The two
+// arms that carry a signature are *read* and marked `contInline`, and the encoder refuses them by
+// name rather than guessing: `inline_functype` interns an implicit type, which moves every later
+// type index, and the pin's own grammar flags the bare-params arm `TODO: the inline type is broken
+// for now`. So this is a frontier with a reason, recognized in full so ReadModule rejects nothing
+// legal, and refused only where an image would have to be built (encodableOrErr).
+//
+// `conttype_params` takes `valtype_list` and no `bindidx` — `(param $x i32)` is not one of its
+// spellings, unlike a function's — so the loops below read bare valtypes.
+func (p *parser) conttype() (compType, error) {
+	ct := compType{kind: compCont}
+	switch {
+	case p.atTypeuse():
+		r, err := p.typeuse()
+		if err != nil {
+			return compType{}, err
+		}
+		ct.cont = r
+	case p.c.at(LParen) || p.c.at(RParen):
+		// `conttype_params` with nothing before it — including `(cont)`, whose empty signature is
+		// `[] -> []` interned inline, not a syntax error.
+		ct.contInline = true
+	default:
+		r, err := p.idxValue()
+		if err != nil {
+			return compType{}, err
+		}
+		return compType{kind: compCont, cont: r}, nil
+	}
+	for _, kw := range []keywordKind{kwParam, kwResult} {
+		for p.c.at(LParen) && p.c.peek2Keyword(kw) {
+			if err := p.lpar(kw); err != nil {
+				return compType{}, err
+			}
+			if _, err := p.valtypeList(); err != nil {
+				return compType{}, err
+			}
+			if err := p.rpar(); err != nil {
+				return compType{}, err
+			}
+			ct.contInline = true
+		}
+	}
+	return ct, nil
 }
 
 // subtype parses a sub type (parser.mly:451-458): a bare comptype, or `(sub [final] idx* comptype)`.

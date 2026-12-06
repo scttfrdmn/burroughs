@@ -36,12 +36,17 @@ type clause struct {
 	cite string
 	// held, when set, is why this clause is declared and not yet composed, naming the slice
 	// that composes it. A held clause is extracted and checked on every build — pinSources
-	// returns it, and TestHeldClausesComposeOverTheRealPins grafts it over the real base — so
-	// what is held back is the *shipped table's* change, never the clause's verification.
+	// returns it, and BuildWithHeld composes it over the real base — so what is held back is the
+	// *shipped table's* change, never the clause's verification. The control that grafted the one
+	// held clause was previously cited here as TestHeldClausesComposeOverTheRealPins, and became
+	// TestTheStackSwitchingClauseShipsAtFullWidth when D1 released it; a later held clause needs
+	// its own.
 	//
-	// It exists for the stack-switching pin (H1 of the v0.19.0 plan, #1518), and the reason is a
-	// measurement rather than a schedule: the clause composes cleanly today and ships three arms
-	// with the wrong width. See the entry below.
+	// It was built for the stack-switching pin (H1 of the v0.19.0 plan, #1518), whose clause
+	// composed cleanly and would have shipped three arms with the wrong width, and D1 (#1525, ADR
+	// 0163) released it. No clause is held now; the field and its agreement check with
+	// testenv.RefPin.Held stay for the next pin that arrives ahead of its decoder, and
+	// BuildWithHeld refuses as vacuous until one does.
 	held string
 }
 
@@ -72,18 +77,16 @@ var consultedClauses = map[string]clause{
 		arms:   []uint32{0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6},
 		cite: "testenv.StackSwitchingRefDecodeML — \"the 0xe0-0xe6 arms and `on_clause`\"; " +
 			"contract §9 G-2; ADR 0007's 2026-12-05 amendment",
-		// **Held, and the reason is the laneidx16 defect, found again by printing what the
-		// extractor returns.** `resume`, `resume_throw` and `resume_throw_ref` each read a handler
-		// vector, `vec on_clause s` (spec-stack-switching/binary/decode.ml:638, :643, :647), and
-		// that reader is outside the closed vocabulary — so the three arms extract as [idx],
-		// [idx idx] and [idx], silently a whole immediate short. Shipped, the decoder would read a
-		// `resume` and treat its handler count as the next opcode: every subsequent byte shifted,
-		// and no board able to see it, every vector bearing on it being assert_malformed (§9 G-3).
-		// The vocabulary entry is a decoder reader in internal/binary and its side table, which is
-		// D1's handler-clause work; and the seven arms need gatemap rows before they ship, or a
-		// gate-off decoder accepts them (#48's defect). Both are D1's, so D1 composes this.
-		held: "D1 (#1525): the handler-vector immediate `vec on_clause s` is not in the " +
-			"vocabulary, so 0xe3-0xe5 extract short, and the seven arms have no gatemap rows yet",
+		// **Held until D1 (#1525, ADR 0163), for the laneidx16 defect found again by printing what
+		// the extractor returned.** `resume`, `resume_throw` and `resume_throw_ref` each read a
+		// handler vector, `vec on_clause s` (spec-stack-switching/binary/decode.ml:638, :643, :647),
+		// and that reader was outside the closed vocabulary, so the three arms extracted as [idx],
+		// [idx idx] and [idx], a whole immediate short. Shipped so, the decoder would have read a
+		// `resume` and treated its handler count as the next opcode. D1 released the hold with the
+		// two things it waited for: ImmOnClauseVec in the vocabulary, with its reader and side table
+		// in internal/binary, and the seven gatemap rows, without which a gate-off decoder would
+		// accept the arms (#48's defect). TestTheStackSwitchingClauseShipsAtFullWidth pins the
+		// widths the shipped table now carries.
 	},
 }
 

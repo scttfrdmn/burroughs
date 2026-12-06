@@ -421,6 +421,9 @@ func TestEveryGateOffDeclinesSomething(t *testing.T) {
 			constOnly: true,
 			what:      "i32.mul in a constant expression",
 		},
+		// suspend 0 (ADR 0163 (j)). The probe needs only the opcode's decline: gateCheck runs at
+		// dispatch, before the tag index is validated, so no tag section is needed.
+		gateStackSwitching: {instrs: []byte{0xe2, 0x00}, what: "suspend 0"},
 	}
 
 	gates := featureGateIDs(t)

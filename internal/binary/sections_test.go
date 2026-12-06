@@ -366,13 +366,18 @@ func TestFuncTypeFormIsASignedLEB(t *testing.T) {
 	//
 	// What remains is the set that really has no arm: non-negative bytes where an s7 form
 	// goes, and the tags between the defined constructors.
+	//
+	// **`0x5d` left this partition for #86's reason, with D1 (#1525)**: it is the stack-switching
+	// proposal's `cont` comptype (-0x23), feature-declined with its gate off and legal with it on
+	// (ADR 0163), so its row is TestStackSwitchingIsRefusedByNameWithTheGateOff's. `0x5c` (-0x24),
+	// the next tag down, is the constructor-free row in its place.
 	for _, tc := range []struct{ name, want string }{
 		{"0x7f i32 where a form goes", "0x7f"},
 		{"0x40 the s7 minimum", "0x40"},
-		{"0x5d no such constructor", "0x5d"},
+		{"0x5c no such constructor", "0x5c"},
 		{"0x00 zero — non-negative, so non-discriminating for the message byte", "0x00"},
 	} {
-		tag := map[string]byte{"0x7f": 0x7F, "0x40": 0x40, "0x5d": 0x5D, "0x00": 0x00}[tc.want]
+		tag := map[string]byte{"0x7f": 0x7F, "0x40": 0x40, "0x5c": 0x5C, "0x00": 0x00}[tc.want]
 		r := &reader{b: []byte{tag, 0x00, 0x00}, eof: ErrPayloadEnd}
 		err := (&Decoder{Features: Features{GC: true}}).decodeCompType(r)
 		if !errors.Is(err, ErrMalformedDefType) {
@@ -596,6 +601,7 @@ var defaultGatePolicy = map[string]struct {
 	"RelaxedSIMD":       {on: true, stamp: "0028-relaxed-simd-lowerings-are-deterministic-and-architecture-uniform-the-references-choice-taken-once.md", why: "#275, and it satisfies G-1's literal reading without ADR 0025's carve-out"},
 	"MultiMemory":       {on: true, stamp: "0109-gate-multi-memory-defaults-on-with-burroughs-multi-memory-0-as-the-rollback.md", why: "Scott's \"Agree with your recommendation\", 2026-10-26, on #1131's forecasts (the chair's ruling of 2026-10-27, item 1), the third of the four. Field rollback BURROUGHS_MULTI_MEMORY=0. TestEachFlippedGateMovesOnlyItsOwnVectors witnesses that only its own vectors move"},
 	"ExtendedConst":     {on: true, stamp: "0107-gate-extended-const-defaults-on-with-burroughs-extended-const-0-as-the-rollback.md", why: "Scott's \"Agree with your recommendation\", 2026-10-26, on #1131's forecasts (the chair's ruling of 2026-10-27, item 1). Field rollback BURROUGHS_EXTENDED_CONST=0. TestEachFlippedGateMovesOnlyItsOwnVectors witnesses that only its own vectors move. #109 is why this field exists at all: the gate the file forgot"},
+	"StackSwitching":    {why: "behaviour 4's default, and internal only by Scott's ruling 2 on #1517 (ADR 0163): no env var, no public Feature. A flip needs GC's and EH's flips first, since the proposal's encodings sit on both, and its own stamp; v0.19.0 schedules none"},
 }
 
 // TestDefaultGatePolicyIsPinnedGateByGateWithItsStamp is the whole of `DefaultFeatures`
@@ -981,11 +987,17 @@ func TestRefTypeReadsTheReferencesFourteenForms(t *testing.T) {
 	// shared-everything-threads' shared prefix, #1120), and the remaining 112 malformed.
 	// 2+8+2+1+112+3 = 128, which is the whole s7 space. The per-gate split is #395's pin:
 	// before it, both spellings of this line read `10` and agreed with a wrong attribution.
-	wantGated := map[string]int{"gc": 8, "exception handling": 2}
-	if ungated != 2 || malformed != 112 || unimplemented != 1 || !maps.Equal(gatedBy, wantGated) {
+	//
+	// **Two more gated, by stack switching, since D1 (#1525)**: `contref` (-0x18) and `nullcontref`
+	// (-0x0b) left the malformed class for their own gate's (ADR 0163), so 112 → 110 and the sum
+	// still 128. The name is the one the stack-switching lane is read by, and the reason the
+	// partition is keyed by gate: a byte joining the wrong gate's count would fail here by name.
+	wantGated := map[string]int{"gc": 8, "exception handling": 2, "stack switching": 2}
+	if ungated != 2 || malformed != 110 || unimplemented != 1 || !maps.Equal(gatedBy, wantGated) {
 		t.Errorf("reftype partition over s7: %d ungated, %v gated, %d unimplemented, %d malformed; "+
-			"want 2 / %v / 1 / 112 — funcref+externref ungated, eight GC abstract forms, "+
-			"exn and noexn under the exception gate (#395), 0x65 refused by name (#1120), the rest malformed",
+			"want 2 / %v / 1 / 110 — funcref+externref ungated, eight GC abstract forms, "+
+			"exn and noexn under the exception gate (#395), contref and nullcontref under stack "+
+			"switching (ADR 0163), 0x65 refused by name (#1120), the rest malformed",
 			ungated, gatedBy, unimplemented, malformed, wantGated)
 	}
 	// Vacuity floor: an all-zero tally satisfies a comparison against zeros, so the sweep

@@ -72,6 +72,7 @@ const (
 	gateThreads           gateID = "Threads"
 	gateMemory64          gateID = "Memory64"
 	gateExtendedConst     gateID = "ExtendedConst"
+	gateStackSwitching    gateID = "StackSwitching"
 )
 
 // gatedOpcode is one mapped construct: a prefix (0x00 for none), a sub-opcode range, the
@@ -208,6 +209,41 @@ var gatedOpcodes = []gatedOpcode{
 		cite: "spec-threads/proposals/threads/Overview.md:594",
 		what: "the 0xfe region (atomics)",
 	},
+
+	// --- stack switching: individual opcodes (ADR 0163 (b)) -----------------------------
+	//
+	// Seven single-byte arms, one row each, cited to their rows of the proposal's opcode table in
+	// the third pin (H1, #1518). Individual rather than one 0xe0-0xe6 range, so each decline names
+	// its instruction, and `what` carries the feature's name because these arms sit in region 0x00
+	// beside core's: "resume: feature gate disabled" would not say which feature to turn on.
+	{
+		prefix: 0x00, lo: 0xe0, hi: 0xe0, gate: gateStackSwitching,
+		cite: "spec-stack-switching/proposals/stack-switching/Explainer.md:1189", what: "stack switching (cont.new)",
+	},
+	{
+		prefix: 0x00, lo: 0xe1, hi: 0xe1, gate: gateStackSwitching,
+		cite: "spec-stack-switching/proposals/stack-switching/Explainer.md:1190", what: "stack switching (cont.bind)",
+	},
+	{
+		prefix: 0x00, lo: 0xe2, hi: 0xe2, gate: gateStackSwitching,
+		cite: "spec-stack-switching/proposals/stack-switching/Explainer.md:1191", what: "stack switching (suspend)",
+	},
+	{
+		prefix: 0x00, lo: 0xe3, hi: 0xe3, gate: gateStackSwitching,
+		cite: "spec-stack-switching/proposals/stack-switching/Explainer.md:1192", what: "stack switching (resume)",
+	},
+	{
+		prefix: 0x00, lo: 0xe4, hi: 0xe4, gate: gateStackSwitching,
+		cite: "spec-stack-switching/proposals/stack-switching/Explainer.md:1193", what: "stack switching (resume_throw)",
+	},
+	{
+		prefix: 0x00, lo: 0xe5, hi: 0xe5, gate: gateStackSwitching,
+		cite: "spec-stack-switching/proposals/stack-switching/Explainer.md:1194", what: "stack switching (resume_throw_ref)",
+	},
+	{
+		prefix: 0x00, lo: 0xe6, hi: 0xe6, gate: gateStackSwitching,
+		cite: "spec-stack-switching/proposals/stack-switching/Explainer.md:1195", what: "stack switching (switch)",
+	},
 }
 
 // gatedNonOpcodes records the constructs a gate governs that are **not** opcodes, with
@@ -254,6 +290,13 @@ var gatedNonOpcodes = map[gateID]string{
 	// only place that knows it — see extendedConstOps in instr.go.
 	gateExtendedConst: "i32/i64 add, sub, mul in a constant expression — instr.go " +
 		"extendedConstOps, checked in constLegal where the position is known (#109)",
+	// ADR 0163 (b). The type constructs, cited to the same pin's Explainer.md (*Composite types*
+	// and *Heap Types* under *Binary format*). Tag types with results are this gate's too, and they
+	// are a validation relaxation rather than a form: the decoder records the gate on
+	// Module.StackSwitching and `checkTagType` reads it there.
+	gateStackSwitching: "the cont composite type (0x5d, sleb -0x23) — sections.go decodeCompType; " +
+		"the cont (-0x18) and nocont (-0x0b) heap types, so contref/nullcontref — decodeRefType, " +
+		"decodeHeapType; tag types with results — Module.StackSwitching",
 }
 
 // gateFor returns the gate governing one opcode, and whether one exists.
@@ -304,6 +347,8 @@ func (f Features) enabled(g gateID) (on bool, known bool) {
 		return f.Memory64, true
 	case gateExtendedConst:
 		return f.ExtendedConst, true
+	case gateStackSwitching:
+		return f.StackSwitching, true
 	}
 	return false, false
 }

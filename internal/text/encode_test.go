@@ -4275,11 +4275,15 @@ func TestEncodeRejectsWhatTheParserRejects(t *testing.T) {
 // is what says so — by looking the spelling up in the generated keyword table and requiring it to
 // lex back to the kind it came from. The domain is `absoluteHeaptypes` rather than a list retyped
 // here, so a thirteenth heap type is covered the day it is added.
+//
+// 12 → 14 when D1 (#1525, ADR 0163 (h)) added the stack-switching pin's `cont` and `nocont`
+// (spec-stack-switching/parser.mly:374-375), confirmed here as the count asks.
 func TestEveryAbsoluteHeaptypeRoundTripsThroughTheKeywordTable(t *testing.T) {
-	if len(absoluteHeaptypes) != 12 {
-		t.Errorf("absoluteHeaptypes has %d entries, want the reference's 12 (parser.mly:361-372): "+
-			"if a heap type was added, this control covers it automatically and the count is what "+
-			"asks you to confirm the addition was intended", len(absoluteHeaptypes))
+	if len(absoluteHeaptypes) != 14 {
+		t.Errorf("absoluteHeaptypes has %d entries, want 14 — the core pin's 12 (parser.mly:361-372) "+
+			"and the stack-switching pin's 2: if a heap type was added, this control covers it "+
+			"automatically and the count is what asks you to confirm the addition was intended",
+			len(absoluteHeaptypes))
 	}
 	for _, k := range absoluteHeaptypes {
 		spelling := heapWat(k)
@@ -4368,14 +4372,19 @@ func TestEveryAbbreviatedReftypeExpandsAsItsTableClaims(t *testing.T) {
 		"nullexnref":    kwNoexn,    // :387  (Null, NoExnHT)
 		"externref":     kwExtern,   // :388  (Null, ExternHT)
 		"nullexternref": kwNoextern, // :389  (Null, NoExternHT)
+
+		// The stack-switching pin's two (D1, ADR 0163 (h)).
+		"contref":     kwCont,   // spec-stack-switching/parser.mly:392  (Null, ContHT)
+		"nullcontref": kwNocont, // spec-stack-switching/parser.mly:393  (Null, NoContHT)
 	}
 
 	// Vacuity floor: every assertion below is inside a loop over the table, so an emptied or
 	// truncated table would pass them all by iterating nothing.
 	if len(abbreviatedReftypes) != len(wantHeap) {
 		t.Fatalf("abbreviatedReftypes has %d entries, expectations cover %d — parser.mly:378-389 is "+
-			"twelve arms; a mismatch means the table gained or lost an abbreviation and this "+
-			"control was not updated with it", len(abbreviatedReftypes), len(wantHeap))
+			"twelve arms and the stack-switching pin adds two; a mismatch means the table gained or "+
+			"lost an abbreviation and this control was not updated with it",
+			len(abbreviatedReftypes), len(wantHeap))
 	}
 
 	seen := map[string]bool{}
@@ -4582,14 +4591,88 @@ var heaptypeArmRE = regexp.MustCompile(`(?m)^\s*\|\s*(\w+)\s*->\s*s7\s*\(-(0x[0-
 // `-64 <= i < 64`, encode.ml:59-61) rather than a re-derivation — all twelve forms are in that range,
 // and the test asserts it instead of assuming it, since a form outside it encodes to two bytes and
 // this table holds one.
+//
+// **Composed over two pins since D1 (#1525), base wins.** `cont` and `nocont` are in no core arm: the
+// stack-switching pin's encode.ml is their only authority, and it is a fork of a *newer* core, so it
+// also re-states all twelve core arms. It is consulted for the arms the core lacks and nothing else —
+// the named-arm rule opcodegen.Overlay.Arms states for the decoder — and the count of what it adds
+// is asserted at exactly two, so a re-pin that grew a third heap type is a stated finding rather
+// than a silent widening.
 func TestAbsoluteHeaptypeBytesAgreeWithEncodeML(t *testing.T) {
-	src := testenv.RequireSpecRef(t, testenv.RefEncodeML)
+	found := heaptypeArms(t, testenv.RefEncodeML, testenv.RequireSpecRef(t, testenv.RefEncodeML))
+	if len(found) != 12 {
+		t.Fatalf("extracted %d heaptype arms from the core encode.ml, want 12 (the thirteenth, UseHT, "+
+			"writes a typeuse rather than an s7 and is deliberately unmatched); an empty or short "+
+			"extraction agrees with anything, so this is a broken reader rather than a finding: %v",
+			len(found), found)
+	}
+	ss := heaptypeArms(t, testenv.StackSwitchingRefEncodeML,
+		testenv.RequireSpecRef(t, testenv.StackSwitchingRefEncodeML))
+	added := 0
+	for ctor, b := range ss {
+		if _, ok := found[ctor]; ok {
+			continue // base wins: the core pin is this arm's authority
+		}
+		found[ctor] = b
+		added++
+	}
+	if added != 2 {
+		t.Fatalf("the stack-switching pin's encode.ml adds %d heaptype arms the core lacks, want 2 "+
+			"(ContHT and NoContHT): %v", added, ss)
+	}
 
+	// The reference's constructor names against the parser's kinds. Spelled out because the two
+	// vocabularies genuinely differ — `NoFuncHT` is `nofunc`, `NoneHT` is `none` — and a derivation
+	// (strip `HT`, lower-case) would be a *third* claim about naming with nothing checking it, which
+	// is `heapWat`'s own measured lesson: lower-casing a name is right often enough to be trusted and
+	// wrong often enough to be a defect.
+	kindOf := map[string]keywordKind{
+		"AnyHT": kwAny, "EqHT": kwEq, "I31HT": kwI31, "StructHT": kwStruct, "ArrayHT": kwArray,
+		"NoneHT": kwNone, "FuncHT": kwFunc, "NoFuncHT": kwNofunc, "ExnHT": kwExn,
+		"NoExnHT": kwNoexn, "ExternHT": kwExtern, "NoExternHT": kwNoextern,
+		"ContHT": kwCont, "NoContHT": kwNocont,
+	}
+	matched := map[keywordKind]bool{}
+	for ctor, want := range found {
+		k, ok := kindOf[ctor]
+		if !ok {
+			t.Errorf("encode.ml's heaptype has a %s arm this test cannot name a kind for; a "+
+				"fifteenth heap type needs absoluteHeaptypeBytes, absoluteHeaptypes and this map "+
+				"widened together", ctor)
+			continue
+		}
+		got, ok := absoluteHeaptypeBytes[k]
+		if !ok {
+			t.Errorf("encode.ml writes %s as %#02x and absoluteHeaptypeBytes has no entry for %q",
+				ctor, want, k)
+			continue
+		}
+		if got != want {
+			t.Errorf("absoluteHeaptypeBytes[%q] = %#02x, encode.ml's %s arm writes %#02x — a wrong "+
+				"byte here emits a well-formed module denoting a different heap type, which no "+
+				"assert_malformed in the corpus can report", k, got, ctor, want)
+		}
+		matched[k] = true
+	}
+	// The other direction: an entry the reference has no arm for. Without this the comparison is
+	// one-sided, and an invented fifteenth row would sit in the table unremarked.
+	for k := range absoluteHeaptypeBytes {
+		if !matched[k] {
+			t.Errorf("absoluteHeaptypeBytes has an entry for %q that no encode.ml heaptype arm "+
+				"matched; the table claims a form the reference does not encode", k)
+		}
+	}
+}
+
+// heaptypeArms extracts one encode.ml's `heaptype` arms: constructor → the single byte its s7 form
+// writes. Per pin, so the composition above can say which pin an arm came from.
+func heaptypeArms(t *testing.T, path, src string) map[string]byte {
+	t.Helper()
 	i := strings.Index(src, "let heaptype = function")
 	if i < 0 {
-		t.Fatalf("could not locate `let heaptype = function` in encode.ml; it is cited by " +
-			"absoluteHeaptypeBytes and heaptypeRetained, and a citation that no longer resolves is " +
-			"this drift")
+		t.Fatalf("could not locate `let heaptype = function` in %s; it is cited by "+
+			"absoluteHeaptypeBytes and heaptypeRetained, and a citation that no longer resolves is "+
+			"this drift", path)
 	}
 	// Bounded at the next top-level `let`, which is where every arm list in this file ends. `reftype`
 	// follows immediately and writes the **same twelve bytes** from differently-named arms, so a
@@ -4627,53 +4710,7 @@ func TestAbsoluteHeaptypeBytesAgreeWithEncodeML(t *testing.T) {
 		}
 		found[ctor] = byte(-form & 0x7f)
 	}
-	if len(found) != 12 {
-		t.Fatalf("extracted %d heaptype arms from encode.ml, want 12 (the thirteenth, UseHT, writes "+
-			"a typeuse rather than an s7 and is deliberately unmatched); an empty or short "+
-			"extraction agrees with anything, so this is a broken reader rather than a finding: %v",
-			len(found), found)
-	}
-
-	// The reference's constructor names against the parser's kinds. Spelled out because the two
-	// vocabularies genuinely differ — `NoFuncHT` is `nofunc`, `NoneHT` is `none` — and a derivation
-	// (strip `HT`, lower-case) would be a *third* claim about naming with nothing checking it, which
-	// is `heapWat`'s own measured lesson: lower-casing a name is right often enough to be trusted and
-	// wrong often enough to be a defect.
-	kindOf := map[string]keywordKind{
-		"AnyHT": kwAny, "EqHT": kwEq, "I31HT": kwI31, "StructHT": kwStruct, "ArrayHT": kwArray,
-		"NoneHT": kwNone, "FuncHT": kwFunc, "NoFuncHT": kwNofunc, "ExnHT": kwExn,
-		"NoExnHT": kwNoexn, "ExternHT": kwExtern, "NoExternHT": kwNoextern,
-	}
-	matched := map[keywordKind]bool{}
-	for ctor, want := range found {
-		k, ok := kindOf[ctor]
-		if !ok {
-			t.Errorf("encode.ml's heaptype has a %s arm this test cannot name a kind for; a "+
-				"thirteenth heap type needs absoluteHeaptypeBytes, absoluteHeaptypes and this map "+
-				"widened together", ctor)
-			continue
-		}
-		got, ok := absoluteHeaptypeBytes[k]
-		if !ok {
-			t.Errorf("encode.ml writes %s as %#02x and absoluteHeaptypeBytes has no entry for %q",
-				ctor, want, k)
-			continue
-		}
-		if got != want {
-			t.Errorf("absoluteHeaptypeBytes[%q] = %#02x, encode.ml's %s arm writes %#02x — a wrong "+
-				"byte here emits a well-formed module denoting a different heap type, which no "+
-				"assert_malformed in the corpus can report", k, got, ctor, want)
-		}
-		matched[k] = true
-	}
-	// The other direction: an entry the reference has no arm for. Without this the comparison is
-	// one-sided, and an invented thirteenth row would sit in the table unremarked.
-	for k := range absoluteHeaptypeBytes {
-		if !matched[k] {
-			t.Errorf("absoluteHeaptypeBytes has an entry for %q that no encode.ml heaptype arm "+
-				"matched; the table claims a form the reference does not encode", k)
-		}
-	}
+	return found
 }
 
 // TestEveryAbsoluteHeaptypeHasAByte is the control `heapTypeBytes`' remaining `false` cites.
@@ -4688,8 +4725,9 @@ func TestAbsoluteHeaptypeBytesAgreeWithEncodeML(t *testing.T) {
 // The floor is the vacuity check: a `range` over an empty list asserts nothing, and this file's other
 // twelve-row controls read the same list.
 func TestEveryAbsoluteHeaptypeHasAByte(t *testing.T) {
-	if len(absoluteHeaptypes) != 12 {
-		t.Fatalf("absoluteHeaptypes holds %d kinds, want 12; a range over a short list is a control "+
+	// Fourteen since D1 (#1525): `cont` and `nocont` joined the core's twelve.
+	if len(absoluteHeaptypes) != 14 {
+		t.Fatalf("absoluteHeaptypes holds %d kinds, want 14; a range over a short list is a control "+
 			"that agrees by asking less", len(absoluteHeaptypes))
 	}
 	for _, k := range absoluteHeaptypes {

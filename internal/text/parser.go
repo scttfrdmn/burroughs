@@ -2280,10 +2280,14 @@ func (p *parser) flatSelectOrCall() (bool, error) {
 		// `callinstr_instr_list` (:689-701) end in `… :: es`, where `es` is the rest of the
 		// enclosing sequence.
 		return true, p.callIndirectInstr(beforeTail, p.instrList)
+	case kwResume, kwResumeThrow, kwResumeThrowRef:
+		// The stack-switching pin's `resume_instr_instr_list` (D1, ADR 0163 (h)): each of its three
+		// arms ends in `… :: es` too, the handler chain bottoming out in `instr_list`.
+		return true, p.resumeInstr(beforeTail, p.instrList)
 	default:
 		// Every other keyword is `instr1`'s, which the caller tries next. Named as a default
 		// rather than left to fall through so `exhaustive` sees a real fallback: this switch
-		// dispatches two arms out of 173 kinds, it does not enumerate an enum.
+		// dispatches three families out of the vocabulary's kinds, it does not enumerate an enum.
 		return false, nil
 	}
 }
@@ -3415,6 +3419,124 @@ func (p *parser) handlerClauses() error {
 	return p.instrList()
 }
 
+// resumeInstr reads the stack-switching pin's three resume forms (D1, #1525, ADR 0163 (h)) — the
+// flat `resume_instr_instr_list` and the folded `expr1` arms over `resume_expr_handler`, which differ
+// only in their tail, as `select`'s and `call_indirect`'s two forms do:
+//
+//	RESUME idx                handlers    `resume x hs`
+//	RESUME_THROW idx idx      handlers    `resume_throw x tag hs`
+//	RESUME_THROW_REF idx      handlers    `resume_throw_ref x hs`
+//
+//	handlers := LPAR ON idx idx RPAR handlers      `(x1 c tag, OnLabel (x2 c label))`
+//	          | LPAR ON idx SWITCH RPAR handlers   `(x1 c tag, OnSwitch)`
+//	          | tail
+//
+// The wire form is the pin's encode.ml, `op; idx x; [idx y;] vec on_clause`, with `on_clause`
+// writing `0x00 tag label` or `0x01 tag` — binary.decodeHandler's two arms read back.
+//
+// # A clause's label is the *current* context's
+//
+// Unlike a `try_table` clause's (handlerClauses, #80), these labels resolve in `c` because there is
+// no `c'`: a resume opens no block, so the stack the clause reads is the one the instruction sits in,
+// for the flat and the folded form alike. The tag resolves in the tag space, deferred when symbolic
+// for grave #130's reason, and the type index the same way through retainIdxIn.
+//
+// # Built before the tail, then placed
+//
+// The flat tail is everything after the instruction and the folded tail is its operands; both parse
+// instructions of their own, which save and restore `p.immParts`. So this instruction's immediate is
+// finished before the tail runs, and placeInstr puts it on the side the placement names.
+func (p *parser) resumeInstr(place instrPlacement, tail func() error) error {
+	kw := p.c.next() // RESUME, RESUME_THROW or RESUME_THROW_REF
+	saved := p.immParts
+	p.immParts = nil
+	defer func() { p.immParts = saved }()
+
+	typeRef, err := p.idxValue()
+	if err != nil {
+		return err
+	}
+	if err := p.retainIdxIn(kw, typeRef, catType); err != nil {
+		return err
+	}
+	if kw.Keyword == kwResumeThrow {
+		tagRef, err := p.idxValue()
+		if err != nil {
+			return err
+		}
+		if err := p.retainIdxIn(kw, tagRef, catTag); err != nil {
+			return err
+		}
+	}
+
+	var clauses []immPart
+	for p.c.at(LParen) && p.c.peek2Keyword(kwOn) {
+		p.c.next() // the LPAR
+		p.c.next() // ON
+		tagRef, err := p.idxValue()
+		if err != nil {
+			return err
+		}
+		kindByte, depth := onLabelByte, uint32(0)
+		if p.c.atKeyword(kwSwitch) {
+			p.c.next()
+			kindByte = onSwitchByte
+		} else if depth, err = p.labelIdxValue(); err != nil {
+			return err
+		}
+		if perr := p.rpar(); perr != nil {
+			return perr
+		}
+		if !p.retaining() {
+			continue
+		}
+		// One builder for both timings, handlerClauses' shape: the kind byte and the label sit on
+		// either side of the tag index, so a symbolic tag defers the whole clause.
+		build := func() ([]byte, error) {
+			var cl writer
+			cl.byte1(kindByte)
+			idx := tagRef.idx
+			if tagRef.isVar {
+				resolved, rerr := p.ctx.tags.resolveSpaceIdx(tagRef)
+				if rerr != nil {
+					return nil, rerr
+				}
+				idx = resolved
+			}
+			cl.u32(idx)
+			if kindByte == onLabelByte {
+				cl.u32(depth)
+			}
+			return cl.b, nil
+		}
+		if tagRef.isVar {
+			clauses = append(clauses, immPart{later: build})
+			continue
+		}
+		cl, err := build()
+		if err != nil {
+			return err
+		}
+		clauses = append(clauses, immPart{b: cl})
+	}
+
+	if !p.retaining() {
+		return tail()
+	}
+	op, ok := opBytes(kw.Text)
+	if !ok {
+		// All three mnemonics are unambiguous rows in the generated table, so this cannot fire on
+		// today's table; written for callIndirectInstr's reason.
+		return errf(kw, "cannot yet encode the %s instruction (#8)", kw.Text)
+	}
+	var count writer
+	count.u32(uint32(len(clauses)))
+	p.appendImm(count.b)
+	p.immParts = append(p.immParts, clauses...)
+	imm, patch := p.finishImm()
+	return p.placeInstr(place, instr{op: op, imm: imm, patch: patch}, tail)
+}
+
 // expr parses `LPAR expr1 RPAR` (parser.mly:809), the folded form — restricted to `expr1`'s
 // first arm, `plaininstr expr_list` (:813).
 //
@@ -3483,6 +3605,10 @@ func (p *parser) expr1(leader keywordKind) error {
 		// `afterTail`, the folded arms' order: `es, call_indirect (…) x` (:817-823), where `es` is
 		// the operand list. Otherwise identical to the flat arm — see callIndirectInstr.
 		return p.callIndirectInstr(afterTail, p.exprList)
+	case kwResume, kwResumeThrow, kwResumeThrowRef:
+		// `expr1`'s three stack-switching arms, `es, resume x hs` and its siblings: the handler
+		// chain (`resume_expr_handler`) bottoms out in the operand `expr_list`, so `afterTail`.
+		return p.resumeInstr(afterTail, p.exprList)
 	default:
 		// Falls out of the switch to the first arm below. Written as an empty default rather than
 		// left implicit because `exhaustive` reads a bare fall-through as an unhandled enum, and

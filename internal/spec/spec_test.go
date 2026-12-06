@@ -245,6 +245,31 @@ func isException(err error) bool {
 	return errors.As(err, &u)
 }
 
+// isSuspension is the board's SuspensionFunc, and **it answers no for every error because the
+// engine has no unhandled-suspension outcome to answer yes for** (ADR 0163 (h)). Until E1 (#1526)
+// the interpreter declines `suspend` and `switch` by name, so no action can end in a suspension,
+// and an assert_suspension over one reads `unimplemented` through isUnimplemented before this is
+// asked. E1 replaces the body with `errors.As` against the engine's suspension type, which is the
+// predicate ADR 0163's consequences hand it.
+func isSuspension(error) bool { return false }
+
+// isUnimplemented is the board's UnimplementedFunc: the engine's own sentinel for an instruction
+// it decodes and validates but does not execute, mapped to the capability that tracks it (ADR
+// 0163 (i)). One arm per run-time capability in the registry.
+func isUnimplemented(err error) Capability {
+	if errors.Is(err, interp.ErrContinuationUnimplemented) {
+		return CapContinuations
+	}
+	return CapNone
+}
+
+// runTimeCapabilityOwners names, for each run-time capability, the test that asserts its
+// population, since no corpus walk over Needs can (ADR 0163 (i)).
+// TestEveryNeededCapabilityIsRegistered's used-members arm reads it.
+var runTimeCapabilityOwners = map[Capability]string{
+	CapContinuations: "TestStackSwitchingProposalLane",
+}
+
 // instantiate is the interpreter's module entry point: it turns a scored module command into
 // something invoke can be called on.
 //
@@ -970,8 +995,8 @@ var interpPayloads = map[interp.RefPayload]RefPayload{
 func engine() Engine {
 	return Engine{
 		Decode: decode, ReadText: readText, Assemble: assemble, IsGated: isGated, IsTrap: isTrap,
-		IsException: isException,
-		Validate:    validateModule, IsDeclined: isDeclined,
+		IsException: isException, IsSuspension: isSuspension, IsUnimplemented: isUnimplemented,
+		Validate: validateModule, IsDeclined: isDeclined,
 		Invoke: invoke, ReadGlobal: readGlobal, InstantiateLinked: instantiateLinked,
 	}
 }
@@ -5455,7 +5480,16 @@ func TestAllGatesOnLeavesNothingGated(t *testing.T) {
 	// `internal/gen/xcorpus`' accept-direction walk over must-succeed images, plus the nine-arm join in
 	// `TestConstPrefixedOpsAreIsConstsPrefixedArms` — the same pairing that caught #109, which was this
 	// defect's mirror image (a const set too narrow by six single-byte opcodes).
-	const allOnPassFloor = 65109
+	// # 65109 → 65107, −2, and the two are a proposal disagreeing with core rather than a regression
+	//
+	// D1 (#1525) added `Features.StackSwitching`, which allFeaturesOn turns on with the rest. That
+	// proposal relaxes core's tag rule (tag types may have results, ADR 0163 (e)), so `tag.wast:18` and
+	// `:22`, which assert `non-empty tag result type`, validate in this lane: the engine is right for the
+	// proposal and the core vectors are not. The proposal's own copy of the file drops both.
+	// `allOnFailCeiling` rises by the same 2 on the same run, and TestGrave206KnownFailures carries the
+	// two lines with that citation. `passFloor` does not move: the default lane has the gate off and still
+	// refuses both.
+	const allOnPassFloor = 65107
 	// **Slack 0 as of Scott's #387 ruling**, which this bound's own 89-row staleness above is what
 	// prompted: a floor with 250 of tolerance cannot detect anything smaller than 250, so it is a
 	// bound sitting inside its own tolerance. Exact from here — re-base it in the PR that moves the
@@ -5554,7 +5588,14 @@ func TestAllGatesOnLeavesNothingGated(t *testing.T) {
 	// reports. That makes it identical in kind to `binaryFailCeiling` and `textFailCeiling`, and the
 	// reason it is not deleted is the reason those are not: a tripwire whose subject dissolves is
 	// re-pointed, never retired — the *risk* is a gated feature regressing, which nothing prevents.
-	const allOnFailCeiling = 0
+	//
+	// # 0 → 2 with D1 (#1525), and the rise is not a regression
+	//
+	// `tag.wast:18` and `:22`, which the stack-switching gate makes valid in this lane: see
+	// `allOnPassFloor`'s entry above and TestGrave206KnownFailures, which pins both lines. Exact, so any
+	// third fail still reads as a rise, and a ceiling over two named lines is a regression detector with
+	// a known population rather than a work plan.
+	const allOnFailCeiling = 2
 	boardBound(t, "allOnFailCeiling", totalFail, allOnFailCeiling, 0, ceilingBound,
 		"the all-gates-on lane is the interpreter's and validator's remaining work plan now that "+
 			"the default lane's exec column is empty: a rise here is a regression no gated-lane "+
@@ -5792,7 +5833,7 @@ func TestModuleDefinitionsAskTheValidator(t *testing.T) {
 		// **What this cannot see, stated because the issue's premise was slightly wider than the
 		// mechanism.** #354 reasoned that "a new form arrives as a new Kind in `classify`"; that holds
 		// for a form someone gives an arm, and not for a bare new keyword. `moduleFormKeyword` is
-		// deliberately not an allowlist (`wast.go:1463`, *"Deliberately **not** a keyword allowlist: it
+		// deliberately not an allowlist (`wast.go:1528`, *"Deliberately **not** a keyword allowlist: it
 		// reports whatever atom is there"* — re-pointed by that sentence per #485, the old number
 		// having resolved to `classify`'s `namedInvokeAction` dispatch), so `(module newthing …)` falls
 		// through to
@@ -6223,7 +6264,9 @@ func TestModuleInstanceFailurePathsAreWatched(t *testing.T) {
 // it is the argument for the shape: every one of the four was found by the list refusing to pass, and
 // none by anybody re-reading it. **The fifth report emptied the table**: the `try_table.wast` trio went
 // stale under ADR 0040, so the map is zero files wide and the population has rotted from 19 to 0 by the
-// system working. Nothing in this file is pre-registered as failing any more.
+// system working. Nothing in this file was pre-registered as failing after that, until D1 (#1525)
+// added the stack-switching gate to the all-on lane: `tag.wast:18` and `:22` are back, as that
+// proposal's disagreement with core rather than as a defect. See their entry.
 //
 // **An emptied table takes its own domain with it, so the domain is no longer read off its keys.**
 // The loop below used to range over `known`, which made the map two things at once: which lines are
@@ -6237,7 +6280,19 @@ func TestGrave206KnownFailures(t *testing.T) {
 	// file → line → citation. Every entry needs one, on TestGatedVectors' own principle: an
 	// unexplained pre-registration is a suppression wearing a disguise.
 	known := map[string]map[int]string{
-		// `tag.wast` has no entries left and the key is gone with them.
+		// **`tag.wast:18` and `:22` are back, for a reason that is not a defect** (D1, #1525). The all-on lane
+		// turns on every gate, stack switching's included, and that proposal *relaxes* this rule: its
+		// pin's `check_tagtype` drops core's `require (ts2 = [])` (ADR 0163 (e)), and its own copy of
+		// this file comments both vectors out with "NOTE(dhil): This test is invalid as our proposal
+		// allows non-empty". So with every gate on, these two modules are valid and the engine says so.
+		// The default lane still refuses both with "non-empty tag result type", which is where the core
+		// rule is asserted. They leave this list when the stack-switching gate leaves the all-on lane or
+		// the board's pin carries the proposal's change to this file.
+		"tag.wast": {
+			18: "stack switching allows tag results (ADR 0163 (e)); its pin's tag.wast drops this vector",
+			22: "stack switching allows tag results (ADR 0163 (e)); its pin's tag.wast drops this vector",
+		},
+		// The history of the same two lines, before D1:
 		//
 		// `:18` and `:22` were the admission stratum arriving with #9's first validator slice: `(tag
 		// (result i32))` and its imported twin, modules the type checker *accepted* against an expected
@@ -9931,7 +9986,27 @@ func TestEveryNeededCapabilityIsRegistered(t *testing.T) {
 	}
 	// And the registry's own members must be *used*, or an entry is a debt nobody owes:
 	// a stale capability overstates what the engine is waiting on.
+	//
+	// **A run-time entry is skipped, by name and logged** (ADR 0163 (i)). No command's Needs is a
+	// run-time capability, so this corpus walk would call every such entry unused. Its use is
+	// asserted where its population is, by the test runTimeCapabilityOwners names for it, and the
+	// skip is keyed on that name rather than on the RunTime field alone, so a second run-time entry
+	// arriving without an owner fails here instead of being skipped with nobody asserting it.
 	for _, c := range RegisteredCapabilities() {
+		owner, named := runTimeCapabilityOwners[c]
+		switch {
+		case named && CapabilityIsRunTime(c):
+			t.Logf("capability %s is a run-time entry, booked from the engine's answer rather than "+
+				"from Needs; its use is asserted by %s, not by this walk", c, owner)
+			continue
+		case named:
+			t.Errorf("runTimeCapabilityOwners names %s, which is not registered as run-time", c)
+			continue
+		case CapabilityIsRunTime(c):
+			t.Errorf("capability %s is registered as run-time with no owner in "+
+				"runTimeCapabilityOwners; name the test that asserts its population", c)
+			continue
+		}
 		if seen[c] == 0 {
 			t.Errorf("capability %q is registered but no command needs it; remove the "+
 				"entry or the registry overstates the engine's outstanding work", c)

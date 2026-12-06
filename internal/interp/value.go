@@ -1411,9 +1411,10 @@ func payloadOf(r ref) RefPayload {
 			return PayloadStruct
 		case binary.CompArray:
 			return PayloadArray
-		case binary.CompFunc:
-			// A gcObj allocated against a functype cannot be produced by `struct.new`/`array.new`,
-			// so this is the same inconsistency as the unresolved index above.
+		case binary.CompFunc, binary.CompCont:
+			// A gcObj allocated against a functype or a continuation type (ADR 0163) cannot be
+			// produced by `struct.new`/`array.new`, so this is the same inconsistency as the
+			// unresolved index above.
 			return PayloadNone
 		}
 		return PayloadNone

@@ -258,6 +258,14 @@ func TestExtractMatchesMeasuredShape(t *testing.T) {
 // in this slice whose constructor comes from the grammar rather than the lexer. A total cannot
 // see a 1-in-561 loss; a per-authority count is the only instrument that can (floors bound the
 // catastrophic case only).
+//
+// # The stack-switching pin's seven, since D1 (#1525)
+//
+// Its lexer adds 13 keywords (keywordgen, 659 → 672) and its parser's grammar names seven
+// constructors (`cont_new` … `switch`, opgen's named clause), none through a lexer payload. So 561 +
+// 7 = 568 rows, grammar 59 + 7 = 66, lexer unchanged at 502, and unjoined 98 + 6 = 104: the other
+// six keywords — `cont`, `nocont`, `contref`, `nullcontref`, `on`, `assert_suspension` — are type,
+// clause and script words with no instruction behind them.
 func TestComposedTableMatchesMeasuredShape(t *testing.T) {
 	requireRef(t)
 	tab, err := BuildFromPins()
@@ -280,12 +288,12 @@ func TestComposedTableMatchesMeasuredShape(t *testing.T) {
 		what      string
 		got, want int
 	}{
-		{"joined rows", len(tab.Rows), 561},
-		{"rows from a grammar body", nGrammar, 59},
+		{"joined rows", len(tab.Rows), 568},
+		{"rows from a grammar body", nGrammar, 66},
 		{"rows from a lexer payload", nLexer, 502},
-		{"keywords with no constructor", tab.Unjoined, 98},
+		{"keywords with no constructor", tab.Unjoined, 104},
 		{"ambiguous join keys", len(tab.Ambiguous), 3},
-		{"authorities", len(tab.Sources), 2},
+		{"authorities", len(tab.Sources), 3},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: got %d, want %d", c.what, c.got, c.want)
@@ -296,8 +304,9 @@ func TestComposedTableMatchesMeasuredShape(t *testing.T) {
 	// justification onto a different subject — and asserted as a *set*, so a pin arriving with
 	// no expectation here fails rather than being counted into nobody's total.
 	want := map[string][2]int{
-		testenv.RefParserMLY:        {58, 436},
-		testenv.ThreadsRefParserMLY: {1, 66},
+		testenv.RefParserMLY:               {58, 436},
+		testenv.ThreadsRefParserMLY:        {1, 66},
+		testenv.StackSwitchingRefParserMLY: {7, 0},
 	}
 	for _, s := range tab.Sources {
 		w, ok := want[s.ParserPath]

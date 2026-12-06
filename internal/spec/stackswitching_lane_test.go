@@ -33,49 +33,50 @@ const stackSwitchingLaneCommands = 162
 //
 // **Fewer columns than threadsLaneRow, on purpose.** That row's decline, validator-arrival and
 // gate-sensitivity columns each answer a question the threads lane was asked by a stamped
-// criterion or a flipped gate. Neither exists here yet: there is no `gate:stack-switching` field
-// to turn off (D1, #1525, wires it), so a sensitivity bit would compare a board against itself.
-// The columns arrive with the work that gives them a subject.
+// criterion or a flipped gate. Neither exists here. The gate has existed since D1 (#1525), and
+// what turning it on does to this lane is asserted by TestEachDefaultOffGateOnItsOwnLane's
+// off-board row (offBoardGates) rather than by a column here, since no flip is scheduled to give a
+// per-file bit a subject.
 type stackSwitchingLaneRow struct {
 	Heads                                                map[string]int
 	Pass, Fail, Unsupported, Gated, Unimplemented, Bound int
 }
 
 // stackSwitchingLane is the pinned board for testdata/spec/proposals/stack-switching at the
-// stack-switching pin f0b43ef, under DefaultFeatures plus GC and exception handling.
+// stack-switching pin f0b43ef, under DefaultFeatures plus GC, exception handling and stack
+// switching.
 //
-// **A reading, not a forecast, and pasted from the literal the test prints.** It is the lane's
-// first board, taken before any of the proposal's mechanism exists (#1518): no decoder arm for
-// 0xe0-0xe6, no `cont` type, no text form for any of the seven instructions. So it records where
-// the proposal's own suite stands against an engine that has none of it, and every movement after
-// this is D1's and E1-E3's reward figure with a subject. Re-pin from the printed literal and say
-// which way each column went.
+// **A reading, not a forecast, and pasted from the literal the test prints.** This is D1's
+// reading (#1525): the decoder, the validator and the text reader have the proposal, and the
+// interpreter declines its seven instructions by name. The lane's first board (#1518) was taken
+// before any of that existed, and every column has moved since. Re-pin from the printed literal
+// and say which way each column went.
 //
-// What the first reading says, decomposed by the buckets and the stratum census the run prints
-// rather than read off the zero: **no vector passes**, and every failure is charged to the wat
-// front end — the reader or the encoder — and none to the validator, the decoder or the
-// interpreter. The reader refuses `cont` and the seven mnemonics (`unknown operator cont`), so the
-// modules fail at must-read and every assertion over their instances fails with them; the
-// `assert_invalid` vectors fail because their modules never reach the validator that is to refuse
-// them. The unsupported rows are `assert_suspension`, a command kind the harness has no reader
-// for. The figures are in the run's census line and not here, for the reason threads_lane_test.go
-// gives at the end of TestThreadsProposalLane's doc: a transcribed aggregate has no instrument.
+// What D1's reading says, decomposed by the run's own buckets rather than read off the totals:
+// **no vector fails.** The two validation files pass whole, every module in the other two decodes,
+// validates and instantiates, and every action that reaches a continuation instruction is
+// `unimplemented` against CapContinuations (#1526): the engine reached what it does not have, so
+// the vector's expectation was never judged. That includes the five `assert_suspension` vectors,
+// which the harness now reads (ADR 0163 (h)); they were the lane's whole `unsupported` column.
+// `Bound` is cont.wast's three `register` commands. The figures are in the run's census line and
+// not here, for the reason threads_lane_test.go gives at the end of TestThreadsProposalLane's doc:
+// a transcribed aggregate has no instrument.
 var stackSwitchingLane = map[string]stackSwitchingLaneRow{
 	"cont.wast": {
 		Heads: map[string]int{"assert_exception": 3, "assert_invalid": 15, "assert_return": 21, "assert_suspension": 5, "assert_trap": 7, "module": 24, "register": 3},
-		Pass:  0, Fail: 73, Unsupported: 5, Gated: 0, Unimplemented: 0, Bound: 0,
+		Pass:  39, Fail: 0, Unsupported: 0, Gated: 0, Unimplemented: 36, Bound: 3,
 	},
 	"resume_throw.wast": {
 		Heads: map[string]int{"assert_exception": 2, "assert_invalid": 5, "assert_return": 5, "assert_trap": 4, "module": 11},
-		Pass:  0, Fail: 27, Unsupported: 0, Gated: 0, Unimplemented: 0, Bound: 0,
+		Pass:  16, Fail: 0, Unsupported: 0, Gated: 0, Unimplemented: 11, Bound: 0,
 	},
 	"validation.wast": {
 		Heads: map[string]int{"assert_invalid": 40, "module": 5},
-		Pass:  0, Fail: 45, Unsupported: 0, Gated: 0, Unimplemented: 0, Bound: 0,
+		Pass:  45, Fail: 0, Unsupported: 0, Gated: 0, Unimplemented: 0, Bound: 0,
 	},
 	"validation_gc.wast": {
 		Heads: map[string]int{"assert_invalid": 5, "module": 7},
-		Pass:  0, Fail: 12, Unsupported: 0, Gated: 0, Unimplemented: 0, Bound: 0,
+		Pass:  12, Fail: 0, Unsupported: 0, Gated: 0, Unimplemented: 0, Bound: 0,
 	},
 }
 
@@ -104,6 +105,15 @@ var stackSwitchingLane = map[string]stackSwitchingLaneRow{
 // types are GC-style defined types, and `resume_throw`/`resume_throw_ref` raise exceptions), so a
 // lane without them would score the proposal's dependencies rather than the proposal. Through
 // `gateLane`, the threads lane's arrangement, so all three decoding entry points carry the gates.
+// And `StackSwitching` itself since D1 (#1525), which is what lets the lane ask the proposal's
+// questions at all; with it off, every module that spells the proposal is declined.
+//
+// # The fourth column's owner
+//
+// CapContinuations is a run-time capability, so no corpus walk over `Needs` can see its use
+// (runTimeCapabilityOwners names this test as the one that does). So every `unimplemented` vector
+// here must be booked against it, per file: an unimplemented vector booked against anything else
+// is a gap this lane is not where the registry says it is.
 func TestStackSwitchingProposalLane(t *testing.T) {
 	paths := testenv.RequireFetchedProposal(t, suiteDir, stackSwitchingProposal,
 		testenv.StackSwitchingRefDecodeML, stackSwitchingLaneFiles)
@@ -111,6 +121,7 @@ func TestStackSwitchingProposalLane(t *testing.T) {
 	f := binary.DefaultFeatures()
 	f.GC = true
 	f.ExceptionHandling = true
+	f.StackSwitching = true
 	_, engineFor := gateLane(f)
 
 	rows := map[string]stackSwitchingLaneRow{}
@@ -143,6 +154,11 @@ func TestStackSwitchingProposalLane(t *testing.T) {
 			for _, fl := range fs {
 				strata[fl.Stratum.String()]++
 			}
+		}
+		if got := r.UnimplementedByCapability[CapContinuations]; got != r.Unimplemented {
+			t.Errorf("%s: %d unimplemented vectors, %d of them booked against %s (%v): every gap on this "+
+				"lane is the continuations one", name, r.Unimplemented, got, CapContinuations,
+				r.UnimplementedByCapability)
 		}
 		rows[name] = stackSwitchingLaneRow{
 			Heads: heads, Pass: r.Pass, Fail: r.Fail, Unsupported: r.Unsupported,

@@ -126,6 +126,16 @@ type Features struct {
 	// expression required`, and no board could see it — every one of the 4162 green vectors is a
 	// rejection (§9 G-3). Found by #67's cross-check corpus.
 	ExtendedConst bool // i32/i64 add, sub, mul in a constant expression — a position, not an opcode
+
+	// StackSwitching is the stack-switching proposal (ADR 0163), off by default and internal only
+	// (Scott's ruling 2 on #1517): no environment variable and no public Feature reach it.
+	//
+	// **It implies neither GC nor exception handling**, and a decode with it on and either off is not
+	// refused for that: each construct is declined by the gate that owns it, #395's arrangement. So
+	// `(ref $ct)` still needs GC's prefix, a tag still needs EH's section, and `contref`, a `cont`
+	// type and `cont.new` over a `ref.func` need this gate alone. Its one non-syntactic scope is a
+	// relaxation, tag types with results, which validation reads from Module.StackSwitching.
+	StackSwitching bool // the cont comptype (-0x23); cont (-0x18) and nocont (-0x0b), so contref/nullcontref; 0xe0-0xe6; tag types with results
 }
 
 // DefaultFeatures is what a caller who does not choose gets — v0's policy, not the struct's
@@ -728,6 +738,23 @@ func (d *Decoder) decodeCompType(r *reader) error {
 		d.mod().Types = append(d.mod().Types, CompType{Kind: CompArray, Fields: []FieldType{d.fieldType}})
 		return nil
 
+	case -0x23: // 0x5d — contype: `cont $ft`, the stack-switching proposal's (ADR 0163 (c))
+		// `ContT (typeuse s33 s)` in the pin's decode.ml: a type index read at s33, negative being
+		// "malformed type index" as `typeuse` says it. The gate is checked before the read, for the
+		// GC arms' reason: the index read would otherwise report the wrong layer.
+		if !d.Features.StackSwitching {
+			return featureErr("stack switching")
+		}
+		v, err := r.sleb(33)
+		if err != nil {
+			return err
+		}
+		if v < 0 {
+			return ErrMalformedTypeIndex
+		}
+		d.mod().Types = append(d.mod().Types, CompType{Kind: CompCont, Cont: uint32(v)})
+		return nil
+
 	case -0x1B: // 0x65 — shared-everything-threads' `shared` composite-type prefix
 		// decodeRefType's arm, for the type section's spelling of the same proposal (#1120). Without it the
 		// proposal's `(shared (func ...))` was "malformed definition type: 0x65" while its shared heap type
@@ -979,6 +1006,17 @@ func (d *Decoder) decodeRefType(r *reader) error {
 		d.valType = refKind(byte(form&0x7F), true)
 		return nil
 
+	case -0x0B, -0x18: // nocont, cont — `nullcontref` (0x75) and `contref` (0x68)
+		// The stack-switching proposal's two (ADR 0163 (a), (c)), and #395's arrangement for exnref
+		// carried over: the bare abbreviation needs this gate alone, while the spelled-out
+		// `(ref null cont)` needs GC's prefix as well. Nullable, as the pin's decode.ml reads both:
+		// `-0x0b -> (Null, NoContHT)`, `-0x18 -> (Null, ContHT)`.
+		if !d.Features.StackSwitching {
+			return featureErr("stack switching")
+		}
+		d.valType = refKind(byte(form&0x7F), true)
+		return nil
+
 	case -0x1C, -0x1D: // (ref ht), (ref null ht)
 		// The parameterized forms, each followed by a heaptype. The gate is checked
 		// *before* descending, because the heaptype read would otherwise be the thing
@@ -1097,6 +1135,12 @@ func (d *Decoder) decodeHeapType(r *reader) error {
 			case -0x0C, -0x17: // noexn, exn — the exception proposal's (#395)
 				if !d.Features.ExceptionHandling {
 					return featureErr("exception handling")
+				}
+				d.valType = refKind(byte(form&0x7F), false)
+				return nil
+			case -0x0B, -0x18: // nocont, cont — the stack-switching proposal's (ADR 0163)
+				if !d.Features.StackSwitching {
+					return featureErr("stack switching")
 				}
 				d.valType = refKind(byte(form&0x7F), false)
 				return nil

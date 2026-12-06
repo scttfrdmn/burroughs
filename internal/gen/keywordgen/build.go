@@ -70,8 +70,9 @@ type clause struct {
 	// rule (Compose), which is the threads pin's clause and is right for it — see Compose.
 	keywords []string
 	// held, when set, is why the clause is declared and not yet composed into the shipped table,
-	// naming the slice that composes it — opcodegen's clause.held, one grammar over, and checked
-	// the same way: TestHeldClausesComposeOverTheRealPins composes it on every run.
+	// naming the slice that composes it — opcodegen's clause.held, one grammar over. No clause is
+	// held since D1 (#1525) released the stack-switching one, and BuildWithHeld refuses as vacuous
+	// until a later pin is held.
 	held string
 }
 
@@ -94,12 +95,9 @@ var consultedClauses = map[string]clause{
 			"assert_suspension", "cont", "cont.bind", "cont.new", "contref", "nocont",
 			"nullcontref", "on", "resume", "resume_throw", "resume_throw_ref", "suspend", "switch",
 		},
-		// The text half ships with the decode half, for the decode half's reason one layer up:
-		// opcodegen holds 0xe0-0xe6 until D1, and these keywords lexing with no parser shape and no
-		// opcode behind them would change what the reader says about a module rather than what it
-		// can read — `unknown operator resume` becoming some later refusal, with nothing gained.
-		held: "D1 (#1525): the seven instructions' opcodes are held in opcodegen, and the text " +
-			"shapes for `cont` types and handler clauses are D1's",
+		// The text half shipped with the decode half, in D1 (#1525): held until then because these
+		// keywords lexing with no parser shape and no opcode behind them would have changed what
+		// the reader said about a module rather than what it could read.
 	},
 }
 

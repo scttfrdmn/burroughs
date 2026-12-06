@@ -365,9 +365,10 @@ func isNumOrVec(t binary.ValType) bool {
 	return t == unknown || !t.IsRef()
 }
 
-// refAbstract builds `(ref ht)` / `(ref null ht)` for one of the twelve abstract heaptypes.
+// refAbstract builds `(ref ht)` / `(ref null ht)` for one of the fourteen abstract heaptypes (the
+// core's twelve, and stack switching's `cont` and `nocont` since D1, #1525).
 //
-// **Returns `NoValType` for a byte that is not one of the twelve, rather than an error or a panic.**
+// **Returns `NoValType` for a byte that is not one of the fourteen, rather than an error or a panic.**
 // Every call site here passes a `binary.Heap*` constant or `topOfAbstract`'s output, so the case does
 // not arise; what makes returning the zero value safe rather than a silent drop is that `NoValType`
 // matches *nothing* — a mistake here fails loudly at the first `popExpect` and prints the
@@ -742,6 +743,9 @@ func (v *validator) refTest(i int) error {
 	if err != nil {
 		return err
 	}
+	if cerr := v.checkCast(ts[0]); cerr != nil {
+		return cerr
+	}
 	top, err := v.topOf(ts[0])
 	if err != nil {
 		return err
@@ -759,6 +763,9 @@ func (v *validator) refCast(i int) error {
 	ts, err := v.castTypes(i, 1)
 	if err != nil {
 		return err
+	}
+	if cerr := v.checkCast(ts[0]); cerr != nil {
+		return cerr
 	}
 	top, err := v.topOf(ts[0])
 	if err != nil {
@@ -794,12 +801,12 @@ func (v *validator) topOf(t binary.ValType) (binary.ValType, error) {
 }
 
 // topOfAbstract is `top_of_heaptype`'s abstract rows (`match.ml:25-31`): four hierarchies, each with
-// one top.
+// one top, and the stack-switching pin's fifth since D1 (#1525).
 //
 // Transcribed as the reference writes it rather than derived from `bottomHierarchyTop`'s inverse:
-// that function maps four bottoms to four tops, this one maps *twelve* heaptypes onto the same four,
-// and inverting a partial map would leave the eight non-bottom rows to a `default` — which is how a
-// wrong answer arrives by omission rather than by a wrong arm.
+// that function maps five bottoms to five tops, this one maps *fourteen* heaptypes onto the same
+// five, and inverting a partial map would leave the nine non-bottom rows to a `default` — which is
+// how a wrong answer arrives by omission rather than by a wrong arm.
 func topOfAbstract(heap byte) byte {
 	switch heap {
 	case binary.HeapAny, binary.HeapNone, binary.HeapEq, binary.HeapStruct,
@@ -809,9 +816,15 @@ func topOfAbstract(heap byte) byte {
 		return binary.HeapFunc
 	case binary.HeapExn, binary.HeapNoExn:
 		return binary.HeapExn
+	case binary.HeapCont, binary.HeapNoCont:
+		// The stack-switching pin's fifth hierarchy, `ContHT | NoContHT -> ContHT` (ADR 0163 (c)).
+		// An arm of its own rather than left to the `default` below, which is the shape this
+		// function's doc warns of: the `default` was written when four hierarchies were exhaustive,
+		// and a fifth would have arrived in it as `extern` by omission.
+		return binary.HeapCont
 	default:
-		// `extern`/`noextern`, the fourth hierarchy. A `default` rather than a fifth case pair
-		// because the twelve are exhaustive and these two are what remains; the alternative is an
+		// `extern`/`noextern`, the fourth hierarchy. A `default` rather than a sixth case pair
+		// because the fourteen are exhaustive and these two are what remains; the alternative is an
 		// unreachable error arm, which is a suppression wearing a disguise.
 		return binary.HeapExtern
 	}
@@ -903,6 +916,11 @@ func (v *validator) brOnCast(i int, depth uint32, onFail bool) error {
 		return err
 	}
 	rt1, rt2 := ts[0], ts[1]
+	// The stack-switching pin's `check_cast c rt2`, after both check_reftypes and before the match —
+	// the cast's *target* only (cont.go, ErrInvalidContCast).
+	if cerr := v.checkCast(rt2); cerr != nil {
+		return cerr
+	}
 	if !v.matches(rt2, rt1) {
 		return fmt.Errorf("%w on cast: type %s does not match %s", ErrTypeMismatch, rt2, rt1)
 	}

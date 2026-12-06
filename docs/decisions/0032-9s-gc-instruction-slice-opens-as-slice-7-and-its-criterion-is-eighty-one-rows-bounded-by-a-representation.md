@@ -87,7 +87,7 @@ files=16`.
 | `immutable field` | 1 |
 
 Four of those five strings are **not in this package's declared error set** — only `type mismatch`
-is (`ErrTypeMismatch`). `immutable field` appears in `match.go:610` as prose in a comment about
+is (`ErrTypeMismatch`). `immutable field` appears in `match.go:629` as prose in a comment about
 field-mutability invariance — *"an immutable field never matches a mutable one"* — which is not a
 sentinel and is worth naming precisely because it reads like one. (Re-pointed 2026-08-21 from
 `match.go:584`, a drift of 26 lines onto a bare `return false`.) The nearest existing neighbour is `ErrGlobalImmutable` (`immutable global`,

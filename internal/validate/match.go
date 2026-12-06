@@ -234,8 +234,12 @@ func abstractSubtype(got, want byte) bool {
 	return false
 }
 
-// bottomHierarchyTop maps each of the four bottom heaptypes to the top of its own hierarchy —
-// `match_heaptype`'s four recursive arms (match.ml:84-87).
+// bottomHierarchyTop maps each bottom heaptype to the top of its own hierarchy —
+// `match_heaptype`'s recursive arms (match.ml:84-87), and the stack-switching pin's fifth,
+// `NoContHT, t when t <> BotHT -> match_heaptype c t ContHT` (ADR 0163 (c)).
+//
+// The fifth row needs no gate here: a `nocont` reaches the validator only through a decoder that
+// admitted it, which is Features.StackSwitching's decision and nobody else's (§9 G-2).
 func bottomHierarchyTop(kind byte) (byte, bool) {
 	switch kind {
 	case binary.HeapNone:
@@ -246,6 +250,8 @@ func bottomHierarchyTop(kind byte) (byte, bool) {
 		return binary.HeapExn, true
 	case binary.HeapNoExtern:
 		return binary.HeapExtern, true
+	case binary.HeapNoCont:
+		return binary.HeapCont, true
 	}
 	return 0, false
 }
@@ -260,15 +266,24 @@ func bottomHierarchyTop(kind byte) (byte, bool) {
 // `abstractSubtype` supplies `struct <: eq <: any` and `array <: eq <: any` from the lattice.
 // Collapsing here would make `(ref $array) <: (ref struct)` true, which match.ml:96-98's own
 // arms (`ArrayT _, ArrayHT` and no `ArrayT _, StructHT`) refuse.
+//
+// **Four explicit arms and no `default`**, since a continuation type arrived (ADR 0163 (d)): the
+// function arm was the `default` while three kinds existed, so a fourth would have been placed under
+// `func` silently, and `(ref $ct) <: funcref` would have held. The stack-switching pin's own row is
+// `ContT _ -> ContHT`. The kind count is closed by `binary.CompKind`, so the tail is unreachable and
+// answers with a heaptype nothing can match rather than with a hierarchy.
 func abstractOfCompType(k binary.CompKind) byte {
 	switch k {
 	case binary.CompStruct:
 		return binary.HeapStruct
 	case binary.CompArray:
 		return binary.HeapArray
-	default:
+	case binary.CompFunc:
 		return binary.HeapFunc
+	case binary.CompCont:
+		return binary.HeapCont
 	}
+	return 0
 }
 
 // matchDefType is `match_deftype` (match.ml:151-155).
@@ -478,6 +493,10 @@ func sameCompType(c tctx, got, want binary.CompType, gs, ws recScope, depth int)
 			}
 		}
 		return true
+	case binary.CompCont:
+		// `ContT ut`: one type reference, compared as any other reference under the rolled scopes —
+		// a continuation of a function type in its own group is an ordinal, one out of it a definition.
+		return sameRef(c, got.Cont, want.Cont, gs, ws, depth)
 	default:
 		return sameValTypes(c, got.Func.Params, want.Func.Params, gs, ws, depth) &&
 			sameValTypes(c, got.Func.Results, want.Func.Results, gs, ws, depth)
@@ -665,6 +684,12 @@ func matchCompType(c tctx, got, want binary.CompType) bool {
 			return false
 		}
 		return matchFieldType(c, got.Fields[0], want.Fields[0])
+	case binary.CompCont:
+		// The stack-switching pin's fourth arm, `ContT ut1, ContT ut2 -> match_heaptype c (UseHT ut1)
+		// (UseHT ut2)`: covariant in the function type, and *nominal* through it — two indexed heap
+		// types land in `match_deftype`, so `validation_gc.wast`'s `$ct_sub` is a subtype of `$ct1`
+		// only because `$ft3` declared `$ft1` as its supertype.
+		return matchDefType(c, got.Cont, want.Cont)
 	default:
 		return matchResultType(c.flip(), want.Func.Params, got.Func.Params) &&
 			matchResultType(c, got.Func.Results, want.Func.Results)

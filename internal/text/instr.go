@@ -70,10 +70,18 @@ var plaininstrShapes = map[keywordKind]immShape{
 	"ARRAY_NEW": immIdx, "ARRAY_GET": immIdx, "ARRAY_SET": immIdx,
 	"ARRAY_FILL": immIdx,
 
+	// The stack-switching pin's two one-index arms (D1, ADR 0163 (h)): `CONT_NEW idx` and
+	// `SUSPEND idx` (spec-stack-switching/parser.mly:606, :608).
+	"CONT_NEW": immIdx, "SUSPEND": immIdx,
+
 	// idx idx
 	"STRUCT_GET": immIdxIdx, "STRUCT_SET": immIdxIdx, "ARRAY_COPY": immIdxIdx,
 	"ARRAY_NEW_ELEM": immIdxIdx, "ARRAY_NEW_DATA": immIdxIdx,
 	"ARRAY_INIT_DATA": immIdxIdx, "ARRAY_INIT_ELEM": immIdxIdx,
+
+	// And its two two-index arms, `CONT_BIND idx idx` and `SWITCH idx idx` (:607, :660). The three
+	// resume forms are not here: they are list productions, read by `resumeInstr`.
+	"CONT_BIND": immIdxIdx, "SWITCH": immIdxIdx,
 
 	// idx_opt
 	"TABLE_GET": immIdxOpt, "TABLE_SET": immIdxOpt, "TABLE_SIZE": immIdxOpt,
@@ -290,6 +298,12 @@ var idxLookupKinds = map[keywordKind]idxCategory{
 	"DATA_DROP": catData, "ELEM_DROP": catElem,
 
 	"THROW": catTag,
+
+	// The stack-switching pin's four `plaininstr` arms (D1, ADR 0163 (h)): the type index leads
+	// every one but `suspend`'s, which names a tag. The three resume forms are not here: this table
+	// is `plaininstr`'s and the control derives it from that production, while theirs are list
+	// productions whose reader, `resumeInstr`, names its categories at the call.
+	"CONT_NEW": catType, "CONT_BIND": catType, "SUSPEND": catTag, "SWITCH": catType,
 }
 
 // initReversedKinds are the mnemonics whose two index immediates are encoded in the **reverse** of
@@ -388,6 +402,14 @@ var idxPairLookupKinds = map[keywordKind]idxPair{
 	// by exactly the amount the wrong figure understated.
 	"STRUCT_GET": {catType, catFieldOfType},
 	"STRUCT_SET": {catType, catFieldOfType},
+
+	// The stack-switching pin's two-index `plaininstr` arms (D1, ADR 0163 (h)): `cont_bind ($2 c
+	// type_) ($3 c type_)` and `switch`'s `$2 c type_ … $3 c tag` (spec-stack-switching/parser.mly:607,
+	// :660). `CONT_BIND` is a row though its two categories agree, because the reference passes two
+	// lookups, which is what this table records. `resume_throw`'s type-then-tag pair is not
+	// `plaininstr`'s and `resumeInstr` reads it.
+	"CONT_BIND": {catType, catType},
+	"SWITCH":    {catType, catTag},
 }
 
 // pairCategories returns the categories a two-index arm's indices resolve against.
@@ -481,6 +503,14 @@ var expr1NonPlainLeaders = map[keywordKind]bool{
 	kwLoop:               true, // :828
 	kwIf:                 true, // :830, with if_block rather than block
 	kwTryTable:           true, // :833
+
+	// The stack-switching pin's three (D1, ADR 0163 (h)), each over `resume_expr_handler`
+	// (spec-stack-switching/parser.mly:887, :891, :897). A pin's arms join the set the day its grammar
+	// is consulted, since a folded `(resume …)` the predicate refused would be reported as no
+	// instruction at all.
+	kwResume:         true,
+	kwResumeThrow:    true,
+	kwResumeThrowRef: true,
 }
 
 // startsInstruction reports whether a keyword can begin an instruction — flat or folded.

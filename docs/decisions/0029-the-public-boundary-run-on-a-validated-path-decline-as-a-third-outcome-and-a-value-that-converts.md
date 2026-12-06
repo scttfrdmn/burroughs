@@ -232,7 +232,7 @@ duplicating decoder logic it cannot see. The shipped shape exports the **constru
 - `binary.AbstractRefType(kind byte, null bool) (ValType, bool)` (`module.go:281`) — the one function that
   turns a heaptype byte into a type, declining every byte that is not one of the twelve. The public guard
   then derives its reference domain by **sweeping all 256 bytes in both nullabilities** and keeping what is
-  accepted (`convert_test.go:138`), so a thirteenth heaptype enters the domain the day the decoder learns it,
+  accepted (`convert_test.go:140`), so a thirteenth heaptype enters the domain the day the decoder learns it,
   with nobody adding a line.
 - The **named** half still cannot be swept — a `ValType` is a struct with unexported fields and no
   byte-to-numeric constructor is exported — so it is *bound* by name in `engineNamedValTypes` and the **name
@@ -339,7 +339,7 @@ is neither, and the third case is ratified with a refinement about what kind of 
 
 **Provenance: derived.** Two premises:
 
-- `internal/spec/wast.go:4372` — `r.Unsupported++` sits in the **`default:` arm** of the harness's command
+- `internal/spec/wast.go:4536` — `r.Unsupported++` sits in the **`default:` arm** of the harness's command
   dispatch, and the bucket key is the command's *head atom* rather than its kind, "because every
   unsupported command has `KindUnsupported`". The column therefore counts commands `internal/spec` has no
   case for: it is a measure of that package's command vocabulary.

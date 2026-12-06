@@ -100,6 +100,10 @@ var declaredErrors = []error{
 	// section grammar the decoder descends into reaches.
 	ErrMalformedMemopFlags,
 	ErrMalformedCatch,
+	// resume's handler kind byte (ADR 0163 (f)) — a spec verdict with the reference's text, reachable
+	// only with Features.StackSwitching on. Neither fuzz target turns it on, and it is enrolled for
+	// what surfacing it would be, a verdict about the module, as ErrMalformedCatch is.
+	ErrMalformedHandler,
 	ErrMalformedTypeIndex,
 	ErrMalformedHeapType,
 	ErrTooManyLocals,
@@ -181,6 +185,7 @@ var declaredErrors = []error{
 //	heaptype               ref.null / ref.test / ref.cast's immediate (#88)
 //	ErrMalformedTypeIndex  blocktype's and heaptype's negative-s33 branches
 //	ErrMalformedCatch      try_table's handler kind byte
+//	ErrMalformedHandler    resume's handler kind byte (ADR 0163), as try_table's
 //	ErrMalformedMemopFlags a memarg whose flags field is >= 0x80
 //	br_on_cast flags       `fb 18`/`fb 19`'s flags byte with a reserved bit set
 //	ErrZeroFlagExpected    `atomic.fence`'s flag byte, at any gate setting
@@ -205,7 +210,7 @@ var constExprErrors = []error{
 	ErrIllegalOpcode, ErrConstExprRequired, ErrEndExpected, ErrMisplacedOpcode,
 	ErrMalformedNumType, ErrMalformedVecType, ErrMalformedRefType,
 	ErrMalformedHeapType, ErrMalformedTypeIndex,
-	ErrMalformedCatch, ErrMalformedMemopFlags, ErrFeatureDisabled,
+	ErrMalformedCatch, ErrMalformedHandler, ErrMalformedMemopFlags, ErrFeatureDisabled,
 	ErrMalformedBrOnCastFlags, ErrZeroFlagExpected,
 	// **Found by the fuzzer, grave #531's shape a fifth time** (#1120's PR #1178, input `02 65`). The sentinel was
 	// added to declaredErrors and not here, and a block type in a constant expression reaches decodeRefType's 0x65

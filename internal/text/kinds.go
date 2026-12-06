@@ -131,6 +131,25 @@ const (
 	// missing one arm rejects a legal module, which is the accept-direction class no
 	// assert_malformed can catch.
 	kwCatchAllRef keywordKind = "CATCH_ALL_REF"
+
+	// The stack-switching proposal's kinds (D1, #1525, ADR 0163 (h)), whose authority is the third
+	// pin's lexer (spec-stack-switching/lexer.mll) and not the core's. CONT is both a heap type and
+	// a comptype keyword — `cont` and `(cont $ft)` — as FUNC is both `func` and `(func …)`.
+	kwCont        keywordKind = "CONT"
+	kwNocont      keywordKind = "NOCONT"
+	kwContref     keywordKind = "CONTREF"
+	kwNullcontref keywordKind = "NULLCONTREF"
+
+	// The three resume forms are not `plaininstr` arms: each is followed by a handler-clause chain,
+	// `(on $t $l)` or `(on $t switch)`, and the chain is a list production of its own in both the
+	// flat and the folded grammar (`resume_instr_instr_list`, `resume_expr_handler`) — `select`'s and
+	// `call_indirect`'s shape, for `select`'s reason. ON and SWITCH spell the clauses; SWITCH is also
+	// the `switch` instruction's mnemonic, which *is* a plaininstr and needs no constant of its own.
+	kwResume         keywordKind = "RESUME"
+	kwResumeThrow    keywordKind = "RESUME_THROW"
+	kwResumeThrowRef keywordKind = "RESUME_THROW_REF"
+	kwOn             keywordKind = "ON"
+	kwSwitch         keywordKind = "SWITCH"
 )
 
 // heapWat renders an *absolute heap type's* kind as its wat spelling.
@@ -172,4 +191,6 @@ var parserKinds = []keywordKind{
 	kwBlock, kwLoop, kwIf, kwElse, kwEnd, kwTryTable,
 	kwCatch, kwCatchRef, kwCatchAll, kwCatchAllRef,
 	kwSelect, kwCallIndirect, kwReturnCallIndirect, kwThen,
+	kwCont, kwNocont, kwContref, kwNullcontref,
+	kwResume, kwResumeThrow, kwResumeThrowRef, kwOn, kwSwitch,
 }
