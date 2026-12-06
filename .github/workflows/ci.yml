@@ -727,8 +727,8 @@ jobs:
 
       - name: vendor the stack-switching reference
         # The third pin, on the same precondition reasoning: the drift checks read its
-        # grammar files on every run, though its clauses are held out of the committed
-        # tables until D1 (#1525), and the stack-switching lane reads its four vectors.
+        # grammar files on every run, its clauses are composed into the committed tables
+        # since D1 (#1525) released them, and the stack-switching lane reads its four vectors.
         run: make stack-switching-ref
 
       - name: every reference is vendored
