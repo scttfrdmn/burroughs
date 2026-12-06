@@ -96,6 +96,15 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **Four sentences D1 falsified now say what D1 did**
+  ([#1525](https://github.com/scttfrdmn/burroughs/issues/1525)). Each was true when written and false from the
+  commit that landed D1:
+  - `CLAUDE.md`'s phase sentence said no v2 artifact had landed, and that the first artifact's PR would rewrite it.
+    D1 was that PR and did not. It now names D1 as the first artifact, and E1 as the PR that rewrites it next.
+  - `ci.yml`'s and the `Makefile`'s comments on the stack-switching pin said its clauses were held out of the
+    committed tables until D1. They now say the clauses are composed since D1 released them.
+  - This section's phase-move entry said *"No v2 artifact exists"*; it now says none existed at the move.
+
 - **The phase line moves from v1 to v2, stack switching**
   ([ADR 0161](docs/decisions/0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md)).
   Scott made the move in session on 2026-12-04, after `v0.18.0` discharged every closing condition of v1's plan,
@@ -103,9 +112,9 @@ cut only on Scott's separate word.
   - ADR 0161 supersedes ADR 0099, which gains a section saying so, with its body kept as written.
   - `CLAUDE.md`'s *Current phase* and the README's status name v2, and the `v0.18.0` block's phase sentence gains a
     marker.
-  - **No v2 artifact exists.** Contract §7's work needs its own plan on milestone 4 and a decision doc before any
-    code. v3's work stays ahead of the phase line, behind its gates. `v1.0.0` still waits for Scott's separate word
-    (ADR 0004).
+  - **No v2 artifact existed at the move.** Contract §7's work needed its own plan on milestone 4 and a decision
+    doc before any code. v3's work stays ahead of the phase line, behind its gates. `v1.0.0` still waits for Scott's
+    separate word (ADR 0004).
 
 ## [0.18.0] - 2026-12-04
 *Implements contract v0.1.*

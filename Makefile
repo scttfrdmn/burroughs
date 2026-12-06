@@ -1211,9 +1211,9 @@ opcodes: spec-ref threads-ref stack-switching-ref
 # message is about vacuity, and sends the reader to re-run the target they already ran. Which
 # pin a recipe needs is not a fact the recipe can infer — it is stated, per pin.
 #
-# The stack-switching pin is guarded too, though its clause is held out of the committed table
-# until D1 (#1525): the generator still extracts it on every run (opcodegen's clause.held), so a
-# tree without it fails on that read rather than on anything about the shipped table.
+# The stack-switching pin is guarded too, because its clause is composed into the committed table
+# (since D1, #1525, released it): the generator extracts it on every run, so a tree without it
+# fails on that read. Before D1 the clause was held (opcodegen's clause.held) and was still read.
 opcode-drift:
 	@if [ ! -f third_party/spec/interpreter/binary/decode.ml ]; then \
 		echo "reference not vendored; run: make spec-ref"; exit 1; \
