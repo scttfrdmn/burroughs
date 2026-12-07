@@ -96,6 +96,38 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **Wasm calls stop recursing on the Go stack** ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523), F3 of
+  ADR 0162). A call pushes the callee's record and continues `runFrame`'s frame loop. A return pops it, and the loop
+  runs the caller's record again from where it was. So the Go stack under guest code no longer grows with wasm call
+  depth. What the guest observes is unchanged, and every lane reads what it read at F2.
+  - `runFrame` is a frame loop around the instruction loop, whose code is as it was. At the head of each turn it
+    polls, then reads the top record into Go locals. The poll is ADR 0059's one site, moved from `enterFrame`, and
+    it now also runs at every return. Only `pc` and `ctrl` are assigned inside the instruction loop (ADR 0143's
+    constraint).
+  - `pushCall` is the one place a frame is built, for a call arm and for a driver's floor. `popCall` is the one
+    place a frame ends: it puts back the label top and the locals region, gives back the frame struct, pops the
+    record and checks the results' arity.
+  - A tail call rebuilds its record in place (`tailRec`), keeping its base, results, depth and kind. The `*tailCall`
+    sentinel, `tailFrom`, `buildFrame`'s heap frame and the trampoline are gone, and a tail call allocates nothing.
+  - The driver is `execute`, renamed from `enterFrame`. An error leaves the frame loop for it, and `stack.unwind`
+    pops records down to the floor, matching an exception against each next record's saved view by `errors.As`. A
+    host callee's error is still matched inline by its call arm. `stack.floorKind` and `stack.unwound` are gone:
+    a push takes the kind as a parameter, and the driver resumes the frame a catch takes itself.
+  - Host calls stay Go calls. A canon lower's realloc runs a nested driver over a `barrier` record on the caller's
+    stack, and an embedder's `Invoke` from a host function gets a new stack. `callBudget` stays 10000, and what it
+    bounds is now the heap the active chain holds rather than the Go stack.
+  - The boundary's frame is copied into the stack (`stack.frameRoot`), since a record that held a pointer to it on
+    the Go stack would make it escape, one allocation an `Invoke`.
+  - `TestGoStackIsFlatInWasmDepth` is the witness: the Go frames under a host call at wasm depth 9000 are those at
+    depth 10, and with `call` routed back through `invoke` they grow with depth. `TestTailCallSentinelRendersAsAnEngineBug`
+    retires with the sentinel.
+  - `TestStopBringsATailCallLoopToASafepoint` waited for nothing. It called `Stop` before the guest's call was
+    counted, which `Stop`'s predicate (ADR 0074) reads as a world already stopped, so it passed with its poll
+    deleted, at the pre-F1 main as at F3. It now waits until the thread counts the call and reads the park.
+  - Every neuter F1 and F2 recorded is re-run at F3, and each doc gives the F3 reading beside the old one. ADRs
+    0022, 0059 and 0143 gain postscripts, and ADRs 0063 and 0071 have their citations of the old sites re-pointed.
+  - By Scott's ruling F3 is judged with F1 and F2, as one unit against the pre-F1 main. Its A/B is not taken here.
+
 - **A catch across frames reads the caller's record, not the caller's Go-local labels**
   ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522), F2 of ADR 0162). An exception a wasm callee throws
   past its own handlers is now matched against the label view the caller's call arm saved in its record before

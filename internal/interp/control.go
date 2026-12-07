@@ -391,8 +391,10 @@ func (in *Instance) branch(st *stack, ctrl []label, depth uint64) (pc, level int
 //
 // **`ctrl` joined the two value-stack heights with ADR 0143**: the stack's label top at the frame's
 // entry, `st.ctrlTop`, which is where the frame's own labels start in the label array. Captured where
-// the other two are and for their reason — the entry height already *is* the base — and put back by
-// `enterFrame` after every `runFrame` return.
+// the other two are and for their reason — the entry height already *is* the base — and put back
+// where the frame ends (`popCall`, and `stack.unwind` for an error). Since ADR 0162 the three are the
+// frame's record's, captured by the push that entered it; until F3 the frame's `runFrame` captured them
+// at its entry, and `enterFrame` put the label top back after every `runFrame` return.
 type frameBase struct {
 	num  int
 	ref  int
@@ -413,13 +415,16 @@ type frameBase struct {
 //     frame's labels.** The callee's view starts there, so the callee writes only above the caller's
 //     labels, at positions the caller has not filled yet and overwrites only after the call. **This is
 //     the one obligation a call site has**: missing it is a callee writing over its caller's labels.
-//     `enterFrame` puts the top back after every `runFrame` return, so a tail callee starts where the
-//     dying frame did.
+//     The frame's end puts the top back (`popCall`, `stack.unwind`), and a tail callee's view starts
+//     where the dying frame's did (`tailRec`). Until F3 (ADR 0162) `enterFrame` put the top back after
+//     every `runFrame` return.
 //   - **A view's capacity is the array's, so a push past it moves the view to an array of its own**, by
 //     `append`'s own growth, and a frame entered with less than minLabels of room above its top gets a
-//     new, larger array (`roomForLabels`, which `enterFrame` asks before the frame runs). Neither copies
-//     anything: every live frame keeps the view it has, in whichever array was current when it took
-//     it, exactly as a locals window does.
+//     new, larger array (`roomForLabels`, which the push asks before the frame runs: `pushCall`, and
+//     `run` for a root). Neither copies anything: every live frame keeps the view it has, in whichever
+//     array was current when it took it, exactly as a locals window does. **Since ADR 0162 the view a
+//     frame has while its callee runs is in its record** (`publishCall`), and the frame loop reads it
+//     back when the callee returns, so "keeps" is the record's keeping.
 //
 // **It was the array itself, read and written through `st` at every label operation, in the first
 // build of ADR 0143**, and the measured A/B (janus, task 283) read BigBody p3serve 6.39% slower. On
@@ -536,18 +541,21 @@ type caught struct {
 }
 
 // raiseOrCatch is the inline catch: an error matched against the frame's own Go-local view, in the frame
-// that holds it. `err` is whatever `opThrow`/`opThrowRef` just built, or what a host callee returned to a
-// call arm (`catchAtCall`). In every other case (a plain error, a `*Trap`) `errors.As` fails once and the
+// that holds it. `err` is whatever `opThrow`/`opThrowRef` just built, or what a call arm got back from
+// `call`, `callIndirect` or `callRef` without entering a wasm callee: a host callee's error, or a trap at
+// the call site. In every other case (a plain error, a `*Trap`) `errors.As` fails once and the
 // caller's own `if !c.Matched { return err }` puts the original error straight back out, so a
 // non-exception failure costs exactly one failed type assertion and nothing else changes about how it
-// propagates.
+// propagates. A realloc's exception arrives at a call arm wrapped by `callAdapter`, which is why this
+// finds it with `errors.As`.
 //
-// **A wasm callee's exception is no longer matched here** ([ADR 0162]'s F2, #1522). It was, by the call
-// arm that got it back from `call`, `callIndirect` or `callRef`, against the arm's local `ctrl`; it is now
-// matched by the callee's driver against the view the arm saved in its record (`stack.unwind`). This
-// said it was *"the one interception point every thrown-producing or thrown-propagating dispatch-loop
-// site shares"*, which was true of five sites until then and is true of the two throws and a host
-// callee's error since.
+// **A wasm callee's exception is not matched here** ([ADR 0162]). It was, by the call arm that got it
+// back from `call`, `callIndirect` or `callRef`, against the arm's local `ctrl`, until F2 (#1522) moved
+// the match to the callee's driver against the view the arm saved in its record (`stack.unwind`); since
+// F3 (#1523) a wasm callee's error never reaches the arm at all. This said it was *"the one interception
+// point every thrown-producing or thrown-propagating dispatch-loop site shares"*, which was true of five
+// sites until then and is true of the two throws and a host callee's error since. `catchAtCall`, which
+// read the driver's verdict for the arm in F2, went with F3.
 //
 // [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 func (in *Instance) raiseOrCatch(st *stack, ctrl []label, err error) (caught, error) {
@@ -556,36 +564,6 @@ func (in *Instance) raiseOrCatch(st *stack, ctrl []label, err error) (caught, er
 		return caught{}, nil
 	}
 	return in.catchThrown(st, ctrl, t)
-}
-
-// catchAtCall is a call arm's catch, for the error `call`, `callIndirect` or `callRef` returned: it answers in
-// `raiseOrCatch`'s shape, so the arm's own lines are the ones it had, and only where the match was made moved.
-//
-//   - **A wasm callee's error was answered by the callee's driver**, against this frame's record (`stack.unwind`),
-//     which left its verdict in `stack.unwound`. This reads the verdict and clears it. On `unwoundResume` the pc
-//     and the label depth the arm resumes at are the record's: the driver wrote them, and the record's view is a
-//     prefix of the one the arm published, so the arm's `ctrl[:c.Level]` is that view.
-//   - **A host callee's error has no driver between it and the arm**, so the verdict is `unwoundNone`, and it is
-//     matched here, inline, against the arm's own view, as [ADR 0162] keeps it: the host call is still a Go call,
-//     and its error arrives in the arm. A realloc's exception is one of these, wrapped by `callAdapter`, which is
-//     why `raiseOrCatch` finds it with `errors.As`.
-//
-// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
-func (in *Instance) catchAtCall(st *stack, ctrl []label, err error) (caught, error) {
-	v := st.unwound
-	st.unwound = unwoundNone
-	switch v {
-	case unwoundNone:
-		return in.raiseOrCatch(st, ctrl, err)
-	case unwoundPast:
-		return caught{}, nil
-	case unwoundResume:
-		r := &st.recs[len(st.recs)-1]
-		return caught{Matched: true, PC: r.pc, Level: len(r.ctrl)}, nil
-	case unwoundReturn:
-		return caught{Matched: true, IsReturn: true}, nil
-	}
-	return caught{}, fmt.Errorf("%w: a frame's driver left unwind verdict %d for its caller's call arm", ErrEngineInvariant, v)
 }
 
 // catchThrown scans ctrl from the top for the nearest handler label matching t's tag, and

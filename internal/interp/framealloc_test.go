@@ -52,7 +52,7 @@ const blockCallerSrc = `(module
 //
 // The slack of 10 is for allocations the runtime makes on another goroutine during the measurement, which
 // `AllocsPerRun` counts process-wide. Each allocation neuter recorded at its site (`roomForLabels`, `takeLocals`,
-// `takeFrame`, `enterFrame`'s sentinel check) adds at least 990.
+// `takeFrame`, and `enterFrame`'s sentinel check until ADR 0162's F3 removed it) adds at least 990.
 func TestAWarmCallAllocatesNoLabelsOrLocals(t *testing.T) {
 	in := hostLink(t, blockCallerSrc, binary.Features{}, nil)
 	allocs := func(n int32) float64 {
@@ -180,11 +180,17 @@ const tailChainSrc = `(module
 					(then (return_call $count (i32.sub (local.get $n) (i32.const 1))))
 					(else (i32.const 0)))))))`
 
-// TestATailChainHoldsOneFramesLabels is the tail-call half of ADR 0143: `enterFrame` puts the label top back before the
-// tail callee enters, so a chain of any length holds one frame's labels. A chain that kept the dying frame's raised top
-// would still answer correctly, because each frame's labels start at its own top, and would grow a label array as long
-// as the chain: the suite's million-deep `return_call` vectors would each leave millions of labels, and no vector can
-// see it. So the witness compares a long chain's label array with a one-call chain's.
+// TestATailChainHoldsOneFramesLabels is the tail-call half of ADR 0143: a tail callee's labels start at the dying frame's
+// own label base, so a chain of any length holds one frame's labels. Since ADR 0162's F3 (#1523) that is `tailRec`, which
+// keeps the record's base and gives the callee an empty view at it; until then `enterFrame` put the label top back before
+// the tail callee entered. A chain that kept the dying frame's raised top would still answer correctly, because each
+// frame's labels start at its own top, and would grow a label array as long as the chain: the suite's million-deep
+// `return_call` vectors would each leave millions of labels, and no vector can see it. So the witness compares a long
+// chain's label array with a one-call chain's.
+//
+// NEUTER, run (2026-12-06, darwin/arm64): `return_call`'s arm sets the label top to its raised top, and `tailRec` takes
+// the record's label base and view there (making room as an entry does): "a 100000-call tail chain left the label top at
+// 300000 and the label array at cap 524288, and a one-call chain at cap 32", and every other test in the package passes.
 func TestATailChainHoldsOneFramesLabels(t *testing.T) {
 	in := hostLink(t, tailChainSrc, binary.Features{TailCall: true}, nil)
 	fn, ok := in.mod.DefinedFunc(1)

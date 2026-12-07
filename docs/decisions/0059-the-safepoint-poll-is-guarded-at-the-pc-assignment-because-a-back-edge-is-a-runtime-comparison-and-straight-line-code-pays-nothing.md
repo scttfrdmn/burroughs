@@ -306,3 +306,37 @@ as it does. Registered in-session before that arm was built, and the arm was bui
 
 Nothing here fires the rollback. Option C stays this document's rollback for the case where the intercept
 is the term that fails a later bar, which is not the case on either board.
+
+## Postscript, 2026-12-06 — the one site is the frame loop's head, and it also polls at a return
+
+[ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)'s
+F3 ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523)) makes a wasm frame a record on its stack, and
+one frame loop in `internal/interp/exec.go:runFrame` runs every frame on it: a call pushes the callee's record
+and continues the loop, a return pops one and continues it, and a tail call rebuilds one in place and continues
+it. `enterFrame` is renamed `execute` and keeps only the error path. This record's *"One site, not two"* named
+the top of `enterFrame`'s loop, and amendment 3 named its trampoline as the back-edge `runFrame` cannot see.
+Both were true until F3. Since F3:
+
+- **The one site is the frame loop's head.** Every frame entry, every return to a caller, every tail call's
+  rebuild and every catch's resume passes it, so it covers what the old site covered with one line, as the
+  Choice argued. It is the call-site poll SP-1 names, moved.
+- **It also polls at a return**, which the old site did not: one atomic load per call more than before, priced
+  inside ADR 0162's callbench ceiling. It only shortens the poll-free stretch, since a return now ends one too.
+- **Amendment 3's property holds.** A tail-recursive guest still assigns `pc` nowhere; its tail calls turn the
+  frame loop, and the head polls on each. `TestStopBringsATailCallLoopToASafepoint` is still the control, and
+  its neuter now deletes the head's poll.
+- **That control had stopped seeing its subject, and F3 found it.** It called `Stop` before the guest's call
+  was counted, and `Stop`'s predicate (ADR 0074) holds at zero callers, so the stop returned before the chain
+  began. Its neuter passed at the pre-F1 main, deleting `enterFrame`'s poll, as it did
+  at F3. It now waits until the thread counts the guest's call and reads the park, and dies under the neuter.
+- **The completeness control's exemption needed a new reason.** It exempts a `for` statement's Init and Post by
+  their position, on the ground that they are `pc := 0` and `pc++` and so never a back-edge. The instruction
+  loop's Init is now `pc := r.pc`, which resumes a frame wherever its record says: after a call, at the call's
+  pc+1, and after a catch in the driver, at the catch's target, which is behind the call when the clause names an
+  enclosing loop. Neither is a forward walk, and both are covered by the head's poll, which runs before every
+  Init. A catch's resume writes a
+  record's pc in the driver, outside the control's domain, and is covered the same way. The control's doc says
+  so. Its census of fourteen routed sites is unchanged, since no catch site moved out of `runFrame`.
+
+This record is proposed, so the postscript needs no stamp. What it chose, option B, is unchanged, and the text
+above is left as written.

@@ -24,7 +24,8 @@ import (
 //
 // # The window is written, not raced, and that is the whole reason these are witnesses
 //
-// `poll` is reached from a back-edge in `jumpTo`, from `enterFrame`, and from `tailcall.go`. A guest body
+// `poll` is reached from a back-edge in `jumpTo` and from the frame loop's head in `runFrame` (from
+// `enterFrame` and `tailcall.go` until ADR 0162's F3). A guest body
 // with **no branch, no call and no tail call** therefore cannot reach a safepoint at any point in its
 // length, so `unpollableTail` buys an unpolled stretch whose extent is a property of the engine's dispatch
 // cost rather than of the machine's load. The first draft of these tests used a short counted loop and

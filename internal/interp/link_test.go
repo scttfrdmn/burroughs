@@ -280,7 +280,8 @@ func TestUnsatisfiedImportKeepsItsSentinel(t *testing.T) {
 // **Re-pointed rather than re-derived, and the subject grew.** The mutation used to be phrased
 // against `callImport`, which no longer exists: 0026 (#253) split resolution from entry so a tail
 // call could reuse the first half, and the crossing moved into `resolveCall`. The *risk* is
-// unchanged and now has two consumers rather than one — `invoke` and `tailFrom` — which is why this
+// unchanged and now has two consumers rather than one — `invoke` and `tailFrom`, which are `pushCall`
+// and `tailRec` since ADR 0162's F3 — which is why this
 // row is checked beside TestTailCallCrossesTheInstanceBoundary rather than assumed to cover both.
 func TestLinkedCallCrossesIntoTheSupplierInstance(t *testing.T) {
 	sup := supplier(t, `(module

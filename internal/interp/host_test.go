@@ -555,7 +555,8 @@ func TestAHostReferenceResultIsCheckedBySubtypingAndNotByIdentity(t *testing.T) 
 }
 
 // TestAReturnCallToAHostFunctionKeepsItsResults is the tail-call arm, and it exists because two of
-// `tailFrom`'s three steps invert for a host callee.
+// `tailFrom`'s three steps invert for a host callee (`tailRec`'s, the record's rebuild, since ADR 0162's
+// F3).
 //
 // `tailFrom` builds a frame, checks the base, and truncates the stack keeping nothing — a host callee has
 // no frame, and its results must be *kept*. So the arm is a host call followed by `returnFrom` with the
@@ -577,7 +578,7 @@ func TestAReturnCallToAHostFunctionKeepsItsResults(t *testing.T) {
 
 	out, err := in.Invoke("call")
 	if err != nil {
-		t.Fatalf("a return_call to a host function: %v — a `tailFrom` on a host callee has no frame "+
+		t.Fatalf("a return_call to a host function: %v — a `tailRec` on a host callee has no frame "+
 			"to build and would fail here rather than answer wrongly", err)
 	}
 	if len(out) != 1 || out[0].Bits != 4 {
@@ -975,7 +976,8 @@ func valTypesEqual(a, b []binary.ValType) bool {
 // side, so the leaked thread and the clean thread both satisfy it. Measured before the repair:
 // `callers=1 blocked=1`, `Stop` returns `nil` — and after it, `callers=0 blocked=0`, `Stop` returns `nil`.
 // Both are at a safepoint, and for a genuinely idle thread that is the right answer, because any re-entry
-// reaches `enterFrame`, whose first statement is `st.t.poll()`. 0074 did not change this reading: it added
+// reaches the frame loop's head, whose first statement is `st.t.poll()` (`enterFrame`'s first, until ADR
+// 0162's F3). 0074 did not change this reading: it added
 // a term to the same side `blocked` is on, so a leak that inflates that side is invisible to it for the
 // same reason.
 //

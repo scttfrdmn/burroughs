@@ -26,8 +26,9 @@ import "github.com/scttfrdmn/burroughs/internal/binary"
 // **The receiver is the owner of `fn`, and that is a real precondition rather than a coincidence.**
 // The arena lives on `in.mod`, so a frame running with the wrong instance as receiver would index
 // another module's arena — silently, since the slice bounds would usually be valid. What makes it
-// safe is the invariant `enterFrame` already documents for `memory`/`global.get`/`call` resolution:
-// a frame runs with the *callee's* instance, imports and tail calls included. This lane rests on the
+// safe is the invariant the frame's record documents for `memory`/`global.get`/`call` resolution
+// (`callRec.owner`, and `tailRec`; `enterFrame` documented it until ADR 0162's F3): a frame runs with
+// the *callee's* instance, imports and tail calls included. This lane rests on the
 // same invariant those do, so it cannot drift from them separately.
 //
 // No build, no cache, no allocation: `binary.Module.FuncEnds` is bounds arithmetic over a slice the

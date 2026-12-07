@@ -20,7 +20,8 @@ import (
 // on the interpreter's hot path read `stack.t`, so a behavioural test of propagation was unavailable:
 // deleting `t: &in.host` from a creation site changed no observable answer, and a test that passed
 // either way would have been an analytic zero wearing a control's clothes. #515 landed that reader —
-// `jumpTo`'s safepoint poll, at fourteen sites in `runFrame` plus `enterFrame`'s trampoline — so a
+// `jumpTo`'s safepoint poll, at fourteen sites in `runFrame` plus `enterFrame`'s trampoline (the frame
+// loop's head since ADR 0162's F3) — so a
 // missing thread is now observable in principle: `Stop` would fail to reach a guest running on that
 // stack. The control **stays and is not re-pointed** (*a tripwire whose subject dissolves is
 // re-pointed, never retired* — here the subject has not dissolved at all). Two reasons: the poll is

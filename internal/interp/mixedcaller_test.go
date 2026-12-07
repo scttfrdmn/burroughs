@@ -22,8 +22,9 @@ const (
 
 // mixedBodyWrites is the number of guest writes in one **unpolled straight-line stretch**, and it is
 // this file's whole measuring apparatus. See `TestAThreadIsAtASafepointOnlyWhenEveryCallerOnItIsSuspended`
-// for why the stretch has to be long; the number is set from the three poll sites, not from a duration:
-// `poll` is called from `jumpTo` (a back-edge), from `enterFrame`, and from `tailcall.go` — so a body
+// for why the stretch has to be long; the number is set from the poll sites, not from a duration:
+// `poll` is called from `jumpTo` (a back-edge) and from the frame loop's head in `runFrame`, which every
+// call, return and tail call turns (from `enterFrame` and `tailcall.go` until ADR 0162's F3) — so a body
 // with no branch, no call and no tail call cannot reach a safepoint however long it is, and unrolling
 // the writes is the only lever that widens the window without depending on what else the machine is
 // doing.
@@ -179,8 +180,9 @@ func releaseEverything(in *Instance) func() {
 // the guest has already stopped. The test passed on the broken engine, which is the *stillbirth* shape:
 // a check that cannot fail, watched not failing, and mistaken for a check that holds.
 //
-// So the window has to be widened, and the lever is structural rather than temporal. `poll` has three
-// call sites — a back-edge in `jumpTo`, `enterFrame`, and `tailcall.go` — so **a body with no branch, no
+// So the window has to be widened, and the lever is structural rather than temporal. `poll` is called
+// at a back-edge in `jumpTo` and at the frame loop's head (`enterFrame` and `tailcall.go` until ADR
+// 0162's F3) — so **a body with no branch, no
 // call and no tail call cannot reach a safepoint at all**, however many instructions it contains.
 // Unrolling `mixedBodyWrites` writes into one straight-line stretch therefore buys an unpolled interval
 // whose length depends on the engine's own dispatch cost and not on what else the machine is doing.

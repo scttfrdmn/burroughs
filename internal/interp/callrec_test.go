@@ -5,6 +5,8 @@ package interp
 import (
 	"errors"
 	"fmt"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -152,16 +154,23 @@ func onlyCallAt(t *testing.T, in *Instance, idx, op uint32) int {
 // so the only poll left to it is its loop's back-edge, and `Stop` returns nil only once every caller is accounted
 // for (ADR 0074). The thread's marks then say how: parked, not blocked in a host call.
 //
-// NEUTERS, each run (2026-12-06, darwin/arm64):
+// NEUTERS, each run (2026-12-06, darwin/arm64), at F1 and again at F3 (#1523), where a record is what the frame
+// loop runs and not only what a walk reads, so three of the four fail harder than they did:
 //   - drop `opCallIndirect`'s `publishCall`, the subject: "record 0 names function 4 at pc 0, depth 0, root, 0
-//     labels, want function 4 at pc 3, depth 0, root, 1 labels", and the other two records still match;
-//   - `stack.tailRec` leaves the instance and function alone, so a tail call leaves the dying frame's in its
-//     record: "record 1 names function 3 at pc 3, depth 1, frame, 2 labels, want function 2 at pc 3, depth 1,
-//     frame, 2 labels";
-//   - `stack.takeFloorKind` leaves the driver's kind set, so every push takes it: "record 1 names function 2 at pc
-//     3, depth 1, root, 2 labels, want function 2 at pc 3, depth 1, frame, 2 labels", and record 2 likewise;
-//   - leave `enterFrame`'s pop out on a frame's nil return: the walk at the stop still matches, no frame having
-//     returned before it, and "after run returned its stack holds 3 records, want 0".
+//     labels, want function 4 at pc 3, depth 0, root, 1 labels", and the other two records still match. At F3 the
+//     caller also resumes from that record, at pc 0, so `run` re-runs its body once the gate opens and "run did not
+//     return 30s after the gate opened";
+//   - `stack.tailRec` leaves the instance and function alone. At F1 the dying frame's stayed in the record: "record
+//     1 names function 3 at pc 3, depth 1, frame, 2 labels, want function 2 at pc 3, depth 1, frame, 2 labels". At
+//     F3 the frame loop runs the dying function again, so the guest never reaches its loop: "the guest did not
+//     reach its loop within 10s, so there is no stop to walk";
+//   - a push takes the wrong kind (at F1, `stack.takeFloorKind` left the driver's kind set, and records 1 and 2
+//     read root; at F3, `call` pushes `recRoot`): "record 2 names function 1 at pc 4, depth 2, root, 3 labels, want
+//     function 1 at pc 4, depth 2, frame, 3 labels", and since a floor ends its driver, its return ends `run`'s
+//     early: "after run returned its stack holds 2 records, want 0";
+//   - a floor's record is not popped (at F1, `enterFrame`'s pop left out on a frame's nil return; at F3, `popCall`
+//     returns at a floor before it pops): the walk at the stop still matches, and "after run returned its stack
+//     holds 1 records, want 0" (3 at F1, where every record was its own driver's floor).
 func TestEveryFrameIsARecordAtAStop(t *testing.T) {
 	// The function index space: the import, then the definitions in order.
 	const inner, mid, run = 1, 2, 4
@@ -281,14 +290,19 @@ const reallocRecordsSrc = `(module
 // the records it held before. A walk from inside the realloc names the boundary's root, the frame that made the
 // host call, and the realloc's barrier, each suspended at its call.
 //
-// NEUTERS, each run (2026-12-06, darwin/arm64):
-//   - `CanonCaller.Realloc` does not set `stack.floorKind`, so its frame is pushed as a call arm's: "record 2 names
-//     function 3 at pc 3, depth 2, frame, 2 labels, want function 3 at pc 3, depth 2, barrier, 2 labels".
-//   - `stack.takeFloorKind` leaves the boundary's kind set: "record 1 names function 2 at pc 2, depth 1, root, 1
-//     labels, want function 2 at pc 2, depth 1, frame, 1 labels".
-//   - `enterFrame` does not pop on a frame's nil return: "after the realloc returned the stack holds 3 records, want
-//     the 2 it held before". TestReentryOnOneStackKeepsEveryFramesLabels, which re-enters through a realloc at every
-//     depth up to six, stays green under it, since nothing it reads is a record.
+// NEUTERS, each run (2026-12-06, darwin/arm64), at F1 and again at F3 (#1523):
+//   - the realloc's floor is pushed as a call arm's frame (at F1, `CanonCaller.Realloc` did not set
+//     `stack.floorKind`): "record 2 names function 3 at pc 3, depth 2, frame, 2 labels, want function 3 at pc 3,
+//     depth 2, barrier, 2 labels". At F3 (`Realloc` passes `recFrame`) the kind is control flow: the realloc's
+//     return does not end its driver, which runs on into the records below it, across the host call's Go frames,
+//     and `Invoke` re-panics an "index out of range [-1]" from `stack.unwind` before the walk is read;
+//   - a call arm's push takes a floor's kind (at F1, `stack.takeFloorKind` left the boundary's set; at F3, `call`
+//     pushes `recRoot`): "record 1 names function 2 at pc 2, depth 1, root, 1 labels, want function 2 at pc 2,
+//     depth 1, frame, 1 labels";
+//   - a floor's record is not popped (at F1, `enterFrame` did not pop on a frame's nil return; at F3, `popCall`
+//     returns at a floor before it pops): "after the realloc returned the stack holds 3 records, want the 2 it held
+//     before". TestReentryOnOneStackKeepsEveryFramesLabels, which re-enters through a realloc at every depth up to
+//     six, stays green under it at both, since nothing it reads is a record.
 func TestAReallocsRecordsSitAboveItsCallersOnABarrier(t *testing.T) {
 	const f, cabiRealloc, run = 2, 3, 4
 
@@ -381,7 +395,8 @@ const reallocThrowSrc = `(module
 // **What the code does, read before the witness was written.** `CanonCaller.Realloc` runs the realloc under a barrier
 // record, which matches nothing below it (`stack.unwind`), so the realloc's `*Uncaught` comes back out of `Realloc`
 // itself; the canon function returns it; and `callAdapter` wraps it as `ErrHostTrap: <error>`, with both verbs `%w`.
-// The frame whose arm called the adapter matches it inline, against its own view (`catchAtCall`, a host callee). When
+// The frame whose arm called the adapter matches it inline, against its own view (the arm's `raiseOrCatch`, a host
+// callee; `catchAtCall` until F3). When
 // nothing there catches it, that frame's driver matches it against its caller's record, through the wrap. So the
 // engine catches a realloc's exception like any callee's, at the nearest handler outward, and that is what this
 // witnesses. Whether a component's realloc may throw at all is the component model's question, and not this one: the
@@ -397,17 +412,21 @@ const reallocThrowSrc = `(module
 // It passes at 63d36bda too, before F2, when the arms matched a callee's exception against their own `ctrl`, also by
 // `errors.As`: F2 moved the match and kept what it does.
 //
-// NEUTERS, each run (2026-12-06, darwin/arm64):
+// NEUTERS, each run (2026-12-06, darwin/arm64), at F2 and again at F3 (#1523), with the same readings:
 //   - `stack.unwind` finds the exception by a type assertion, `err.(*Uncaught)`: "across: host function trapped:
 //     uncaught exception (tag with 1 numeric, 0 reference payload values), want the realloc's exception caught by the
 //     handler one frame out from the adapter's caller, matched against its record through the wrap", and `inline`
 //     passes. The default board, the EH lane and the all-gates lane are unchanged under it, so this is the one witness
 //     of that site;
-//   - `catchAtCall` answers a host callee's error with no match rather than `raiseOrCatch`: "inline: host function
-//     trapped: uncaught exception (…), want the realloc's exception caught by the handler in the adapter's caller,
-//     matched inline against its own view", and `across` passes, its handler being found by `$mid`'s driver;
-//   - `publishCall` saves an empty view: `across` fails as under the first, and `inline` passes, since a host
-//     callee's error is matched against the arm's local view and not its record.
+//   - a host callee's error is not matched inline (at F2, `catchAtCall` answered it with no match; at F3, `call`'s
+//     arm returns it without `raiseOrCatch`): "inline: host function trapped: uncaught exception (…), want the
+//     realloc's exception caught by the handler in the adapter's caller, matched inline against its own view", and
+//     `across` passes, its handler being found by the driver against `across`'s record;
+//   - the match across frames sees an empty view: `across` fails as under the first, and `inline` passes, since a host
+//     callee's error is matched against the arm's local view and not its record. At F2 the neuter was `publishCall`
+//     saving an empty view. At F3 that view is also the one the caller resumes with, so the same edit empties every
+//     caller's labels after a call and fails 86 vectors of the default board; the F3 form leaves the record alone and
+//     has `stack.unwind` match against an empty view of it.
 func TestAReallocsThrowIsCaughtThroughItsHostTrapWrapAcrossAFrame(t *testing.T) {
 	var fromRealloc error
 	realloc := &Extern{}
@@ -460,5 +479,76 @@ func TestAReallocsThrowIsCaughtThroughItsHostTrapWrapAcrossAFrame(t *testing.T) 
 	if out, err := in.Invoke("after"); err != nil || len(out) != 1 || out[0].Bits != 0 {
 		t.Errorf("after: %v, %v, want 0: $mid resumed after its adapter call threw, which the handler in its caller "+
 			"should have unwound", out, err)
+	}
+}
+
+// ADR 0162's F3: a wasm call is a turn of the frame loop, not a Go call.
+
+// goStackDepthSrc is a countdown that calls the host's `probe` from its deepest frame: `c n` is n+1 nested wasm
+// frames, `c` and n frames of `$d`, with the host call made from the last.
+const goStackDepthSrc = `(module
+	(import "env" "probe" (func $probe))
+	(func $d (param i64)
+		(if (i64.eqz (local.get 0))
+			(then (call $probe))
+			(else (call $d (i64.sub (local.get 0) (i64.const 1))))))
+	(func (export "c") (param i64)
+		(call $d (local.get 0))))`
+
+// TestGoStackIsFlatInWasmDepth is ADR 0162's F3 witness: the Go stack under a host call made at wasm depth 9000 is
+// the Go stack under one made at depth 10. Until F3 each wasm call nested four Go frames (`call`, `invoke`,
+// `enterFrame`, `runFrame`), so the Go stack was what wasm depth spent.
+//
+// **The read is the Go frames on the probing goroutine, by function, and not a byte count.** A Go function's frame
+// is a fixed size, so two stacks holding the same functions in the same order hold the same bytes, and this reads
+// that from `runtime.Callers`, which walks exactly the goroutine the host call runs on. The byte metrics the runtime
+// publishes (`/memory/classes/heap/stacks:bytes`, `MemStats.StackInuse`) are process-wide and count stack spans
+// reserved rather than used, so a span another test grew and freed can stand in for this one's growth, and a
+// recursion could read flat there. The two depths bracket the budget's range: 10 is shallow, and 9000 is within
+// a thousand frames of `callBudget`.
+//
+// It reads 13 frames at both depths at F3's head, and the count is logged rather than pinned, since it is the call
+// path's shape and not this witness's subject.
+//
+// NEUTER, run (2026-12-06, darwin/arm64): route `call`'s wasm callee back through `invoke` with a barrier floor, so
+// each wasm call runs a nested driver as it did before F3: "at wasm depth 9000 the probe's goroutine holds 36017 Go
+// frames, and 57 at depth 10", the deepest of them `call`, `runFrame`, `execute`, `invoke` repeating. Of the
+// package's other tests only F1's two record walks fail under it, each on the kind it reads ("barrier, … want …
+// frame"), which is the neuter's own floor and not the recursion.
+func TestGoStackIsFlatInWasmDepth(t *testing.T) {
+	var frames []string
+	probe := HostExtern(ft(nil, nil), func(_ *Caller, _ []Value) ([]Value, error) {
+		pcs := make([]uintptr, 1<<17)
+		pcs = pcs[:runtime.Callers(1, pcs)]
+		frames = frames[:0]
+		it := runtime.CallersFrames(pcs)
+		for {
+			f, more := it.Next()
+			frames = append(frames, f.Function)
+			if !more {
+				break
+			}
+		}
+		return nil, nil
+	})
+	in := hostLink(t, goStackDepthSrc, binary.Features{}, hostImports(map[string]Extern{"probe": probe}))
+
+	at := func(depth uint64) []string {
+		t.Helper()
+		frames = nil
+		if _, err := in.Invoke("c", Value{Type: binary.I64, Bits: depth}); err != nil {
+			t.Fatalf("c %d: %v", depth, err)
+		}
+		if len(frames) == 0 {
+			t.Fatalf("c %d returned without the probe running", depth)
+		}
+		return slices.Clone(frames)
+	}
+	shallow, deep := at(10), at(9000)
+	t.Logf("the probe's goroutine holds %d Go frames at wasm depth 10 and %d at depth 9000", len(shallow), len(deep))
+	if !slices.Equal(shallow, deep) {
+		t.Errorf("at wasm depth 9000 the probe's goroutine holds %d Go frames, and %d at depth 10: a wasm call nests "+
+			"Go frames, so the Go stack is what wasm depth spends (ADR 0162, F3).\n\tthe deepest 12 at depth 9000:\n\t%s",
+			len(deep), len(shallow), strings.Join(deep[:min(12, len(deep))], "\n\t"))
 	}
 }

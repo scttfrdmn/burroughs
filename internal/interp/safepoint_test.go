@@ -31,8 +31,17 @@ import (
 // not a hit. Neither mistake is available to `ast.Inspect`.
 //
 // The rule, stated as the check spells it: every assignment whose left-hand side names `pc` must have a
-// call to `jumpTo` on its right, except the `for` statement's own `pc := 0` and `pc++` — which are the
-// loop's forward walk and by construction never a back-edge, since `pc++` cannot decrease.
+// call to `jumpTo` on its right, except the `for` statement's own Init and Post — the instruction loop's
+// `pc := r.pc` and `pc++`.
+//
+// **The exemption's reason changed with [ADR 0162]'s F3 (#1523), and the exemption did not.** This said
+// the pair is `pc := 0` and `pc++`, the loop's forward walk and by construction never a back-edge, since
+// `pc++` cannot decrease. The Post still is. The Init now resumes the frame from its record, which can be a
+// back-edge: a caller resumes at its call's pc+1, and a frame a catch across frames took resumes at the
+// catch's branch target, which a `loop` label puts behind where the frame was. **What covers that Init is
+// the frame loop's head poll**, which runs before it on every turn, so every resume polls whatever its
+// direction. The catch's own write of the record's `pc` is the driver's (`stack.unwind`), outside this
+// control's domain, and the same head poll covers it.
 //
 // **Watched die**, which is the only reason this is a control and not a comment: a fifteenth
 // `pc = 0` was injected into the `opNop` arm and this failed naming exec.go and the injected line,
@@ -48,6 +57,7 @@ import (
 // against a committed baseline, which is now the battery's precondition.
 //
 // [ADR 0059]: ../../docs/decisions/0059-the-safepoint-poll-is-guarded-at-the-pc-assignment-because-a-back-edge-is-a-runtime-comparison-and-straight-line-code-pays-nothing.md
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 func TestEveryPCAssignmentInRunFrameGoesThroughJumpTo(t *testing.T) {
 	// The census, not a floor. Fourteen arms route through `jumpTo` today, and the number is pinned
 	// exactly rather than as a `>=` because both directions are findings: fewer means the walk has
@@ -81,7 +91,8 @@ func TestEveryPCAssignmentInRunFrameGoesThroughJumpTo(t *testing.T) {
 			"skips the safepoint poll, and that risk moves with the function.")
 	}
 
-	// The loop header's own `pc := 0` and `pc++` are the exempt pair, and they are identified by
+	// The instruction loop's header, `pc := r.pc` and `pc++`, is the exempt pair (the Init behind the frame
+	// loop's head poll, as the doc above says), and they are identified by
 	// *being* the ForStmt's Init and Post rather than by matching their text — an exemption keyed on
 	// the shape of a statement would also exempt a hand-written `pc++` buried in an arm, which is a
 	// forward step by luck rather than by construction.
@@ -182,7 +193,8 @@ func TestEveryPCAssignmentInRunFrameGoesThroughJumpTo(t *testing.T) {
 			"an engine to stop.\n"+
 			"The fix is `pc = st.t.jumpTo(<target>, pc)`, which polls only when the jump goes "+
 			"backwards (ADR 0059, safepoint.go). Do not add this line to an exemption list: "+
-			"the exemptions here are the `for` header's own Init and Post, identified by "+
+			"the exemptions here are the `for` header's own Init and Post (the Init resumes "+
+			"from the frame's record, behind the frame loop's head poll, ADR 0162), identified by "+
 			"position in the syntax tree rather than by text, precisely so a hand-written "+
 			"forward step cannot join them.",
 			len(raw), strings.Join(raw, "\n\t"))
@@ -396,8 +408,9 @@ func TestStopBringsAGuestLoopToASafepointAndResumeLetsItFinish(t *testing.T) {
 
 	// **No wait for the goroutine to get going, and none is needed** — which is worth stating,
 	// because a `sleep` here would look like diligence. The request is *sticky*: `Stop` sets
-	// `stopReq` and then waits, so a guest that enters after the request is already set polls at its
-	// first call site (`enterFrame`) and parks. Ordering the two cannot make the stop miss; it can
+	// `stopReq` and then waits, so a guest that enters after the request is already set polls at the
+	// frame loop's head (`runFrame`; `enterFrame` until ADR 0162's F3) and parks before its first
+	// instruction. Ordering the two cannot make the stop miss; it can
 	// only change which poll observes it. *A duration is not a completion signal*, and here there is
 	// no signal to wait for.
 	if in.host.stopReq.Load() {
@@ -524,7 +537,8 @@ func TestStopSucceedsWhenNoCallerIsExecuting(t *testing.T) {
 //
 // The natural subject is a caller that is executing guest code and cannot reach a poll before the
 // deadline. It is available and it is **not deterministic**: `poll` is reached from a back-edge in
-// `jumpTo`, from `enterFrame`, and from `tailcall.go`, so an unpolled interval is exactly one
+// `jumpTo` and from the frame loop's head in `runFrame` (from `enterFrame` and its trampoline in
+// `tailcall.go` until ADR 0162's F3), so an unpolled interval is exactly one
 // straight-line stretch long, and holding a caller in one for a bounded wall-clock interval is a race
 // between the deadline and the stretch. It would be a test whose *false* direction is a false FAIL,
 // which is the flake shape rather than the conservative one.
@@ -697,22 +711,40 @@ func dumpGoroutinesAtTheBound(t *testing.T) {
 	t.Logf("every goroutine at the bound (%d bytes):\n%s", len(buf), buf)
 }
 
-// TestStopBringsATailCallLoopToASafepoint is the arm without which `enterFrame`'s poll could be
-// deleted and nothing in this tree would notice.
+// TestStopBringsATailCallLoopToASafepoint is the arm without which the frame loop's head poll could be
+// deleted and nothing in this tree would notice (`runFrame`, since [ADR 0162]'s F3, #1523; until then the
+// poll at the top of `enterFrame`'s trampoline, which this doc named).
 //
 // **A tail-recursive guest assigns `pc` nowhere.** The two functions below alternate by `return_call`
 // and neither body contains a loop, so [ADR 0059]'s fourteen `pc` sites are never reached: what spins
-// is `enterFrame`'s trampoline (0026/#253), an engine loop the guest cannot see and `runFrame` never
-// re-enters. A poll placed only at back-edges leaves this shape running forever with a stop request
-// pending, which is contract §3 SP-1's *"bounded interval"* becoming unbounded on the one program shape
-// the tail-call proposal added.
+// is the frame loop, turned by each tail call's rebuilt record (`tailRec`), an engine loop the guest
+// cannot see. Until F3 it was `enterFrame`'s trampoline (0026/#253), which `runFrame` never re-entered.
+// A poll placed only at back-edges leaves this shape running forever with a stop request pending, which
+// is contract §3 SP-1's *"bounded interval"* becoming unbounded on the one program shape the tail-call
+// proposal added.
 //
 // So this test's subject is not the guest's control flow at all — it is the engine's, and *lessons are
 // indexed by shape*: the question "where are the loops" has to be asked of the engine's own code and
-// not only of the instruction stream it walks. Watched die by deleting `st.t.poll()` from `enterFrame`,
-// which leaves the back-edge test green and fails here at the deadline.
+// not only of the instruction stream it walks.
+//
+// **It waits for its premise, and until F3 it did not.** It called `Stop` as soon as it had started the
+// guest's goroutine, and `Stop`'s predicate (ADR 0074) holds at zero callers. So when `Stop` ran before
+// the guest's `Invoke` counted its call, which is the usual order, it returned nil before the chain began,
+// and the chain ran to its end after `Resume`. This doc said it was *"watched die by deleting `st.t.poll()`
+// from `enterFrame`"*, and at b9324383 that neuter passed ten runs of ten (2026-12-06, darwin/arm64), as
+// deleting the head poll did at F3 before this repair. Found re-running the neuter for F3. The test now
+// waits until the thread counts the guest's call, a place and not a duration, and reads the park the stop
+// found.
+//
+// **The park is the reading, not the deadline.** The chain runs in well under `Stop`'s deadline, and a call
+// that ends satisfies the predicate as a park does (`leaveCall`), so without the head poll `Stop` still
+// returns nil, once the chain is over. NEUTER, run (2026-12-06, darwin/arm64): delete `st.t.poll()` from the
+// frame loop's head, and this fails ten runs of ten: "at the stop the thread has 0 callers, 0 parked and 0
+// blocked, want 1, 1 and 0: the guest's one call parked in its tail chain". The back-edge test stays green
+// under it, and so does every other test in this package.
 //
 // [ADR 0059]: ../../docs/decisions/0059-the-safepoint-poll-is-guarded-at-the-pc-assignment-because-a-back-edge-is-a-runtime-comparison-and-straight-line-code-pays-nothing.md
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 func TestStopBringsATailCallLoopToASafepoint(t *testing.T) {
 	// A tail chain rather than a loop, and `even`/`odd` because that is `return_call.wast`'s own
 	// shape — the vector whose 1M depth 0026 measured, so the arithmetic here is the corpus's rather
@@ -746,13 +778,43 @@ func TestStopBringsATailCallLoopToASafepoint(t *testing.T) {
 		done <- out
 	}()
 
+	// The premise, waited on: the guest's call is counted on its thread (`enterCall`), so `Stop` has a caller
+	// to bring to a safepoint rather than a world already at one. The deadline is a hang detector only.
+	enteredBy := time.Now().Add(10 * time.Second)
+	for {
+		in.world.mu.Lock()
+		callers := in.host.callers
+		in.world.mu.Unlock()
+		if callers == 1 {
+			break
+		}
+		select {
+		case out := <-done:
+			t.Fatalf("the chain finished (%v) before its call was seen counted — raise `depth`", out)
+		case err := <-errs:
+			t.Fatalf("the guest failed: %v", err)
+		default:
+		}
+		if time.Now().After(enteredBy) {
+			t.Fatal("the guest's call was not counted on its thread within 10s, so there is no caller to stop")
+		}
+		runtime.Gosched()
+	}
+
 	if err := in.Stop(5 * time.Second); err != nil {
 		t.Fatalf("Stop: %v.\n"+
 			"This guest crosses no back-edge — it recurses by `return_call`, so the fourteen "+
 			"`pc` assignments ADR 0059 guards are never executed. A deadline expiry here means "+
-			"the only safepoint on this path is missing: the unconditional poll at the top of "+
-			"`enterFrame`'s trampoline loop (tailcall.go). Contract §3 SP-1 names call sites "+
-			"alongside back-edges, and this is why.", err)
+			"the only safepoint on this path is missing: the unconditional poll at the head of "+
+			"the frame loop (`runFrame`, exec.go), which every tail call's rebuilt record turns. "+
+			"Contract §3 SP-1 names call sites alongside back-edges, and this is why.", err)
+	}
+	in.world.mu.Lock()
+	callers, parked, blocked := in.host.callers, in.host.parked, in.host.blocked
+	in.world.mu.Unlock()
+	if callers != 1 || parked != 1 || blocked != 0 {
+		t.Fatalf("at the stop the thread has %d callers, %d parked and %d blocked, want 1, 1 and 0: the "+
+			"guest's one call parked in its tail chain", callers, parked, blocked)
 	}
 	select {
 	case out := <-done:
@@ -769,8 +831,8 @@ func TestStopBringsATailCallLoopToASafepoint(t *testing.T) {
 	case out := <-done:
 		logPostResume(t, resumed)
 		if len(out) != 1 || out[0].Bits != 1 {
-			t.Errorf("after Resume the chain returned %v, want 1 — parking inside the "+
-				"trampoline perturbed the frame it was about to enter, which is the failure "+
+			t.Errorf("after Resume the chain returned %v, want 1 — parking at the frame "+
+				"loop's head perturbed the record it was about to run, which is the failure "+
 				"a stop that merely *returns* cannot distinguish from a stop that worked", out)
 		}
 	case err := <-errs:
