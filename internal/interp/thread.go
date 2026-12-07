@@ -907,8 +907,9 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 		// A component agent's Thread index (#1336, ADR 0130), so its canon calls find its own record.
 		cmThreadIdx: cmThread,
 	}
-	// The root record's storage, installed so the push takes `nextRec`'s fast path, as `invokeIndex`'s is.
-	st.recs = st.recRoot[:0]
+	// The root's label array and record, installed so the push takes `nextRec`'s fast path and finds room for its
+	// labels, as `invokeIndex`'s does (`rootBlock`). The frame struct is the pool's (`invoke`), not the block's.
+	st.takeRoot()
 	// T-1's single i32 argument, as the operand `pushCall` will pop into local 0. Through
 	// `pushI32` rather than written into the frame directly, so a negative arg gets the same
 	// `uint64(uint32(...))` widening it would through any other boundary.

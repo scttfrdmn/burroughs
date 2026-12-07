@@ -397,22 +397,52 @@ type stack struct {
 	// the run whose stack it unwound. Nothing resets the stores above between runs either, since each `stack`
 	// literal outside the tests makes a stack for the run it starts, and a pool that reused stacks would have to
 	// empty this first. The array is reached by index, grows by doubling (`growRecs`) and is held for the stack's
-	// life, as the stores above are.
+	// life, as the stores above are. A root's first array is its root block's (`rootBlock`), which is why `stack`
+	// has no record storage of its own.
 	//
 	// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 	recs []callRec
+}
 
-	// recRoot is the first record's storage, so a run whose first frame makes no call takes no record array. A
-	// stack is made per `Invoke`, and an array made at its first push would be an allocation on every `Invoke`,
-	// which `invokebench`'s `Empty` row would read. A stack's first push takes it (`growRecs`).
-	recRoot [1]callRec
+// rootBlock is a root's first label array, its record and its frame struct, as one allocation: what a stack's root
+// needs before it makes a call, at the cost the label array alone had before records (#1521).
+//
+// **One allocation, because an `Invoke`'s cost is its bytes.** A stack is made per `Invoke`, and the root's record
+// and frame struct have to be on the heap with it, since a record is reached through the stack and holds its frame's
+// pointer. F3's first build (aeb59613) held them in the stack as `recRoot` and `frameRoot`. That took the stack from
+// 296 B to 584 B and from Go's 320 B size class to its 640 B class, and `invokebench`'s `Empty` read +10.73% on
+// janus.local. Base's stack padded to those 584 B with pointer words read +10.59% (task 331), and padded to 512 B,
+// the largest size class without a malloc header, read +7.38% (task 332). So the cost was the bytes an `Invoke`
+// allocates, not the code that runs it or the header. This block puts the 264 B in the slack of the allocation the
+// root's label array already made. 14 labels with the record and the frame struct are 1272 B, inside the 1280 B
+// class that base's label array took, and the stack is back to its own 320 B class
+// (`TestAnInvokeAllocatesInBasesSizeClasses`).
+//
+// **The block's labels are minLabels, and minLabels is 14 for that.** A frame is guaranteed minLabels of room above
+// its top when it enters, so the root's array has to hold minLabels or its first `roomForLabels` would replace it.
+// It was 16. Two labels fewer of entry room is a new label array at a call two labels sooner, and the array a call
+// takes is still twice the last.
+//
+// A block is taken where a stack's root is pushed (`takeRoot`): the boundary (`invokeIndex`), a constant expression
+// (`runConst`), the start function and a spawned agent's entry (`runEntry`). A stack with no block, which only a
+// test makes, takes a record array of minRecs at its first push, as any full array grows. The record leaves the
+// block at the root's first call, when the record array grows and copies it. The frame struct is the root's for
+// its run, and the labels are its until a frame enters without room above them.
+type rootBlock struct {
+	labels [minLabels]label
+	rec    [1]callRec
+	frame  frame
+}
 
-	// frameRoot is the boundary frame's struct (`invokeIndex`), held here for recRoot's reason. Since F3 (#1523)
-	// the root record holds its frame's pointer, and a record is on the heap with its stack, so a frame struct
-	// built on `invokeIndex`'s Go stack would escape to the heap for the pointer: an allocation on every `Invoke`
-	// that the frame, built on the Go stack, did not make before. `invokeIndex` copies the frame it built into
-	// this field and runs the root over it.
-	frameRoot frame
+// takeRoot gives a stack about to push its root a new root block (`rootBlock`), installed as its label array and
+// its record array. Its frame struct is the caller's to fill if its root uses it, which only the boundary does,
+// since a constant expression has no frame, and the start function and a spawned agent's entry take theirs from the
+// stack's pool (`invoke`).
+func (s *stack) takeRoot() *rootBlock {
+	b := new(rootBlock)
+	s.ctrl = b.labels[:0]
+	s.recs = b.rec[:0]
+	return b
 }
 
 // frame is a call's local-variable storage: 0002's parallel-array split applied to *locals*
@@ -462,8 +492,8 @@ type frame struct {
 }
 
 // newFrame allocates a call frame sized for total locals on the heap: the boundary frame
-// `invokeIndex` builds before its stack exists, which it then copies into the stack's own
-// (`stack.frameRoot`). A tail callee's was one too until ADR 0162's F3 (`buildFrame`); it now takes
+// `invokeIndex` builds before its stack exists, which it then copies into its stack's root block
+// (`rootBlock`). A tail callee's was one too until ADR 0162's F3 (`buildFrame`); it now takes
 // the dying frame's struct and place (`tailRec`). Every other frame is a struct from the stack's
 // frame pool (`takeFrame`) over a window of its stack's locals region ([ADR 0143], `takeLocals`),
 // and both are filled by initFrame.
@@ -638,8 +668,8 @@ func (s *stack) takeLocals(total uint64) (num []uint64, mark int) {
 //
 // **Since ADR 0162's F3 (#1523) the choice is no longer open.** A wasm call is not a Go call, and the frame's record holds
 // its pointer (`callRec.locals`), so a frame on a Go stack would escape to the heap at every call. The boundary's frame,
-// which `invokeIndex` builds, did escape in F3's first build, one allocation an `Invoke` more, and is copied into the
-// stack's own field (`stack.frameRoot`) for that reason.
+// which `invokeIndex` builds, did escape in F3's first build, one allocation an `Invoke` more. So it is copied into the
+// heap with its stack, now into its root block (`rootBlock`).
 //
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
 func (s *stack) takeFrame() *frame {
@@ -747,8 +777,9 @@ const (
 	recBarrier
 )
 
-// minRecs is the first record array a stack takes past its root record (`recRoot`), in records. As many as
-// minLabels: enough for a run that makes a few calls, doubling from there.
+// minRecs is the first record array a stack takes past its root block's one record (`rootBlock`), in records:
+// enough for a run that makes a few calls, doubling from there. It was as many as minLabels until minLabels became
+// the root block's label count.
 const minRecs = 16
 
 // nextRec is the slot for a record being pushed, the new top: the array grows first if it is full (`growRecs`). The
@@ -762,8 +793,9 @@ func (s *stack) nextRec() *callRec {
 	return &s.recs[n]
 }
 
-// growRecs makes room for one more record, for a push (`nextRec`): the stack's own root record first, then an array
-// of minRecs, then twice the last.
+// growRecs makes room for one more record, for a push (`nextRec`): an array of minRecs past the root block's one
+// record (`rootBlock`), then twice the last. A stack with no root block, which only a test makes, takes minRecs at
+// its first push.
 //
 // **The records are copied into the new array, which the locals region and the label array never do.** A frame
 // holds its own window and its own view, so those stores can leave the frames below in the old array. Nothing
@@ -771,10 +803,6 @@ func (s *stack) nextRec() *callRec {
 // move the array and a kept pointer would then be a stale view of it (ADR 0143's option 5). So the array is the
 // records, and growing it copies them.
 func (s *stack) growRecs() {
-	if cap(s.recs) == 0 {
-		s.recs = s.recRoot[:0]
-		return
-	}
 	n := make([]callRec, len(s.recs), max(2*cap(s.recs), minRecs))
 	copy(n, s.recs)
 	s.recs = n

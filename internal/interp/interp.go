@@ -436,6 +436,7 @@ func (in *Instance) build() *Trap {
 			if c.host != nil {
 				err = c.runHost(st, 0)
 			} else {
+				st.takeRoot() // its label array and record (`rootBlock`); the frame struct is the pool's
 				err = c.inst.invoke(c.fn, c.ft, st, 0, recRoot)
 			}
 		}
@@ -1085,14 +1086,14 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 		// reference's reserved index 0 makes an unambiguous "none".
 		cmThreadIdx: cmThread,
 	}
-	// The root record's storage is installed here rather than at the push, so `run`'s push takes `nextRec`'s
-	// fast path, and every `Invoke` is spared a call to `growRecs` that would only install it (ADR 0162). Until
+	// The root's label array, record and frame struct are one allocation, taken here rather than at the push, so
+	// `run`'s push takes `nextRec`'s fast path and its `roomForLabels` finds room (`rootBlock`, ADR 0162). Until
 	// F3 the fast path was `enterFrame`'s, and the slow one reached the root frame's `runFrame` through three Go
 	// frames at a stack offset of its own (#1521).
-	st.recs = st.recRoot[:0]
-	// And the frame's struct is moved into the stack, so the root record's pointer to it is a pointer into the
-	// stack rather than a reason for `locals` to escape (`stack.frameRoot`).
-	st.frameRoot = *locals
+	root := st.takeRoot()
+	// And the frame's struct is moved into the block, so the root record's pointer to it is a pointer into the
+	// heap with its stack rather than a reason for `locals` to escape.
+	root.frame = *locals
 	if mayNotLeave {
 		st.mayNotLeave = 1 // a lift's realloc, entered through InvokeMayNotLeave (#990)
 	}
@@ -1131,7 +1132,7 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	// is #12: [ADR 0071]'s sentinel is the one panic this boundary converts rather than re-throws.
 	st.t.enterCall()
 	guestRunning = true
-	runErr := in.run(fn, &st.frameRoot, st, numResults, refResults)
+	runErr := in.run(fn, &root.frame, st, numResults, refResults)
 	guestRunning = false
 	st.t.leaveCall()
 	if runErr != nil {

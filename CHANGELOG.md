@@ -119,15 +119,23 @@ cut only on Scott's separate word.
   - Host calls stay Go calls. A canon lower's realloc runs a nested driver over a `barrier` record on the caller's
     stack, and an embedder's `Invoke` from a host function gets a new stack. `callBudget` stays 10000, and what it
     bounds is now the heap the active chain holds rather than the Go stack.
-  - The boundary's frame is copied into the stack (`stack.frameRoot`), since a record that held a pointer to it on
-    the Go stack would make it escape, one allocation an `Invoke`.
+  - A root's first label array, its record and its frame struct are one allocation (`rootBlock`), and the
+    boundary's frame is copied into it, since a record that held a pointer to it on the Go stack would make it
+    escape. `minLabels` is 14, down from 16, so the block fits the 1280 B size class the label array alone took,
+    and an `Invoke` allocates what it did before records, in the same classes.
+    `TestAnInvokeAllocatesInBasesSizeClasses` is the witness. F3's first build held the record and frame struct
+    in the stack (`recRoot`, `frameRoot`). That moved the stack from Go's 320 B size class to its 640 B class,
+    and `invokebench` `Empty` read +10.73% on janus. Base's stack padded to the same size read +10.59%, so the
+    cost was the bytes.
   - `TestGoStackIsFlatInWasmDepth` is the witness: the Go frames under a host call at wasm depth 9000 are those at
     depth 10, and with `call` routed back through `invoke` they grow with depth. `TestTailCallSentinelRendersAsAnEngineBug`
     retires with the sentinel.
   - `TestStopBringsATailCallLoopToASafepoint` waited for nothing, and F3 found it (grave #1545, under Fixed).
   - Every neuter F1 and F2 recorded is re-run at F3, and each doc gives the F3 reading beside the old one. ADRs
     0022, 0059 and 0143 gain postscripts, and ADRs 0063 and 0071 have their citations of the old sites re-pointed.
-  - By Scott's ruling F3 is judged with F1 and F2, as one unit against the pre-F1 main. Its A/B is not taken here.
+  - By Scott's ruling F3 is judged with F1 and F2, as one unit against the pre-F1 main. The judged A/B at
+    aeb59613 broke the `Empty` line. By his ruling of 2026-12-07 the per-`Invoke` cost is repaired here, as
+    the root block above, and the unit is judged again at the repaired head.
 
 - **A catch across frames reads the caller's record, not the caller's Go-local labels**
   ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522), F2 of ADR 0162). An exception a wasm callee throws

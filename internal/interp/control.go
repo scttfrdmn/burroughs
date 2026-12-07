@@ -439,7 +439,10 @@ type frameBase struct {
 
 // minLabels is the room a frame is guaranteed above its top when it enters: enough for an entry nest of
 // blocks without moving its view on most calls. A frame entered with less gets a new label array.
-const minLabels = 16
+//
+// It is also a root block's label count (`rootBlock`), and 14 rather than 16 for that: 14 labels with a root's record
+// and frame struct fill the size class base's 16-label array took alone (#1521).
+const minLabels = 14
 
 // roomForLabels makes sure the label array has minLabels of room above top, for a frame about to enter
 // there. When it has less it is replaced by a larger one, and nothing is copied: the frames below hold
