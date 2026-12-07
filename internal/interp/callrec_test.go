@@ -159,7 +159,9 @@ func onlyCallAt(t *testing.T, in *Instance, idx, op uint32) int {
 //   - drop `opCallIndirect`'s `publishCall`, the subject: "record 0 names function 4 at pc 0, depth 0, root, 0
 //     labels, want function 4 at pc 3, depth 0, root, 1 labels", and the other two records still match. At F3 the
 //     caller also resumes from that record, at pc 0, so `run` re-runs its body once the gate opens and "run did not
-//     return 30s after the gate opened";
+//     return 30s after the gate opened". Re-run (2026-12-07) since the arm's publish is `callFrom`'s: keep its raise
+//     and its depth and drop the store, and this test reads both as above, while the package's run hangs in
+//     TestBulkTableCopyHandlesOverlapInBothDirections, whose `call_indirect` caller resumes at pc 0 on every return;
 //   - `stack.tailRec` leaves the instance and function alone. At F1 the dying frame's stayed in the record: "record
 //     1 names function 3 at pc 3, depth 1, frame, 2 labels, want function 2 at pc 3, depth 1, frame, 2 labels". At
 //     F3 the frame loop runs the dying function again, so the guest never reaches its loop: "the guest did not

@@ -670,7 +670,9 @@ func (s *stack) giveFrame(f *frame) {
 //
 // **The record is written at a call, a return, a tail call and a catch, and never per instruction.** Of the frame's
 // state, only `pc` and `ctrl` are assigned inside the instruction loop, and those are Go locals of it: ADR 0143's
-// constraint, that nothing the loop reads per instruction is reached through `st` or the record.
+// constraint, that nothing the loop reads per instruction is reached through `st` or the record. The head loads only
+// the fields an instruction reads. `base`, `results`, `refResults` and `depth` are read from the record on the call
+// and return paths that use them (`returnCall`, `callFrom`); `runFrame`'s section on its head lists every site.
 //
 // [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 type callRec struct {
@@ -691,7 +693,20 @@ type callRec struct {
 	// ones it had.
 	ctrl []label
 	// base is the height of both operand stacks and the label top at the frame's entry, after its arguments were
-	// popped: what a return truncates to, and what `popCall`'s arity check measures from.
+	// popped: what a return truncates to, and what `popCall`'s arity check measures from. It is grave #251's fix,
+	// which every `returnFrom` truncates to; see returnFrom for the defect and for why `branch` never had it.
+	//
+	// **Captured by the push after the frame's arguments were popped** (`pushCall`, and `run` for a root), which is
+	// where `runFrame` captured it at its entry until F3: the entry height already *is* the base, so there is nothing
+	// for a caller to compute and nothing for a caller to get wrong. A tail call keeps it (`tailRec`), as 0026's
+	// trampoline kept it by re-capturing the same height. `base.ctrl` is the stack's label top at the push, for the
+	// same reason (ADR 0143): a caller set it to the top of its own labels before the call, so this frame's labels
+	// start there. It is read on a return (`returnCall`, `popCall`) and a call (`callFrom`), and the frame loop does
+	// not load it at its head (`runFrame`); this paragraph and the neuter below sat at that load until it went.
+	//
+	// NEUTER, run (2026-11-29, darwin/arm64): ctrl: 0, so every frame's view starts at the array's bottom, and
+	// TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels reads 1015 for 3015 while the board stays green: a
+	// callee overwrites its caller only when both views are in one array, and no vector has that shape.
 	base frameBase
 	// pc is where the frame resumes: its last call's pc+1, 0 at its entry, or the branch target of a catch that
 	// caught a callee's exception in it (`stack.unwind`). **A back-edge poll does not publish it** (ADR 0162), so at a
@@ -801,11 +816,14 @@ func (s *stack) popCall() (again bool, err error) {
 // returnCall is a return from the frame at the top of the stack: `returnFrom` against the frame's base and declared
 // results, then the frame's end (`popCall`). It answers as `popCall` does, and false with returnFrom's error.
 //
-// `base`, `results` and `refResults` are the top record's, and are passed rather than read from it because the frame
-// loop holds them in Go locals and passes them as it passed them to `returnFrom` when they were its parameters
-// (`runFrame`); the driver's catch passes the record's own (`stack.unwind`).
-func (s *stack) returnCall(base frameBase, results, refResults int) (again bool, err error) {
-	if err := returnFrom(s, base, results, refResults); err != nil {
+// **It reads `base`, `results` and `refResults` from the record**, since a return is a per-call path and the frame
+// loop does not hold them in Go locals (`runFrame`'s section on its head: ADR 0143's constraint governs what an
+// instruction reads, and a return is not one). In F3's first build the frame loop read them at its head and passed
+// them here, as it had passed them to `returnFrom` when they were its parameters, and the driver's catch passed the
+// record's own (`stack.unwind`).
+func (s *stack) returnCall() (again bool, err error) {
+	r := &s.recs[len(s.recs)-1]
+	if err := returnFrom(s, r.base, r.results, r.refResults); err != nil {
 		return false, err
 	}
 	return s.popCall()
@@ -813,9 +831,9 @@ func (s *stack) returnCall(base frameBase, results, refResults int) (again bool,
 
 // publishCall writes the call a frame is about to make into its own record, the top one: the frame resumes at
 // pc+1, the instruction after the call, and its labels are ctrl. Every call arm in `runFrame` does this before the
-// call, host callees included, since a host call is where a frame is suspended at a stop that a blocked caller
-// satisfies (contract §3 SP-2). It is a store at a call and never at an instruction: `runFrame` reads `pc` and `ctrl`
-// only from its locals (ADR 0143's constraint).
+// call (through `callFrom` for the three that can enter guest code), host callees included, since a host call is
+// where a frame is suspended at a stop that a blocked caller satisfies (contract §3 SP-2). It is a store at a call
+// and never at an instruction: `runFrame` reads `pc` and `ctrl` only from its locals (ADR 0143's constraint).
 //
 // **Since F3 it is also how a caller resumes**: the frame loop reads the caller's record back when its callee
 // returns, so the pc and view published here are where it goes on. And the view published here is the one a wasm
@@ -827,6 +845,23 @@ func (s *stack) returnCall(base frameBase, results, refResults int) (again bool,
 func (s *stack) publishCall(pc int, ctrl []label) {
 	r := &s.recs[len(s.recs)-1]
 	r.pc, r.ctrl = pc+1, ctrl
+}
+
+// callFrom is a call arm's half of a call that can run guest code (`call`, `call_indirect` and `call_ref`). It
+// raises the stack's label top to the top of the calling frame's labels (ADR 0143; opCall's arm says why), publishes
+// the call into the frame's record as `publishCall` does, and answers the frame's depth for the callee's budget
+// check (`callBudget`).
+//
+// **It reads `base.ctrl` and `depth` from the record**, the top one, which is the calling frame's for
+// `publishCall`'s reason. A call is a per-call path, so these reads are not the per-instruction reads ADR 0143's
+// constraint forbids, and the frame loop holds neither in a Go local (`runFrame`'s section on its head). A
+// `return_call` to a host function publishes with `publishCall` alone: its frame is ending, so it has no labels to
+// keep above a callee's and no depth to charge.
+func (s *stack) callFrom(pc int, ctrl []label) (depth int) {
+	r := &s.recs[len(s.recs)-1]
+	s.ctrlTop = r.base.ctrl + len(ctrl)
+	r.pc, r.ctrl = pc+1, ctrl
+	return r.depth
 }
 
 // getLocal, setLocal, and teeLocal read/write local index idx, dispatching on the frame's own

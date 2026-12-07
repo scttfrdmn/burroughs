@@ -732,7 +732,7 @@ func dumpGoroutinesAtTheBound(t *testing.T) {
 // the guest's `Invoke` counted its call, which is the usual order, it returned nil before the chain began,
 // and the chain ran to its end after `Resume`. This doc said it was *"watched die by deleting `st.t.poll()`
 // from `enterFrame`"*, and at b9324383 that neuter passed ten runs of ten (2026-12-06, darwin/arm64), as
-// deleting the head poll did at F3 before this repair. Found re-running the neuter for F3. The test now
+// deleting the head poll did at F3 before this repair. Found re-running the neuter for F3 (grave #1545). The test now
 // waits until the thread counts the guest's call, a place and not a duration, and reads the park the stop
 // found.
 //
@@ -779,7 +779,8 @@ func TestStopBringsATailCallLoopToASafepoint(t *testing.T) {
 	}()
 
 	// The premise, waited on: the guest's call is counted on its thread (`enterCall`), so `Stop` has a caller
-	// to bring to a safepoint rather than a world already at one. The deadline is a hang detector only.
+	// to bring to a safepoint rather than a world already at one (grave #1545: without this wait, and the park
+	// read after `Stop`, the test passed with the poll it guards deleted). The deadline is a hang detector only.
 	enteredBy := time.Now().Add(10 * time.Second)
 	for {
 		in.world.mu.Lock()

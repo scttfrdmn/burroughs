@@ -104,6 +104,9 @@ cut only on Scott's separate word.
     polls, then reads the top record into Go locals. The poll is ADR 0059's one site, moved from `enterFrame`, and
     it now also runs at every return. Only `pc` and `ctrl` are assigned inside the instruction loop (ADR 0143's
     constraint).
+  - The head loads the fields an instruction reads: `in`, `fn`, `body`, `ends`, `locals`, `pc` and `ctrl`. A
+    frame's base, result arities and depth are read from its record on the paths that use them: a return
+    (`returnCall`) and a call arm (`callFrom`). An instruction of any other kind takes neither path.
   - `pushCall` is the one place a frame is built, for a call arm and for a driver's floor. `popCall` is the one
     place a frame ends: it puts back the label top and the locals region, gives back the frame struct, pops the
     record and checks the results' arity.
@@ -121,9 +124,7 @@ cut only on Scott's separate word.
   - `TestGoStackIsFlatInWasmDepth` is the witness: the Go frames under a host call at wasm depth 9000 are those at
     depth 10, and with `call` routed back through `invoke` they grow with depth. `TestTailCallSentinelRendersAsAnEngineBug`
     retires with the sentinel.
-  - `TestStopBringsATailCallLoopToASafepoint` waited for nothing. It called `Stop` before the guest's call was
-    counted, which `Stop`'s predicate (ADR 0074) reads as a world already stopped, so it passed with its poll
-    deleted, at the pre-F1 main as at F3. It now waits until the thread counts the call and reads the park.
+  - `TestStopBringsATailCallLoopToASafepoint` waited for nothing, and F3 found it (grave #1545, under Fixed).
   - Every neuter F1 and F2 recorded is re-run at F3, and each doc gives the F3 reading beside the old one. ADRs
     0022, 0059 and 0143 gain postscripts, and ADRs 0063 and 0071 have their citations of the old sites re-pointed.
   - By Scott's ruling F3 is judged with F1 and F2, as one unit against the pre-F1 main. Its A/B is not taken here.
@@ -211,6 +212,12 @@ cut only on Scott's separate word.
     separate word (ADR 0004).
 
 ### Fixed
+
+- **`TestStopBringsATailCallLoopToASafepoint` checks the park it names**
+  ([grave #1545](https://github.com/scttfrdmn/burroughs/issues/1545), found in F3 of ADR 0162). It called `Stop`
+  before the guest's call was counted. `Stop`'s predicate (ADR 0074) reads that as a world already stopped, so the
+  test passed with the poll it guards deleted, at the pre-F1 main as at F3. It now waits until the thread counts the
+  call, then reads that the thread parked.
 
 - **`binary.Features.AdmittedOpcodes` returns each opcode once**
   ([#1538](https://github.com/scttfrdmn/burroughs/issues/1538)). `prefixRegions` already holds the single-byte table

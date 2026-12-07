@@ -423,7 +423,7 @@ type frameBase struct {
 //     new, larger array (`roomForLabels`, which the push asks before the frame runs: `pushCall`, and
 //     `run` for a root). Neither copies anything: every live frame keeps the view it has, in whichever
 //     array was current when it took it, exactly as a locals window does. **Since ADR 0162 the view a
-//     frame has while its callee runs is in its record** (`publishCall`), and the frame loop reads it
+//     frame has while its callee runs is in its record** (`callFrom`), and the frame loop reads it
 //     back when the callee returns, so "keeps" is the record's keeping.
 //
 // **It was the array itself, read and written through `st` at every label operation, in the first

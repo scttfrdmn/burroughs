@@ -85,12 +85,31 @@ func (in *Instance) run(fn *binary.Func, locals *frame, st *stack, results, refR
 //
 // # The frame loop
 //
-// **At the head of each turn the loop reads the top record into Go locals**, and the instruction loop
+// **At the head of each turn the loop reads the top record into Go locals** (the fields an instruction reads,
+// below), and the instruction loop
 // runs as it did when they were this function's parameters. Of the frame's state, only `pc` and `ctrl`
 // are assigned inside the instruction loop, and nothing it reads per instruction is reached through
 // `st` or the record: that is [ADR 0143]'s constraint, which a first build of its own broke by reading
-// the label array through `st`. The record is written at a call (`publishCall`, `pushCall`), a return
+// the label array through `st`. The record is written at a call (`callFrom`, `publishCall`, `pushCall`), a return
 // (`popCall`), a tail call (`tailRec`) and a catch (`stack.unwind`), and never per instruction.
+//
+// **The head loads `in`, `fn`, `body`, `ends`, `locals`, `pc` and `ctrl`, the fields the instruction loop reads
+// per instruction, and no others.** The record's other fields are read from it where they are used, and every one
+// of those sites is on a per-call path: a call, a return, a tail call or a throw, never a path that an instruction
+// of any other kind executes.
+//
+//   - `base`, `results` and `refResults` are read by a return (`returnCall`). That covers `return`, the END of
+//     the body (`popCall`), and a branch whose target is the function body (`br`, `br_if` when taken, `br_table`,
+//     `br_on_null`, `br_on_non_null` and the `br_on_cast` pair), which is a return and ends the frame. It also
+//     covers a catch that resolves to the body, and a tail call to a host function.
+//   - `base.ctrl` is read when a call arm raises the label top, and `depth` by its budget check (`callFrom`, for
+//     `call`, `call_indirect` and `call_ref`).
+//
+// A branch to any other label, local and global access, and the operand stack read none of them. ADR 0162's *The
+// loop* lists all eleven fields as the head's reads. Reading these four on their call paths instead is an
+// implementation choice inside [ADR 0143]'s constraint, the constraint that list exists to keep: nothing the
+// instruction loop reads per instruction is reached through `st` or the record. The choice spends no Go local
+// across the instruction loop on a value only a call or a return uses.
 //
 //   - **A call to a wasm callee pushes the callee's record and continues the loop**, which reads the
 //     callee back. Until F3 the call arm called `call`, which called `invoke`, which called `enterFrame`,
@@ -126,23 +145,9 @@ frames:
 		st.t.poll()
 		r := &st.recs[len(st.recs)-1]
 		in, fn, locals := r.owner, r.fn, r.locals
-		// base is grave #251's fix: the height of both value stacks at this frame's entry, which every
-		// `returnFrom` below truncates to. See returnFrom for the defect and for why `branch` never had
-		// it.
-		//
-		// **The record's, captured by the push after the frame's arguments were popped** (`pushCall`, and
-		// `run` for a root), which is where this function captured it at its entry until F3: the entry
-		// height already *is* the base, so there is nothing for a caller to compute and nothing for a
-		// caller to get wrong. A tail call keeps it (`tailRec`), as 0026's trampoline kept it by
-		// re-capturing the same height.
-		//
-		// `base.ctrl` is the stack's label top at the push, for the same reason (ADR 0143): a caller set it
-		// to the top of its own labels before the call, so this frame's labels start there.
-		//
-		// NEUTER, run (2026-11-29, darwin/arm64): ctrl: 0, so every frame's view starts at the array's bottom, and
-		// TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels reads 1015 for 3015 while the board stays green: a
-		// callee overwrites its caller only when both views are in one array, and no vector has that shape.
-		base, results, refResults, depth := r.base, r.results, r.refResults, r.depth
+		// **`base`, `results`, `refResults` and `depth` are not read here** (the section above says why):
+		// a return reads the first three from the record (`returnCall`), and a call arm reads `base.ctrl`
+		// and `depth` (`callFrom`). The record's `base` field documents grave #251's fix and its neuter.
 		body := fn.Body
 		// ends is #136's gate seam, and it is nil in the lane this engine ships (`ends_scan.go`):
 		// `endOf` below is `matchEnd` verbatim there, and an index into the decoder's pairing table
@@ -233,7 +238,7 @@ frames:
 						}
 						label := brOnCastLabel(ins)
 						if label == uint64(len(ctrl)) {
-							if again, rerr := st.returnCall(base, results, refResults); !again {
+							if again, rerr := st.returnCall(); !again {
 								return rerr
 							}
 							continue frames
@@ -439,7 +444,7 @@ frames:
 				// wrong end (was the level zero?), which is a different question and gets `br 0`
 				// inside one enclosing block wrong.
 				if ins.Imm0 == uint64(len(ctrl)) {
-					if again, rerr := st.returnCall(base, results, refResults); !again {
+					if again, rerr := st.returnCall(); !again {
 						return rerr
 					}
 					continue frames
@@ -459,7 +464,7 @@ frames:
 					break // not taken: fall through, and the operand is already consumed
 				}
 				if ins.Imm0 == uint64(len(ctrl)) { // taken, and the target is the function body — see opBr
-					if again, rerr := st.returnCall(base, results, refResults); !again {
+					if again, rerr := st.returnCall(); !again {
 						return rerr
 					}
 					continue frames
@@ -490,7 +495,7 @@ frames:
 				// after would let the index survive as one of the block's results on any label
 				// whose arity is non-zero.
 				if depth == uint64(len(ctrl)) { // the function body, as in opBr
-					if again, rerr := st.returnCall(base, results, refResults); !again {
+					if again, rerr := st.returnCall(); !again {
 						return rerr
 					}
 					continue frames
@@ -508,7 +513,7 @@ frames:
 				// arity, which is what `eval.ml:1069`'s `take n vs0` does. See returnFrom for the
 				// arm this replaces and for what its comment asserted (grave #135). Then the frame
 				// ends (`popCall`), and the frame loop runs its caller, or the driver's floor has ended.
-				if again, rerr := st.returnCall(base, results, refResults); !again {
+				if again, rerr := st.returnCall(); !again {
 					return rerr
 				}
 				continue frames
@@ -562,7 +567,7 @@ frames:
 					return &Uncaught{exc: exc}
 				}
 				if c.IsReturn {
-					if again, rerr := st.returnCall(base, results, refResults); !again {
+					if again, rerr := st.returnCall(); !again {
 						return rerr
 					}
 					continue frames
@@ -591,7 +596,7 @@ frames:
 					return &Uncaught{exc: r.Exc}
 				}
 				if c.IsReturn {
-					if again, rerr := st.returnCall(base, results, refResults); !again {
+					if again, rerr := st.returnCall(); !again {
 						return rerr
 					}
 					continue frames
@@ -607,7 +612,9 @@ frames:
 			case opCall:
 				// **The stack's label top goes to this frame's top before the call** (ADR 0143): the
 				// callee, and a canon adapter's realloc beneath it, start their labels there, above this
-				// frame's. The same line precedes every call opcode that can run guest code here.
+				// frame's. The same raise precedes every call opcode that can run guest code here: it is
+				// `callFrom`'s first store, which reads this frame's label base from its record, as a
+				// call path may (the frame loop's section above).
 				//
 				// NEUTER, run (2026-11-29, darwin/arm64): drop this line, and TestAWarmCallAllocatesNoLabelsOrLocals reads
 				// run(10) as "branch to a label of arity 1 with 0 values above its base", TestReentryOnOneStackKeepsEveryFramesLabels
@@ -616,11 +623,15 @@ frames:
 				// (`ctrl = st.ctrl[base.ctrl : base.ctrl+len(ctrl)]`), and that row and
 				// TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels read "function body ended without END", and the
 				// reentrancy row reads run(1) as surviving 2 trapping re-entries for 1: a callee may have replaced the array.
-				st.ctrlTop = base.ctrl + len(ctrl)
-				// **And the call goes into this frame's record before it is made** (ADR 0162, `publishCall`), as it does
-				// at every call arm, host callees included: at a stop, the record is where this frame is, and for a wasm
-				// callee it is where this frame resumes when the callee returns.
-				st.publishCall(pc, ctrl)
+				// NEUTER, re-run (2026-12-07, darwin/arm64) at the raise's place since F3, `callFrom`'s first store: delete
+				// it, and the first two rows read as the first reading says, TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels
+				// reads 15 for 3015, the EH lane and the all-gates-on lane each fail one vector more, and the default board stays green.
+				//
+				// **And the call goes into this frame's record before it is made** (ADR 0162, `publishCall`, which
+				// `callFrom` does second), as it does at every call arm, host callees included: at a stop, the record is
+				// where this frame is, and for a wasm callee it is where this frame resumes when the callee returns.
+				// `callFrom` answers the frame's depth from the record, for `call`'s budget check.
+				depth := st.callFrom(pc, ctrl)
 				// **A wasm callee is entered by continuing the frame loop** (ADR 0162, F3): `call` pushed its record
 				// (`pushCall`), and the loop's head reads it. Until F3 `call` recursed into `runFrame` through `invoke`
 				// and `enterFrame`, and this arm resumed when the callee's Go frames returned.
@@ -648,7 +659,7 @@ frames:
 						return err
 					}
 					if c.IsReturn {
-						if again, rerr := st.returnCall(base, results, refResults); !again {
+						if again, rerr := st.returnCall(); !again {
 							return rerr
 						}
 						continue frames
@@ -722,7 +733,7 @@ frames:
 					if herr := c.inst.callHost(c.host, st); herr != nil {
 						return herr
 					}
-					if again, rerr := st.returnCall(base, results, refResults); !again {
+					if again, rerr := st.returnCall(); !again {
 						return rerr
 					}
 					continue frames
@@ -737,8 +748,7 @@ frames:
 				continue frames
 
 			case opCallIndirect:
-				st.ctrlTop = base.ctrl + len(ctrl) // opCall's line, for opCall's reason
-				st.publishCall(pc, ctrl)           // opCall's line, for opCall's reason
+				depth := st.callFrom(pc, ctrl) // opCall's line, for opCall's reason
 				entered, err := in.callIndirect(ins, st, depth)
 				if entered {
 					continue frames // opCall's line, for opCall's reason
@@ -755,7 +765,7 @@ frames:
 						return err
 					}
 					if c.IsReturn {
-						if again, rerr := st.returnCall(base, results, refResults); !again {
+						if again, rerr := st.returnCall(); !again {
 							return rerr
 						}
 						continue frames
@@ -806,8 +816,7 @@ frames:
 				continue frames
 
 			case opCallRef: // 0x14 — `eval.ml:266-270` (`gate:gc`, #172 rung 1)
-				st.ctrlTop = base.ctrl + len(ctrl) // opCall's line, for opCall's reason
-				st.publishCall(pc, ctrl)           // opCall's line, for opCall's reason
+				depth := st.callFrom(pc, ctrl) // opCall's line, for opCall's reason
 				entered, err := in.callRef(st, depth)
 				if entered {
 					continue frames // opCall's line, for opCall's reason
@@ -828,7 +837,7 @@ frames:
 						return err
 					}
 					if c.IsReturn {
-						if again, rerr := st.returnCall(base, results, refResults); !again {
+						if again, rerr := st.returnCall(); !again {
 							return rerr
 						}
 						continue frames
@@ -1012,8 +1021,8 @@ frames:
 					// inlined twice and each copy's `seq` is a named variable with a stack slot of its own whenever the
 					// register allocator spills both. It did once ADR 0162's `publishCall` joined the call arms: amd64's
 					// `runFrame` frame grew by those 8 bytes, and every slot at or above the second moved with it. One
-					// copy has one slot, and the frame and every slot offset in it are as they were before records, on
-					// amd64 and arm64, read from `-gcflags=-S`.
+					// copy has one slot, and at F1 the frame and every slot offset in it were as they were before
+					// records, on amd64 and arm64, read from `-gcflags=-S`. F3's frame loop has a frame of its own size.
 					if cond == 0 {
 						aHi, aLo = bHi, bLo
 					}
@@ -1219,7 +1228,7 @@ frames:
 					break
 				}
 				if ins.Imm0 == uint64(len(ctrl)) {
-					if again, rerr := st.returnCall(base, results, refResults); !again {
+					if again, rerr := st.returnCall(); !again {
 						return rerr
 					}
 					continue frames
@@ -1247,7 +1256,7 @@ frames:
 				}
 				st.pushRef(r)
 				if ins.Imm0 == uint64(len(ctrl)) {
-					if again, rerr := st.returnCall(base, results, refResults); !again {
+					if again, rerr := st.returnCall(); !again {
 						return rerr
 					}
 					continue frames

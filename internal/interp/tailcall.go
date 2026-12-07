@@ -176,7 +176,7 @@ func (s *stack) execute() error {
 //
 // For each record it pops it gives back what `popCall` gives back, without the arity check: the label top, the
 // locals region, and the frame struct of a frame a call entered. Then, **for an `*Uncaught`, it matches the exception
-// against the next record's saved view** (`publishCall`) before it pops that record:
+// against the next record's saved view** (`callFrom`) before it pops that record:
 //
 //   - a match writes the record: its pc is the catch's branch target and its view is cut to the catch's level, and
 //     the frame loop resumes the frame there, through its head's poll;
@@ -227,8 +227,9 @@ func (s *stack) execute() error {
 //
 // Re-run at F3 (2026-12-06, darwin/arm64), where this pops every record down to the floor and resumes the frame a
 // catch takes itself:
-//   - **the first is no longer the isolating edit**, because the view `publishCall` saves is now also the one the
-//     caller resumes with: `ctrl[:0]` there empties every caller's labels after every call, and the default board
+//   - **the first is no longer the isolating edit**, because the view `publishCall` saves (`callFrom` since
+//     2026-12-07, for the three call arms) is now also the one the caller resumes with: `ctrl[:0]` there empties
+//     every caller's labels after every call, and the default board
 //     fails 86 (in `if.wast`, `block.wast`, `loop.wast`, `br_if.wast` and others). Its F3 form leaves the record alone
 //     and matches against an empty view of it here (`r.ctrl[:0]`): **the EH lane fails 5** (63905 pass, 5 fail), **the
 //     all-gates lane 10 more** (12 fail against 2: 9 in `try_table.wast` and 1 in `throw.wast`), the default board is
@@ -264,7 +265,7 @@ func (s *stack) unwind(err error) (resumed bool, _ error) {
 			err = cerr
 		case !c.Matched:
 		case c.IsReturn:
-			again, rerr := s.returnCall(r.base, r.results, r.refResults)
+			again, rerr := s.returnCall() // r is the top record, the frame the catch is in
 			if rerr != nil {
 				err = rerr
 				continue

@@ -280,8 +280,9 @@ names this postscript as landing with its F2 and F3 slices. This is F2's
 **What changed.** An exception a wasm callee returns is no longer matched by the caller's call arm
 against the arm's Go-local `ctrl`. The callee's driver pops the callee's record and matches the exception
 against the label view the caller's arm saved in the caller's record before the call
-(`internal/interp/tailcall.go:stack.unwind`, reading what `internal/interp/value.go:stack.publishCall`
-wrote). A match writes where the caller resumes into that record, and the arm resumes from it
+(`internal/interp/tailcall.go:stack.unwind`, reading what `internal/interp/value.go:stack.callFrom`
+wrote; `stack.publishCall` wrote it until 2026-12-07, when the call arms' save moved into `callFrom`).
+A match writes where the caller resumes into that record, and the arm resumes from it
 (`catchAtCall` in `internal/interp/control.go`; re-pointed 2026-12-06 from a path-qualified citation, since
 F3 removed the function, below). The previous postscript's *"`raiseOrCatch` is handed
 it"* stays true for a frame's own `throw` and `throw_ref`, and for a host callee's error, which reaches the
