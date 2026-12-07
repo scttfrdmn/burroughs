@@ -96,6 +96,29 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **A catch across frames reads the caller's record, not the caller's Go-local labels**
+  ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522), F2 of ADR 0162). An exception a wasm callee throws
+  past its own handlers is now matched against the label view the caller's call arm saved in its record before
+  the call. Before, the caller's arm matched it against its own Go-local `ctrl`. What the guest observes is
+  unchanged. The default board, the EH lane and the all-gates lane read what they read at F1.
+  - The callee's driver, `enterFrame`, sends a frame that ended in an error to `stack.unwind`. That pops the
+    frame's record, matches an `*Uncaught` against the caller's record, found by `errors.As`, and on a match writes
+    the catch's resume into the record. The caller's arm reads what it found (`catchAtCall`) and resumes from the
+    record, or returns. A root or barrier record is a floor, and matches nothing below it.
+  - A frame's own `throw` and `throw_ref` are still caught inline, against its local view. So is a host callee's
+    error, which reaches the call arm with no driver between: a realloc's exception arrives that way, wrapped by
+    `callAdapter` as `ErrHostTrap: <error>`.
+  - The change is on the error path only. Read from `go tool objdump` on linux/amd64 and linux/arm64 against F1,
+    `runFrame`, `enterFrame`, `invoke`, `call`, `callIndirect` and `callRef` keep their frames and their
+    instructions outside the error path. It is not yet measured, and by Scott's ruling it is judged with F1 and F3
+    as one unit.
+  - The witness is the spec suite's exception vectors: with the record's view blanked, the EH lane and the
+    all-gates lane fail the vectors that catch across a call, each as an uncaught exception, and `stack.unwind`'s
+    doc records the counts. `TestAReallocsThrowIsCaughtThroughItsHostTrapWrapAcrossAFrame`
+    is #1521's hazard 4: a realloc's exception caught through its `ErrHostTrap` wrap, one frame out from the
+    adapter's caller. Under a type assertion in place of `errors.As` only this test fails, and no lane does.
+  - ADR 0022 gains a postscript saying where a callee's exception is now matched. Its text is left as written.
+
 - **Every wasm frame is a record on its stack, while calls still recurse**
   ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521), F1 of ADR 0162). A walk of a stack's records at a
   §3 stop now names each frame's function and where it resumes. Before, a parked agent's frames were Go locals of

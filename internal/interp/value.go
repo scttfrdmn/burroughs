@@ -331,6 +331,16 @@ type stack struct {
 	// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 	floorKind recKind
 
+	// unwound is what the driver of a frame that ended in an error did with its caller's record (`stack.unwind`), for
+	// the caller's call arm to act on (`catchAtCall`), which clears it. Zero, `unwoundNone`, whenever no such frame has
+	// just ended: then the error a call arm holds is a host callee's, or was refused before a frame was entered.
+	//
+	// **It is set and read on the error path only**, so a call that returns nil neither writes nor reads it. It sits
+	// in the padding after floorKind, so no field moves and the struct keeps its size. While calls recurse it is how
+	// the driver's catch reaches the arm, two Go frames up; once they stop recursing (F3) the driver resumes the frame
+	// itself, and this goes.
+	unwound unwindVerdict
+
 	// mayNotLeave counts how deep this stack is inside a `cabi_realloc` call (#990): the reference's
 	// `may_leave = False`, which `LiftLowerContext.reallocate` sets around the call, and which every canon
 	// built-in but five, and every `canon_lower`, trap on. Raised by `CanonCaller.Realloc` and by
@@ -657,9 +667,12 @@ func (s *stack) giveFrame(f *frame) {
 
 // callRec is one wasm frame's position on its stack ([ADR 0162]): which function it runs, for which instance, and
 // where it resumes. While calls recurse, `runFrame` still runs the frame from its Go locals, and the record is
-// what a walk of the stack reads at a §3 stop, when the frames are Go frames of a parked goroutine.
+// what a walk of the stack reads at a §3 stop, when the frames are Go frames of a parked goroutine. **Since F2
+// (#1522) it is also what a catch across frames reads**: a callee's driver matches the exception it returned against
+// the caller's record, and writes the caller's resume into it (`stack.unwind`).
 //
-// **It carries what a walk names and what a tail call changes, and nothing yet without a reader.** ADR 0162's
+// **It carries what a walk names, what a tail call changes and what a catch reads, and nothing yet without a
+// reader.** ADR 0162's
 // record also holds the frame's end table, locals, base, declared results and locals mark, which the frame loop
 // reads when calls stop recursing. Each is left to the slice that gives it a reader:
 //
@@ -678,14 +691,17 @@ type callRec struct {
 	owner *Instance
 	// fn is the function the frame runs. A tail call replaces it (and owner) and keeps the record.
 	fn *binary.Func
-	// ctrl is the frame's label view as of its last call, empty at its entry. **Its length is the view, and nothing
-	// reads past it**: a push empties the view in place (`enter`) rather than storing nil, so at a frame's entry its
-	// array and capacity can be the last frame's to hold the slot. Storing nil was a pointer store and two more, on
-	// every call, and it bought only the release of a label array this stack already holds or held.
+	// ctrl is the frame's label view as of its last call, empty at its entry, or as a catch in it left it. **Its
+	// length is the view, and nothing reads past it**: a push empties the view in place (`enter`) rather than storing
+	// nil, so at a frame's entry its array and capacity can be the last frame's to hold the slot. Storing nil was a
+	// pointer store and two more, on every call, and it bought only the release of a label array this stack already
+	// holds or held. **It is the view an exception a callee returns is matched against** (`stack.unwind`), so the
+	// handlers a catch across frames sees are the ones the call arm published, and no others.
 	ctrl []label
-	// pc is where the frame resumes: its last call's pc+1, or 0 at its entry. **A back-edge poll does not publish
-	// it** (ADR 0162), so at a stop the running frame's record names its last call or its entry, and every record
-	// below it is exact: each of those frames is suspended at its last call.
+	// pc is where the frame resumes: its last call's pc+1, 0 at its entry, or the branch target of a catch that
+	// caught a callee's exception in it (`stack.unwind`). **A back-edge poll does not publish it** (ADR 0162), so at a
+	// stop the running frame's record names its last call, its last catch or its entry, and every record below it is
+	// exact: each of those frames is suspended at its last call.
 	pc int
 	// depth is the frame's call depth, what `callBudget` bounds. A tail call keeps it.
 	depth int
@@ -711,6 +727,24 @@ const (
 	// that caller later, possibly on another goroutine, so a barrier can sit above a frame suspended in a
 	// different host call.
 	recBarrier
+)
+
+// unwindVerdict is what a frame's driver did with its caller's record when the frame ended in an error (`stack.unwind`,
+// ADR 0162's *Unwinding* while calls recurse), left in `stack.unwound` for the caller's call arm (`catchAtCall`).
+type unwindVerdict uint8
+
+const (
+	// unwoundNone: no frame's driver has spoken. The error the arm holds came from a host callee, or from a call
+	// refused before its frame was entered, and the arm catches it inline, against its own view (`raiseOrCatch`).
+	unwoundNone unwindVerdict = iota
+	// unwoundPast: the callee was a frame, and no handler in the caller's record caught what it returned. The arm
+	// returns the error, and its own driver tries the record below.
+	unwoundPast
+	// unwoundResume: a handler in the caller's record caught it, and the record's pc and label view are where the
+	// caller resumes.
+	unwoundResume
+	// unwoundReturn: the handler that caught it branches to the caller's function body, so the caller returns.
+	unwoundReturn
 )
 
 // minRecs is the first record array a stack takes past its root record (`recRoot`), in records. As many as
@@ -790,6 +824,10 @@ func (s *stack) popRec() {
 // call, host callees included, since a host call is where a frame is suspended at a stop that a blocked caller
 // satisfies (contract §3 SP-2). It is a store at a call and never at an instruction: `runFrame` still reads `pc` and
 // `ctrl` only from its locals (ADR 0143's constraint).
+//
+// **The view published here is the one a wasm callee's exception is matched against** (`stack.unwind`, since F2): a
+// frame's handlers for what its callees throw are the labels its call arm put in its record, and not its Go-local
+// `ctrl`. A host callee's error reaches the arm itself and is matched there, against the local (`catchAtCall`).
 //
 // The top record is the frame's because every record a callee pushes is popped before the frame's instruction
 // loop runs again, whatever the callee returned. Only a panic skips that, and a panic ends the run.

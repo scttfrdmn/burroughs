@@ -482,10 +482,11 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			}
 			// **Caught here, not merely returned** — a `throw` inside its *own* try_table's
 			// dynamic extent must be caught in this same runFrame invocation, before ever
-			// reaching a `return`. `raiseOrCatch` is the one interception point this loop's
-			// four thrown-producing/propagating sites share (see its own doc comment) rather
-			// than four copies of the same scan — `opReturnCallIndirect` is deliberately the
-			// fifth call/throw-adjacent site that does *not* call it, see that arm's own
+			// reaching a `return`. `raiseOrCatch` is the inline catch, against this frame's
+			// local view, which this arm and `opThrowRef` share with a call arm's host
+			// callee (see its own doc comment); a wasm callee's exception is matched by its
+			// driver against this frame's record instead (`stack.unwind`, ADR 0162's F2). The
+			// three `return_call*` arms deliberately catch nothing, see `opReturnCall`'s
 			// comment for why a tail call must not catch.
 			c, cerr := in.raiseOrCatch(st, ctrl, &Uncaught{exc: exc})
 			if cerr != nil {
@@ -548,14 +549,19 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			// at every call arm, host callees included: at a stop, the record is where this frame is.
 			st.publishCall(pc, ctrl)
 			if err := in.call(uint32(ins.Imm0), st, depth); err != nil {
-				// **The one place a *callee's* thrown exception meets this frame's own
-				// ctrl** — `call`'s own body recurses into `runFrame` and either returns nil,
-				// a trap/layering-debt error, or a `*thrown` that escaped every handler
-				// *inside the callee*. Only the last kind is worth scanning for here; a
-				// plain error or trap is never caught by a try_table, so raiseOrCatch's own
-				// type-check (see its doc comment) makes every other error a same-line
-				// pass-through with no extra cost.
-				c, cerr := in.raiseOrCatch(st, ctrl, err)
+				// **Where a *callee's* thrown exception meets this frame's handlers** — `call`'s
+				// own body recurses into `runFrame` and either returns nil, a trap/layering-debt
+				// error, or a `*thrown` that escaped every handler *inside the callee*.
+				//
+				// **A wasm callee's was matched before it got here, against this frame's record**
+				// (ADR 0162's F2, `stack.unwind`): the callee's driver popped the callee's record
+				// and matched the exception against the view the line above published, and
+				// `catchAtCall` reads what it found. This comment called this arm *"the one place a
+				// callee's thrown exception meets this frame's own ctrl"*, the Go-local one, until
+				// then. A host callee's error has no driver, and is matched here against the local
+				// view, as before. A plain error or trap is never caught by a try_table, so either
+				// way it is a pass-through.
+				c, cerr := in.catchAtCall(st, ctrl, err)
 				if cerr != nil {
 					return cerr
 				}
@@ -644,9 +650,10 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 			st.publishCall(pc, ctrl)           // opCall's line, for opCall's reason
 			if err := in.callIndirect(ins, st, depth); err != nil {
 				// opCall's own reasoning: the callee's runFrame may have returned a
-				// *thrown that escaped every handler inside it, and this frame's own ctrl
-				// gets the first chance to catch it.
-				c, cerr := in.raiseOrCatch(st, ctrl, err)
+				// *thrown that escaped every handler inside it, and this frame's handlers
+				// get the first chance to catch it, in the record for a wasm callee and
+				// in the local view for a host callee (`catchAtCall`).
+				c, cerr := in.catchAtCall(st, ctrl, err)
 				if cerr != nil {
 					return cerr
 				}
@@ -705,11 +712,12 @@ func (in *Instance) runFrame(fn *binary.Func, locals *frame, st *stack, results,
 				// opCall's own reasoning, and it applies here for the same reason it applies
 				// to opCallIndirect: this is a *non*-tail call, so the callee's runFrame may
 				// have returned a *thrown that escaped every handler inside it, and this
-				// frame's own ctrl gets the first chance to catch it. `call_ref.wast` has no
+				// frame's handlers get the first chance to catch it (`catchAtCall`, opCall's
+				// arm). `call_ref.wast` has no
 				// try_table vector, so the corpus does not distinguish the readings — the
 				// authority is the reduction, where `Invoke` (as opposed to `ReturningInvoke`)
 				// leaves this frame and its Handlers on the stack.
-				c, cerr := in.raiseOrCatch(st, ctrl, err)
+				c, cerr := in.catchAtCall(st, ctrl, err)
 				if cerr != nil {
 					return cerr
 				}

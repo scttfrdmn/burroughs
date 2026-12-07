@@ -535,19 +535,57 @@ type caught struct {
 	Level    int
 }
 
-// raiseOrCatch is the one interception point every thrown-producing or thrown-propagating
-// dispatch-loop site shares, rather than five copies of the same type-check-then-scan. `err` is
-// whatever `opThrow`/`opThrowRef` just built, or whatever `call`/`callIndirect` returned from a
-// callee's own `runFrame` — in every other case (a plain error, a `*Trap`) `errors.As` fails
-// once and the caller's own `if !c.Matched { return err }` puts the original error straight
-// back out, so a non-exception failure costs exactly one failed type assertion and nothing else
-// changes about how it propagates.
+// raiseOrCatch is the inline catch: an error matched against the frame's own Go-local view, in the frame
+// that holds it. `err` is whatever `opThrow`/`opThrowRef` just built, or what a host callee returned to a
+// call arm (`catchAtCall`). In every other case (a plain error, a `*Trap`) `errors.As` fails once and the
+// caller's own `if !c.Matched { return err }` puts the original error straight back out, so a
+// non-exception failure costs exactly one failed type assertion and nothing else changes about how it
+// propagates.
+//
+// **A wasm callee's exception is no longer matched here** ([ADR 0162]'s F2, #1522). It was, by the call
+// arm that got it back from `call`, `callIndirect` or `callRef`, against the arm's local `ctrl`; it is now
+// matched by the callee's driver against the view the arm saved in its record (`stack.unwind`). This
+// said it was *"the one interception point every thrown-producing or thrown-propagating dispatch-loop
+// site shares"*, which was true of five sites until then and is true of the two throws and a host
+// callee's error since.
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 func (in *Instance) raiseOrCatch(st *stack, ctrl []label, err error) (caught, error) {
 	var t *Uncaught
 	if !errors.As(err, &t) {
 		return caught{}, nil
 	}
 	return in.catchThrown(st, ctrl, t)
+}
+
+// catchAtCall is a call arm's catch, for the error `call`, `callIndirect` or `callRef` returned: it answers in
+// `raiseOrCatch`'s shape, so the arm's own lines are the ones it had, and only where the match was made moved.
+//
+//   - **A wasm callee's error was answered by the callee's driver**, against this frame's record (`stack.unwind`),
+//     which left its verdict in `stack.unwound`. This reads the verdict and clears it. On `unwoundResume` the pc
+//     and the label depth the arm resumes at are the record's: the driver wrote them, and the record's view is a
+//     prefix of the one the arm published, so the arm's `ctrl[:c.Level]` is that view.
+//   - **A host callee's error has no driver between it and the arm**, so the verdict is `unwoundNone`, and it is
+//     matched here, inline, against the arm's own view, as [ADR 0162] keeps it: the host call is still a Go call,
+//     and its error arrives in the arm. A realloc's exception is one of these, wrapped by `callAdapter`, which is
+//     why `raiseOrCatch` finds it with `errors.As`.
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (in *Instance) catchAtCall(st *stack, ctrl []label, err error) (caught, error) {
+	v := st.unwound
+	st.unwound = unwoundNone
+	switch v {
+	case unwoundNone:
+		return in.raiseOrCatch(st, ctrl, err)
+	case unwoundPast:
+		return caught{}, nil
+	case unwoundResume:
+		r := &st.recs[len(st.recs)-1]
+		return caught{Matched: true, PC: r.pc, Level: len(r.ctrl)}, nil
+	case unwoundReturn:
+		return caught{Matched: true, IsReturn: true}, nil
+	}
+	return caught{}, fmt.Errorf("%w: a frame's driver left unwind verdict %d for its caller's call arm", ErrEngineInvariant, v)
 }
 
 // catchThrown scans ctrl from the top for the nearest handler label matching t's tag, and
@@ -557,6 +595,11 @@ func (in *Instance) raiseOrCatch(st *stack, ctrl []label, err error) (caught, er
 // ctrl caught it, and the caller re-propagates t unchanged, which is `call`'s ordinary `return
 // err` path doing the "escapes this runFrame invocation" half of 0022's design (the Go-call-
 // boundary crossing 0022 §2 names as the mechanism's whole point).
+//
+// **`ctrl` is one frame's labels, and `in` is that frame's instance**, since a catch clause's tag
+// index is relative to the module whose body wrote it. Its two callers hand it the labels of the
+// frame that holds the error (`raiseOrCatch`), or the labels a wasm callee's caller saved in its
+// record, with the record's instance (`stack.unwind`, since ADR 0162's F2).
 //
 // **This is the genuinely new machinery** (Scott's own shaping order on 2c): nothing before
 // this inspects ctrl on an error path, only on a branch's normal-path lookup. Falsification

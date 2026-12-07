@@ -198,6 +198,15 @@ func tailFrom(target *Instance, fn *binary.Func, ft *binary.FuncType, st *stack,
 // entry and the start function), `recBarrier` for a realloc, and `recFrame` for a call arm. A driver says it
 // through `stack.floorKind`, which the push takes (`stack.takeFloorKind`), and a call arm says nothing.
 //
+// # A frame that ends in an error is unwound here, and a catch across frames is made here
+//
+// **An error other than the sentinel goes to `stack.unwind`**, which pops the record and, for a call arm's frame,
+// matches an exception against the caller's record ([ADR 0162]'s F2, #1522). Before F2 the record was popped here and
+// the error returned, and the caller's arm matched it against its Go-local `ctrl`. The nil return pops here as before,
+// and the call path's code is the code it was: on amd64 and arm64 `runFrame`, `enterFrame`, `invoke`, `call`,
+// `callIndirect` and `callRef` keep their frames and their instructions outside the error path, read from `go tool
+// objdump` against 63d36bda.
+//
 // # The sentinel is looked for only on a non-nil return
 //
 // `errors.As(err, &t)` takes `&t` as an `any`, so escape analysis moves `t` to the heap where it is
@@ -236,8 +245,7 @@ func (in *Instance) enterFrame(fn *binary.Func, locals *frame, st *stack, result
 		}
 		var t *tailCall
 		if !errors.As(err, &t) {
-			st.popRec()
-			return err
+			return st.unwind(err)
 		}
 		owner, fn, locals = t.inst, t.fn, t.locals
 		st.tailRec(owner, fn)
@@ -249,4 +257,94 @@ func (in *Instance) enterFrame(fn *binary.Func, locals *frame, st *stack, result
 func (in *Instance) enterFrameGrown(fn *binary.Func, locals *frame, st *stack, results, refResults, depth int) error {
 	st.growRecs()
 	return in.enterFrame(fn, locals, st, results, refResults, depth)
+}
+
+// unwind ends a frame whose `runFrame` returned an error other than a tail call, for the frame's driver,
+// `enterFrame`: it pops the frame's record, and **a catch across frames happens here, against the caller's record**
+// ([ADR 0162]'s *Unwinding*, F2). It returns the error, or the one the catch raised, and leaves what it did for the
+// caller's call arm in `stack.unwound`.
+//
+// # One record, because each driver holds one while calls recurse
+//
+// ADR 0162's driver pops records down to its floor, matching an `*Uncaught` against each next record's saved `ctrl`
+// before it pops that record. While calls recurse, each frame has a driver of its own, so this is that loop's body
+// once: after the pop, **the next record is the caller's**, the top one, and the caller is the Go frame this error is
+// returned to, through `invoke` and the arm's `call`, `callIndirect` or `callRef`. So the exception is matched here,
+// against the view the caller's arm saved in its record (`publishCall`), and not in the arm against its Go-local
+// `ctrl`:
+//
+//   - a match writes the record: its pc is the catch's branch target and its view is cut to the catch's level, and
+//     `unwoundResume` tells the arm to resume from it (`catchAtCall`). A catch whose label is the caller's function
+//     body is `unwoundReturn`, and the arm returns, since the frame's base and declared results are still its locals;
+//   - no match is `unwoundPast`, and the arm returns the error to its own driver, which tries the record below. So
+//     does an error that is not an exception, since a frame's driver has answered for it either way.
+//
+// [ADR 0022]'s commitment holds: each frame is matched against exactly its own labels, outward, first match. A
+// frame's own throw is matched inline, against its local view, by `opThrow`'s and `opThrowRef`'s `raiseOrCatch`; what
+// a wasm callee returns is matched once, here, against the caller's record; and what a host callee returns reaches
+// the arm with no driver between, so the arm matches it inline (`catchAtCall`, `unwoundNone`).
+//
+// # A floor matches nothing below it
+//
+// Only a call arm's frame (`recFrame`) has its caller's record below it. A `recRoot` is its stack's first driver and
+// has no record below; a `recBarrier` is a realloc's (`CanonCaller.Realloc`), whose record below is the adapter's
+// caller's with host Go frames between, and that frame's arm gets the realloc's error from its host callee and
+// matches it inline. So at a floor the error is returned unmatched, as the ADR's driver returns it at its floor. A
+// record with none below it is a floor too: a test can run a frame on a stack no driver has named.
+//
+// # `errors.As`, not a type assertion
+//
+// A realloc's exception arrives wrapped. `CanonCaller.Realloc` returns the realloc's `*Uncaught` unwrapped, the canon
+// function returns it, and `callAdapter` wraps it as `ErrHostTrap: <error>` with both verbs `%w`. The frame whose arm
+// called the adapter matches it inline; when nothing there catches it, its driver is here with the wrapped error, and
+// a type assertion would let the exception pass every handler further out.
+// TestAReallocsThrowIsCaughtThroughItsHostTrapWrapAcrossAFrame is the witness, and the spec lanes cannot see it: no
+// vector throws from a realloc.
+//
+// # The witness is the spec suite's exception vectors, and the record is what they now read
+//
+// F2's witness (ADR 0162) is the EH lane and the all-gates lane unchanged, and they are: the default board and the
+// all-gates lane read file for file what they read at 63d36bda, and the EH lane, which prints totals, its totals.
+// NEUTERS, each run (2026-12-06, darwin/arm64), on the lanes and on this package:
+//   - `publishCall` saves `ctrl[:0]` for the view, so a caller's record holds no handlers: **the EH lane fails 5
+//     vectors** (63905 pass, 5 fail, against 63910 and 0), **the all-gates lane 10 more** (12 fail against 2: 9 in
+//     `try_table.wast` and 1 in `throw.wast`, each an "uncaught exception"), and the default board, where the gate
+//     is off, is unchanged. TestThrowCaughtAcrossACallBoundary reads "invoke: uncaught exception (tag with 0 numeric,
+//     0 reference payload values)", TestTailCalleeExceptionEscapesTheTryTableItSatInside's vacuity row reads "caught:
+//     uncaught exception …, want the handler to catch", F1's two walks read 0 labels in every record, and the realloc
+//     witness's `across` row fails while its `inline` row, a host callee's, passes;
+//   - a match writes nothing into the record, so the arm resumes at its call's pc+1 with its whole view: the EH lane
+//     fails 3, the all-gates lane 10 (8 in `try_table.wast`, 5 of them "unreachable" and 3 "return with 0 values on
+//     this frame's stack, but the function declares 1 results"), and TestThrowCaughtAcrossACallBoundary reads 99 for
+//     42.
+//
+// [ADR 0022]: ../../docs/decisions/0022-an-exception-is-a-tag-plus-a-payload-thrown-values-propagate-as-a-third-error-kind-and-tags-index-like-mems-tables-globals.md
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (s *stack) unwind(err error) error {
+	n := len(s.recs) - 1
+	kind := s.recs[n].kind
+	s.popRec()
+	if kind != recFrame || n == 0 {
+		return err
+	}
+	r := &s.recs[n-1]
+	var u *Uncaught
+	if !errors.As(err, &u) {
+		s.unwound = unwoundPast
+		return err
+	}
+	c, cerr := r.owner.catchThrown(s, r.ctrl, u)
+	switch {
+	case cerr != nil:
+		s.unwound = unwoundPast
+		return cerr
+	case !c.Matched:
+		s.unwound = unwoundPast
+	case c.IsReturn:
+		s.unwound = unwoundReturn
+	default:
+		r.pc, r.ctrl = c.PC, r.ctrl[:c.Level]
+		s.unwound = unwoundResume
+	}
+	return err
 }

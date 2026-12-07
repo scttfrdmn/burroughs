@@ -3,6 +3,7 @@
 package interp
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -339,5 +340,125 @@ func TestAReallocsRecordsSitAboveItsCallersOnABarrier(t *testing.T) {
 	}
 	if before != 2 || after != before {
 		t.Errorf("after the realloc returned the stack holds %d records, want the %d it held before", after, before)
+	}
+}
+
+// ADR 0162's F2: a catch across frames reads the caller's record (`stack.unwind`).
+
+// reallocThrowSrc is a guest whose `cabi_realloc` throws `$e` with a payload of 7, under the host's `lower`, a canon
+// lower whose function calls the realloc. `$mid` calls `lower` with no handler of its own and then sets `$after`;
+// `across` calls `$mid` inside a handler for `$e`, and `inline` calls `lower` inside one. `escapes` calls `$mid` with
+// no handler anywhere.
+const reallocThrowSrc = `(module
+	(import "env" "lower" (func $lower))
+	(tag $e (param i32))
+	(memory (export "mem") 1)
+	(global $after (mut i32) (i32.const 0))
+	(func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+		(throw $e (i32.const 7)))
+	(func $mid
+		(call $lower)
+		(global.set $after (i32.const 1)))
+	(func (export "across") (result i32)
+		(block $h (result i32)
+			(try_table (catch $e $h)
+				(call $mid))
+			(i32.const 99)))
+	(func (export "inline") (result i32)
+		(block $h (result i32)
+			(try_table (catch $e $h)
+				(call $lower))
+			(i32.const 99)))
+	(func (export "escapes")
+		(call $mid))
+	(func (export "after") (result i32)
+		(global.get $after)))`
+
+// TestAReallocsThrowIsCaughtThroughItsHostTrapWrapAcrossAFrame is #1521's hazard 4, which F2 owed a witness: an
+// exception a realloc throws reaches the frames above it wrapped, so the `errors.As` the catch across frames finds it
+// with is load-bearing. Nothing drove that path before this.
+//
+// **What the code does, read before the witness was written.** `CanonCaller.Realloc` runs the realloc under a barrier
+// record, which matches nothing below it (`stack.unwind`), so the realloc's `*Uncaught` comes back out of `Realloc`
+// itself; the canon function returns it; and `callAdapter` wraps it as `ErrHostTrap: <error>`, with both verbs `%w`.
+// The frame whose arm called the adapter matches it inline, against its own view (`catchAtCall`, a host callee). When
+// nothing there catches it, that frame's driver matches it against its caller's record, through the wrap. So the
+// engine catches a realloc's exception like any callee's, at the nearest handler outward, and that is what this
+// witnesses. Whether a component's realloc may throw at all is the component model's question, and not this one: the
+// component package's realloc wrappers return the error as `Realloc` gave it, as the canon function here does.
+//
+// Three rows:
+//   - across: the handler is in `across`, one frame out from `$mid`, whose arm called the adapter. It is matched by
+//     `$mid`'s driver against `across`'s record, through the wrap, and `$mid` does not resume (`$after` stays 0);
+//   - inline: the handler is in the frame whose arm called the adapter, and is matched there, against the arm's view;
+//   - escapes: no handler anywhere, and `Invoke` returns the exception, wrapped. This row reads the premise the other
+//     two rest on: the realloc's error is the `*Uncaught` itself, and what leaves the adapter is not, but wraps it.
+//
+// It passes at 63d36bda too, before F2, when the arms matched a callee's exception against their own `ctrl`, also by
+// `errors.As`: F2 moved the match and kept what it does.
+//
+// NEUTERS, each run (2026-12-06, darwin/arm64):
+//   - `stack.unwind` finds the exception by a type assertion, `err.(*Uncaught)`: "across: host function trapped:
+//     uncaught exception (tag with 1 numeric, 0 reference payload values), want the realloc's exception caught by the
+//     handler one frame out from the adapter's caller, matched against its record through the wrap", and `inline`
+//     passes. The default board, the EH lane and the all-gates lane are unchanged under it, so this is the one witness
+//     of that site;
+//   - `catchAtCall` answers a host callee's error with no match rather than `raiseOrCatch`: "inline: host function
+//     trapped: uncaught exception (…), want the realloc's exception caught by the handler in the adapter's caller,
+//     matched inline against its own view", and `across` passes, its handler being found by `$mid`'s driver;
+//   - `publishCall` saves an empty view: `across` fails as under the first, and `inline` passes, since a host
+//     callee's error is matched against the arm's local view and not its record.
+func TestAReallocsThrowIsCaughtThroughItsHostTrapWrapAcrossAFrame(t *testing.T) {
+	var fromRealloc error
+	realloc := &Extern{}
+	lower := CanonLowerExtern(ft(nil, nil), func(c *CanonCaller, _ []Value) ([]Value, error) {
+		_, err := c.Realloc(0, 0, 1, 0)
+		fromRealloc = err
+		return nil, err
+	}, CanonOptions{Realloc: realloc})
+	in := hostLink(t, reallocThrowSrc, ehGate, func(module, name string) (Extern, bool) {
+		if module == "env" && name == "lower" {
+			return lower, true
+		}
+		return Extern{}, false
+	})
+	exp, ok := in.Export("cabi_realloc")
+	if !ok {
+		t.Fatal("the guest exports no cabi_realloc")
+	}
+	*realloc = exp
+
+	// escapes: the premise.
+	_, err := in.Invoke("escapes")
+	var fromAdapter, fromRealloc0 *Uncaught
+	if !errors.As(err, &fromAdapter) || !errors.Is(err, ErrHostTrap) {
+		t.Fatalf("escapes: Invoke returned %v (%T), want the realloc's exception wrapped in ErrHostTrap", err, err)
+	}
+	if got := fmt.Sprintf("%T", err); got == fmt.Sprintf("%T", fromAdapter) {
+		t.Fatalf("escapes: Invoke returned the exception unwrapped (%s): the premise that it arrives wrapped is false, "+
+			"and the rows below would pass under a type assertion", got)
+	}
+	if !errors.As(fromRealloc, &fromRealloc0) || fmt.Sprintf("%T", fromRealloc) != fmt.Sprintf("%T", fromRealloc0) ||
+		fromRealloc0.exc != fromAdapter.exc {
+		t.Fatalf("escapes: Realloc returned %v (%T), want the exception Invoke returned, unwrapped", fromRealloc,
+			fromRealloc)
+	}
+
+	for _, row := range []struct{ name, why string }{
+		{"across", "the handler one frame out from the adapter's caller, matched against its record through the wrap"},
+		{"inline", "the handler in the adapter's caller, matched inline against its own view"},
+	} {
+		out, err := in.Invoke(row.name)
+		if err != nil {
+			t.Errorf("%s: %v, want the realloc's exception caught by %s", row.name, err, row.why)
+			continue
+		}
+		if len(out) != 1 || out[0].Bits != 7 {
+			t.Errorf("%s: returned %v, want 7, the payload, from %s", row.name, out, row.why)
+		}
+	}
+	if out, err := in.Invoke("after"); err != nil || len(out) != 1 || out[0].Bits != 0 {
+		t.Errorf("after: %v, %v, want 0: $mid resumed after its adapter call threw, which the handler in its caller "+
+			"should have unwound", out, err)
 	}
 }

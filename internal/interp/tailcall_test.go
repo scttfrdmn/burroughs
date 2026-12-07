@@ -166,7 +166,8 @@ func TestTailCallCrossesTheInstanceBoundary(t *testing.T) {
 // # Falsified twice, because the first mutation was a no-op
 //
 // The obvious mutation — wrap each arm's `tailFrom` result in the same `raiseOrCatch` block
-// `opCall`/`opCallIndirect`/`opCallRef` use — was written here as the falsification and **changes
+// `opCall`/`opCallIndirect`/`opCallRef` used (until ADR 0162's F2, when their catch moved to
+// `catchAtCall` and the callee's driver) — was written here as the falsification and **changes
 // nothing**: a sixteen-line diff, entirely plausible, and `raiseOrCatch` type-checks its argument, so
 // a `*tailCall` is a same-line pass-through and every row stays green. That is the trichotomy's first
 // answer (a no-op mutation, not a blind control) and it is worth recording because it says something
