@@ -1,6 +1,6 @@
 # 0162 — A wasm frame is a record on its stack rather than a Go frame, so a call, a return and a tail call are turns of one frame loop, and ADR 0026's option C is taken on the trigger it named
 
-Date: 2026-12-05 · Status: **accepted** 2026-12-06 — Scott's stamp, in session: *"I approve stamp of 1520"*, recorded on [#1520](https://github.com/scttfrdmn/burroughs/issues/1520#issuecomment-7464214814) by the actor it was given to, so it has no independent provenance (*a `Status:` field is a citation to an approval*, [the law](../laws/decisions-and-thesis.md#a-status-field-is-a-citation-to-an-approval-and-approvals-are-artifacts-with-provenance)). It was drafted `proposed` on 2026-12-05 and held for that stamp, with no code resting on it landing first, because it retires a stamped ADR's mechanism: [ADR 0026](0026-a-tail-call-is-a-fourth-control-transfer-value-the-frame-owners-trampoline-re-enters.md)'s trampoline and its `*tailCall` sentinel, stamped on PR #252. ADR 0026 rejected this record's option *"for v0, and deliberately not foreclosed"* and named the consumer that forces it, and this record takes the option on that trigger. That 0026 foresaw the change does not make retiring its mechanism the actor's to decide: the #647 review's escalation set is *"contract (§) text, public API surface, reversing a stamped ADR"*. Scott approved the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)) in plan mode on 2026-12-05, and the plan names this record as needing its own stamp, so that approval is not cited as this one. **No contract text changes and no public surface is added.** The record is the actor's, so commits resting on it are `Ratio-Class: carried`. Filed against [#1520](https://github.com/scttfrdmn/burroughs/issues/1520), the plan's decision row. Its slices are F1 ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521)), F2 ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522)), F3 ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523)) and F4 ([#1524](https://github.com/scttfrdmn/burroughs/issues/1524)), each measured against the base arm F0 builds ([#1519](https://github.com/scttfrdmn/burroughs/issues/1519)). **Amended 2026-12-06 on Scott's ruling, after F1's forecast broke twice: F1 to F3 are judged as one unit** ([the amendment](#amendment-f1-to-f3-are-judged-as-one-unit)).
+Date: 2026-12-05 · Status: **accepted** 2026-12-06 — Scott's stamp, in session: *"I approve stamp of 1520"*, recorded on [#1520](https://github.com/scttfrdmn/burroughs/issues/1520#issuecomment-7464214814) by the actor it was given to, so it has no independent provenance (*a `Status:` field is a citation to an approval*, [the law](../laws/decisions-and-thesis.md#a-status-field-is-a-citation-to-an-approval-and-approvals-are-artifacts-with-provenance)). It was drafted `proposed` on 2026-12-05 and held for that stamp, with no code resting on it landing first, because it retires a stamped ADR's mechanism: [ADR 0026](0026-a-tail-call-is-a-fourth-control-transfer-value-the-frame-owners-trampoline-re-enters.md)'s trampoline and its `*tailCall` sentinel, stamped on PR #252. ADR 0026 rejected this record's option *"for v0, and deliberately not foreclosed"* and named the consumer that forces it, and this record takes the option on that trigger. That 0026 foresaw the change does not make retiring its mechanism the actor's to decide: the #647 review's escalation set is *"contract (§) text, public API surface, reversing a stamped ADR"*. Scott approved the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)) in plan mode on 2026-12-05, and the plan names this record as needing its own stamp, so that approval is not cited as this one. **No contract text changes and no public surface is added.** The record is the actor's, so commits resting on it are `Ratio-Class: carried`. Filed against [#1520](https://github.com/scttfrdmn/burroughs/issues/1520), the plan's decision row. Its slices are F1 ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521)), F2 ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522)), F3 ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523)) and F4 ([#1524](https://github.com/scttfrdmn/burroughs/issues/1524)), each measured against the base arm F0 builds ([#1519](https://github.com/scttfrdmn/burroughs/issues/1519)). **Amended 2026-12-06 on Scott's ruling, after F1's forecast broke twice: F1 to F3 are judged as one unit** ([the amendment](#amendment-f1-to-f3-are-judged-as-one-unit)). **Amended again 2026-12-07 on his rulings on the two judged runs:** a null broken on the fast side does not trigger D, and the unit lands with invokebench `Empty` at its measured +2.37% ([the second amendment](#amendment-the-judged-unit-lands-with-empty-at-its-measured-cost)).
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
 
@@ -264,6 +264,39 @@ What is left per call is the record's own stores. What moves per instruction is 
   Both F1 builds broke the null by placement alone, and a combined build that does the same has broken it as written.
 - **An interim A/B,** at F2's head for instance, may be taken and reported, and adjudicates nothing.
 - **If the combined build breaks a line, option D is taken** as the fallback above registers it. Under D the root keeps F1's records, which is what #1521's two A/Bs measured, so whether the root keeps records under D is re-opened then, with those figures.
+
+## Amendment: the judged unit lands with Empty at its measured cost
+
+**Scott's two rulings, in session on 2026-12-07.** Each is recorded on #1521 by the actor it was given to, so neither has independent provenance:
+- [the first](https://github.com/scttfrdmn/burroughs/issues/1521#issuecomment-7489086289) on the first judged run;
+- [the second](https://github.com/scttfrdmn/burroughs/issues/1521#issuecomment-7493198923) on the second.
+
+They amend the amendment above in two places, and no other line's threshold.
+
+**The first judged run** was at aeb59613, declared before its run, on tasks 325–330 ([the figures](https://github.com/scttfrdmn/burroughs/issues/1521#issuecomment-7479993601)).
+- callbench, TailChain's `allocs/call` and both Serve rows held.
+- invokebench `Empty` broke, at **+10.73%**.
+- loopbench, membench and stackbench broke the null, all on the fast side.
+- Option D as registered keeps F1's records on a recursing root, which is the state #1521's two A/Bs measured as breaking `Empty` and callbench. So the registered consequence would not have answered the break.
+
+**The first ruling:**
+- **The fallback was not taken.** Option C was kept, its per-`Invoke` cost repaired, and the unit judged again at a head declared before its run, reported beside the first.
+- **A null broken on the fast side is reported and does not trigger D.** A slow-side break still does.
+
+**The repair.** Two diagnostic runs located the cost, each adjudicating nothing: b9324383's `stack` padded with pointer words to F3's 584 B read `Empty` +10.59% (task 331), and padded to 512 B read +7.38% (task 332). The cost was the bytes an `Invoke` allocates. e24abaf5 puts the root's record and frame struct into its first label array's allocation (`rootBlock`), and an `Invoke` allocates what b9324383's did.
+
+**The second judged run** was at e24abaf5, declared before its run ([the declaration](https://github.com/scttfrdmn/burroughs/issues/1521#issuecomment-7490657166)), on tasks 333–338 ([the figures](https://github.com/scttfrdmn/burroughs/issues/1521#issuecomment-7491930285)).
+- **Lines that held:**
+  - every callbench row (worst Fib +0.27% ns/call);
+  - ThrowAcross8 −38.52%;
+  - TailChain `allocs/call` 0;
+  - every Serve row (−5.24% to −13.46%).
+- **The per-instruction rows** moved on the fast side only.
+- **`Empty` read +2.37%** (p=0.043). `EmptyNull`, the same source, read +1.94%.
+
+The remaining ~12 ns per `Invoke` is the frame loop's own root entry and exit, read statically: the root record's write, the driver, the head's loads and `popCall`. Only option D removes it.
+
+**The second ruling: the `Empty` line is amended to the measured +2.37%**, about 12 ns per `Invoke` on janus.local, and **the unit lands at e24abaf5**. Option D was not taken, and neither was a third repair round.
 
 ## What this does not decide
 

@@ -136,6 +136,13 @@ cut only on Scott's separate word.
   - By Scott's ruling F3 is judged with F1 and F2, as one unit against the pre-F1 main. The judged A/B at
     aeb59613 broke the `Empty` line. By his ruling of 2026-12-07 the per-`Invoke` cost is repaired here, as
     the root block above, and the unit is judged again at the repaired head.
+  - **The unit's judged figures on janus, at the repaired head against the pre-F1 main:**
+    - callbench's worst row is +0.27% per call;
+    - TailChain is −67.83% per call at 0 allocations a call, and ThrowAcross8 is −38.52%;
+    - the Serve rows are −5% to −13%;
+    - the per-instruction rows are faster;
+    - invokebench `Empty` is +2.37%, about 12 ns an `Invoke`, which Scott ruled the line's amended value on
+      2026-12-07 (ADR 0162's second amendment).
 
 - **A catch across frames reads the caller's record, not the caller's Go-local labels**
   ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522), F2 of ADR 0162). An exception a wasm callee throws
