@@ -391,8 +391,10 @@ func (in *Instance) branch(st *stack, ctrl []label, depth uint64) (pc, level int
 //
 // **`ctrl` joined the two value-stack heights with ADR 0143**: the stack's label top at the frame's
 // entry, `st.ctrlTop`, which is where the frame's own labels start in the label array. Captured where
-// the other two are and for their reason — the entry height already *is* the base — and put back by
-// `enterFrame` after every `runFrame` return.
+// the other two are and for their reason — the entry height already *is* the base — and put back
+// where the frame ends (`popCall`, and `stack.unwind` for an error). Since ADR 0162 the three are the
+// frame's record's, captured by the push that entered it; until F3 the frame's `runFrame` captured them
+// at its entry, and `enterFrame` put the label top back after every `runFrame` return.
 type frameBase struct {
 	num  int
 	ref  int
@@ -413,13 +415,16 @@ type frameBase struct {
 //     frame's labels.** The callee's view starts there, so the callee writes only above the caller's
 //     labels, at positions the caller has not filled yet and overwrites only after the call. **This is
 //     the one obligation a call site has**: missing it is a callee writing over its caller's labels.
-//     `enterFrame` puts the top back after every `runFrame` return, so a tail callee starts where the
-//     dying frame did.
+//     The frame's end puts the top back (`popCall`, `stack.unwind`), and a tail callee's view starts
+//     where the dying frame's did (`tailRec`). Until F3 (ADR 0162) `enterFrame` put the top back after
+//     every `runFrame` return.
 //   - **A view's capacity is the array's, so a push past it moves the view to an array of its own**, by
 //     `append`'s own growth, and a frame entered with less than minLabels of room above its top gets a
-//     new, larger array (`roomForLabels`, which `enterFrame` asks before the frame runs). Neither copies
-//     anything: every live frame keeps the view it has, in whichever array was current when it took
-//     it, exactly as a locals window does.
+//     new, larger array (`roomForLabels`, which the push asks before the frame runs: `pushCall`, and
+//     `run` for a root). Neither copies anything: every live frame keeps the view it has, in whichever
+//     array was current when it took it, exactly as a locals window does. **Since ADR 0162 the view a
+//     frame has while its callee runs is in its record** (`callFrom`), and the frame loop reads it
+//     back when the callee returns, so "keeps" is the record's keeping.
 //
 // **It was the array itself, read and written through `st` at every label operation, in the first
 // build of ADR 0143**, and the measured A/B (janus, task 283) read BigBody p3serve 6.39% slower. On
@@ -434,7 +439,10 @@ type frameBase struct {
 
 // minLabels is the room a frame is guaranteed above its top when it enters: enough for an entry nest of
 // blocks without moving its view on most calls. A frame entered with less gets a new label array.
-const minLabels = 16
+//
+// It is also a root block's label count (`rootBlock`), and 14 rather than 16 for that: 14 labels with a root's record
+// and frame struct fill the size class base's 16-label array took alone (#1521).
+const minLabels = 14
 
 // roomForLabels makes sure the label array has minLabels of room above top, for a frame about to enter
 // there. When it has less it is replaced by a larger one, and nothing is copied: the frames below hold
@@ -535,13 +543,24 @@ type caught struct {
 	Level    int
 }
 
-// raiseOrCatch is the one interception point every thrown-producing or thrown-propagating
-// dispatch-loop site shares, rather than five copies of the same type-check-then-scan. `err` is
-// whatever `opThrow`/`opThrowRef` just built, or whatever `call`/`callIndirect` returned from a
-// callee's own `runFrame` — in every other case (a plain error, a `*Trap`) `errors.As` fails
-// once and the caller's own `if !c.Matched { return err }` puts the original error straight
-// back out, so a non-exception failure costs exactly one failed type assertion and nothing else
-// changes about how it propagates.
+// raiseOrCatch is the inline catch: an error matched against the frame's own Go-local view, in the frame
+// that holds it. `err` is whatever `opThrow`/`opThrowRef` just built, or what a call arm got back from
+// `call`, `callIndirect` or `callRef` without entering a wasm callee: a host callee's error, or a trap at
+// the call site. In every other case (a plain error, a `*Trap`) `errors.As` fails once and the
+// caller's own `if !c.Matched { return err }` puts the original error straight back out, so a
+// non-exception failure costs exactly one failed type assertion and nothing else changes about how it
+// propagates. A realloc's exception arrives at a call arm wrapped by `callAdapter`, which is why this
+// finds it with `errors.As`.
+//
+// **A wasm callee's exception is not matched here** ([ADR 0162]). It was, by the call arm that got it
+// back from `call`, `callIndirect` or `callRef`, against the arm's local `ctrl`, until F2 (#1522) moved
+// the match to the callee's driver against the view the arm saved in its record (`stack.unwind`); since
+// F3 (#1523) a wasm callee's error never reaches the arm at all. This said it was *"the one interception
+// point every thrown-producing or thrown-propagating dispatch-loop site shares"*, which was true of five
+// sites until then and is true of the two throws and a host callee's error since. `catchAtCall`, which
+// read the driver's verdict for the arm in F2, went with F3.
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 func (in *Instance) raiseOrCatch(st *stack, ctrl []label, err error) (caught, error) {
 	var t *Uncaught
 	if !errors.As(err, &t) {
@@ -557,6 +576,11 @@ func (in *Instance) raiseOrCatch(st *stack, ctrl []label, err error) (caught, er
 // ctrl caught it, and the caller re-propagates t unchanged, which is `call`'s ordinary `return
 // err` path doing the "escapes this runFrame invocation" half of 0022's design (the Go-call-
 // boundary crossing 0022 §2 names as the mechanism's whole point).
+//
+// **`ctrl` is one frame's labels, and `in` is that frame's instance**, since a catch clause's tag
+// index is relative to the module whose body wrote it. Its two callers hand it the labels of the
+// frame that holds the error (`raiseOrCatch`), or the labels a wasm callee's caller saved in its
+// record, with the record's instance (`stack.unwind`, since ADR 0162's F2).
 //
 // **This is the genuinely new machinery** (Scott's own shaping order on 2c): nothing before
 // this inspects ctrl on an error path, only on a branch's normal-path lookup. Falsification

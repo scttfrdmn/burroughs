@@ -24,7 +24,8 @@ type ThreadID uint64
 // object contract §§3–5's per-thread state will hang off.
 //
 // **Why this exists as its own type rather than as fields on `stack`.** `stack` is threaded through
-// every function on the hot path already (`run`, `runFrame`, `enterFrame`, `invoke`), so putting the
+// every function on the hot path already (`run`, `runFrame`, `pushCall`, `popCall`; `enterFrame` and
+// `invoke` when this was written, before ADR 0162's F3), so putting the
 // slot straight on it would have cost zero new parameters and three propagation sites — measurably
 // the cheapest option, and the one 0050 rejects. `stack` is per-*invocation*; T-4 asks for
 // per-*thread*, and §7's growable continuations will make those different by creating stacks inside
@@ -789,8 +790,9 @@ func (in *Instance) spawn(entry uint32, arg int32, stackHint int, hooks AgentHoo
 	// window this `go` opens.** Between `admit` returning and the goroutine's first guest instruction,
 	// a `Stop` can begin: it sets `stopReq` on this thread because it is already a member, and
 	// `atSafepointLocked` reads it as stopped on `parked+blocked >= callers` (all three zero). That
-	// reading is *accurate in effect* rather than by the predicate — the goroutine reaches
-	// `enterFrame`, polls, and parks before executing one guest instruction — and the distinction is
+	// reading is *accurate in effect* rather than by the predicate — the goroutine reaches the frame
+	// loop's head (`runFrame`; `enterFrame` until ADR 0162's F3), polls, and parks before executing one
+	// guest instruction — and the distinction is
 	// written down because a reader who checks the predicate alone will read it as a hole.
 	go func() {
 		runtime.LockOSThread()
@@ -824,8 +826,8 @@ func (in *Instance) spawn(entry uint32, arg int32, stackHint int, hooks AgentHoo
 
 // runEntry runs a thread's entry function on that thread's own stack.
 //
-// **Through `invoke` rather than building the frame here, and the reason is a grave.** `buildFrame`
-// owns the frame ceiling check, the reverse-order parameter pop, decision 0024's v128 two-slot
+// **Through `invoke` rather than building the frame here, and the reason is a grave.** `pushCall`
+// (`buildFrame` when this was written, before ADR 0162's F3) owns the frame ceiling check, the reverse-order parameter pop, decision 0024's v128 two-slot
 // conversion and grave #246's null fill for reference locals — *"two callers, one place that knows
 // how a frame is built"*, and a third copy here would be grave #105's shape a third time with those
 // four facts as the ones to re-derive wrongly. Pushing the argument and calling `invoke` makes a
@@ -905,7 +907,10 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 		// A component agent's Thread index (#1336, ADR 0130), so its canon calls find its own record.
 		cmThreadIdx: cmThread,
 	}
-	// T-1's single i32 argument, as the operand `buildFrame` will pop into local 0. Through
+	// The root's label array and record, installed so the push takes `nextRec`'s fast path and finds room for its
+	// labels, as `invokeIndex`'s does (`rootBlock`). The frame struct is the pool's (`invoke`), not the block's.
+	st.takeRoot()
+	// T-1's single i32 argument, as the operand `pushCall` will pop into local 0. Through
 	// `pushI32` rather than written into the frame directly, so a negative arg gets the same
 	// `uint64(uint32(...))` widening it would through any other boundary.
 	st.pushI32(arg)
@@ -923,7 +928,9 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 	// Assigned to the named result rather than declared, which is not a style choice: the `defer` above
 	// writes `err` on the sentinel path, and a `:=` here would shadow nothing but would make the two
 	// writers two variables to a later reader.
-	err = in.invoke(fn, ft, st, 0)
+	//
+	// A spawned agent's entry is its stack's first driver, so its frame is the stack's root (ADR 0162).
+	err = in.invoke(fn, ft, st, 0, recRoot)
 	guestRunning = false
 	t.leaveCall()
 	return err

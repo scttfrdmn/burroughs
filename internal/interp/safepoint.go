@@ -1166,8 +1166,9 @@ func (t *thread) leaveBlocked() {
 // embedder's `recover` running, which is a dependency SP-4 does not have and cannot state.
 //
 // **And the next entry into the guest polls anyway**, which is what makes the omission safe rather than
-// merely convenient: an embedder that recovers and `Invoke`s again reaches `run` → `enterFrame`, whose
-// first statement is `st.t.poll()`, before one guest instruction executes. Same argument `enterCall`
+// merely convenient: an embedder that recovers and `Invoke`s again reaches `run` → `runFrame`, whose
+// frame loop's first statement is `st.t.poll()` (`enterFrame`'s first, until ADR 0162's F3), before one
+// guest instruction executes. Same argument `enterCall`
 // makes for not parking, one caller over.
 //
 // A nil thread or a nil world is a no-op, on `poll`'s ground.
@@ -1202,9 +1203,10 @@ func (t *thread) unmarkLocked() {
 // # Three things it deliberately does not do
 //
 // **It does not park.** `enterBlocked` parks, because a thread about to suspend must reach a safepoint
-// before it becomes unable to; a thread about to *run* is already covered — `run` calls `enterFrame`,
-// whose first statement is `st.t.poll()`, so a caller that arrives while a stop is in flight parks at
-// frame entry before executing one guest instruction. Adding a park here would fence twice for one edge
+// before it becomes unable to; a thread about to *run* is already covered — `run` reaches `runFrame`,
+// whose frame loop's first statement is `st.t.poll()` (`enterFrame`'s, until ADR 0162's F3), so a
+// caller that arrives while a stop is in flight parks at frame entry before executing one guest
+// instruction. Adding a park here would fence twice for one edge
 // and put a second release site on the `Invoke` path.
 //
 // **`enterCall` is not a release site at all, and the reason is the direction it moves the predicate.**

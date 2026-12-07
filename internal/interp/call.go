@@ -84,6 +84,19 @@ const (
 // It is deliberately **not** derived from `debug.SetMaxStack` or from probing SP: a ceiling that
 // varies by host makes the engine's verdict depend on where it runs, which is `maxFrameLocals`'
 // stated rule and the same one here.
+//
+// **Postscript, 2026-12-06 ([ADR 0162]'s F3, #1523): the host stack no longer sets the bound, and the
+// figure stays.** The paragraph above that says it does rests on `run` recursing per call. Since F3 a
+// wasm call is a record and a turn of `runFrame`'s frame loop, so wasm depth costs no Go stack
+// (`TestGoStackIsFlatInWasmDepth`). What 10000 bounds now is the memory the active chain holds: its
+// records, locals windows, labels and operands, all on the heap. Go cannot recover from heap exhaustion
+// either, so the counter is still the only way exhaustion becomes a verdict. The figure's other reasons
+// stand as written: the spec does not bound recursion at the reference's 256, a Go guest's call depth
+// routinely exceeds it, and a counter's verdict does not depend on the host. A tail call still consumes
+// none, because its record keeps its depth (`tailRec`). `TestCallStackExhaustionIsReportedNotCrashed`'s
+// postscript records how a deleted check now fails: by growing the heap, not the Go stack.
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 const callBudget = 10000
 
 // trapExhaustion is `assert_exhaustion`'s text — `eval.ml:1115`'s
@@ -118,24 +131,25 @@ const callBudget = 10000
 // about this string, for the reason above: the sentinel is the whole expectation.
 var trapExhaustion = &Trap{Reason: "call stack exhausted"}
 
-// call invokes a defined function: the `Invoke` arm of `eval.ml:1117-1129`, minus the host-function
-// case this phase has no linking for.
+// call is the `call` arm's call: the `Invoke` arm of `eval.ml:1117-1129`. It checks the budget, resolves the
+// callee, and either runs a host callee to completion or enters a wasm callee's frame on the stack (`pushCall`).
+// **It answers true when it entered one**, and the arm then continues `runFrame`'s frame loop, which runs the
+// callee's record; a host callee has returned by the time this does.
 //
-// # Why this recurses rather than pushing onto an explicit frame stack
+// # Why this recursed, and why it no longer does ([ADR 0162], F3)
 //
-// `run` calls this and this calls `run`, so a wasm frame is a Go frame. The explicit-stack
-// alternative — a `[]callFrame` in `run` with the dispatch loop switching frames — is what a
-// compiler-backed engine wants and is **the wrong shape for v0**, for the reason 0002 chose the
-// giant switch: the recursion costs nothing per *instruction*, and the flat form's win is paid at
-// every dispatch. `Invoke`'s own value-stack sizing is what makes the recursion cheap here — the
-// stack is shared across frames, so a call allocates nothing once a run has grown it: since ADR 0143
-// its control labels and numeric locals are on the shared stack beside its operands. This sentence
-// said *"a call allocates the locals and nothing else"*, and it was false twice over until then: the
-// labels were a `runFrame` local grown from nil by append, and the locals were a heap frame.
+// Until F3 (#1523), `run` called this and this called `run`, so a wasm frame was a Go frame. This doc's heading
+// read *"Why this recurses rather than pushing onto an explicit frame stack"*, and its argument was 0002's: the
+// recursion cost nothing per *instruction*, and the flat form's win would be paid at every dispatch. It also said
+// why the shape had an expiry: *"v2's stack switching (contract §7) needs the explicit form: a continuation cannot
+// be captured out of the Go stack."* §7 is the current phase, and the expiry arrived. A frame is now a record on the
+// stack, and one frame loop in `runFrame` runs every frame on it, around an instruction loop whose code is the code
+// it was, so the flat form is not paid at every dispatch, and the Go stack no longer grows with wasm call depth. A
+// call is `pushCall` and a turn of the frame loop, where it was four nested Go calls.
 //
-// It is stated rather than left implicit because v1's stack switching (contract §7) needs the
-// explicit form: a continuation cannot be captured out of the Go stack. So this shape has a known
-// expiry, and the expiry is a phase rather than a defect.
+// `Invoke`'s own value-stack sizing still makes a call cheap: the stack is shared across frames, so a call
+// allocates nothing once a run has grown it, its control labels and numeric locals being on the shared stack beside
+// its operands since ADR 0143, and its record beside them since ADR 0162.
 //
 // # The stack is shared and the operands are already on it
 //
@@ -145,25 +159,27 @@ var trapExhaustion = &Trap{Reason: "call stack exhausted"}
 // rather than a fresh stack per frame, and it is also the one place a wrong reading is invisible on
 // most vectors — a call taking zero arguments behaves identically either way, which is most calls
 // in the numeric corpus.
-func (in *Instance) call(idx uint32, st *stack, depth int) error {
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (in *Instance) call(idx uint32, st *stack, depth int) (entered bool, err error) {
 	if depth >= callBudget {
-		return trapExhaustion
+		return false, trapExhaustion
 	}
 	c, err := in.resolveCall(idx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if c.host != nil {
-		// The host arm builds no frame and costs no depth, so it is answered before `invoke` rather
+		// The host arm builds no frame and costs no depth, so it is answered before `pushCall` rather
 		// than inside it — see `funcTarget` for why the branch is here and at every sibling site. A
 		// canonical-ABI adapter (canon lower) takes the guest-adjacent `callAdapter` path; an embedder
 		// host function the blocking `callHost` one (§5 H-2 amended, ADR 0084).
-		if c.host.canon != nil {
-			return c.inst.callAdapter(c.host, st, depth)
-		}
-		return c.inst.callHost(c.host, st)
+		return false, c.runHost(st, depth)
 	}
-	return c.inst.invoke(c.fn, c.ft, st, depth)
+	if err := st.pushCall(c.inst, c.fn, c.ft, depth+1, recFrame); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // funcTarget is what a function index finally names once the import chain has been walked: either a
@@ -193,6 +209,18 @@ type funcTarget struct {
 	fn   *binary.Func
 	ft   *binary.FuncType
 	host *hostFunc
+}
+
+// runHost runs a host callee to completion for a call arm, as a Go call, which it always was ([ADR 0162]): a canon
+// lower's adapter (`callAdapter`), which may re-enter the guest on this stack through its realloc, or an embedder's
+// host function (`callHost`). t's host is non-nil.
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (t funcTarget) runHost(st *stack, depth int) error {
+	if t.host.canon != nil {
+		return t.inst.callAdapter(t.host, st, depth)
+	}
+	return t.inst.callHost(t.host, st)
 }
 
 // resolveCall is `call`'s half that answers *which function* — the index lookup, the import
@@ -272,62 +300,47 @@ func (in *Instance) importedFunc(idx uint32) (*Extern, error) {
 	return in.funcs[idx], nil
 }
 
-// invoke builds the callee's frame and runs it, the arguments coming off the shared stack.
+// invoke runs a wasm function to completion from Go code that is not a call arm, the arguments coming off the
+// shared stack: a spawned agent's entry (`runEntry`), the start function, and a canon lower's realloc
+// (`CanonCaller.Realloc`). It enters the callee's frame as a floor of the kind its caller says (`pushCall`), runs the
+// stack's driver from it (`execute`), and gives back what the floor took.
 //
-// Split from `call` because `call_indirect` reaches it by a different route — it has the function
-// and its type already, having resolved them through a table — and the frame-building half is
-// identical. Two callers, one place that knows how a frame is built.
+// **It was every wasm call's frame building until F3** ([ADR 0162], #1523), with `call`, `callIndirect` and `callRef`
+// for its callers and the trampoline `enterFrame` under it. A call arm now pushes the callee's record and continues
+// the frame loop, and the frame building it shared with this is `pushCall`. What is left here is a driver's floor:
+// the Go call that runs guest code until the frame it entered has ended, and the floor's give-back, which the frame
+// loop leaves to it (`popCall`).
 //
-// **Through `enterFrame` rather than `runFrame` directly, which is 0026's trampoline (#253).** A
-// callee that tail-calls returns a `*tailCall` sentinel instead of leaving results, and the loop
-// that consumes it belongs to whoever owns the frame — here and in `run`, the two entry points, and
-// nowhere else. The arity check below therefore still reads a *settled* stack: by the time
-// `enterFrame` returns without a sentinel, whichever function finally left the results left exactly
-// the results this call's `ft` declares, which is property 4's whole content (the declared results
-// stay the original frame's).
+// **The callee's results must be exactly its arity, and the check is here rather than at the boundary**, because a
+// call's results become the caller's operands: a callee leaving scratch behind would silently corrupt the caller's
+// stack, where at the boundary `Invoke` merely reports a mismatched count. A return's own `returnFrom` truncates, so
+// the case this catches is a body falling off its end with extra values — #9's arity question, arriving late. A
+// frame a call arm entered is checked the same way when it ends (`popCall`).
 //
-// **The callee's frame struct is the stack's for this depth and its numeric locals are a window of the
-// stack's region** ([ADR 0143]), so a warm call allocates neither: `newFrame`'s heap frame cost it four
-// allocations. Both are given back after `enterFrame` returns, whatever it returned, which is every way
-// the callee can end but a panic, and a panic ends the run (see `stack.ctrl`). A tail callee keeps its
-// heap frame: `tailFrom` builds it while the dying frame's window is the region's top.
+// **Two arrays, two deltas — checking only `st.num` reported every ref-typed result as missing, unconditionally.**
+// `table.get`/`ref.func`/`ref.null` had no arms until #7's opcode-arm stream reached them, so nothing before that
+// could call a function returning a funcref/externref through `call` or `call_indirect` and observe this:
+// `table_get.wast`'s `is_null-funcref` is `ref.is_null (call $f3 …)`, where `$f3` returns a `funcref` and left it
+// correctly on `st.refs` — but `len(st.num)-base` read `0` against a declared arity of `1` every time, regardless of
+// what actually happened on the ref side. Counting `ft.Results` by kind and checking each array against its own count
+// is what `#9`'s arity question actually asks; one array can be exactly right while the other is wrong, and a shared
+// counter cannot tell the two apart.
 //
-// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
-func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, depth int) error {
-	total, err := frameFits(fn, ft, st)
-	if err != nil {
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, depth int, kind recKind) error {
+	if err := st.pushCall(in, fn, ft, depth+1, kind); err != nil {
 		return err
 	}
-	locals := st.takeFrame()
-	num, mark := st.takeLocals(total)
-	initFrame(locals, num, ft.Params, fn)
-	popArgs(locals, ft, st)
-	// **The callee's results must be exactly its arity, and the check is here rather than at the
-	// boundary**, because a call's results become the caller's operands: a callee leaving scratch
-	// behind would silently corrupt the caller's stack, where at the boundary `Invoke` merely
-	// reports a mismatched count. `run`'s own `returnFrom` truncates on an explicit return, so the
-	// case this catches is a body falling off its end with extra values — #9's arity question,
-	// arriving late.
-	//
-	// **Two arrays, two deltas — checking only `st.num` reported every ref-typed result as
-	// missing, unconditionally.** `table.get`/`ref.func`/`ref.null` had no arms until #7's
-	// opcode-arm stream reached them, so nothing before that could call a function returning a
-	// funcref/externref through `call` or `call_indirect` (both funnel through here) and observe
-	// this: `table_get.wast`'s `is_null-funcref` is `ref.is_null (call $f3 …)`, where `$f3`
-	// returns a `funcref` and left it correctly on `st.refs` — but `len(st.num)-base` read `0`
-	// against a declared arity of `1` every time, regardless of what actually happened on the ref
-	// side. Counting `ft.Results` by kind and checking each array against its own count is what
-	// `#9`'s arity question actually asks; one array can be exactly right while the other is
-	// wrong, and a shared counter cannot tell the two apart.
-	numBase, refBase := len(st.num), len(st.refs)
-	wantNum, wantRef := countByArray(ft.Results)
-	err = in.enterFrame(fn, locals, st, wantNum, wantRef, depth+1)
-	st.locals = st.locals[:mark]
+	// The floor's record is popped by the time the driver returns, so what the check and the give-back need is read
+	// now. A tail call in the floor keeps all four (`tailRec`).
+	r := &st.recs[len(st.recs)-1]
+	locals, base, wantNum, wantRef := r.locals, r.base, r.results, r.refResults
+	err := st.execute()
 	st.giveFrame(locals)
 	if err != nil {
 		return err
 	}
-	if gotNum, gotRef := len(st.num)-numBase, len(st.refs)-refBase; gotNum != wantNum || gotRef != wantRef {
+	if gotNum, gotRef := len(st.num)-base.num, len(st.refs)-base.ref; gotNum != wantNum || gotRef != wantRef {
 		return fmt.Errorf("%w: a called function declares %d results (%d numeric, %d reference) "+
 			"and left %d numeric, %d reference values on the stack",
 			ErrEngineInvariant, len(ft.Results), wantNum, wantRef, gotNum, gotRef)
@@ -335,31 +348,38 @@ func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, dept
 	return nil
 }
 
-// buildFrame pops the callee's arguments off the shared stack into a fresh heap frame — everything
-// a tail call does *before* entering, and nothing after.
+// pushCall enters a callee's frame on the stack: **the one place a frame is built** ([ADR 0162]; ADR 0026's property
+// 2), for a call arm (`call`, `callIndirect`, `callRef`, with `recFrame`) and for a driver's floor (`invoke`). It
+// checks the frame fits (`frameFits`), takes the callee's frame struct and its window of the locals region
+// (`takeFrame`, `takeLocals`, ADR 0143), initializes the frame and pops the arguments into it (`initFrame`,
+// `popArgs`), makes room for its labels at the label top the call arm set (`roomForLabels`), and pushes its record:
+// at pc 0, with an empty view at that top, a base captured after the arguments were popped, which is where
+// `runFrame` captured it while calls recursed, and the callee's declared results. A refusal leaves the stack as it
+// was. A tail call's rebuild goes through the same helpers (`tailRec`).
 //
-// **Split from entry for 0026's second property (#253): a tail call builds the callee's frame
-// exactly the way a plain call does, and its two halves are the loops `invoke` runs rather than a
-// second copy of them.** The reference gets the sharing for free — `eval.ml:282-305` steps the
-// plain opcode and re-tags the resulting `Invoke`, so `:1069`'s `take n vs0` runs once in the
-// source — and a second copy here would be grave #105's shape a third time, this time with the v128
-// two-slot conversion and grave #246's null fill as the facts to re-derive wrongly. What differs is
-// only where the frame lives: `invoke`'s is its local over a window of the stack's locals region
-// (ADR 0143), and this one is on the heap, because `tailFrom` builds it while the dying frame's
-// window is still the region's top and the frame outlives the `runFrame` that builds it.
+// No frame runs here: the caller continues the frame loop, or runs the driver, and the frame loop reads the record.
 //
-// No receiver, `funcRefTarget`'s reason: building a frame reads the callee's own `fn`/`ft` and the
-// shared stack, and touches no instance state at all. The *entering* is what needs an owner, and
-// keeping that distinction in the signatures is what makes a cross-instance tail call hard to spell
-// wrongly (`enterFrame`, tailcall.go).
-func buildFrame(fn *binary.Func, ft *binary.FuncType, st *stack) (*frame, error) {
-	total, err := frameFits(fn, ft, st)
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (s *stack) pushCall(owner *Instance, fn *binary.Func, ft *binary.FuncType, depth int, kind recKind) error {
+	total, err := frameFits(fn, ft, s)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	locals := newFrame(total, ft.Params, fn)
-	popArgs(locals, ft, st)
-	return locals, nil
+	locals := s.takeFrame()
+	num, mark := s.takeLocals(total)
+	initFrame(locals, num, ft.Params, fn)
+	popArgs(locals, ft, s)
+	results, refResults := countByArray(ft.Results)
+	ends := owner.frameEnds(fn)
+	top := s.ctrlTop
+	s.roomForLabels(top)
+	r := s.nextRec()
+	r.pc, r.results, r.refResults, r.depth, r.mark, r.kind = 0, results, refResults, depth, mark, kind
+	r.base = frameBase{num: len(s.num), ref: len(s.refs), ctrl: top}
+	r.ctrl = s.ctrl[top:top]
+	r.ends = ends
+	r.owner, r.fn, r.locals = owner, fn, locals
+	return nil
 }
 
 // frameFits checks a callee's frame can be built from the shared stack — the frame ceiling, and both
@@ -392,8 +412,8 @@ func frameFits(fn *binary.Func, ft *binary.FuncType, st *stack) (uint64, error) 
 }
 
 // popArgs pops a callee's arguments off the shared stack into its frame, which `initFrame` has just
-// made: the half of building a frame that `invoke` and `buildFrame` share once `frameFits` has
-// passed.
+// made: the half of building a frame that `pushCall` and a tail call's rebuild (`tailRec`) share once
+// `frameFits` has passed, as `invoke` and `buildFrame` did until ADR 0162's F3.
 func popArgs(locals *frame, ft *binary.FuncType, st *stack) {
 	// **The parameters come off the stack in reverse and land in declaration order**, which is
 	// `eval.ml:1126`'s `List.(rev (map Option.some args) @ map default_value ts)`: `args` is
@@ -631,24 +651,26 @@ func funcRefTarget(r ref, site string) (funcTarget, error) {
 // among them is through GC's `sub` declarations. So this is right on the default board and is a
 // declared shortfall in the all-gates-on lane — stated rather than left for a reader to discover,
 // per *unreachability is a grave only when it's silent*.
-func (in *Instance) callIndirect(ins binary.Instr, st *stack, depth int) error {
+//
+// It answers as `call` does: true when it entered a wasm callee's frame, for the arm to continue the frame loop.
+func (in *Instance) callIndirect(ins binary.Instr, st *stack, depth int) (entered bool, err error) {
 	t, ft, err := in.resolveCallIndirect(ins, st)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if t.host != nil {
 		// The host arm builds no frame and costs no depth — answered before the budget check, as
 		// `call`'s own host arm is (ADR 0069's dispatch seam, now reached indirectly too). A
 		// canonical-ABI adapter reached through the `$imports` trampoline takes `callAdapter`.
-		if t.host.canon != nil {
-			return t.inst.callAdapter(t.host, st, depth)
-		}
-		return t.inst.callHost(t.host, st)
+		return false, t.runHost(st, depth)
 	}
 	if depth >= callBudget {
-		return trapExhaustion
+		return false, trapExhaustion
 	}
-	return t.inst.invoke(t.fn, ft, st, depth)
+	if err := st.pushCall(t.inst, t.fn, ft, depth+1, recFrame); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // resolveCallIndirect is `callIndirect`'s half that answers *which function* — the table read, the
@@ -832,21 +854,23 @@ func funcTypesMatch(a, b *binary.FuncType) bool {
 // `assert_invalid`, and **zero** are `assert_trap`. So the corpus itself says the check belongs to
 // the validator, and an engine that trapped here would be answering a question the suite asks only
 // of #9.
-func (in *Instance) callRef(st *stack, depth int) error {
+//
+// It answers as `call` does: true when it entered a wasm callee's frame, for the arm to continue the frame loop.
+func (in *Instance) callRef(st *stack, depth int) (entered bool, err error) {
 	t, ft, err := resolveCallRef(st)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if t.host != nil {
-		if t.host.canon != nil {
-			return t.inst.callAdapter(t.host, st, depth)
-		}
-		return t.inst.callHost(t.host, st)
+		return false, t.runHost(st, depth)
 	}
 	if depth >= callBudget {
-		return trapExhaustion
+		return false, trapExhaustion
 	}
-	return t.inst.invoke(t.fn, ft, st, depth)
+	if err := st.pushCall(t.inst, t.fn, ft, depth+1, recFrame); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // resolveCallRef is `callRef`'s half that answers *which function* — pop the operand, trap on null,

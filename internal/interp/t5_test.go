@@ -602,7 +602,8 @@ func TestStopAfterCloseIsRefused(t *testing.T) {
 // **Before [ADR 0071] this call ran the guest.** `beginHostCall` was the only site that knew the instance was
 // closed, so a module without a host import ran to completion on a torn-down instance, and one with a host
 // import ran until it reached the import. Row 4 makes the difference observable — `Close` marks `in.host`
-// terminal like anything else, so the call is now ended at `enterFrame`'s poll — and `ErrTerminated` is the
+// terminal like anything else, so the call is now ended at the frame loop's head poll (`enterFrame`'s until
+// ADR 0162's F3) — and `ErrTerminated` is the
 // wrong word for it: nothing was terminated, the call never started.
 //
 // The guest word is read afterwards to say that nothing *ran*, which is the half a refusal can pass without:

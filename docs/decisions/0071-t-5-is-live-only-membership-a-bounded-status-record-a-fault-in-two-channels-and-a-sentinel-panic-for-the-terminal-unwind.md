@@ -71,7 +71,8 @@ Fact 4 is the hazard the ruling calls *"the hazard `Close` exists to remove"*.
 ### The terminal unwind is a sentinel panic, not an error return through the poll
 
 A thread executing guest code is ended by making its next safepoint terminal. The safepoint is
-`internal/interp/safepoint.go:thread.poll`, reached from `internal/interp/tailcall.go:enterFrame` and from
+`internal/interp/safepoint.go:thread.poll`, reached from the frame loop's head in `internal/interp/exec.go:runFrame`
+(re-pointed 2026-12-06: this named `enterFrame` in `tailcall.go`, whose poll ADR 0162's F3 moved there) and from
 fourteen back-edge sites in `internal/interp/exec.go:Instance.run`. Two ways to get a termination out of
 there:
 

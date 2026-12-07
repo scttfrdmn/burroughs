@@ -16,7 +16,8 @@ gates that: it needs no threads proposal, no `shared` flag and no `Spawn` to exi
 `TestAtomicRmwIsNotObservablyTornAcrossThreads` already does it. So a `global.set` on one thread races a
 `global.get` on another, reaching the same `*global` through `globalFor`. Both arms dispatch inside
 `get`/`set` rather than at the opcode
-([`internal/interp/exec.go:Instance.runFrame`](../../internal/interp/exec.go), the `0x23`/`0x24` arms),
+([`internal/interp/exec.go:runFrame`](../../internal/interp/exec.go), the `0x23`/`0x24` arms; re-pointed 2026-12-06
+from the method form, since ADR 0162's F3 made `runFrame` a function of the stack),
 so there is exactly one path per shape and no fast path around it — checked, because a
 benchmark measuring a mechanism nothing calls would print a null and read as a free mechanism.
 

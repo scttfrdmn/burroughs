@@ -856,7 +856,7 @@ const minArgRegion = 8
 // array and copies nothing, since a live window stays in whichever array was current when it was taken. A `Value`
 // holds no pointer, so a window left in an old array keeps nothing alive. `hostArgsInto` writes every value in it.
 //
-// **A panic through the call skips the give-back**, as it skips `enterFrame`'s, and for ADR 0143's reason that is
+// **A panic through the call skips the give-back**, as it skips a frame's (`popCall`), and for ADR 0143's reason that is
 // sound: every `recover` on a non-test path ends the run whose stack it unwound, so the stack is never run again.
 //
 // NEUTER, run (2026-11-30, darwin/arm64): lend every window from the bottom of the region, and
@@ -1033,10 +1033,17 @@ func (c *CanonCaller) Realloc(origPtr, origSize, align, newSize uint32) (uint32,
 	// internal/component's TestP3SysMatchesWasmtime traps out of bounds after its first get-random-bytes,
 	// and TestReallocRunsWithItsOwnContext reads 0xdead << 16 | 12345 where wasmtime reads 12345 << 16 | 0.
 	// Removing the zeroing alone, or the restore alone, fails the second as well.
+	//
+	// **The realloc runs a nested driver whose floor is a barrier record** (ADR 0162, `recBarrier`): it runs
+	// under a host call, so its records sit above the adapter's caller's with this function's Go frames between
+	// them, and its driver ends at the barrier, popping them before this returns. Since F3 (#1523) the kind is a
+	// parameter of the push. Until then it was said through a stack field, `floorKind`, which the push cleared and
+	// this cleared too, so an invoke that refused before its push left no kind for the stack's next one: a
+	// parameter leaves nothing to clear.
 	saved := c.st.ctxSlots
 	c.st.ctxSlots = [2]uint32{}
 	c.st.mayNotLeave++
-	err = target.inst.invoke(target.fn, ft, c.st, c.depth)
+	err = target.inst.invoke(target.fn, ft, c.st, c.depth, recBarrier)
 	c.st.mayNotLeave--
 	c.st.ctxSlots = saved
 	if err != nil {

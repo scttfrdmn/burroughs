@@ -200,3 +200,14 @@ Every p-value is 0.000, at n=10.
 ## Rollback
 
 Revert the implementation commits: `runFrame`'s `ctrl` returns to a local grown from nil, `invoke` to `buildFrame`, and `enterFrame`'s `errors.As` ahead of its nil test. Nothing outside `internal/interp` reads the label array, the locals region or the frame pool.
+
+## Postscript, 2026-12-06 — the frame owner is where a frame's record is popped, and a tail callee takes the dying frame's place
+
+[ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)'s F3 ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523)) makes each wasm frame a record on its stack, run by one frame loop (`internal/interp/exec.go:runFrame`), so a wasm call no longer nests a Go call. Where the stores live, and that a warm call allocates none of them, are unchanged. What moved:
+
+- **The frame owner is where a frame's record is popped**: `internal/interp/value.go:stack.popCall` when a frame returns, and `internal/interp/tailcall.go:stack.unwind` when an error unwinds it. Each puts the label top back to the frame's base, truncates the locals region to its mark, and gives back its frame struct, which is what `enterFrame` and `invoke` did between them. The *Every way a frame ends* list keeps its six entries, and the *How each case is held* table its rows, with that one owner in place of the two.
+- **A tail call's callee takes the dying frame's place.** *What still builds a heap frame* says the callee's frame *"cannot take the dying frame's place without moving it"*, since it was built while the dying frame's window was still the region's top. That was because `invoke`, two Go frames up, owned the window's release. The tail arm now owns both the release and the take (`internal/interp/tailcall.go:stack.tailRec`): it releases the dying frame's window, takes the callee's at the same mark and re-initializes the same frame struct, so a tail call allocates what a warm call does. `buildFrame`, the heap frame and the `*tailCall` sentinel are gone, and with the sentinel the frame owner's sentinel check and its `errors.As`.
+- **The boundary frame** in `invokeIndex` is still built per `Invoke`, and is still that run's root.
+- **A frame's view of its labels while its callee runs is in its record**, saved at the call (`internal/interp/value.go:stack.callFrom` for `call`, `call_indirect` and `call_ref`, and `internal/interp/value.go:stack.publishCall` for a `return_call` to a host function; re-pointed 2026-12-07, when the three call arms' save moved into `callFrom` with the label top's raise), and the frame loop reads it back when the callee returns. It is the same view, held across the call by the record rather than by a Go local of a suspended `runFrame`.
+
+What this record decided is unchanged, and the text above is left as written.

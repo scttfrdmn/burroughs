@@ -20,7 +20,8 @@
 //
 //   - `Empty` — one `Invoke` of `(func (export "nop"))`: no parameters, no results, no locals, an empty
 //     body. **This is the sensitive arm.** What it times is export lookup, the stack and frame setup,
-//     `run`'s `enterFrame` and its safepoint poll, the `end`, and — after 0067 — `enterCall` and
+//     `run`'s root record and its driver (`enterFrame` until ADR 0162's F3), the frame loop's head
+//     poll, the `end`, and — after 0067 — `enterCall` and
 //     `leaveCall`. The two new pairs are the largest share of a row they will ever be anywhere in this
 //     engine, which is the point and also the caveat: **this row is an upper bound on 0067's cost, not a
 //     typical one.** A workload that runs a thousand guest operations per call dilutes the same two pairs

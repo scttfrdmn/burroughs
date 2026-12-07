@@ -317,6 +317,12 @@ type stack struct {
 	// component package allocate on first use without a second flag.
 	cmThreadIdx uint32
 
+	// Two fields of ADR 0162's slices stood here, in the padding after cmThreadIdx, and went with F3 (#1523):
+	// `floorKind`, the kind a driver said for the next record pushed, a field rather than a parameter because
+	// a parameter was a register argument on the recursive call path; and `unwound`, the verdict a frame's
+	// driver left for its caller's call arm while calls recursed. With no recursive call path, the kind is a
+	// parameter of the push (`stack.pushCall`), and the driver resumes a frame a catch takes itself.
+
 	// mayNotLeave counts how deep this stack is inside a `cabi_realloc` call (#990): the reference's
 	// `may_leave = False`, which `LiftLowerContext.reallocate` sets around the call, and which every canon
 	// built-in but five, and every `canon_lower`, trap on. Raised by `CanonCaller.Realloc` and by
@@ -346,8 +352,9 @@ type stack struct {
 	// append, and a Go function's entry is a nest of blocks: R1 (#1423) measured that append as 92% of a
 	// warm Go request's bytes. From the array, a run grows it on its first descent and reuses it after.
 	//
-	// **ctrlTop is set by a caller before each call and put back by `enterFrame` after every `runFrame`
-	// return.** A frame unwound by a panic skips the put-back, and the stack is then never run again: every
+	// **ctrlTop is set by a call arm before each call and put back where the frame ends** (`popCall`, and
+	// `stack.unwind` for an error), which until ADR 0162's F3 was `enterFrame`, after every `runFrame`
+	// return. A frame unwound by a panic skips the put-back, and the stack is then never run again: every
 	// `recover` on a non-test path ends the run whose stack it unwound. A `recover` that resumed guest code
 	// on this stack, or a pool that reused stacks, would have to restore it first.
 	//
@@ -378,6 +385,64 @@ type stack struct {
 	// argRegion is the region a scoped canon binding's arguments are lent from (`lendArgs`, `giveArgs`): its length
 	// is the top, and a window is given back when its call returns.
 	argRegion []Value
+
+	// The fields below are ADR 0162's, a frame's position on its stack, and they are last for the reason ADR 0143's
+	// are.
+
+	// recs is the record of every wasm frame on this stack, the oldest first ([ADR 0162], `callRec`). Its length is
+	// the top. **Since F3 (#1523) it is where the frames are**: `runFrame`'s frame loop runs the top record, a call
+	// pushes one (`pushCall`), a return pops one (`popCall`), and a tail call rebuilds the top one in place
+	// (`tailRec`). The first record a driver pushes is its floor (`recKind`). A panic skips the pops as it skips
+	// `ctrlTop`'s put-back, and for `ctrlTop`'s reason that needs no repair: every `recover` on a non-test path ends
+	// the run whose stack it unwound. Nothing resets the stores above between runs either, since each `stack`
+	// literal outside the tests makes a stack for the run it starts, and a pool that reused stacks would have to
+	// empty this first. The array is reached by index, grows by doubling (`growRecs`) and is held for the stack's
+	// life, as the stores above are. A root's first array is its root block's (`rootBlock`), which is why `stack`
+	// has no record storage of its own.
+	//
+	// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+	recs []callRec
+}
+
+// rootBlock is a root's first label array, its record and its frame struct, as one allocation: what a stack's root
+// needs before it makes a call, at the cost the label array alone had before records (#1521).
+//
+// **One allocation, because an `Invoke`'s cost is its bytes.** A stack is made per `Invoke`, and the root's record
+// and frame struct have to be on the heap with it, since a record is reached through the stack and holds its frame's
+// pointer. F3's first build (aeb59613) held them in the stack as `recRoot` and `frameRoot`. That took the stack from
+// 296 B to 584 B and from Go's 320 B size class to its 640 B class, and `invokebench`'s `Empty` read +10.73% on
+// janus.local. Base's stack padded to those 584 B with pointer words read +10.59% (task 331), and padded to 512 B,
+// the largest size class without a malloc header, read +7.38% (task 332). So the cost was the bytes an `Invoke`
+// allocates, not the code that runs it or the header. This block puts the 264 B in the slack of the allocation the
+// root's label array already made. 14 labels with the record and the frame struct are 1272 B, inside the 1280 B
+// class that base's label array took, and the stack is back to its own 320 B class
+// (`TestAnInvokeAllocatesInBasesSizeClasses`).
+//
+// **The block's labels are minLabels, and minLabels is 14 for that.** A frame is guaranteed minLabels of room above
+// its top when it enters, so the root's array has to hold minLabels or its first `roomForLabels` would replace it.
+// It was 16. Two labels fewer of entry room is a new label array at a call two labels sooner, and the array a call
+// takes is still twice the last.
+//
+// A block is taken where a stack's root is pushed (`takeRoot`): the boundary (`invokeIndex`), a constant expression
+// (`runConst`), the start function and a spawned agent's entry (`runEntry`). A stack with no block, which only a
+// test makes, takes a record array of minRecs at its first push, as any full array grows. The record leaves the
+// block at the root's first call, when the record array grows and copies it. The frame struct is the root's for
+// its run, and the labels are its until a frame enters without room above them.
+type rootBlock struct {
+	labels [minLabels]label
+	rec    [1]callRec
+	frame  frame
+}
+
+// takeRoot gives a stack about to push its root a new root block (`rootBlock`), installed as its label array and
+// its record array. Its frame struct is the caller's to fill if its root uses it, which only the boundary does,
+// since a constant expression has no frame, and the start function and a spawned agent's entry take theirs from the
+// stack's pool (`invoke`).
+func (s *stack) takeRoot() *rootBlock {
+	b := new(rootBlock)
+	s.ctrl = b.labels[:0]
+	s.recs = b.rec[:0]
+	return b
 }
 
 // frame is a call's local-variable storage: 0002's parallel-array split applied to *locals*
@@ -427,8 +492,10 @@ type frame struct {
 }
 
 // newFrame allocates a call frame sized for total locals on the heap: the boundary frame
-// `invokeIndex` builds before its stack exists, and a tail callee's (`buildFrame`). Every other
-// frame is `invoke`'s local over a window of its stack's locals region ([ADR 0143], `takeLocals`),
+// `invokeIndex` builds before its stack exists, which it then copies into its stack's root block
+// (`rootBlock`). A tail callee's was one too until ADR 0162's F3 (`buildFrame`); it now takes
+// the dying frame's struct and place (`tailRec`). Every other frame is a struct from the stack's
+// frame pool (`takeFrame`) over a window of its stack's locals region ([ADR 0143], `takeLocals`),
 // and both are filled by initFrame.
 //
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
@@ -599,6 +666,11 @@ func (s *stack) takeLocals(total uint64) (num []uint64, mark int) {
 // found janus's hot loop priced by where those frames land. From the heap, the frame is where `newFrame` put it, and a run
 // allocates one per depth it reaches.
 //
+// **Since ADR 0162's F3 (#1523) the choice is no longer open.** A wasm call is not a Go call, and the frame's record holds
+// its pointer (`callRec.locals`), so a frame on a Go stack would escape to the heap at every call. The boundary's frame,
+// which `invokeIndex` builds, did escape in F3's first build, one allocation an `Invoke` more. So it is copied into the
+// heap with its stack, now into its root block (`rootBlock`).
+//
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
 func (s *stack) takeFrame() *frame {
 	// NEUTER, run (2026-11-29, darwin/arm64): a new(frame) on every call, and TestAWarmCallAllocatesNoLabelsOrLocals
@@ -618,6 +690,206 @@ func (s *stack) giveFrame(f *frame) {
 	if f.refs != nil {
 		f.refs, f.isRef = nil, nil
 	}
+}
+
+// callRec is one wasm frame on its stack ([ADR 0162]): what `runFrame` held in Go locals and parameters while a wasm
+// call was a Go call. **Since F3 (#1523) it is the frame**: `runFrame`'s frame loop reads the top record into Go locals
+// at the head of each turn and runs it, a call pushes the callee's (`pushCall`), a return pops it (`popCall`) and the
+// loop runs the caller's again from where its record says, and a tail call rebuilds it in place (`tailRec`). A walk
+// of the records at a §3 stop names every frame (F1), and a catch across frames reads the caller's (F2, `stack.unwind`).
+//
+// **The record is written at a call, a return, a tail call and a catch, and never per instruction.** Of the frame's
+// state, only `pc` and `ctrl` are assigned inside the instruction loop, and those are Go locals of it: ADR 0143's
+// constraint, that nothing the loop reads per instruction is reached through `st` or the record. The head loads only
+// the fields an instruction reads. `base`, `results`, `refResults` and `depth` are read from the record on the call
+// and return paths that use them (`returnCall`, `callFrom`); `runFrame`'s section on its head lists every site.
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+type callRec struct {
+	// owner is the frame's receiver, the instance whose module fn belongs to. A call or a tail call can cross
+	// instances, so it is not the caller's.
+	owner *Instance
+	// fn is the function the frame runs. A tail call replaces it (and owner) and keeps the record.
+	fn *binary.Func
+	// locals is the frame's local storage, from the stack's frame pool (`takeFrame`) for a frame `pushCall` built,
+	// or the boundary's own for a root `run` entered. A tail call re-initializes the same struct for its callee.
+	locals *frame
+	// ends is fn's end table (`frameEnds`), read once where the frame is entered rather than at every turn.
+	ends endTable
+	// ctrl is the frame's label view: empty at its entry, at the label top its caller set (`base.ctrl`), and as of
+	// its last call after that, or as a catch in it left it. **It is the view an exception a callee throws is matched
+	// against** (`stack.unwind`), so the handlers a catch across frames sees are the ones the call arm published, and
+	// no others; and it is the view the frame loop resumes the frame with, so a caller's labels after a call are the
+	// ones it had.
+	ctrl []label
+	// base is the height of both operand stacks and the label top at the frame's entry, after its arguments were
+	// popped: what a return truncates to, and what `popCall`'s arity check measures from. It is grave #251's fix,
+	// which every `returnFrom` truncates to; see returnFrom for the defect and for why `branch` never had it.
+	//
+	// **Captured by the push after the frame's arguments were popped** (`pushCall`, and `run` for a root), which is
+	// where `runFrame` captured it at its entry until F3: the entry height already *is* the base, so there is nothing
+	// for a caller to compute and nothing for a caller to get wrong. A tail call keeps it (`tailRec`), as 0026's
+	// trampoline kept it by re-capturing the same height. `base.ctrl` is the stack's label top at the push, for the
+	// same reason (ADR 0143): a caller set it to the top of its own labels before the call, so this frame's labels
+	// start there. It is read on a return (`returnCall`, `popCall`) and a call (`callFrom`), and the frame loop does
+	// not load it at its head (`runFrame`); this paragraph and the neuter below sat at that load until it went.
+	//
+	// NEUTER, run (2026-11-29, darwin/arm64): ctrl: 0, so every frame's view starts at the array's bottom, and
+	// TestACallerAndItsCalleeInOneLabelArrayKeepTheirOwnLabels reads 1015 for 3015 while the board stays green: a
+	// callee overwrites its caller only when both views are in one array, and no vector has that shape.
+	base frameBase
+	// pc is where the frame resumes: its last call's pc+1, 0 at its entry, or the branch target of a catch that
+	// caught a callee's exception in it (`stack.unwind`). **A back-edge poll does not publish it** (ADR 0162), so at a
+	// stop the running frame's record names its last call, its last catch or its entry, and every record below it is
+	// exact: each of those frames is suspended at its last call.
+	pc int
+	// results and refResults are the frame's declared result arities, by array: the original frame's, which a tail
+	// call keeps (ADR 0026, property 4).
+	results, refResults int
+	// depth is the frame's call depth, what `callBudget` bounds. A tail call keeps it.
+	depth int
+	// mark is the locals region's length below the frame's window (`takeLocals`), which the region is truncated back
+	// to when the frame ends.
+	mark int
+	kind recKind
+}
+
+// recKind is why a record is on its stack. A frame a call entered, or the floor of a driver: a Go call that runs
+// guest code, from the host or from host code under a frame. **A floor ends its driver**: when the frame loop pops
+// one (`popCall`), or an unwind reaches one (`stack.unwind`), `runFrame` returns to the driver, and the Go code that
+// pushed the floor gives back what it took for it (`invoke`, `run`).
+type recKind uint8
+
+// The kinds start at 1, so a record that no push wrote reads as no kind rather than as a frame.
+const (
+	// recFrame is a frame a call arm entered, through `call`, `callIndirect` or `callRef`. Every record above a
+	// floor is one.
+	recFrame recKind = iota + 1
+	// recRoot is a stack's first driver: the boundary and a constant expression (`run`), a spawned agent's entry
+	// (`runEntry`) and the start function.
+	recRoot
+	// recBarrier is a driver nested on a stack that may already hold frames: a canon lower's realloc
+	// (`CanonCaller.Realloc`), the one path that re-enters guest code from host code on the caller's stack. Its
+	// records sit above the adapter's caller's, with a host function's Go frames between them. The realloc is
+	// not always under the adapter that was handed the caller: an async lower's result store calls it through
+	// that caller later, possibly on another goroutine, so a barrier can sit above a frame suspended in a
+	// different host call.
+	recBarrier
+)
+
+// minRecs is the first record array a stack takes past its root block's one record (`rootBlock`), in records:
+// enough for a run that makes a few calls, doubling from there. It was as many as minLabels until minLabels became
+// the root block's label count.
+const minRecs = 16
+
+// nextRec is the slot for a record being pushed, the new top: the array grows first if it is full (`growRecs`). The
+// caller writes the whole record, before anything else can push.
+func (s *stack) nextRec() *callRec {
+	n := len(s.recs)
+	if n == cap(s.recs) {
+		s.growRecs()
+	}
+	s.recs = s.recs[:n+1]
+	return &s.recs[n]
+}
+
+// growRecs makes room for one more record, for a push (`nextRec`): an array of minRecs past the root block's one
+// record (`rootBlock`), then twice the last. A stack with no root block, which only a test makes, takes minRecs at
+// its first push.
+//
+// **The records are copied into the new array, which the locals region and the label array never do.** A frame
+// holds its own window and its own view, so those stores can leave the frames below in the old array. Nothing
+// holds a record: it is reached by its index in `s.recs`, never by a pointer kept across a push, since a push can
+// move the array and a kept pointer would then be a stale view of it (ADR 0143's option 5). So the array is the
+// records, and growing it copies them.
+func (s *stack) growRecs() {
+	n := make([]callRec, len(s.recs), max(2*cap(s.recs), minRecs))
+	copy(n, s.recs)
+	s.recs = n
+}
+
+// popCall ends the frame at the top of the stack when it returns: **the one place a frame a call entered ends**
+// ([ADR 0162]), which is ADR 0143's frame owner moved out of `invoke`. It puts the label top back to the frame's
+// base, truncates the locals region to the frame's mark, gives back its frame struct, pops its record, and checks
+// that the frame left exactly its declared results above its base, which is `invoke`'s check as it was.
+//
+// It answers whether the frame loop goes on: true when a frame a call entered returned, so the caller's record is the
+// top and runs again; false when the record was its driver's floor, and then err is nil, or when the arity check
+// failed, and then the error is the caller's, as `invoke`'s was its caller's call arm's.
+//
+// **A floor's frame struct and its results are its driver's**, so a floor is only popped here, with the label top
+// and the locals region put back as for any frame. `invoke` gives back the struct it took and checks the results
+// against its own call, and a root `run` entered has a struct its caller built and checks its results at the
+// boundary (`invokeIndex`'s check, with its own text).
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+func (s *stack) popCall() (again bool, err error) {
+	n := len(s.recs) - 1
+	r := &s.recs[n]
+	s.ctrlTop = r.base.ctrl
+	s.locals = s.locals[:r.mark]
+	s.recs = s.recs[:n]
+	if r.kind != recFrame {
+		return false, nil
+	}
+	s.giveFrame(r.locals)
+	if gotNum, gotRef := len(s.num)-r.base.num, len(s.refs)-r.base.ref; gotNum != r.results || gotRef != r.refResults {
+		return false, fmt.Errorf("%w: a called function declares %d numeric and %d reference results "+
+			"and left %d numeric, %d reference values on the stack",
+			ErrEngineInvariant, r.results, r.refResults, gotNum, gotRef)
+	}
+	return true, nil
+}
+
+// returnCall is a return from the frame at the top of the stack: `returnFrom` against the frame's base and declared
+// results, then the frame's end (`popCall`). It answers as `popCall` does, and false with returnFrom's error.
+//
+// **It reads `base`, `results` and `refResults` from the record**, since a return is a per-call path and the frame
+// loop does not hold them in Go locals (`runFrame`'s section on its head: ADR 0143's constraint governs what an
+// instruction reads, and a return is not one). In F3's first build the frame loop read them at its head and passed
+// them here, as it had passed them to `returnFrom` when they were its parameters, and the driver's catch passed the
+// record's own (`stack.unwind`).
+func (s *stack) returnCall() (again bool, err error) {
+	r := &s.recs[len(s.recs)-1]
+	if err := returnFrom(s, r.base, r.results, r.refResults); err != nil {
+		return false, err
+	}
+	return s.popCall()
+}
+
+// publishCall writes the call a frame is about to make into its own record, the top one: the frame resumes at
+// pc+1, the instruction after the call, and its labels are ctrl. Every call arm in `runFrame` does this before the
+// call (through `callFrom` for the three that can enter guest code), host callees included, since a host call is
+// where a frame is suspended at a stop that a blocked caller satisfies (contract §3 SP-2). It is a store at a call
+// and never at an instruction: `runFrame` reads `pc` and `ctrl` only from its locals (ADR 0143's constraint).
+//
+// **Since F3 it is also how a caller resumes**: the frame loop reads the caller's record back when its callee
+// returns, so the pc and view published here are where it goes on. And the view published here is the one a wasm
+// callee's exception is matched against (`stack.unwind`, since F2). A host callee's error reaches the arm itself
+// and is matched there, against the local view.
+//
+// The top record is the frame's because every record a callee pushes is popped before the frame's instruction
+// loop runs again, whatever the callee returned. Only a panic skips that, and a panic ends the run.
+func (s *stack) publishCall(pc int, ctrl []label) {
+	r := &s.recs[len(s.recs)-1]
+	r.pc, r.ctrl = pc+1, ctrl
+}
+
+// callFrom is a call arm's half of a call that can run guest code (`call`, `call_indirect` and `call_ref`). It
+// raises the stack's label top to the top of the calling frame's labels (ADR 0143; opCall's arm says why), publishes
+// the call into the frame's record as `publishCall` does, and answers the frame's depth for the callee's budget
+// check (`callBudget`).
+//
+// **It reads `base.ctrl` and `depth` from the record**, the top one, which is the calling frame's for
+// `publishCall`'s reason. A call is a per-call path, so these reads are not the per-instruction reads ADR 0143's
+// constraint forbids, and the frame loop holds neither in a Go local (`runFrame`'s section on its head). A
+// `return_call` to a host function publishes with `publishCall` alone: its frame is ending, so it has no labels to
+// keep above a callee's and no depth to charge.
+func (s *stack) callFrom(pc int, ctrl []label) (depth int) {
+	r := &s.recs[len(s.recs)-1]
+	s.ctrlTop = r.base.ctrl + len(ctrl)
+	r.pc, r.ctrl = pc+1, ctrl
+	return r.depth
 }
 
 // getLocal, setLocal, and teeLocal read/write local index idx, dispatching on the frame's own

@@ -407,17 +407,21 @@ func (in *Instance) build() *Trap {
 	// default lane and 11 with every gate on, and the bill in `internal/validate/start_test.go` names
 	// them (mutation M6).
 	//
-	// **`in.call` rather than `in.invokeIndex`, because the reference's `run_start` is literally
-	// `[Call x]`** (`eval.ml:1294-1296`): a wasm call inside the instance's own config, not a host
-	// boundary crossing. The two differ where it is observable — `invokeIndex` applies the boundary's
-	// argument and frame-ceiling checks and would report a missing export by name — and the import
-	// crossing this needs (`start.wast:94` is `(start $print)` on an *imported* function) is
-	// `resolveCall`'s, which `call` already goes through.
+	// **A call's resolution rather than `in.invokeIndex`, because the reference's `run_start` is
+	// literally `[Call x]`** (`eval.ml:1294-1296`): a wasm call inside the instance's own config, not a
+	// host boundary crossing. The two differ where it is observable — `invokeIndex` applies the
+	// boundary's argument and frame-ceiling checks and would report a missing export by name — and the
+	// import crossing this needs (`start.wast:94` is `(start $print)` on an *imported* function) is
+	// `resolveCall`'s. Until F3 (ADR 0162, #1523) this was `in.call`, which entered a wasm callee
+	// through `invoke`; since F3 `call` only pushes the callee for a frame loop that is already running,
+	// so the start function runs `call`'s two halves itself: a host callee through `runHost`, and a wasm
+	// one through `invoke`, whose driver runs it with its frame as the stack's root (`recRoot`).
 	//
 	// Depth 0, so the start function gets a full exhaustion budget minus its own frame. That is one
 	// frame less than a boundary `Invoke` grants and it is the reference's shape rather than a
 	// rounding: `Call x` is an administrative instruction at the top of the config, so the start
-	// function's frame is the first one pushed.
+	// function's frame is the first one pushed. `call`'s budget check is not asked, since depth 0 is
+	// below every budget.
 	//
 	// The empty stack is the config's `[]` operand stack. A `[] -> []` start leaves it empty, and
 	// nothing reads it afterwards either way — the validator's `check_start` is what makes the arity
@@ -426,7 +430,17 @@ func (in *Instance) build() *Trap {
 		// `t: &in.host` — propagation site 2 of 3 (decision 0050). The start function runs on the
 		// host's thread by definition: no guest code has run yet, so nothing could have asked for a
 		// second thread even once T-1's spawn lands.
-		if err := in.call(m.Start, &stack{t: &in.host}, 0); err != nil {
+		st := &stack{t: &in.host}
+		c, err := in.resolveCall(m.Start)
+		if err == nil {
+			if c.host != nil {
+				err = c.runHost(st, 0)
+			} else {
+				st.takeRoot() // its label array and record (`rootBlock`); the frame struct is the pool's
+				err = c.inst.invoke(c.fn, c.ft, st, 0, recRoot)
+			}
+		}
+		if err != nil {
 			if t := asTrap(err); t != nil {
 				return t
 			}
@@ -827,8 +841,8 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	// at the host-call boundary.** `beginHostCall` was the only site that knew, so a closed instance ran the
 	// guest until it happened to reach a host import and refused there — correct for the module that has
 	// one, silent for every module that does not. Row 4 makes the difference visible: `Close` marks
-	// `in.host` terminal like any other thread, so without this the same call is ended at `enterFrame`'s
-	// poll and reported as `ErrTerminated` — a *termination* claimed for a call that never started.
+	// `in.host` terminal like any other thread, so without this the same call is ended at the frame loop's
+	// poll (`runFrame`; `enterFrame`'s until ADR 0162's F3) and reported as `ErrTerminated` — a *termination* claimed for a call that never started.
 	// `TestAClosedInstanceBeginsNoHostCallAndSpawnsNoThread` is what says which of the two an embedder is
 	// owed, and it asks for `ErrClosed`.
 	//
@@ -1072,6 +1086,14 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 		// reference's reserved index 0 makes an unambiguous "none".
 		cmThreadIdx: cmThread,
 	}
+	// The root's label array, record and frame struct are one allocation, taken here rather than at the push, so
+	// `run`'s push takes `nextRec`'s fast path and its `roomForLabels` finds room (`rootBlock`, ADR 0162). Until
+	// F3 the fast path was `enterFrame`'s, and the slow one reached the root frame's `runFrame` through three Go
+	// frames at a stack offset of its own (#1521).
+	root := st.takeRoot()
+	// And the frame's struct is moved into the block, so the root record's pointer to it is a pointer into the
+	// heap with its stack rather than a reason for `locals` to escape.
+	root.frame = *locals
 	if mayNotLeave {
 		st.mayNotLeave = 1 // a lift's realloc, entered through InvokeMayNotLeave (#990)
 	}
@@ -1110,7 +1132,7 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	// is #12: [ADR 0071]'s sentinel is the one panic this boundary converts rather than re-throws.
 	st.t.enterCall()
 	guestRunning = true
-	runErr := in.run(fn, locals, st, numResults, refResults)
+	runErr := in.run(fn, &root.frame, st, numResults, refResults)
 	guestRunning = false
 	st.t.leaveCall()
 	if runErr != nil {

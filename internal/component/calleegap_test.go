@@ -149,7 +149,10 @@ func TestAStopOfTheCallerDoesNotWaitForItsCallee(t *testing.T) {
 // counter is frozen across the stop, while the callee, another world, keeps running and keeps calling.
 //
 // **Neuter, run:** no poll at frame entry (`enterFrame`), so the callback runs while the caller is stopped. The
-// counter moved by about 140 in 50ms, in 3 of 3 runs.
+// counter moved by about 140 in 50ms, in 3 of 3 runs. Re-run at ADR 0162's F3 (#1523; 2026-12-06, darwin/arm64),
+// where the frame-entry poll is the frame loop's head in `runFrame`: with it deleted the counter moved from about 30
+// to about 210, in 3 of 3 runs, and it is the one test in this package, `internal/wasi` and the root package that
+// fails under that neuter.
 func TestAStopOfTheCallerParksACallbackBeforeItRuns(t *testing.T) {
 	in, caller, _ := calleeGap(t)
 	defer in.Close()

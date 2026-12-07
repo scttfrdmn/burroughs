@@ -263,8 +263,11 @@ func TestCrossInstanceTagIdentityRejectsAStructurallyIdenticalDifferentTag(t *te
 
 // TestThrowCaughtAcrossACallBoundary is the mechanism's genuinely new half: a throw inside a
 // *callee*'s own function body, with the enclosing try_table in the *caller* — crossing the
-// Go-call-is-a-wasm-frame boundary 0022 names as the design's whole point. Falsifies that
-// raiseOrCatch actually runs at the call sites (opCall), not only at the throw site itself.
+// Go-call-is-a-wasm-frame boundary 0022 names as the design's whole point. Falsifies that a catch
+// runs for a callee's exception, not only at the throw site itself. That catch was raiseOrCatch at
+// the call sites (opCall) until ADR 0162's F2, and is the callee's driver matching the caller's
+// record since (`stack.unwind`): its neuters, recorded there, read this row as uncaught when the
+// record holds no handlers, and as 99 when a match does not write the record.
 func TestThrowCaughtAcrossACallBoundary(t *testing.T) {
 	out, err := run1EH(t, `(module
 		(tag $e0)

@@ -5,7 +5,8 @@
 //
 // # What nothing else here measures
 //
-// Today every Wasm call is a nested Go call (`runFrame` → `call` → `invoke` → `enterFrame`), and the frame-stack
+// At F0 every Wasm call was a nested Go call (`runFrame` → `call` → `invoke` → `enterFrame`); since F3 (#1523) it is a
+// record pushed on the stack and a turn of `runFrame`'s frame loop (`call` → `pushCall`). The frame-stack
 // slices move it onto an explicit stack (#1520). No other bench here prices the call itself:
 //   - `invokebench` prices the host→guest boundary, with one `Invoke` of an empty body per op;
 //   - `stackbench` prices where the interpreter's goroutine stack lands under a branch-heavy loop;

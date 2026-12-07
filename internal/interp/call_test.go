@@ -66,6 +66,19 @@ import (
 // the shape is the finding**: the margin is one to two orders of magnitude, not a few percent. A
 // figure that needed the margin to be tight would need a per-host measurement, which is what
 // `callBudget`'s comment declines for `maxFrameLocals`' reason.
+//
+// # Postscript, 2026-12-06: ADR 0162's F3 (#1523)
+//
+// A wasm call no longer costs a Go frame, so the host-stack margin above is a record of the engine
+// before F3 and not of this one (`TestGoStackIsFlatInWasmDepth`). What a frame holds now is heap: its
+// record, its frame struct, its locals window, its labels and operands. Go cannot recover from heap
+// exhaustion either, so the counter is still the only way exhaustion becomes a verdict, and these rows
+// still ask the question they asked. What changed is how a deleted check fails: its row no longer
+// crashes on the goroutine stack's limit, and grows the heap instead, and the two arms now reach a
+// wasm callee's `pushCall` rather than `invoke`. NEUTER, run (2026-12-06, darwin/arm64): delete
+// `call`'s budget check, and the direct row recurses without a trap until a watchdog killed the test
+// binary at 3 GiB resident, under a second in; the indirect row, under `callIndirect`'s own check,
+// still passes.
 func TestCallStackExhaustionIsReportedNotCrashed(t *testing.T) {
 	for _, c := range []struct {
 		what string

@@ -270,3 +270,62 @@ the caller sets before the call. A callee writes only above that top, so each le
 exactly the labels lexically inside its own body. ADR 0143's first build made `ctrl` the stack's array
 itself, read through the stack at each level; its measured A/B is why that changed. What this record
 decided is unchanged, so this is a postscript and the text above is left as written.
+
+## Postscript, 2026-12-06 — a callee's exception is matched against its caller's record, not the caller's local `ctrl`
+
+[ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)
+names this postscript as landing with its F2 and F3 slices. This is F2's
+([#1522](https://github.com/scttfrdmn/burroughs/issues/1522)).
+
+**What changed.** An exception a wasm callee returns is no longer matched by the caller's call arm
+against the arm's Go-local `ctrl`. The callee's driver pops the callee's record and matches the exception
+against the label view the caller's arm saved in the caller's record before the call
+(`internal/interp/tailcall.go:stack.unwind`, reading what `internal/interp/value.go:stack.callFrom`
+wrote; `stack.publishCall` wrote it until 2026-12-07, when the call arms' save moved into `callFrom`).
+A match writes where the caller resumes into that record, and the arm resumes from it
+(`catchAtCall` in `internal/interp/control.go`; re-pointed 2026-12-06 from a path-qualified citation, since
+F3 removed the function, below). The previous postscript's *"`raiseOrCatch` is handed
+it"* stays true for a frame's own `throw` and `throw_ref`, and for a host callee's error, which reaches the
+call arm with no frame of its own between and is matched there, against the arm's local view. So Option
+B's *"matched against the local `ctrl` at each level"* now describes those two cases, and the callee case
+is matched against the saved copy of the same view.
+
+**What did not change.** The error kind. Propagation as a Go error up the recursion, since calls still
+recurse until F3. And the commitment: each frame is matched against exactly its own labels, outward, first
+match. The view in the record is the one the arm published: the labels lexically inside the caller's body,
+above its base, as of the call. A realloc's driver matches nothing below its barrier, so a realloc's
+exception still reaches the frame that called the adapter as that host callee's error.
+
+**Option A's rejection** rested on *"nothing about 'scan `ctrl` immediately' reaches across a Go call
+boundary that has already returned control to the caller"*. That still describes the code after F2,
+because a callee's error still returns across a Go call. It stops describing it at F3, and F3's postscript
+says so. ADR 0162's stamp covers the change, so no separate stamp is asked for it. What this record decided
+is unchanged, and the text above is left as written.
+
+## Postscript, 2026-12-06 — a callee's exception crosses no Go call, and the driver matches it record by record
+
+This is ADR 0162's F3 ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523)), the second slice the
+record names for this postscript.
+
+**What changed.** A wasm call no longer nests a Go call: a call arm pushes the callee's record and the frame
+loop runs it (`internal/interp/exec.go:runFrame`). So an exception a wasm callee does not catch leaves the
+callee's `runFrame` for its driver, and the driver pops records down to its floor, matching the exception
+against each next record's saved view before it pops that record (`internal/interp/tailcall.go:stack.unwind`).
+On a match it writes where that frame resumes into its record and re-enters the frame loop, which resumes it;
+on a match whose label is that frame's function body it returns from that frame. The call arm no longer sees a
+wasm callee's error at all, so F2's verdict for it, and the function that read it, `catchAtCall`, are gone. F2's
+postscript above cites that function; its citation is re-pointed in place, dated, and says nothing else.
+
+**What did not change.** The error kind, and that it is a Go error: it leaves the instruction loop as one, and
+the driver finds it with `errors.As`, since a realloc's exception arrives wrapped. The commitment: each frame
+is matched against exactly its own labels, outward, first match. A frame's own `throw` and `throw_ref`, and a
+host callee's error, are still matched inline against the frame's local view (`raiseOrCatch`), since a host
+call is still a Go call and its error arrives in the arm. A realloc's driver still matches nothing below its
+barrier.
+
+**Option A's rejection stops describing the code.** It rested on *"nothing about 'scan `ctrl` immediately'
+reaches across a Go call boundary that has already returned control to the caller"*, and between wasm frames
+there is no Go call boundary now. What is matched at each level is still that level's saved labels rather than a
+scan at the throw site, so the option this record chose is still the one the code takes, with the crossing it
+was written about replaced by the driver's pop. ADR 0162's stamp covers the change. What this record decided is
+unchanged, and the text above is left as written.

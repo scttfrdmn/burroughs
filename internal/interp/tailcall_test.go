@@ -5,7 +5,6 @@ package interp
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
@@ -107,6 +106,11 @@ func tailLink(t *testing.T, src string, imp Imports) *Instance {
 // **entirely green** — measured, so the paragraph above is a finding and not an expectation. This row
 // is the only thing in the project that fails.
 //
+// Re-run at ADR 0162's F3 (#1523; 2026-12-06, darwin/arm64), where there is no sentinel and the tail
+// call rebuilds its record (`tailRec`): the same mutation is the rebuild writing the record's `fn` and
+// not its `owner`, and it answers **7** here, with the default board, the EH lane and the all-gates lane
+// unchanged and every other test in the package passing.
+//
 // Beside `TestLinkedCallCrossesIntoTheSupplierInstance`, not instead of it: that row covers the
 // *non*-tail crossing through `resolveCall`, this one covers the entry, and 0026's split is precisely
 // what makes them two facts rather than one.
@@ -166,7 +170,8 @@ func TestTailCallCrossesTheInstanceBoundary(t *testing.T) {
 // # Falsified twice, because the first mutation was a no-op
 //
 // The obvious mutation — wrap each arm's `tailFrom` result in the same `raiseOrCatch` block
-// `opCall`/`opCallIndirect`/`opCallRef` use — was written here as the falsification and **changes
+// `opCall`/`opCallIndirect`/`opCallRef` used (until ADR 0162's F2, when their catch moved to
+// `catchAtCall` and the callee's driver) — was written here as the falsification and **changes
 // nothing**: a sixteen-line diff, entirely plausible, and `raiseOrCatch` type-checks its argument, so
 // a `*tailCall` is a same-line pass-through and every row stays green. That is the trichotomy's first
 // answer (a no-op mutation, not a blind control) and it is worth recording because it says something
@@ -179,6 +184,13 @@ func TestTailCallCrossesTheInstanceBoundary(t *testing.T) {
 // Applied to `opReturnCall` alone it fails the `tail` row and leaves `tailIndirect` and `tailRef`
 // passing; applied to `opReturnCallRef` alone it fails `tailRef` alone. So the three rows discriminate
 // per opcode, and the `caught` row passes throughout — the two directions are independent.
+//
+// Since ADR 0162's F3 (#1523) the property is the record's rather than a returned `runFrame`'s: the
+// rebuild gives the callee an empty view at the frame's label base (`tailRec`), so the record a
+// callee's exception is matched against (`stack.unwind`) holds none of the dying frame's labels. The
+// two mutations above were not re-run at F3, whose tail arms return no sentinel to wrap and call no
+// `invoke`. Under the empty view's own neuter at F3, `stack.unwind` matching against an empty view,
+// the `caught` row fails and the three tail rows pass (`stack.unwind`'s doc).
 //
 // # What the corpus catches under that mutation, and why it is not the same thing
 //
@@ -270,9 +282,16 @@ func TestTailCalleeExceptionEscapesTheTryTableItSatInside(t *testing.T) {
 //     rather than `callBudget + 1`.
 //   - Removing the `depth >= callBudget` guard from `call` makes the mixed row hang — the outcome
 //     this comment says a broken budget produces, confirmed rather than predicted.
+//
+// Re-run at ADR 0162's F3 (#1523; 2026-12-06, darwin/arm64), where `depth` is the record's: the second
+// mutation is the rebuild incrementing the record's depth (`tailRec`), and it reads "20000 tail calls
+// were refused (budget 10000): call stack exhausted (trap)" here, fails TestATailChainHoldsOneFramesLabels
+// the same way, and leaves every lane green, since the corpus's deep chains end in a constant and no
+// call reads the depth. The third, not re-run, now grows the heap rather than the Go stack
+// (`TestCallStackExhaustionIsReportedNotCrashed`'s postscript).
 func TestTailCallConsumesNoBudgetButNestingStillDoes(t *testing.T) {
 	// The tail-recursive countdown: `$loop` return_calls itself, so a million-deep chain occupies
-	// one Go frame and one wasm frame's worth of budget. Shaped with `if`/`else` for
+	// one record (one Go frame until ADR 0162's F3) and one wasm frame's worth of budget. Shaped with `if`/`else` for
 	// TestCallStackExhaustionIsReportedNotCrashed's stated reason — the recursive arm has to be the
 	// one *not* taken at the bottom.
 	// `$noop` at the bottom is the row's *second* purpose and it is not decoration: without an
@@ -392,6 +411,19 @@ func TestTailCallConsumesNoBudgetButNestingStillDoes(t *testing.T) {
 // tail calls are made from frames some `invoke` entered. So the two rows do partition `enterFrame`'s
 // two call sites — just not in the direction guessed, and the partition is worth having recorded the
 // right way round.
+//
+// # Since ADR 0162's F3 (#1523): the root record's rebuild
+//
+// There is no sentinel and no trampoline, so the two call sites above are history and the name is
+// kept for its citations. A tail call in the outermost frame rebuilds the root record (`tailRec`),
+// which **keeps its kind**, and the kind is what ends the boundary's driver when the callee returns
+// (`popCall`). That is this row's subject now. NEUTER, run (2026-12-06, darwin/arm64): the rebuild
+// writes the record's kind as a call arm's frame (`recFrame`), so the callee's return does not end
+// the driver and the frame loop reads past the stack's first record, an "index out of range [-1]"
+// at its head that `Invoke` re-panics. It fails this row and the cross-instance, try_table and
+// operand-discard rows, and `TestATailChainHoldsOneFramesLabels` beside them, and again only
+// TestTailCallConsumesNoBudgetButNestingStillDoes passes, its tail calls being made from frames a
+// call entered: the same partition, by the same cut.
 func TestTailCallInTheOutermostFrameIsTrampolinedAtTheBoundary(t *testing.T) {
 	in := tailModule(t, `(module
 	  (func $answer (result i32) (i32.const 42))
@@ -399,8 +431,8 @@ func TestTailCallInTheOutermostFrameIsTrampolinedAtTheBoundary(t *testing.T) {
 
 	got, err := in.Invoke("c")
 	if err != nil {
-		t.Fatalf("c: %v\n\ta tail call in the outermost frame needs the boundary's own trampoline: "+
-			"there is no enclosing invoke to consume the sentinel", err)
+		t.Fatalf("c: %v\n\ta tail call in the outermost frame rebuilds the boundary's root record, "+
+			"which keeps its kind so the callee's return ends the boundary's driver (ADR 0162)", err)
 	}
 	if len(got) != 1 || got[0].Bits != 42 {
 		t.Errorf("c = %v, want [42]", got)
@@ -456,6 +488,13 @@ func TestTailCallInTheOutermostFrameIsTrampolinedAtTheBoundary(t *testing.T) {
 // The per-array halves do separate as predicted: deleting only the `st.refs`/`st.refSeq` pair leaves
 // the `num` row passing and fails `ref` alone (`left 3 references on the stack`), which is why both a
 // numeric and a reference operand are stranded rather than one.
+//
+// Re-run at ADR 0162's F3 (#1523; 2026-12-06, darwin/arm64), where `tailFrom`'s three steps are the
+// record's rebuild's (`tailRec`) and a frame's args are popped by `pushCall` rather than `buildFrame`:
+// deleting the rebuild's truncation lines reads "num: interp: engine invariant broken: "num" declares 1
+// numeric results and left 2 values on the stack" (that check's sentinel became `ErrEngineInvariant`
+// after the above was written), the default board, the EH lane and the all-gates lane stay unchanged, and every
+// other test in the package passes.
 func TestTailCallDiscardsTheDyingFramesOperands(t *testing.T) {
 	in := tailModule(t, `(module
 	  (func $answer (result i32) (i32.const 42))
@@ -492,30 +531,5 @@ func TestTailCallDiscardsTheDyingFramesOperands(t *testing.T) {
 	if len(got) != 1 || got[0].Null {
 		t.Errorf("ref = %+v, want the callee's non-null funcref — a null is the stranded "+
 			"`ref.null func` this frame pushed before the tail call", got)
-	}
-}
-
-// TestTailCallSentinelRendersAsAnEngineBug pins the one thing about `tailCall`'s `Error()` that is
-// worth pinning: the message a *user* would see if the sentinel ever escaped names the engine rather
-// than the module.
-//
-// **Not oracle-covered and never will be**, by construction: every path that produces a sentinel is
-// inside a frame some `enterFrame` is driving, so a green board is exactly what "this string is
-// unreachable" looks like. That is grave #36's territory — the half of a message no suite reads is
-// the half nothing else will check — and the specific error it guards against is the *category*: a
-// reader meeting this text must not go looking for a fault in their module. The type index is quoted
-// because it is a value the engine actually used (`fn.TypeIndex`), which is the same rule that
-// stopped `ErrMalformedFuncType` from reporting a byte the image never held.
-//
-// Deliberately *not* an assertion that the string never appears: unreachability is a grave only when
-// it is silent, and this one is declared at its definition site with the reason it is an error rather
-// than a panic (grave 0003 — it asserts a property of sibling functions, and a future arm could
-// falsify it silently).
-func TestTailCallSentinelRendersAsAnEngineBug(t *testing.T) {
-	got := (&tailCall{fn: &binary.Func{TypeIndex: 3}}).Error()
-	for _, want := range []string{"engine bug", "type 3", "not a fault in the module"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("tailCall.Error() = %q\n\tmissing %q", got, want)
-		}
 	}
 }

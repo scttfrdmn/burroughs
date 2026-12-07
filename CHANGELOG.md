@@ -96,6 +96,104 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **Wasm calls stop recursing on the Go stack** ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523), F3 of
+  ADR 0162). A call pushes the callee's record and continues `runFrame`'s frame loop. A return pops it, and the loop
+  runs the caller's record again from where it was. So the Go stack under guest code no longer grows with wasm call
+  depth. What the guest observes is unchanged, and every lane reads what it read at F2.
+  - `runFrame` is a frame loop around the instruction loop, whose code is as it was. At the head of each turn it
+    polls, then reads the top record into Go locals. The poll is ADR 0059's one site, moved from `enterFrame`, and
+    it now also runs at every return. Only `pc` and `ctrl` are assigned inside the instruction loop (ADR 0143's
+    constraint).
+  - The head loads the fields an instruction reads: `in`, `fn`, `body`, `ends`, `locals`, `pc` and `ctrl`. A
+    frame's base, result arities and depth are read from its record on the paths that use them: a return
+    (`returnCall`) and a call arm (`callFrom`). An instruction of any other kind takes neither path.
+  - `pushCall` is the one place a frame is built, for a call arm and for a driver's floor. `popCall` is the one
+    place a frame ends: it puts back the label top and the locals region, gives back the frame struct, pops the
+    record and checks the results' arity.
+  - A tail call rebuilds its record in place (`tailRec`), keeping its base, results, depth and kind. The `*tailCall`
+    sentinel, `tailFrom`, `buildFrame`'s heap frame and the trampoline are gone, and a tail call allocates nothing.
+  - The driver is `execute`, renamed from `enterFrame`. An error leaves the frame loop for it, and `stack.unwind`
+    pops records down to the floor, matching an exception against each next record's saved view by `errors.As`. A
+    host callee's error is still matched inline by its call arm. `stack.floorKind` and `stack.unwound` are gone:
+    a push takes the kind as a parameter, and the driver resumes the frame a catch takes itself.
+  - Host calls stay Go calls. A canon lower's realloc runs a nested driver over a `barrier` record on the caller's
+    stack, and an embedder's `Invoke` from a host function gets a new stack. `callBudget` stays 10000, and what it
+    bounds is now the heap the active chain holds rather than the Go stack.
+  - A root's first label array, its record and its frame struct are one allocation (`rootBlock`), and the
+    boundary's frame is copied into it, since a record that held a pointer to it on the Go stack would make it
+    escape. `minLabels` is 14, down from 16, so the block fits the 1280 B size class the label array alone took,
+    and an `Invoke` allocates what it did before records, in the same classes.
+    `TestAnInvokeAllocatesInBasesSizeClasses` is the witness. F3's first build held the record and frame struct
+    in the stack (`recRoot`, `frameRoot`). That moved the stack from Go's 320 B size class to its 640 B class,
+    and `invokebench` `Empty` read +10.73% on janus. Base's stack padded to the same size read +10.59%, so the
+    cost was the bytes.
+  - `TestGoStackIsFlatInWasmDepth` is the witness: the Go frames under a host call at wasm depth 9000 are those at
+    depth 10, and with `call` routed back through `invoke` they grow with depth. `TestTailCallSentinelRendersAsAnEngineBug`
+    retires with the sentinel.
+  - `TestStopBringsATailCallLoopToASafepoint` waited for nothing, and F3 found it (grave #1545, under Fixed).
+  - Every neuter F1 and F2 recorded is re-run at F3, and each doc gives the F3 reading beside the old one. ADRs
+    0022, 0059 and 0143 gain postscripts, and ADRs 0063 and 0071 have their citations of the old sites re-pointed.
+  - By Scott's ruling F3 is judged with F1 and F2, as one unit against the pre-F1 main. The judged A/B at
+    aeb59613 broke the `Empty` line. By his ruling of 2026-12-07 the per-`Invoke` cost is repaired here, as
+    the root block above, and the unit is judged again at the repaired head.
+  - **The unit's judged figures on janus, at the repaired head against the pre-F1 main:**
+    - callbench's worst row is +0.27% per call;
+    - TailChain is −67.83% per call at 0 allocations a call, and ThrowAcross8 is −38.52%;
+    - the Serve rows are −5% to −13%;
+    - the per-instruction rows are faster;
+    - invokebench `Empty` is +2.37%, about 12 ns an `Invoke`, which Scott ruled the line's amended value on
+      2026-12-07 (ADR 0162's second amendment).
+
+- **A catch across frames reads the caller's record, not the caller's Go-local labels**
+  ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522), F2 of ADR 0162). An exception a wasm callee throws
+  past its own handlers is now matched against the label view the caller's call arm saved in its record before
+  the call. Before, the caller's arm matched it against its own Go-local `ctrl`. What the guest observes is
+  unchanged. The default board, the EH lane and the all-gates lane read what they read at F1.
+  - The callee's driver, `enterFrame`, sends a frame that ended in an error to `stack.unwind`. That pops the
+    frame's record, matches an `*Uncaught` against the caller's record, found by `errors.As`, and on a match writes
+    the catch's resume into the record. The caller's arm reads what it found (`catchAtCall`) and resumes from the
+    record, or returns. A root or barrier record is a floor, and matches nothing below it.
+  - A frame's own `throw` and `throw_ref` are still caught inline, against its local view. So is a host callee's
+    error, which reaches the call arm with no driver between: a realloc's exception arrives that way, wrapped by
+    `callAdapter` as `ErrHostTrap: <error>`.
+  - The change is on the error path only. Read from `go tool objdump` on linux/amd64 and linux/arm64 against F1,
+    `runFrame`, `enterFrame`, `invoke`, `call`, `callIndirect` and `callRef` keep their frames and their
+    instructions outside the error path. It is not yet measured, and by Scott's ruling it is judged with F1 and F3
+    as one unit.
+  - The witness is the spec suite's exception vectors: with the record's view blanked, the EH lane and the
+    all-gates lane fail the vectors that catch across a call, each as an uncaught exception, and `stack.unwind`'s
+    doc records the counts. `TestAReallocsThrowIsCaughtThroughItsHostTrapWrapAcrossAFrame`
+    is #1521's hazard 4: a realloc's exception caught through its `ErrHostTrap` wrap, one frame out from the
+    adapter's caller. Under a type assertion in place of `errors.As` only this test fails, and no lane does.
+  - ADR 0022 gains a postscript saying where a callee's exception is now matched. Its text is left as written.
+
+- **Every wasm frame is a record on its stack, while calls still recurse**
+  ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521), F1 of ADR 0162). A walk of a stack's records at a
+  §3 stop now names each frame's function and where it resumes. Before, a parked agent's frames were Go locals of
+  its goroutine, which nothing in the engine can read.
+  - `enterFrame` pushes a `callRec` onto `st.recs` once, at a frame's entry, and pops it when the frame ends, beside
+    the label top's put-back. A tail call rewrites the dying frame's record in place: the callee takes its index, its
+    depth and its kind.
+  - Every call arm writes the call's `pc+1` and its label view into the frame's record before the call, host
+    callees included. It is a store at a call and never at an instruction: `runFrame` still reads `pc` and `ctrl`
+    only from its locals (ADR 0143's constraint).
+  - A record's kind says why its frame is there. The boundary, a constant expression, a spawned agent's entry and
+    the start function push a `root`. A canon lower's realloc pushes a `barrier`, above the adapter's caller's
+    records. Every other frame is a `frame`. A driver says its kind through `stack.floorKind`, which the push takes,
+    and a call arm says nothing.
+  - A stack's first record is stored in the stack itself, so an `Invoke` whose first frame makes no call allocates
+    no record array. A warm call still allocates nothing.
+  - The record's cost on a call is its own stores, read from `-gcflags=-S` on linux/amd64 and linux/arm64:
+    `runFrame`, `enterFrame`, `invoke`, `call`, `callIndirect`, `callRef` and `run` have the frames they had before
+    records, and the last five the same instructions. **Measured on janus, it breaks F1's forecast on both builds**
+    (#1521), so by Scott's ruling F1 to F3 are judged as one unit against the pre-F1 main, with ADR 0162's lines
+    unchanged (the record's amendment). A full record array leaves `enterFrame`
+    through `enterFrameGrown`, so the fast path pays no spill for the grow's call, and `v128` `select` pushes the
+    chosen operand once, so `runFrame`'s second inlined `pushV128` no longer takes a stack slot.
+  - `TestEveryFrameIsARecordAtAStop` is the witness: a guest parked three frames deep, each frame named by its
+    record. `TestAReallocsRecordsSitAboveItsCallersOnABarrier` walks the stack from inside a realloc.
+  - `call`'s doc called §7 *"v1's stack switching"*. It is v2's.
+
 - **A wasm frame becomes a record on its stack, decided and stamped** (ADR 0162, Scott's stamp of 2026-12-06,
   recorded on [#1520](https://github.com/scttfrdmn/burroughs/issues/1520#issuecomment-7464214814)). The record
   takes ADR 0026's option C, the explicit frame stack, on the trigger 0026 named for it, v2's §7 continuations.
@@ -129,6 +227,12 @@ cut only on Scott's separate word.
     separate word (ADR 0004).
 
 ### Fixed
+
+- **`TestStopBringsATailCallLoopToASafepoint` checks the park it names**
+  ([grave #1545](https://github.com/scttfrdmn/burroughs/issues/1545), found in F3 of ADR 0162). It called `Stop`
+  before the guest's call was counted. `Stop`'s predicate (ADR 0074) reads that as a world already stopped, so the
+  test passed with the poll it guards deleted, at the pre-F1 main as at F3. It now waits until the thread counts the
+  call, then reads that the thread parked.
 
 - **`binary.Features.AdmittedOpcodes` returns each opcode once**
   ([#1538](https://github.com/scttfrdmn/burroughs/issues/1538)). `prefixRegions` already holds the single-byte table

@@ -390,7 +390,8 @@ func TestSpawnRefusesTheCasesItCannotAnswer(t *testing.T) {
 //
 // **Nothing is invoked between `Stop` and `Resume`, deliberately.** `Stop` sets `stopReq` on every
 // member including `in.host`, so a host `Invoke` in that window parks the test's own goroutine at
-// `enterFrame` — which is the mechanism working, and would read as a wedged test.
+// the frame loop's head (`enterFrame` until ADR 0162's F3) — which is the mechanism working, and would
+// read as a wedged test.
 //
 // [0067]: ../../docs/decisions/0067-a-caller-count-joins-the-blocked-mark-because-sp-2s-predicate-is-about-callers-and-a-thread-is-not-one.md
 func TestStopReachesASpawnedThread(t *testing.T) {
