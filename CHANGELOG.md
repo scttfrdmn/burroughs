@@ -112,9 +112,11 @@ cut only on Scott's separate word.
     and a call arm says nothing.
   - A stack's first record is stored in the stack itself, so an `Invoke` whose first frame makes no call allocates
     no record array. A warm call still allocates nothing.
-  - The record's cost on a call is its own stores, read from `-gcflags=-S` on linux/amd64 and linux/arm64 and not
-    yet measured: `runFrame`, `enterFrame`, `invoke`, `call`, `callIndirect`, `callRef` and `run` have the frames
-    they had before records, and the last five the same instructions. A full record array leaves `enterFrame`
+  - The record's cost on a call is its own stores, read from `-gcflags=-S` on linux/amd64 and linux/arm64:
+    `runFrame`, `enterFrame`, `invoke`, `call`, `callIndirect`, `callRef` and `run` have the frames they had before
+    records, and the last five the same instructions. **Measured on janus, it breaks F1's forecast on both builds**
+    (#1521), so by Scott's ruling F1 to F3 are judged as one unit against the pre-F1 main, with ADR 0162's lines
+    unchanged (the record's amendment). A full record array leaves `enterFrame`
     through `enterFrameGrown`, so the fast path pays no spill for the grow's call, and `v128` `select` pushes the
     chosen operand once, so `runFrame`'s second inlined `pushV128` no longer takes a stack slot.
   - `TestEveryFrameIsARecordAtAStop` is the witness: a guest parked three frames deep, each frame named by its

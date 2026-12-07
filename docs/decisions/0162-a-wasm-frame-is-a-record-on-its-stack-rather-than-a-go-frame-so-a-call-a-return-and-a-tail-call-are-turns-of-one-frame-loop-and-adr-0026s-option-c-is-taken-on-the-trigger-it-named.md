@@ -1,6 +1,6 @@
 # 0162 — A wasm frame is a record on its stack rather than a Go frame, so a call, a return and a tail call are turns of one frame loop, and ADR 0026's option C is taken on the trigger it named
 
-Date: 2026-12-05 · Status: **accepted** 2026-12-06 — Scott's stamp, in session: *"I approve stamp of 1520"*, recorded on [#1520](https://github.com/scttfrdmn/burroughs/issues/1520#issuecomment-7464214814) by the actor it was given to, so it has no independent provenance (*a `Status:` field is a citation to an approval*, [the law](../laws/decisions-and-thesis.md#a-status-field-is-a-citation-to-an-approval-and-approvals-are-artifacts-with-provenance)). It was drafted `proposed` on 2026-12-05 and held for that stamp, with no code resting on it landing first, because it retires a stamped ADR's mechanism: [ADR 0026](0026-a-tail-call-is-a-fourth-control-transfer-value-the-frame-owners-trampoline-re-enters.md)'s trampoline and its `*tailCall` sentinel, stamped on PR #252. ADR 0026 rejected this record's option *"for v0, and deliberately not foreclosed"* and named the consumer that forces it, and this record takes the option on that trigger. That 0026 foresaw the change does not make retiring its mechanism the actor's to decide: the #647 review's escalation set is *"contract (§) text, public API surface, reversing a stamped ADR"*. Scott approved the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)) in plan mode on 2026-12-05, and the plan names this record as needing its own stamp, so that approval is not cited as this one. **No contract text changes and no public surface is added.** The record is the actor's, so commits resting on it are `Ratio-Class: carried`. Filed against [#1520](https://github.com/scttfrdmn/burroughs/issues/1520), the plan's decision row. Its slices are F1 ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521)), F2 ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522)), F3 ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523)) and F4 ([#1524](https://github.com/scttfrdmn/burroughs/issues/1524)), each measured against the base arm F0 builds ([#1519](https://github.com/scttfrdmn/burroughs/issues/1519)).
+Date: 2026-12-05 · Status: **accepted** 2026-12-06 — Scott's stamp, in session: *"I approve stamp of 1520"*, recorded on [#1520](https://github.com/scttfrdmn/burroughs/issues/1520#issuecomment-7464214814) by the actor it was given to, so it has no independent provenance (*a `Status:` field is a citation to an approval*, [the law](../laws/decisions-and-thesis.md#a-status-field-is-a-citation-to-an-approval-and-approvals-are-artifacts-with-provenance)). It was drafted `proposed` on 2026-12-05 and held for that stamp, with no code resting on it landing first, because it retires a stamped ADR's mechanism: [ADR 0026](0026-a-tail-call-is-a-fourth-control-transfer-value-the-frame-owners-trampoline-re-enters.md)'s trampoline and its `*tailCall` sentinel, stamped on PR #252. ADR 0026 rejected this record's option *"for v0, and deliberately not foreclosed"* and named the consumer that forces it, and this record takes the option on that trigger. That 0026 foresaw the change does not make retiring its mechanism the actor's to decide: the #647 review's escalation set is *"contract (§) text, public API surface, reversing a stamped ADR"*. Scott approved the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)) in plan mode on 2026-12-05, and the plan names this record as needing its own stamp, so that approval is not cited as this one. **No contract text changes and no public surface is added.** The record is the actor's, so commits resting on it are `Ratio-Class: carried`. Filed against [#1520](https://github.com/scttfrdmn/burroughs/issues/1520), the plan's decision row. Its slices are F1 ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521)), F2 ([#1522](https://github.com/scttfrdmn/burroughs/issues/1522)), F3 ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523)) and F4 ([#1524](https://github.com/scttfrdmn/burroughs/issues/1524)), each measured against the base arm F0 builds ([#1519](https://github.com/scttfrdmn/burroughs/issues/1519)). **Amended 2026-12-06 on Scott's ruling, after F1's forecast broke twice: F1 to F3 are judged as one unit** ([the amendment](#amendment-f1-to-f3-are-judged-as-one-unit)).
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
 
@@ -235,6 +235,35 @@ A forecast stands as registered: amending one is a decision recorded with the me
 - **A rebuilt F3, measured again, is reported beside the first A/B, never instead of it**, as ADR 0143's two A/Bs were.
 
 **Rollback of F3 is reverting it**, which returns the tree to F2's: recursion, with records and a catch that reads them. Rollback of the whole record is reverting F1 to F4. Nothing outside `internal/interp` reads a record.
+
+## Amendment: F1 to F3 are judged as one unit
+
+**Scott's ruling, in session on 2026-12-06:** *"Judge F1–F3 together"*, the first of three options posed on [#1521](https://github.com/scttfrdmn/burroughs/issues/1521#issuecomment-7467600062). It is recorded [on the issue](https://github.com/scttfrdmn/burroughs/issues/1521#issuecomment-7472633062) by the actor it was given to, so it has no independent provenance. It amends the protocol's *"each slice is measured against the commit it lands on"* for F1, F2 and F3. It changes no line's threshold, and it was registered before any F2 or F3 figure existed.
+
+**Why.** F1's forecast broke on both of its builds, each measured on janus.local and recorded on #1521:
+- the first build is 5e88658e;
+- the repair, 8ad99687, puts every Go frame on the call path back at base's size and pushes each record once.
+
+Against b9324383, the repair reads:
+- callbench Leaf +3.90%, Nested +3.91%, Ref +3.17% and Fib +6.87% ns/call;
+- invokebench `Empty` +4.35%;
+- membench broken on three rows, to +3.64%, and stackbench on four pads, to +1.35%.
+
+What is left per call is the record's own stores. What moves per instruction is placement in `runFrame`, since the repair's frame layout is identical to base's. The records have no reader before F2, and only F3, which removes the recursion they sit beside, can pay for them. So F1 on its own is a transitional double cost.
+
+**What it registers:**
+
+- **The unit.** F1, F2 and F3 are commits on one PR's branch ([#1544](https://github.com/scttfrdmn/burroughs/pull/1544)), which merges only after the combined build is judged. F1's two measured commits stay in its history.
+- **The judged A/B** is taken at F3's head, against b9324383, the main F1 was measured against, under this record's protocol.
+- **The lines are F1's and F3's above, unchanged, each read against b9324383:**
+  - no callbench row above +2% (F3's line 1, which subsumes F1's +3% and F2's ThrowAcross8 +2%);
+  - invokebench `Empty` at most +2%, under invokebench's floor rule;
+  - `ServeHelloRequest` and `ServeBigBody`, on either fixture, at most +2%;
+  - TailChain `allocs/call` at 0;
+  - the per-instruction null.
+  Both F1 builds broke the null by placement alone, and a combined build that does the same has broken it as written.
+- **An interim A/B,** at F2's head for instance, may be taken and reported, and adjudicates nothing.
+- **If the combined build breaks a line, option D is taken** as the fallback above registers it. Under D the root keeps F1's records, which is what #1521's two A/Bs measured, so whether the root keeps records under D is re-opened then, with those figures.
 
 ## What this does not decide
 
