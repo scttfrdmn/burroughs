@@ -176,7 +176,7 @@ func (s *stack) execute() error {
 		if err == nil {
 			return nil
 		}
-		if err == errContOp {
+		if err == errContOp { //nolint:errorlint // identity is the contract: the arm returns it unwrapped and it never leaves this loop, and errors.Is would add a walk to every throw that reaches here (ThrowAcross8's forecast line).
 			var again bool
 			if again, err = s.contOp(); again {
 				continue
