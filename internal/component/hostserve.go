@@ -81,6 +81,20 @@ type HTTPServer struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 
+	// departed is called at the start of a served body's abort (copyBody's), once its request's context has ended,
+	// before the abort takes any lock. It is nil in the engine, and a field solely so a witness can hold a departure's
+	// abort from landing (TestADepartureTheAbortHasNotReachedCutsTheBody): the abort is the context's own goroutine, so
+	// its pace is a place no client can show. A witness sets it before the server serves, and it is not written after.
+	//
+	// **On the server rather than a package `var`** (#1547). As a `var`, an earlier test's abort, which nothing a test
+	// waits on bounds, read it after that test had ended and raced the next witness's install under -race. And an abort
+	// that read it after the install would have called that witness's door for another server's departure, signalling
+	// `entered` for a request that was not the witness's. On the server, only the server's own aborts call it, and every
+	// one is started by a request the server took after the field was set.
+	//
+	// NEUTER, run: see TestAnEarlierServersAbortNeverCallsALaterServersDoor.
+	departed func()
+
 	mu     sync.Mutex
 	closed bool
 	given  uint64                            // admissions so far: the order rule 1 takes the most recent in
@@ -956,12 +970,6 @@ func closeServedBody(b *httpReqBody, until <-chan struct{}) {
 // TestAServedBodysBufferIsNotMadePerResponse reads 67859 bytes a response on average, where it wants under 32768.
 var servedBodyBufs = sync.Pool{New: func() any { return new([httpBodyBufCap]byte) }}
 
-// servedBodyDeparted is called at the start of a served body's abort (copyBody's), once its request's context has
-// ended, before the abort takes any lock. It is nil in the engine, and a `var` solely so a witness can hold a
-// departure's abort from landing (TestADepartureTheAbortHasNotReachedCutsTheBody): the abort is the context's own
-// goroutine, so its pace is a place no client can show.
-var servedBodyDeparted func()
-
 // copyBody copies the guest's body to the writer, flushing after every Read, and then writes its trailers, only for
 // a request whose TE names trailers (hyper's rule, p3serve's trailers and trailers-te rows). It reports whether the
 // body was sent whole, and the code of trailers resolved as an error. declared is the length the response's head
@@ -1006,7 +1014,7 @@ func (s *HTTPServer) copyBody(w http.ResponseWriter, r *http.Request, rc *http.R
 	stopAbort := func() bool { return true }
 	if declared != 0 {
 		stopAbort = context.AfterFunc(r.Context(), func() {
-			if f := servedBodyDeparted; f != nil {
+			if f := s.departed; f != nil {
 				f()
 			}
 			b.abort()
