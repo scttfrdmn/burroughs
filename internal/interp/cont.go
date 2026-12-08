@@ -43,8 +43,8 @@ const (
 //
 // It is never a trap. A trap is the module's own failure, and this is the engine's.
 //
-// It retires with E1–E3 (#1526, #1527, #1528), when the seven instructions execute and the arm in
-// exec.go is deleted. E1 took `cont.new`, `resume` and `suspend` out of the arm, so it declines
+// It retires with E2 and E3 (#1527, #1528), when the last four instructions execute and `contOp`'s
+// declining case is deleted. E1 (#1526) runs `cont.new`, `resume` and `suspend`, so the case declines
 // `cont.bind`, `resume_throw`, `resume_throw_ref` and `switch`.
 var ErrContinuationUnimplemented = errors.New("continuations are not implemented by this engine")
 
