@@ -902,8 +902,8 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 	}()
 
 	st := &stack{
-		t:   t,
-		num: make([]uint64, 0, max(stackHint, len(fn.Body))),
+		t:     t,
+		fiber: fiber{num: make([]uint64, 0, max(stackHint, len(fn.Body)))},
 		// A component agent's Thread index (#1336, ADR 0130), so its canon calls find its own record.
 		cmThreadIdx: cmThread,
 	}

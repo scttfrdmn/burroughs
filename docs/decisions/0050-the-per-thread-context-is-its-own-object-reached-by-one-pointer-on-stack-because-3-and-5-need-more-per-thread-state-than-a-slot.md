@@ -278,3 +278,21 @@ each falsified by the next proposal.
 The chain's shape as of that repair: repair (#542, landed) → #557 and #516 (both landed) → **#10,
 #543, #573, #575** → #554 → #10's battery is its own last link. The tripwire's discharge is a
 principal's call and not a successor's.
+
+## Postscript 3, 2026-12-07 — §7's continuations are fibers on the agent's stack, and the thread stays the agent's
+
+Option B was rejected because *"§7 (v2) adds growable continuations — stacks created within a single
+thread"*, so a slot on `stack` would become per-continuation.
+[ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)
+made a continuation a fiber, not a stack, and its F4
+([#1524](https://github.com/scttfrdmn/burroughs/issues/1524)) split `stack` along that line
+(`internal/interp/value.go:fiber`). The fiber holds what a frame stores: operands, labels, locals, the
+frame pool and the records. The stack keeps what the agent is: `t`, `ctxSlots`, `cmThreadIdx`,
+`mayNotLeave` and ADR 0144's canon state. A resumed continuation's frames run on the resuming agent's
+stack, so a switch moves the frames and not the thread
+(`internal/interp/value.go:stack.swapFiber`, witnessed by `TestSwapFiberMovesEveryFiberField`).
+`TestEveryStackFieldIsTheFibersOrTheAgents` names any new field of `stack` until it is put on one side.
+
+So §7 did not make `stack` per-continuation, and the per-thread state this record put behind `t` stays
+per-agent. Option C's pointer is unchanged, and what this record decided is unchanged. The text above is
+left as written.

@@ -96,6 +96,23 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **A stack's frames are its fiber, which one helper swaps** ([#1524](https://github.com/scttfrdmn/burroughs/issues/1524),
+  F4 of ADR 0162, the last of its slices). `stack` embeds a `fiber`, which holds what a frame stores: operands, the
+  push-sequence tracking, labels, locals, the frame pool and the records. What stays on `stack` is the agent's: its
+  thread, the component model's context slots and Thread index, the realloc depth, and ADR 0144's canon state.
+  `swapFiber` exchanges the stack's fiber with another, so a continuation (E1, #1526) can run on the agent that
+  resumes it. Until then every stack has the fiber it was made with, and nothing in the engine calls the helper.
+  - The layout keeps every instruction's encoding: the first 128 bytes hold the fields they held, every field past
+    them is still past them, and the stack is still 320 B.
+  - Three witnesses:
+    - `TestSwapFiberMovesEveryFiberField` reads every field through an exchange and back;
+    - `TestEveryStackFieldIsTheFibersOrTheAgents` names a `stack` field that is neither, and a change to which
+      fields are in the first 128 bytes;
+    - `TestEveryFiberIsMadeInsideItsOwner` is the sibling of the two stack creation-site controls. It refuses a
+      fiber made, held or moved anywhere but in its owner's literal and `swapFiber`, because a copied fiber gives
+      two owners one set of arrays.
+  - ADR 0050 gains a postscript: §7's continuations did not make `stack` per-continuation.
+
 - **Wasm calls stop recursing on the Go stack** ([#1523](https://github.com/scttfrdmn/burroughs/issues/1523), F3 of
   ADR 0162). A call pushes the callee's record and continues `runFrame`'s frame loop. A return pops it, and the loop
   runs the caller's record again from where it was. So the Go stack under guest code no longer grows with wasm call

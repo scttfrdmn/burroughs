@@ -217,7 +217,20 @@ type ref struct {
 	Obj *gcObj
 }
 
-// stack is the value stack: 0002 Q3's bare `uint64` slots plus the pinned parallel reference array.
+// fiber is the state of a run of wasm frames: its operands, its push-sequence tracking, its labels, its locals, its
+// frame pool and its records ([ADR 0162]'s F4, #1524). A stack runs one fiber at a time and holds it by value as
+// its first field (`stack.fiber`), so each field below is read as `st.num`, `st.ctrl` and so on. A continuation's
+// frames will be a fiber of their own, and a switch exchanges the stack's fiber with it through one helper
+// (`swapFiber`). Until E1 (#1526) a stack has only the fiber it was made with. The fields' docs say "this
+// stack", which since F4 means the fiber the stack is running.
+//
+// **The layout keeps every instruction's encoding.** The first 128 bytes, from `num` to `tracking`, are where
+// they were when these were `stack`'s own fields. Every field that was past them is still past them, so on amd64
+// a displacement that needed four bytes still does, and one that needed one still does
+// (`TestEveryStackFieldIsTheFibersOrTheAgents`). The agent's fields that
+// stood between `tracking` and `ctrl` moved after the fiber (`stack`).
+//
+// **Its operands are the value stack**: 0002 Q3's bare `uint64` slots plus the pinned parallel reference array.
 //
 // **Two arrays, one logical stack, and the validator decides which array a slot uses.** That is
 // 0002's phrasing and it matters here: `num` and `refs` are not two stacks that happen to be pushed
@@ -229,7 +242,9 @@ type ref struct {
 // directions: it would over-count the numeric array when a reference is pushed, and it cannot be
 // used to index either array. The invariant a validated module guarantees is that each pop finds its
 // value in the array its type names — not that the two depths bear any relation to each other.
-type stack struct {
+//
+// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
+type fiber struct {
 	// num holds every numeric slot — i32, i64, f32, f64, and v128's two halves when SIMD
 	// arrives. Bare `uint64` rather than a tagged value: the reinterpretation is the opcode's
 	// business, which is what `math.Float64bits` and friends are for below.
@@ -270,6 +285,66 @@ type stack struct {
 	nextSeq  uint64
 	tracking bool
 
+	// The fields below are ADR 0143's, a frame's storage on its stack. They were last among `stack`'s fields so
+	// that every field above kept its offset. Since F4 they follow the operands in the fiber, and each is still
+	// past the first 128 bytes (`fiber`).
+
+	// ctrl and ctrlTop are the label array every frame on this stack takes its control labels from, and
+	// the top of the labels below the frame about to enter ([ADR 0143]). `runFrame` works on its labels
+	// through a local view into the array from its top (the section above `roomForLabels` in control.go
+	// says why a view needs nothing else). Only the capacity of `ctrl` is used; its length stays zero.
+	//
+	// **The labels were a local of `runFrame`, nil at entry**, so every call grew them from nothing by
+	// append, and a Go function's entry is a nest of blocks: R1 (#1423) measured that append as 92% of a
+	// warm Go request's bytes. From the array, a run grows it on its first descent and reuses it after.
+	//
+	// **ctrlTop is set by a call arm before each call and put back where the frame ends** (`popCall`, and
+	// `stack.unwind` for an error), which until ADR 0162's F3 was `enterFrame`, after every `runFrame`
+	// return. A frame unwound by a panic skips the put-back, and the stack is then never run again: every
+	// `recover` on a non-test path ends the run whose stack it unwound. A `recover` that resumed guest code
+	// on this stack, or a pool that reused stacks, would have to restore it first.
+	//
+	// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
+	ctrl    []label
+	ctrlTop int
+
+	// locals is the region every non-tail callee's numeric locals are taken from ([ADR 0143]). `invoke`
+	// takes the callee's window from the top with `takeLocals` and truncates back when the callee has
+	// ended, so a warm call allocates no locals. See `takeLocals` for why growing the region copies nothing.
+	locals []uint64
+
+	// frames and frameTop are the frame structs of this stack's non-tail calls, one per call depth,
+	// allocated the first time a run reaches that depth and reused by every call at it after
+	// ([ADR 0143], `takeFrame`). On the heap, as `newFrame`'s were: see `takeFrame` for why not on
+	// `invoke`'s Go stack.
+	frames   []*frame
+	frameTop int
+
+	// recs is the record of every wasm frame on this stack, the oldest first (ADR 0162, `callRec`). Its length is
+	// the top. **Since F3 (#1523) it is where the frames are**: `runFrame`'s frame loop runs the top record, a call
+	// pushes one (`pushCall`), a return pops one (`popCall`), and a tail call rebuilds the top one in place
+	// (`tailRec`). The first record a driver pushes is its floor (`recKind`). A panic skips the pops as it skips
+	// `ctrlTop`'s put-back, and for `ctrlTop`'s reason that needs no repair: every `recover` on a non-test path ends
+	// the run whose stack it unwound. Nothing resets the stores above between runs either, since each `stack`
+	// literal outside the tests makes a stack for the run it starts, and a pool that reused stacks would have to
+	// empty this first. The array is reached by index, grows by doubling (`growRecs`) and is held for the stack's
+	// life, as the stores above are. A root's first array is its root block's (`rootBlock`), which is why `stack`
+	// has no record storage of its own.
+	recs []callRec
+}
+
+// stack is an agent's execution state: the fiber it is running (`fiber`), and what belongs to the agent whichever
+// fiber that is (ADR 0162's F4, #1524). The agent's part is its thread (`t`), the component model's per-caller
+// state (`ctxSlots`, `cmThreadIdx`), the realloc depth (`mayNotLeave`), and the canon call state of ADR 0144
+// (`canonCallers`, `argRegion`). A switch to another fiber changes the frames the stack runs and nothing the
+// agent is: the thread a guest is stopped on, the context `context.get` reads, and whether a built-in may leave
+// are the agent's, wherever its frames came from.
+//
+// **One helper moves fibers** (`swapFiber`), and `TestEveryStackFieldIsTheFibersOrTheAgents` makes each field
+// one or the other: a field added to `stack` that is neither fails it by name.
+type stack struct {
+	fiber
+
 	// t is the thread this stack is executing on — decision 0050's chosen representation for
 	// contract §2's T-4 slot, and the object §§3–5's per-thread state will hang off (see
 	// `thread`, thread.go).
@@ -281,6 +356,11 @@ type stack struct {
 	// and a fresh stack that forgot to copy it would hold a **zero value indistinguishable from a
 	// legitimate first thread** — a plausible wrong answer rather than a crash. A pointer copies
 	// idempotently, and a stack that forgot holds nil.
+	//
+	// **ADR 0162 made §7's continuations fibers rather than stacks, and F4 (#1524) put `t` on the agent's side**
+	// (`stack`). A continuation's frames run on the agent's stack when it is resumed, so `stack` is still one per
+	// agent's run, and a switch moves the frames and not the thread (`TestSwapFiberMovesEveryFiberField`). The
+	// paragraph above is 0050's argument as it was made, and it chose the pointer, which is unchanged.
 	//
 	// **Nil is legal and means "no thread context", which is every stack the host creates for its
 	// own bookkeeping.** Nothing on the hot path reads this in #514's slice — the first reader is
@@ -303,8 +383,10 @@ type stack struct {
 	// but Burroughs' thread object is shared by concurrent callers (two agents, one `in.host`), so the
 	// per-caller unit is the stack — one per `Invoke`, reused by the run's nested calls (decision 0050).
 	// The zero value is the model's `[0,0]`, so an unset `context.get` reads 0. This coincidence of
-	// per-invocation and per-thread holds under v1 and is revisited when §7 growable continuations split
-	// them (0050's live expiry, recorded on #739). Two slots, matching the model's fixed storage.
+	// per-invocation and per-thread held under v1, and this said it was revisited when §7 growable
+	// continuations split them (0050's expiry, recorded on #739). ADR 0162's F4 (#1524) is that split, and it
+	// keeps the slots the agent's: a core continuation is not a component-model Thread, so a switch between
+	// fibers changes nothing `context.get` reads. Two slots, matching the model's fixed storage.
 	ctxSlots [2]uint32
 
 	// cmThreadIdx is the component-model Thread index of the implicit Thread this invocation IS
@@ -340,42 +422,14 @@ type stack struct {
 	// built-ins are inside no realloc. The reference's instance-wide flag has no parallel agents to scope.
 	mayNotLeave int
 
-	// The fields below are ADR 0143's, a frame's storage on its stack, and they are last so that every field
-	// above keeps the offset it had.
-
-	// ctrl and ctrlTop are the label array every frame on this stack takes its control labels from, and
-	// the top of the labels below the frame about to enter ([ADR 0143]). `runFrame` works on its labels
-	// through a local view into the array from its top (the section above `roomForLabels` in control.go
-	// says why a view needs nothing else). Only the capacity of `ctrl` is used; its length stays zero.
-	//
-	// **The labels were a local of `runFrame`, nil at entry**, so every call grew them from nothing by
-	// append, and a Go function's entry is a nest of blocks: R1 (#1423) measured that append as 92% of a
-	// warm Go request's bytes. From the array, a run grows it on its first descent and reuses it after.
-	//
-	// **ctrlTop is set by a call arm before each call and put back where the frame ends** (`popCall`, and
-	// `stack.unwind` for an error), which until ADR 0162's F3 was `enterFrame`, after every `runFrame`
-	// return. A frame unwound by a panic skips the put-back, and the stack is then never run again: every
-	// `recover` on a non-test path ends the run whose stack it unwound. A `recover` that resumed guest code
-	// on this stack, or a pool that reused stacks, would have to restore it first.
-	//
-	// [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
-	ctrl    []label
-	ctrlTop int
-
-	// locals is the region every non-tail callee's numeric locals are taken from ([ADR 0143]). `invoke`
-	// takes the callee's window from the top with `takeLocals` and truncates back when the callee has
-	// ended, so a warm call allocates no locals. See `takeLocals` for why growing the region copies nothing.
-	locals []uint64
-
-	// frames and frameTop are the frame structs of this stack's non-tail calls, one per call depth,
-	// allocated the first time a run reaches that depth and reused by every call at it after
-	// ([ADR 0143], `takeFrame`). On the heap, as `newFrame`'s were: see `takeFrame` for why not on
-	// `invoke`'s Go stack.
-	frames   []*frame
-	frameTop int
-
-	// The fields below are ADR 0144's, a canon call's state on its stack, and they are last for the reason ADR 0143's
-	// are.
+	// The fields below are ADR 0144's, a canon call's state on its stack. **They stay the agent's rather than the
+	// fiber's**, the call ADR 0162 left to F4. Both serve host calls, and under ADR 0162 no host call spans a switch:
+	// a suspend whose handler search reaches a barrier traps rather than capture a host call's Go frames. So the
+	// region's lent windows, LIFO with host calls, belong at a switch to host calls below the frames that switch,
+	// and a fiber that runs next lends above them and gives back before it can switch away. The callers are a cache
+	// keyed by the stack and a call's depth whose entries are never written, so a canon call gets the caller a new
+	// one would equal, whichever fiber's call built it. What an async lower's later realloc does to this, since it
+	// runs on its caller's stack after the adapter returns, is E1's question (#1526), not F4's.
 
 	// canonCallers is, for each call depth, the caller the last canon call at that depth on this stack built, which
 	// the next call there reuses if its inputs are the same (`canonCaller`). A caller in it is never written, so one
@@ -385,23 +439,21 @@ type stack struct {
 	// argRegion is the region a scoped canon binding's arguments are lent from (`lendArgs`, `giveArgs`): its length
 	// is the top, and a window is given back when its call returns.
 	argRegion []Value
+}
 
-	// The fields below are ADR 0162's, a frame's position on its stack, and they are last for the reason ADR 0143's
-	// are.
-
-	// recs is the record of every wasm frame on this stack, the oldest first ([ADR 0162], `callRec`). Its length is
-	// the top. **Since F3 (#1523) it is where the frames are**: `runFrame`'s frame loop runs the top record, a call
-	// pushes one (`pushCall`), a return pops one (`popCall`), and a tail call rebuilds the top one in place
-	// (`tailRec`). The first record a driver pushes is its floor (`recKind`). A panic skips the pops as it skips
-	// `ctrlTop`'s put-back, and for `ctrlTop`'s reason that needs no repair: every `recover` on a non-test path ends
-	// the run whose stack it unwound. Nothing resets the stores above between runs either, since each `stack`
-	// literal outside the tests makes a stack for the run it starts, and a pool that reused stacks would have to
-	// empty this first. The array is reached by index, grows by doubling (`growRecs`) and is held for the stack's
-	// life, as the stores above are. A root's first array is its root block's (`rootBlock`), which is why `stack`
-	// has no record storage of its own.
-	//
-	// [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
-	recs []callRec
+// swapFiber makes f the fiber the stack runs, and leaves in f the fiber it was running (ADR 0162's F4, #1524).
+// Every field of the fiber moves and no field of the agent does (`stack`), which `TestSwapFiberMovesEveryFiberField`
+// reads field by field.
+//
+// **An exchange rather than a copy, because a fiber's slices are its storage.** A fiber copied into a stack while
+// the copy's source lived on would give two owners one operand array, one label array and one record array, and the
+// first push through either would write the other's frames, with no error. An exchange leaves every array with one
+// owner. So a whole fiber moves only here: `TestEveryFiberIsMadeInsideItsOwner` refuses a `.fiber` read or write
+// anywhere else, and a `fiber` literal anywhere but inside the literal of the stack that owns it.
+//
+// Until E1 (#1526) only the tests call it: a stack has the one fiber it was made with.
+func (s *stack) swapFiber(f *fiber) {
+	s.fiber, *f = *f, s.fiber
 }
 
 // rootBlock is a root's first label array, its record and its frame struct, as one allocation: what a stack's root
