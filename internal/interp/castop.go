@@ -400,6 +400,12 @@ func typeOfRef(r ref, site string) (refType, error) {
 	case r.IsI31:
 		return refType{heap: abstractHeap(binary.HeapI31)}, nil
 
+	case r.Obj != nil && r.Obj.cont != nil:
+		// A continuation's dynamic type is the abstract `cont`, never its concrete type: the stack-switching
+		// pin's `type_of_ref` answers `ContRef _ -> ContHT` (ADR 0164 (a)). Before the aggregate arm, which would
+		// report the header's `cont.new` type, a concrete type a suspend never rewrites.
+		return refType{heap: abstractHeap(binary.HeapCont)}, nil
+
 	case r.Obj != nil:
 		// The concrete aggregate type the object was allocated with, read off the provenance
 		// pair rather than a cached comptype pointer — 0027 decision 5, and the index is the

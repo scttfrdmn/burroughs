@@ -331,6 +331,19 @@ type fiber struct {
 	// life, as the stores above are. A root's first array is its root block's (`rootBlock`), which is why `stack`
 	// has no record storage of its own.
 	recs []callRec
+
+	// cont is the continuation whose fiber this is, and nil for an agent's root fiber (ADR 0164 (b)). Because the
+	// stack embeds its fiber, `s.cont` is the running continuation. A switch is one `swapFiber`, which carries this
+	// field with the rest, and that keeps one invariant over every continuation `c`:
+	//   - **while `c` runs, `c.fib` holds its parent's fiber**, so `c.fib.cont` is its parent, and the top record of
+	//     `c.fib` is the frame whose `resume` started `c`;
+	//   - **while `c` is suspended, `c.fib` holds the innermost fiber of the chain it heads**, so `c.fib.cont` is the
+	//     continuation that was running at the suspend.
+	// So the chain needs no parent or child pointers of its own, and a suspend through any nesting is one swap.
+	//
+	// **Last, so the fiber's first 128 bytes stay base's** (`TestEveryStackFieldIsTheFibersOrTheAgents`). Its 8 bytes
+	// are paid for by `mayNotLeave`'s width, so the stack keeps its size class.
+	cont *contObj
 }
 
 // stack is an agent's execution state: the fiber it is running (`fiber`), and what belongs to the agent whichever
@@ -420,16 +433,24 @@ type stack struct {
 	// instance whose canonical memory is shared, several do. The flag stays right without that premise: a
 	// realloc runs on its caller's own stack, so it marks exactly that agent's calls, and another agent's
 	// built-ins are inside no realloc. The reference's instance-wide flag has no parallel agents to scope.
-	mayNotLeave int
+	//
+	// **An `int32`, beside `cmThreadIdx`, since E1 (ADR 0164 (b)).** It was an `int`, and the four bytes of padding
+	// after `cmThreadIdx` were wasted. Narrowing it takes that padding and frees the 8 bytes the fiber's `cont`
+	// needs, so the stack stays in the 320 B class `TestAnInvokeAllocatesInBasesSizeClasses` bounds it to. A
+	// nesting count of reallocs has no use for more than 2³¹.
+	mayNotLeave int32
 
 	// The fields below are ADR 0144's, a canon call's state on its stack. **They stay the agent's rather than the
 	// fiber's**, the call ADR 0162 left to F4. Both serve host calls, and under ADR 0162 no host call spans a switch:
-	// a suspend whose handler search reaches a barrier traps rather than capture a host call's Go frames. So the
+	// a suspend whose handler search reaches a barrier is unhandled rather than capture a host call's Go frames
+	// (ADR 0164 (f), which made it the reference's suspension where this said it trapped). So the
 	// region's lent windows, LIFO with host calls, belong at a switch to host calls below the frames that switch,
 	// and a fiber that runs next lends above them and gives back before it can switch away. The callers are a cache
 	// keyed by the stack and a call's depth whose entries are never written, so a canon call gets the caller a new
 	// one would equal, whichever fiber's call built it. What an async lower's later realloc does to this, since it
-	// runs on its caller's stack after the adapter returns, is E1's question (#1526), not F4's.
+	// runs on its caller's stack after the adapter returns, was E1's question (#1526), not F4's. ADR 0164 (f)
+	// answers it for now: no component path decodes with the gate, so no realloc runs on a continuation's fiber, and
+	// public reach for the gate reopens the question.
 
 	// canonCallers is, for each call depth, the caller the last canon call at that depth on this stack built, which
 	// the next call there reuses if its inputs are the same (`canonCaller`). A caller in it is never written, so one
@@ -826,7 +847,16 @@ const (
 	// not always under the adapter that was handed the caller: an async lower's result store calls it through
 	// that caller later, possibly on another goroutine, so a barrier can sit above a frame suspended in a
 	// different host call.
+	//
+	// A barrier on a continuation's fiber counts itself on that continuation while its driver runs (`invoke`), and
+	// a suspend's handler search stops there (ADR 0164 (f)), so no suspension captures the host frames under it.
 	recBarrier
+	// recCont is a continuation's bottom record: the frame of the function `cont.new` named, pushed by that
+	// continuation's first `resume` on its own fiber (ADR 0164 (d)). **It is a frame, not a floor**: its return is
+	// the continuation's, which goes back to the resumer's fiber and moves the results there (`contReturned`), and the
+	// frame loop goes on in the resumer. An unwind that pops one leaves the fiber the same way and goes on in the
+	// resumer's records. A tail call from the bottom function keeps the kind, as `tailRec` keeps every kind.
+	recCont
 )
 
 // minRecs is the first record array a stack takes past its root block's one record (`rootBlock`), in records:
@@ -882,6 +912,11 @@ func (s *stack) popCall() (again bool, err error) {
 	s.locals = s.locals[:r.mark]
 	s.recs = s.recs[:n]
 	if r.kind != recFrame {
+		// A continuation's bottom record is the one non-frame kind that is not a floor (ADR 0164 (d)). Tested
+		// here, behind the frame test every return already makes, so a frame's return executes nothing new.
+		if r.kind == recCont {
+			return s.contReturned(r)
+		}
 		return false, nil
 	}
 	s.giveFrame(r.locals)

@@ -83,6 +83,16 @@ type gcObj struct {
 	// fields is one entry per declared field, in declaration order — `field list`, and for an
 	// array exactly the elements (rung 3's consumer).
 	fields []gcField
+
+	// cont is the continuation this header belongs to, and nil for every struct and array (ADR 0164 (a)).
+	// A continuation reference is `ref{Obj: &c.hdr, Addr: gen}`, so this is how an operation reaches the
+	// continuation from the reference, with no `unsafe`. Its dynamic type is the abstract `cont` whatever
+	// `mod` and `typeIdx` say (`typeOfRef`).
+	//
+	// **It costs an aggregate no allocation**: the struct went from 40 to 48 bytes, and Go has no 40-byte
+	// size class, so `alloc`'s object already took a 48-byte slot. `TestAGCObjectKeepsItsSizeClass` reads
+	// that from the allocator.
+	cont *contObj
 }
 
 // alloc builds a gcObj against the type index the instruction named, recording the type space that

@@ -70,6 +70,27 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **`gate:stack-switching` runs `cont.new`, `resume` and `suspend`**
+  ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526), row E1 of the v0.19.0 plan,
+  [ADR 0164](docs/decisions/0164-a-continuation-is-a-fiber-on-the-heap-that-one-swap-installs-and-one-shot-is-a-generation-compare-and-swap.md)).
+  The gate is still off by default and internal only, so nothing an embedder runs changes.
+  - **A continuation is a fiber on the heap**, and `resume`, `suspend` and a continuation's return each swap it with
+    the agent's in one `swapFiber`, at any nesting depth. A resume and a suspend are turns of ADR 0162's frame loop, so
+    a switch makes no Go call. A suspend allocates nothing.
+  - **One-shot is a generation compare-and-swap.** A reference carries its generation, so a resume of a consumed or
+    superseded one traps `continuation already consumed`, and a null traps `null continuation reference`. A suspend
+    that would wrap the 32-bit generation moves the continuation to a new object.
+  - **A suspend nothing handles is `interp.Suspension`**, `unhandled tag`, the reference's own outcome and not a
+    trap. A suspend under a canon lower's realloc is unhandled there too, since no suspension captures a host frame.
+  - **An exception or trap leaves a continuation** into its resumer's handlers, as the reference's prompt passes it.
+  - The stack-switching lane's `cont.wast` goes from 39 to 57 pass and from 36 to 18 unimplemented, with 0 fail.
+    The 18 left reach `cont.bind`, `resume_throw` or `switch`, which stay declined until E2
+    ([#1527](https://github.com/scttfrdmn/burroughs/issues/1527)) and E3
+    ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528)). The board, the all-gates lane and the threads lane
+    do not move.
+  - `gcObj` gains a pointer and stays in its 48-byte allocation class, and the stack stays at 320 B because
+    `mayNotLeave` narrows to `int32`.
+
 - **`gate:stack-switching`, added off by default and internal only**
   ([#1525](https://github.com/scttfrdmn/burroughs/issues/1525), row D1 of the v0.19.0 plan,
   [ADR 0163](docs/decisions/0163-stack-switching-decodes-validates-and-reads-as-text-behind-an-internal-gate-and-the-interpreter-declines-its-seven-instructions-by-name-until-e1.md)).

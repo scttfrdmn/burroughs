@@ -252,13 +252,24 @@ func (s *stack) unwind(err error) (resumed bool, _ error) {
 		s.locals = s.locals[:top.mark]
 		s.recs = s.recs[:n]
 		if top.kind != recFrame {
-			return false, err
+			if top.kind != recCont {
+				return false, err
+			}
+			// A continuation's bottom frame: the error leaves the continuation, which is done, and the unwind goes
+			// on in its resumer's records on the fiber it goes back to (ADR 0164 (d)). The frame struct is the
+			// continuation's fiber's, so it is given back before the swap. The reference's `Prompt` is transparent
+			// to a trap and an exception (`eval.ml`'s `is_jumping` arm), and so is this.
+			s.giveFrame(top.locals)
+			s.leaveCont()
+		} else {
+			s.giveFrame(top.locals)
 		}
-		s.giveFrame(top.locals)
 		if !errors.As(err, &u) {
 			continue
 		}
-		r := &s.recs[n-1]
+		// The top record now, which is the popped frame's caller, or the resumer when that frame was a
+		// continuation's bottom.
+		r := &s.recs[len(s.recs)-1]
 		c, cerr := r.owner.catchThrown(s, r.ctrl, u)
 		switch {
 		case cerr != nil:
