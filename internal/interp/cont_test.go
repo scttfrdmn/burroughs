@@ -44,32 +44,27 @@ func contInst(t *testing.T, wat string) *Instance {
 }
 
 // TestEachContinuationInstructionIsDeclinedByName is ADR 0163 (i)'s arm, asserted per instruction:
-// a *validated* module whose exported function reaches one of the instructions E1 leaves declined
-// gets ErrContinuationUnimplemented, naming the instruction, and not a trap or "no arm for opcode".
+// a *validated* module whose exported function reaches one of the instructions still declined gets
+// ErrContinuationUnimplemented, naming the instruction, and not a trap or "no arm for opcode".
 //
-// **Four rows since E1** (#1526, ADR 0164 (j)), which took `cont.new`, `resume` and `suspend` out of
-// the arm: TestEachE1InstructionAnswersTheReferencesOutcome is where their rows went.
+// **One row since E2** (#1527, ADR 0164 (k), (l)). E1 (#1526) took `cont.new`, `resume` and `suspend`
+// out of the decline, and E2 took `cont.bind`, `resume_throw` and `resume_throw_ref`:
+// TestEachE1InstructionAnswersTheReferencesOutcome and TestEachE2InstructionAnswersTheReferencesOutcome
+// are where their rows went.
 //
 // Each row's body reaches its instruction as the first thing it executes, so the error is the
 // instruction's and not some earlier arm's.
 func TestEachContinuationInstructionIsDeclinedByName(t *testing.T) {
-	const types = `(type $f (func)) (type $k (cont $f)) (type $f1 (func (param i32))) (type $k1 (cont $f1))`
 	rows := []struct {
 		op   uint32
 		name string
 		wat  string
 	}{
-		{opContBind, "cont_bind", `(module ` + types + `
-			(func (export "f") (drop (cont.bind $k1 $k (i32.const 1) (ref.null $k1)))))`},
-		{opResumeThrow, "resume_throw", `(module ` + types + ` (tag $e)
-			(func (export "f") (resume_throw $k $e (ref.null $k))))`},
-		{opResumeThrowRef, "resume_throw_ref", `(module ` + types + `
-			(func (export "f") (resume_throw_ref $k (ref.null exn) (ref.null $k))))`},
 		{opSwitch, "switch", `(module (rec (type $ft (func (param (ref null $ct)))) (type $ct (cont $ft)))
 			(tag $swap) (func (export "f") (drop (switch $ct $swap (ref.null $ct)))))`},
 	}
-	if len(rows) != 4 {
-		t.Fatalf("%d rows, want one per opcode E1 leaves declined (4)", len(rows))
+	if len(rows) != 1 {
+		t.Fatalf("%d rows, want one per opcode E2 leaves declined (1)", len(rows))
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -144,6 +139,178 @@ func TestEachE1InstructionAnswersTheReferencesOutcome(t *testing.T) {
 			t.Errorf("Invoke's error is %v, want the trap \"null continuation reference\"", err)
 		}
 	})
+}
+
+// TestEachE2InstructionAnswersTheReferencesOutcome is the three rows TestEachContinuationInstructionIsDeclinedByName
+// gave up at E2 (#1527, ADR 0164 (k), (l)), each with the trap the stack-switching pin's `eval.ml` gives the same
+// body, and `resume_throw_ref`'s trap order: its `ResumeThrowRef` arms test the exception reference before the
+// continuation, so a body with both null traps "null exception reference". The lane asserts the rest.
+//
+// NEUTER, run (2026-12-08, darwin/arm64): `resumeThrow` testing the continuation reference before the exception
+// reference. The `null_exn_and_null_cont` row reads the trap "null continuation reference", and the other rows pass.
+func TestEachE2InstructionAnswersTheReferencesOutcome(t *testing.T) {
+	const types = `(type $f (func)) (type $k (cont $f)) (type $f1 (func (param i32))) (type $k1 (cont $f1))`
+	rows := []struct {
+		name, wat, want string
+	}{
+		{"cont_bind", `(module ` + types + `
+			(func (export "f") (drop (cont.bind $k1 $k (i32.const 1) (ref.null $k1)))))`, "null continuation reference"},
+		{"resume_throw", `(module ` + types + ` (tag $e)
+			(func (export "f") (resume_throw $k $e (ref.null $k))))`, "null continuation reference"},
+		{"null_exn_and_null_cont", `(module ` + types + `
+			(func (export "f") (resume_throw_ref $k (ref.null exn) (ref.null $k))))`, "null exception reference"},
+		{"null_cont", `(module ` + types + ` (tag $e)
+			(func (export "f")
+				(block $h (result exnref) (try_table (catch_all_ref $h) (throw $e)) (unreachable))
+				(resume_throw_ref $k (ref.null $k))))`, "null continuation reference"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			_, err := contInst(t, row.wat).Invoke("f")
+			var tr *Trap
+			if !errors.As(err, &tr) || tr.Reason != row.want {
+				t.Errorf("Invoke's error is %v, want the trap %q", err, row.want)
+			}
+		})
+	}
+}
+
+// bindWrapSrc binds a two-parameter continuation to one parameter. `make` keeps the generation-0 reference in
+// `$fresh` and a second copy in `$old`, which the witness rewrites. `bind` binds `$old` with 50 into `$new`,
+// `stale` resumes `$fresh`, and `run` resumes `$new` with 8, so `$sub` answers 50 − 8.
+const bindWrapSrc = `(module
+	(type $f2 (func (param i32 i32) (result i32)))
+	(type $k2 (cont $f2))
+	(type $f1 (func (param i32) (result i32)))
+	(type $k1 (cont $f1))
+	(global $fresh (mut (ref null $k2)) (ref.null $k2))
+	(global $old (mut (ref null $k2)) (ref.null $k2))
+	(global $new (mut (ref null $k1)) (ref.null $k1))
+	(elem declare func $sub)
+	(func $sub (param i32 i32) (result i32) (i32.sub (local.get 0) (local.get 1)))
+	(func (export "make")
+		(global.set $fresh (cont.new $k2 (ref.func $sub)))
+		(global.set $old (global.get $fresh)))
+	(func (export "bind") (global.set $new (cont.bind $k2 $k1 (i32.const 50) (global.get $old))))
+	(func (export "stale") (result i32) (resume $k2 (i32.const 1) (i32.const 2) (global.get $fresh)))
+	(func (export "run") (result i32) (resume $k1 (i32.const 8) (global.get $new))))`
+
+// TestABindThatWouldWrapMovesTheContinuation is ADR 0164 (k)'s wrap witness, (g)'s for a bind: a bind that would
+// wrap a continuation's 32-bit generation moves it to a new object, so the generation-0 reference `cont.new` made can
+// never match again, and the bound reference resumes with its value in place.
+//
+// The generation is set through (g)'s test door: `$old`'s object is stored fresh at 2³² − 1 and `$old`'s reference
+// rewritten to match, so `bind` is the bind that wraps. Without the retirement the object itself returns to
+// generation 0, and `$fresh` matches it.
+//
+// NEUTER, run (2026-12-08, darwin/arm64): `contBind`'s wrap branch removed. All three rows fail: `$new` names the
+// old object at generation 0; `stale` resumes the bound object and fails "engine invariant broken: "stale" declares
+// 1 numeric results and left 2 values on the stack" rather than trapping; and `run` then traps "continuation already
+// consumed", since `stale` consumed the object.
+func TestABindThatWouldWrapMovesTheContinuation(t *testing.T) {
+	in := contInst(t, bindWrapSrc)
+	if _, err := in.Invoke("make"); err != nil {
+		t.Fatalf("make: %v", err)
+	}
+	oldG := in.globals[1]
+	r := oldG.loadRef()
+	if r.Null || r.Obj == nil || r.Obj.cont == nil || r.Addr != 0 {
+		t.Fatalf("after make, $old is %+v, want a continuation at generation 0", r)
+	}
+	old := r.Obj
+	old.cont.state.Store(uint64(math.MaxUint32)<<2 | contFresh)
+	r.Addr = math.MaxUint32
+	oldG.storeRef(r)
+
+	if _, err := in.Invoke("bind"); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	if n := in.globals[2].loadRef(); n.Obj == old || n.Addr != 0 {
+		t.Errorf("after the wrapping bind, $new names object %p at generation %d, want a new object at 0 (the old "+
+			"was %p)", n.Obj, n.Addr, old)
+	}
+	_, err := in.Invoke("stale")
+	var tr *Trap
+	if !errors.As(err, &tr) || tr.Reason != "continuation already consumed" {
+		t.Errorf("resuming the generation-0 reference after the wrap: %v, want the trap \"continuation already "+
+			"consumed\"", err)
+	}
+	out, err := in.Invoke("run")
+	if err != nil || len(out) != 1 || int32(out[0].Bits) != 42 {
+		t.Errorf("run, resuming the new object: %v, %v; want [42], 50 − 8 with the bound 50 first", out, err)
+	}
+}
+
+// TestABoundHostContinuationGetsItsArgumentsInOrder is ADR 0164 (k)'s host witness: `cont.new` over an imported
+// host function, bound to its first parameter and resumed with its second, calls the host function with both, in
+// declaration order. A fresh host continuation runs on the resumer's fiber, and the bound value is on the
+// continuation's, so the resume has to bring it back under the other.
+//
+// `10*a + b` from (3, 7) is 37, and the reversed order is 73, so an order defect reads as a number, not an error.
+//
+// NEUTER, run (2026-12-08, darwin/arm64): the host branch's two moves in `resume` removed. The host function is
+// called with one value on the resumer's stack where it takes two: "engine invariant broken: stack has 0 values, an
+// instruction wanted 1".
+func TestABoundHostContinuationGetsItsArgumentsInOrder(t *testing.T) {
+	pair := HostExtern(ft([]binary.ValType{binary.I32, binary.I32}, []binary.ValType{binary.I32}),
+		func(_ *Caller, args []Value) ([]Value, error) {
+			return []Value{I32(10*int32(args[0].Bits) + int32(args[1].Bits))}, nil
+		})
+	in := hostLink(t, `(module
+		(import "env" "pair" (func $pair (param i32 i32) (result i32)))
+		(type $f2 (func (param i32 i32) (result i32)))
+		(type $k2 (cont $f2))
+		(type $f1 (func (param i32) (result i32)))
+		(type $k1 (cont $f1))
+		(elem declare func $pair)
+		(func (export "run") (result i32)
+			(resume $k1 (i32.const 7) (cont.bind $k2 $k1 (i32.const 3) (cont.new $k2 (ref.func $pair))))))`,
+		contFeatures, hostImports(map[string]Extern{"pair": pair}))
+	out, err := in.Invoke("run")
+	if err != nil || len(out) != 1 || int32(out[0].Bits) != 37 {
+		t.Errorf("run: %v, %v; want [37], 10*3 + 7 with the bound 3 first", out, err)
+	}
+}
+
+// TestAResumeThrowsClausesHandleALaterSuspend is ADR 0164 (l)'s clause witness: a `resume_throw` installs its own
+// handler clauses, as a `resume` does, so a continuation that catches the thrown exception and then suspends a tag
+// only the `resume_throw` handles reaches that handler. No vector in the pin's suite puts a clause on a
+// `resume_throw` that a later suspend uses.
+//
+// `$body` suspends `$first` inside a `try_table` for `$exn`. `run` resumes it under a clause for `$first` alone,
+// then throws `$exn` into it with a `resume_throw` whose one clause is for `$t`. The body catches `$exn` and
+// suspends `$t` with 42, and `run` answers what the clause's label received.
+//
+// NEUTER, run (2026-12-08, darwin/arm64): `handlerFor` reading clauses only at a `resume`'s record. The `$t` suspend
+// finds no handler: "unhandled tag (a suspend with 1 numeric and 0 reference values reached no handler)".
+func TestAResumeThrowsClausesHandleALaterSuspend(t *testing.T) {
+	in := contInst(t, `(module
+		(type $f (func (result i32)))
+		(type $k (cont $f))
+		(tag $exn)
+		(tag $first)
+		(tag $t (param i32))
+		(elem declare func $body)
+		(func $body (result i32)
+			(block $h
+				(try_table (catch $exn $h)
+					(suspend $first)))
+			(suspend $t (i32.const 42))
+			(i32.const -1))
+		(func (export "run") (result i32)
+			(local $k (ref null $k))
+			(block $h1 (result (ref $k))
+				(drop (resume $k (on $first $h1) (cont.new $k (ref.func $body))))
+				(return (i32.const -2)))
+			(local.set $k)
+			(block $h2 (result i32 (ref $k))
+				(drop (resume_throw $k $exn (on $t $h2) (local.get $k)))
+				(return (i32.const -3)))
+			(drop)))`)
+	out, err := in.Invoke("run")
+	if err != nil || len(out) != 1 || int32(out[0].Bits) != 42 {
+		t.Errorf("run: %v, %v; want [42], the value the $t clause's label received", out, err)
+	}
 }
 
 // rotationSrc is a three-deep chain: `run` resumes $l1, which resumes $l2, which resumes $l3, and $l3 suspends $t

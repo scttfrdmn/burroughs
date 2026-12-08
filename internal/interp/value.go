@@ -220,9 +220,9 @@ type ref struct {
 // fiber is the state of a run of wasm frames: its operands, its push-sequence tracking, its labels, its locals, its
 // frame pool and its records ([ADR 0162]'s F4, #1524). A stack runs one fiber at a time and holds it by value as
 // its first field (`stack.fiber`), so each field below is read as `st.num`, `st.ctrl` and so on. A continuation's
-// frames are a fiber of their own (`contObj.fib`, since E1, #1526), and `resume` and `suspend` exchange the stack's
-// fiber with one through one helper (`swapFiber`). The fields' docs say "this stack", which since F4 means the fiber
-// the stack is running.
+// frames are a fiber of their own (`contObj.fib`, since E1, #1526), and the continuation instructions exchange the
+// stack's fiber with one through one helper (`swapFiber`). The fields' docs say "this stack", which since F4 means the
+// fiber the stack is running.
 //
 // **The layout keeps every instruction's encoding.** The first 128 bytes, from `num` to `tracking`, are where
 // they were when these were `stack`'s own fields. Every field that was past them is still past them, so on amd64
@@ -473,7 +473,8 @@ type stack struct {
 // anywhere else, and a `fiber` literal anywhere but inside the literal of the stack that owns it.
 //
 // Since E1 (#1526) its callers are cont.go's: `resume` installing a continuation, `suspend` capturing a chain, and
-// a continuation's return and unwind putting its resumer's fiber back (ADR 0164 (b)).
+// a continuation's return and unwind putting its resumer's fiber back (ADR 0164 (b)). Since E2 (#1527), `cont.bind`
+// visits a continuation's fiber and comes back, and a `resume_throw` installs one as `resume` does (ADR 0164 (k), (l)).
 func (s *stack) swapFiber(f *fiber) {
 	s.fiber, *f = *f, s.fiber
 }

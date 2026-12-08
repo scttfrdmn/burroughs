@@ -13,7 +13,8 @@ import (
 
 // The stack-switching proposal's seven single-byte opcodes (the third pin's decode.ml, 0xe0-0xe6),
 // which decode and validate behind Features.StackSwitching since D1 (#1525). Since E1 (#1526, ADR 0164)
-// this package executes `cont.new`, `resume` and `suspend`, and declines the other four until E2 and E3.
+// this package executes `cont.new`, `resume` and `suspend`, since E2 (#1527) `cont.bind`, `resume_throw`
+// and `resume_throw_ref`, and it declines `switch` until E3 (#1528).
 const (
 	opContNew        = 0xe0
 	opContBind       = 0xe1
@@ -43,9 +44,9 @@ const (
 //
 // It is never a trap. A trap is the module's own failure, and this is the engine's.
 //
-// It retires with E2 and E3 (#1527, #1528), when the last four instructions execute and `contOp`'s
-// declining case is deleted. E1 (#1526) runs `cont.new`, `resume` and `suspend`, so the case declines
-// `cont.bind`, `resume_throw`, `resume_throw_ref` and `switch`.
+// It retires with E3 (#1528), when `switch` executes and `contOp`'s declining case is deleted. E1
+// (#1526) runs `cont.new`, `resume` and `suspend`, and E2 (#1527) `cont.bind`, `resume_throw` and
+// `resume_throw_ref`, so the case declines `switch` alone.
 var ErrContinuationUnimplemented = errors.New("continuations are not implemented by this engine")
 
 // continuationUnimplemented is the error the dispatch returns for one of the seven, with the
@@ -116,7 +117,8 @@ type contObj struct {
 	ft *binary.FuncType
 
 	// args is what the next resume pushes: the function's parameters while fresh, then each suspend's tag
-	// results, which become that `suspend`'s results.
+	// results, which become that `suspend`'s results. A bind takes its first ones, whose values it leaves on the
+	// continuation's own fiber (`contBind`).
 	args []binary.ValType
 
 	// barriers counts nested drivers running on this continuation's own fiber (`CanonCaller.Realloc`). A suspend's handler
@@ -190,6 +192,19 @@ func (s *stack) resume(pc int, ctrl []label) error {
 			// A host function runs atomically and cannot suspend (the pin's `HostFunc` arm), so it runs here on the
 			// resumer's fiber, its arguments in place, and the continuation is done.
 			c.state.Store(s0&^contPhaseMask | contDone)
+			if len(c.args) < len(c.ft.Params) {
+				// A bind left the first parameters on the continuation's fiber (ADR 0164 (k)): the rest join them
+				// there, and all of them come back, in order, to the resumer's.
+				s.swapFiber(&c.fib)
+				err := s.moveIn(c, c.args)
+				s.swapFiber(&c.fib)
+				if err == nil {
+					err = s.moveIn(c, c.ft.Params)
+				}
+				if err != nil {
+					return err
+				}
+			}
 			return t.runHost(s, depth)
 		}
 		s.swapFiber(&c.fib)
@@ -248,11 +263,22 @@ func (s *stack) contOp() (again bool, err error) {
 			return false, err
 		}
 		return true, nil
-	case opResume:
-		if err := s.resume(pc, ctrl); err != nil {
-			return s.resumeFailed(in, ctrl, err)
+	case opContBind:
+		if err := s.contBind(in, uint32(ins.Imm1)); err != nil {
+			return false, err
 		}
 		return true, nil
+	case opResume:
+		if err := s.resume(pc, ctrl); err != nil {
+			return s.raiseAtTop(err)
+		}
+		return true, nil
+	case opResumeThrow, opResumeThrowRef:
+		u, err := s.resumeThrow(in, op, uint32(ins.Imm1), pc, ctrl)
+		if err != nil {
+			return false, err
+		}
+		return s.raiseAtTop(u)
 	case opSuspend:
 		ret, err := in.suspend(s, imm, pc, ctrl)
 		if err != nil {
@@ -262,21 +288,28 @@ func (s *stack) contOp() (again bool, err error) {
 			return s.returnCall()
 		}
 		return true, nil
-	case opContBind, opResumeThrow, opResumeThrowRef, opSwitch:
-		// The four E1 leaves, declined by name until E2 (#1527) and E3 (#1528): see ErrContinuationUnimplemented.
+	case opSwitch:
+		// The one E2 leaves, declined by name until E3 (#1528): see ErrContinuationUnimplemented.
 		return false, continuationUnimplemented{op: op}
 	}
 	return false, fmt.Errorf("%w: contOp reached with opcode %#02x, which is not one of the seven",
 		ErrEngineInvariant, op)
 }
 
-// resumeFailed is the resume arm's error path, a call arm's inline match: a host function a fresh continuation
-// ran in place may throw, and the resumer's own handlers see that exception as they would a host callee's
-// (`raiseOrCatch`). Every other error a resume returns is a trap, and the match lets it go. The resume published
-// its pc and view before it could fail, and a failure after its swap went back (`leaveCont`), so the top record is
-// the resumer's either way, and a catch resumes it there.
-func (s *stack) resumeFailed(in *Instance, ctrl []label, err error) (again bool, _ error) {
-	c, cerr := in.raiseOrCatch(s, ctrl, err)
+// raiseAtTop raises err in the frame of the top record, against the view the record saved, as a call arm's inline
+// match does for a host callee (`raiseOrCatch`), and answers the driver as contOp does. An error it does not catch
+// goes back to the driver, whose `unwind` matches it against every record below (ADR 0164 (l)).
+//
+// Its callers put a different frame on top:
+//   - a failed `resume`, the resumer's: a host function a fresh continuation ran in place may throw, and the
+//     resumer's own handlers see that exception as they would a host callee's. Every other error a resume returns
+//     is a trap, and the match lets it go. The resume published its pc and view before it could fail, and a failure
+//     after its swap went back (`leaveCont`), so the resumer's record is on top either way;
+//   - `resume_throw` and `resume_throw_ref` (`resumeThrow`), the resumer's for a fresh continuation and the
+//     suspender's for a suspended one.
+func (s *stack) raiseAtTop(err error) (again bool, _ error) {
+	r := &s.recs[len(s.recs)-1]
+	c, cerr := r.owner.raiseOrCatch(s, r.ctrl, err)
 	if cerr != nil {
 		return false, cerr
 	}
@@ -286,9 +319,141 @@ func (s *stack) resumeFailed(in *Instance, ctrl []label, err error) (again bool,
 	if c.IsReturn {
 		return s.returnCall()
 	}
-	r := &s.recs[len(s.recs)-1]
-	r.pc, r.ctrl = c.PC, ctrl[:c.Level]
+	r = &s.recs[len(s.recs)-1]
+	r.pc, r.ctrl = c.PC, r.ctrl[:c.Level]
 	return true, nil
+}
+
+// contBind is `cont.bind $ct1 $ct2`: `[t1* (ref null $ct1)] -> [(ref $ct2)]`, the pin's `ContBind` arms (ADR 0164
+// (k)). It binds the first parameters the continuation's next resume would push, which are the binder's values
+// below the reference, and answers a reference to the same continuation at its next generation, so the old one
+// fails the compare-and-swap as a consumed reference does. A bind that would wrap the generation moves the
+// continuation to a new object (`retireHead`), as a suspend's would.
+//
+// **The bound values go onto the continuation's own fiber, under the ones its resume will move**, through a
+// resume's swap and `moveIn`, and a second swap goes back. A fresh continuation's function then pops all of its
+// parameters from its fiber (`pushCall`), and a suspended one's `suspend` finds its results there in order.
+func (s *stack) contBind(in *Instance, ct2 uint32) error {
+	if s.lacksRef(1) {
+		return s.refUnderflow(1)
+	}
+	r := s.popRef()
+	if r.Null {
+		return trapNullCont
+	}
+	c := r.Obj.cont
+	if c == nil {
+		return fmt.Errorf("%w: cont.bind on a reference that names no continuation", ErrEngineInvariant)
+	}
+	s0 := c.state.Load()
+	phase := s0 & contPhaseMask
+	if s0>>2 != uint64(r.Addr) || phase > contSuspended || !c.state.CompareAndSwap(s0, s0&^contPhaseMask|contRunning) {
+		return trapContConsumed
+	}
+	k := len(c.args) - len(in.mod.Types[in.mod.Types[ct2].Cont].Func.Params)
+	if k < 0 {
+		return fmt.Errorf("%w: cont.bind to a type with more parameters than the continuation's %d",
+			ErrEngineInvariant, len(c.args))
+	}
+	bound, rest := c.args[:k], c.args[k:]
+	s.swapFiber(&c.fib)
+	if err := s.moveIn(c, bound); err != nil {
+		s.swapFiber(&c.fib)
+		return err
+	}
+	gen := uint32(s0>>2) + 1
+	head := c
+	if gen == 0 {
+		head = s.retireHead(c)
+		head.target, c.target = c.target, funcTarget{}
+	}
+	s.swapFiber(&c.fib)
+	if gen == 0 {
+		c.state.Store(uint64(math.MaxUint32)<<2 | contDone)
+	}
+	head.args = rest
+	head.state.Store(uint64(gen)<<2 | phase)
+	s.pushRef(ref{Obj: &head.hdr, Addr: gen})
+	return nil
+}
+
+// resumeThrow is `resume_throw $ct $tag hdl*` and `resume_throw_ref $ct hdl*`, the pin's `ResumeThrow` and
+// `ResumeThrowRef` arms (ADR 0164 (l)). It consumes the continuation as a resume does and answers the exception, with
+// the frame it is raised in on top for `raiseAtTop`:
+//   - fresh, the resumer's: the function has not started, and the pin's `Throwing` comes before its `Invoke`, inside
+//     a prompt that passes an exception. So the continuation is done without a swap;
+//   - suspended, the suspender's: one swap, as a resume makes, and the exception is raised at its `suspend`.
+//
+// `resume_throw_ref` traps in the pin's order: a null exception reference before either continuation trap.
+func (s *stack) resumeThrow(in *Instance, op, tagIdx uint32, pc int, ctrl []label) (*Uncaught, error) {
+	var exc *excObj
+	var r ref
+	if op == opResumeThrowRef {
+		if s.lacksRef(2) {
+			return nil, s.refUnderflow(2)
+		}
+		r = s.popRef()
+		e := s.popRef()
+		if e.Null {
+			return nil, trapNullExceptionRef
+		}
+		exc = e.Exc
+	} else {
+		if s.lacksRef(1) {
+			return nil, s.refUnderflow(1)
+		}
+		r = s.popRef()
+	}
+	if r.Null {
+		return nil, trapNullCont
+	}
+	c := r.Obj.cont
+	if c == nil {
+		return nil, fmt.Errorf("%w: resume_throw on a reference that names no continuation", ErrEngineInvariant)
+	}
+	s0 := c.state.Load()
+	phase := s0 & contPhaseMask
+	if s0>>2 != uint64(r.Addr) || phase > contSuspended || !c.state.CompareAndSwap(s0, s0&^contPhaseMask|contRunning) {
+		return nil, trapContConsumed
+	}
+	if exc == nil {
+		tg, err := in.tagFor(tagIdx)
+		if err != nil {
+			return nil, err
+		}
+		if exc, err = s.popPayload(tg); err != nil {
+			return nil, err
+		}
+	}
+	s.callFrom(pc, ctrl)
+	if phase == contFresh {
+		c.target = funcTarget{}
+		c.state.Store(s0&^contPhaseMask | contDone)
+	} else {
+		s.swapFiber(&c.fib)
+	}
+	return &Uncaught{exc: exc}, nil
+}
+
+// popPayload pops the values tg's parameters type into a new exception, `throw`'s reading of the pin's `split n
+// vs`: the last parameter is popped first and belongs at the end. `opThrow`'s arm keeps its own copy inline, since a
+// call there is a call in the frame loop (`execute`'s doc).
+func (s *stack) popPayload(tg *tagInst) (*excObj, error) {
+	numN, refN := countByArray(tg.typ.Params)
+	if s.lacksNum(numN) {
+		return nil, s.numUnderflow(numN)
+	}
+	if s.lacksRef(refN) {
+		return nil, s.refUnderflow(refN)
+	}
+	exc := &excObj{tag: tg, num: make([]uint64, numN), refs: make([]ref, refN)}
+	for i := refN - 1; i >= 0; i-- {
+		exc.refs[i] = s.popRef()
+	}
+	for i := numN - 1; i >= 0; i-- {
+		exc.num[i] = s.popNum()
+	}
+	return exc, nil
 }
 
 // handlerFor is a suspend's handler search (ADR 0164 (d)): the continuation whose resume holds the first clause
@@ -362,11 +527,12 @@ func (in *Instance) suspend(st *stack, tagIdx uint32, pc int, ctrl []label) (ret
 	return false, nil
 }
 
-// retireHead replaces h, a chain's head whose next suspend would wrap its 32-bit generation, with a new object
-// that takes the suspending fiber, so no reference to h can ever match again (ADR 0164 (g)). It re-points the one
-// link that names h, which is the `cont` of h's own fiber: the agent's, when h is the innermost, and otherwise the
-// one h's child in the chain holds. Then one swap leaves the suspending fiber in the new object and the agent on
-// the new object's empty one; the caller's swap with h's fiber puts the agent on the handler's.
+// retireHead replaces h, a chain's head whose next suspend or bind would wrap its 32-bit generation, with a new
+// object that takes the fiber the agent is on, so no reference to h can ever match again (ADR 0164 (g), (k)). It
+// re-points the one link that names h, which is the `cont` of h's own fiber: the agent's, when h is the innermost,
+// and otherwise the one h's child in the chain holds. Then one swap leaves that fiber in the new object and the
+// agent on the new object's empty one. The caller's swap with h's fiber puts the agent on the handler's, or for a
+// bind back on the binder's, and the caller copies what else the new head needs (a fresh one's target).
 func (s *stack) retireHead(h *contObj) *contObj {
 	n := &contObj{hdr: h.hdr, ft: h.ft}
 	n.hdr.cont = n

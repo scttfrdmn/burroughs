@@ -70,6 +70,22 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **`gate:stack-switching` runs `cont.bind`, `resume_throw` and `resume_throw_ref`**
+  ([#1527](https://github.com/scttfrdmn/burroughs/issues/1527), row E2 of the v0.19.0 plan, ADR 0164's E2
+  amendment). The gate is still off by default and internal only, so nothing an embedder runs changes.
+  - **A bind is the same continuation at its next generation.** The old reference traps `continuation already
+    consumed`, as the reference's `None` does, and a bind allocates nothing unless it wraps the generation. The bound
+    values wait on the continuation's own fiber, under the ones its resume moves, including for a host function.
+  - **A `resume_throw` raises where the continuation would resume**: in the resumer's frame for a continuation that
+    has not started, and at the `suspend` for one that has. Its handler clauses apply to a later suspend, as a
+    `resume`'s do. `resume_throw_ref` traps a null exception reference before either continuation trap.
+  - The stack-switching lane's `cont.wast` goes from 57 to 71 pass and from 18 to 4 unimplemented, and
+    `resume_throw.wast` from 16 to 27 pass and from 11 to 0 unimplemented, with 0 fail. The 4 left reach `switch`,
+    E3's ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528)), which `CapContinuations` now names. The board,
+    the all-gates lane and the threads lane do not move.
+  - Every function on a non-continuation path is instruction-identical to E1's, so the slice takes no A/B (the
+    amendment's (m)).
+
 - **`gate:stack-switching` runs `cont.new`, `resume` and `suspend`**
   ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526), row E1 of the v0.19.0 plan,
   [ADR 0164](docs/decisions/0164-a-continuation-is-a-fiber-on-the-heap-that-one-swap-installs-and-one-shot-is-a-generation-compare-and-swap.md)).
@@ -108,8 +124,8 @@ cut only on Scott's separate word.
     encode, by name.
   - **The interpreter did not execute them.** Each of the seven returned
     `interp.ErrContinuationUnimplemented`, naming the instruction, until E1
-    ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526), the entry above) ran three. The other four
-    still return it.
+    ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526), the entry above) ran three, and E2
+    ([#1527](https://github.com/scttfrdmn/burroughs/issues/1527)) three more. Only `switch` still returns it.
   - **The harness** reads `assert_suspension` and books an action the engine cannot run as `unimplemented`, against
     a new run-time capability, `continuations` (#1526). The stack-switching lane goes from 0 pass, 157 fail and
     5 unsupported to 112 pass, 0 fail, 0 unsupported and 47 unimplemented, plus 3 bound. `validation.wast` and

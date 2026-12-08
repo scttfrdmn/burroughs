@@ -483,7 +483,8 @@ const (
 	CapValidator Capability = "validator"
 
 	// CapContinuations is the interpreter's continuations: executing stack switching's seven
-	// instructions (ADR 0163 (i), #1526).
+	// instructions (ADR 0163 (i)). E1 (#1526) and E2 (#1527) execute six, so since E2 the
+	// capability an action lacks is `switch`, E3's (#1528).
 	//
 	// **The first capability the engine reports at run time rather than the classifier at
 	// parse time.** A command cannot be said to need it from its shape: an `assert_return` over a
@@ -541,9 +542,9 @@ type capEntry struct {
 // lane's.
 var capabilityIssues = map[Capability]capEntry{
 	CapContinuations: {
-		Issue: "#1526",
-		Retires: "when E1-E3 (#1526, #1527, #1528) execute the seven stack-switching instructions: " +
-			"interp's ErrContinuationUnimplemented arm is deleted, this entry with it, and the " +
+		Issue: "#1528",
+		Retires: "when E3 (#1528) executes `switch`, the last of the seven stack-switching instructions " +
+			"to run: interp's declining case in contOp is deleted, this entry with it, and the " +
 			"stack-switching lane's unimplemented column reads 0",
 		RunTime: true,
 	},

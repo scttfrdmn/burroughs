@@ -1690,8 +1690,8 @@ frames:
 			case opContNew, opContBind, opSuspend, opResume, opResumeThrow, opResumeThrowRef, opSwitch:
 				// Stack switching's seven, reached only under Features.StackSwitching, which no public door turns
 				// on. **A return arm, and the driver runs the instruction** (#1526, ADR 0164): the arm publishes its
-				// pc and view, and `execute` runs `contOp`, which executes E1's three and declines the other four by
-				// name until E2 (#1527) and E3 (#1528). The arm is base's one arm for all seven, so the loop's own
+				// pc and view, and `execute` runs `contOp`, which executes E1's three and E2's (#1527) three and
+				// declines `switch` by name until E3 (#1528). The arm is base's one arm for all seven, so the loop's own
 				// code is the one every other instruction runs (ADR 0164's forecast; `execute`'s doc says what a
 				// call here cost).
 				return st.contTurn(pc, ctrl)
