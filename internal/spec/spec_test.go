@@ -245,13 +245,13 @@ func isException(err error) bool {
 	return errors.As(err, &u)
 }
 
-// isSuspension is the board's SuspensionFunc, and **it answers no for every error because the
-// engine has no unhandled-suspension outcome to answer yes for** (ADR 0163 (h)). Until E1 (#1526)
-// the interpreter declines `suspend` and `switch` by name, so no action can end in a suspension,
-// and an assert_suspension over one reads `unimplemented` through isUnimplemented before this is
-// asked. E1 replaces the body with `errors.As` against the engine's suspension type, which is the
-// predicate ADR 0163's consequences hand it.
-func isSuspension(error) bool { return false }
+// isSuspension is the board's SuspensionFunc: `errors.As` against `interp.Suspension`, the engine's
+// unhandled-suspension outcome (ADR 0164 (d)). It answered no for every error until E1 (#1526), while
+// the engine had no such outcome (ADR 0163 (h)), and E1 gave it the predicate 0163 handed it.
+func isSuspension(err error) bool {
+	var s *interp.Suspension
+	return errors.As(err, &s)
+}
 
 // isUnimplemented is the board's UnimplementedFunc: the engine's own sentinel for an instruction
 // it decodes and validates but does not execute, mapped to the capability that tracks it (ADR

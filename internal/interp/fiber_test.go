@@ -43,7 +43,7 @@ func fill(t *testing.T, v reflect.Value, seed int) {
 		v.Set(reflect.New(v.Type().Elem()))
 	case reflect.Array:
 		fill(t, v.Index(0), seed)
-	case reflect.Int, reflect.Int64:
+	case reflect.Int, reflect.Int32, reflect.Int64:
 		v.SetInt(int64(seed))
 	case reflect.Uint8, reflect.Uint32, reflect.Uint64:
 		v.SetUint(uint64(seed))

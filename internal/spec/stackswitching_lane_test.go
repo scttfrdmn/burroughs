@@ -46,13 +46,18 @@ type stackSwitchingLaneRow struct {
 // stack-switching pin f0b43ef, under DefaultFeatures plus GC, exception handling and stack
 // switching.
 //
-// **A reading, not a forecast, and pasted from the literal the test prints.** This is D1's
-// reading (#1525): the decoder, the validator and the text reader have the proposal, and the
-// interpreter declines its seven instructions by name. The lane's first board (#1518) was taken
-// before any of that existed, and every column has moved since. Re-pin from the printed literal
-// and say which way each column went.
+// **A reading, not a forecast, and pasted from the literal the test prints.** This is E1's
+// reading (#1526, ADR 0164): the interpreter executes `cont.new`, `resume` and `suspend`, and
+// declines the other four by name. The lane's first board (#1518) was taken before the proposal
+// decoded, and every column has moved since. Re-pin from the printed literal and say which way
+// each column went.
 //
-// What D1's reading says, decomposed by the run's own buckets rather than read off the totals:
+// **What E1 moved: cont.wast's pass 39 → 57 and its unimplemented 36 → 18, and nothing else.** No
+// vector fails. The 18 left reach `cont.bind` (11), `resume_throw` (3) and `switch` (4), counted
+// by instruction from the engine's own decline text on 2026-12-08 with a scratch census (not
+// committed), and resume_throw.wast's 11 reach `resume_throw` (7) and `resume_throw_ref` (4).
+//
+// What D1's reading said, decomposed by the run's own buckets rather than read off the totals:
 // **no vector fails.** The two validation files pass whole, every module in the other two decodes,
 // validates and instantiates, and every action that reaches a continuation instruction is
 // `unimplemented` against CapContinuations (#1526): the engine reached what it does not have, so
@@ -64,7 +69,7 @@ type stackSwitchingLaneRow struct {
 var stackSwitchingLane = map[string]stackSwitchingLaneRow{
 	"cont.wast": {
 		Heads: map[string]int{"assert_exception": 3, "assert_invalid": 15, "assert_return": 21, "assert_suspension": 5, "assert_trap": 7, "module": 24, "register": 3},
-		Pass:  39, Fail: 0, Unsupported: 0, Gated: 0, Unimplemented: 36, Bound: 3,
+		Pass:  57, Fail: 0, Unsupported: 0, Gated: 0, Unimplemented: 18, Bound: 3,
 	},
 	"resume_throw.wast": {
 		Heads: map[string]int{"assert_exception": 2, "assert_invalid": 5, "assert_return": 5, "assert_trap": 4, "module": 11},

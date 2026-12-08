@@ -36,17 +36,19 @@ Ask the instrument: `go test ./internal/spec/ -run TestPhase1Files -v` prints th
 Current phase: **v2**, by Scott's word in session on 2026-12-04, after the signed `v0.18.0` tag discharged
 every closing condition of v1's plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)) and milestone 3
 closed at 33 issues ([0161](docs/decisions/0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md),
-superseding 0099). **v2's first artifact has landed, and no continuation runs yet:** contract §7's engine half is
+superseding 0099). **v2's continuations run, behind an internal gate:** contract §7's engine half is
 the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517), milestone 18, approved by Scott in
 session on 2026-12-05), with a decision doc before each design's code; §7 work it does not schedule stays on
 milestone 4 (`v2 stack switching`). Its first rows were harness — the stack-switching proposal's pin and lane (#1518)
-and a Wasm-to-Wasm call benchmark (#1519). The first artifact is D1
+and a Wasm-to-Wasm call benchmark (#1519). The first artifact was D1
 ([#1525](https://github.com/scttfrdmn/burroughs/issues/1525),
 [0163](docs/decisions/0163-stack-switching-decodes-validates-and-reads-as-text-behind-an-internal-gate-and-the-interpreter-declines-its-seven-instructions-by-name-until-e1.md)):
-the proposal decodes, validates and reads as text behind `gate:stack-switching`, off by default and internal only,
-and the interpreter declines its seven instructions by name. This sentence said *no v2 artifact has landed yet* for
-the slice that landed one; the first PR that runs a continuation (E1,
-[#1526](https://github.com/scttfrdmn/burroughs/issues/1526)) rewrites it.
+the proposal decodes, validates and reads as text behind `gate:stack-switching`, off by default and internal only.
+Since E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526),
+[0164](docs/decisions/0164-a-continuation-is-a-fiber-on-the-heap-that-one-swap-installs-and-one-shot-is-a-generation-compare-and-swap.md)),
+the interpreter runs `cont.new`, `resume` and `suspend` on the frame stack, and it declines the other four
+instructions by name until E2 (#1527) and E3 (#1528). This sentence said *no continuation runs yet* until the slice
+that ran one, and *no v2 artifact has landed yet* before that.
 Do not reach ahead of the phase without a decision doc approving
 it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
 tables are how those artifacts are known to be right; they are never the deliverable.

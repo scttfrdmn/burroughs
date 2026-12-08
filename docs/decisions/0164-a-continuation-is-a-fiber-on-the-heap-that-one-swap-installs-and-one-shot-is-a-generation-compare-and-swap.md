@@ -1,0 +1,229 @@
+# 0164 — A continuation is a fiber on the heap that one swap installs, `resume` and `suspend` are turns of the frame loop, and one-shot is a generation compare-and-swap
+
+Date: 2026-12-08 · Status: **accepted** on the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which schedules this record before E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526)) and pre-registers E1's forecast in it. Its cross-agent decision (i) is the mechanism Scott's ruling (a) on [#1531](https://github.com/scttfrdmn/burroughs/issues/1531) assigns to this record, *"cross-agent resume is a Burroughs-specific extension, behind the internal-only gate, decided in E1's continuation ADR"*, given in session on 2026-12-06. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No contract text changes**: (i) reads S-4 and B-MM-1 as written and says why no §7 sentence is needed, which is the question the ruling sends to Scott if the answer is yes. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** [ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)'s record stack gains a fourth record kind, which extends it. The record is committed before its implementation, which follows in the same slice. **Amended 2026-12-08 on Scott's ruling, after E1's judged runs: E1 lands with membench `V128StoreAligned` at its measured cost** ([the amendment](#amendment-e1-lands-with-v128storealigned-at-its-measured-cost)).
+
+**Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)). Citations into the stack-switching pin (`f0b43ef`) name a symbol in `interpreter/exec/eval.ml` too, for the reason [ADR 0163](0163-stack-switching-decodes-validates-and-reads-as-text-behind-an-internal-gate-and-the-interpreter-declines-its-seven-instructions-by-name-until-e1.md) (g) gives.
+
+## Context
+
+What exists before this record, read from the code at `23c68f6a`:
+
+- **ADR 0162's frame stack.** Every wasm frame is a `callRec` on its stack's `recs`, and `runFrame`'s frame loop reads the top record at each turn's head. A call publishes the caller's `pc` and `ctrl` (`callFrom`) and pushes a record (`pushCall`). A return pops it (`popCall`), and a non-frame kind (`recRoot`, `recBarrier`) ends the driver. `execute` runs the loop and hands an error to `unwind`, which pops records and tries `catchThrown` against each caller's saved `ctrl`.
+- **F4's fiber.** `stack` embeds a `fiber` holding every per-frame field: operands and their push sequence, labels, locals, the frame pool and the records. `swapFiber` is the one place a whole fiber moves (`TestEveryFiberIsMadeInsideItsOwner`). The stack is **320 B**, the size class `TestAnInvokeAllocatesInBasesSizeClasses` bounds it to, because every `Invoke` allocates one.
+- **D1 (ADR 0163).** The seven instructions decode and validate behind `Features.StackSwitching`. A resume's handler clauses are `Func.Handlers`, keyed by instruction index. The interpreter declines all seven with `ErrContinuationUnimplemented`, and the harness reads `assert_suspension` with an `isSuspension` that answers no until this slice.
+- **A GC object** is a 40-byte `gcObj{mod, typeIdx, fields}`, allocated alone by `Instance.alloc`, and a reference to one is `ref{Obj: o}`.
+
+What the reference does (the pin's `eval.ml`, read for this record):
+
+- A continuation is `ContRef of (int32 * ctxt) option ref`: an arity and a captured context, consumed by setting the cell to `None`. `cont.new` builds it over `Invoke f`, trapping `"null function reference"` on a null.
+- `resume` traps `"null continuation reference"` or `"continuation already consumed"`, builds a `handle_table` from its clauses with tags resolved in the **resumer's** instance, consumes the cell, and runs `Prompt (hs, ctxt args)`.
+- `suspend` emits `Suspending (tag, args, None, …)`, which passes outward through every label, frame and `try_table` (an exception handler never intercepts a suspension) and through every `Prompt` whose suspend list does not hold the tag (`List.mem_assq`, physical equality). At the first that does, the context up to that `Prompt` becomes a new continuation whose arity is the tag's result count, and the handler's label is branched to with the tag's arguments and then the continuation on top. The handler is not reinstalled.
+- A `Prompt` whose body finishes yields its values as `resume`'s results. A `Prompt` is transparent to traps and exceptions (its `is_jumping` arm).
+- A suspension that reaches the top-level `eval` is `Suspension.error … "unhandled tag"`, its own outcome and not a trap. A host-to-wasm `invoke` starts a fresh configuration with no `Prompt`, so a suspension cannot cross a host frame, and inside one it is unhandled.
+- A continuation's dynamic type is the abstract `cont` (`type_of_ref`'s `ContRef _ -> ContHT`), never its concrete type.
+
+## Options
+
+For the object a continuation is:
+
+- **A. A goroutine per continuation.** Rejected by the plan (#1517) and by ADR 0162: every switch is a scheduler handoff (S-2), frames in Go locals cannot be walked (S-3), and a spawned agent's guest code would leave its locked OS thread (T-1).
+- **B. A copy of the records.** `suspend` copies the frames between the handler and itself into a heap object, and `resume` copies them back. *Costs:* a switch costs in proportion to the captured depth, which is exactly what S-2's checkable reading forbids (the plan's S2 row: switch cost flat in depth).
+- **C. A fiber per continuation, moved by a swap.** Each continuation owns a whole fiber, and a switch exchanges it with the agent's through `swapFiber`. *Costs:* a fiber's size is copied twice per switch, whatever the depth, and a nested chain of continuations has to be installed and removed in one step or the cost grows with the nesting.
+
+**C**, with the chain handled by (b)'s rotation, so every switch is one swap.
+
+## Decisions
+
+### (a) The object
+
+```go
+type contObj struct {
+	hdr      gcObj         // what a reference names: ref{Obj: &c.hdr, Addr: gen}
+	state    atomic.Uint64 // gen<<2 | phase
+	fib      fiber         // (b) says whose fiber this is at each moment
+	target   funcTarget    // a fresh continuation's function, cleared at its first resume
+	ft       *binary.FuncType // that function's type: its results are the continuation's
+	args     []binary.ValType // what a resume pushes: the function's params, then each suspend's tag results
+	barriers int32         // nested drivers running on this continuation's own fiber, (f)
+}
+```
+
+- **A continuation reference is `ref{Obj: &c.hdr, Addr: gen}`**, so `ref` stays 40 bytes and `TestRefWidthIsMeasuredNotAssumed` is untouched. `Addr` carries the generation (g), the opaque `uint32` its own comment already defines.
+- **`gcObj` gains `cont *contObj`**, nil for every struct and array and pointing back at the object for a continuation. It is how an operation reaches the continuation from the reference, with no `unsafe`. The struct goes from 40 to 48 bytes, and **the allocation does not grow**: Go has no 40-byte size class, so `alloc`'s `&gcObj{…}` already took a 48-byte slot. A witness reads that from the allocator (below) rather than from this paragraph.
+- **The dynamic type is the abstract `cont`.** `typeOfRef` answers `HeapCont` for an object with `cont` set, which is `type_of_ref`'s `ContRef _ -> ContHT`. The header's `mod` and `typeIdx` keep `cont.new`'s type for diagnostics only. A suspend does not rewrite them, since no operation reads a continuation's concrete type: D1 refuses every cast to one.
+- The plan's sketch had `parent`, `handlers` and `baseDepth` fields. (b) derives the first two, and (h) replaces the third.
+
+### (b) Whose fiber a fiber is, and the rotation
+
+**`fiber` gains `cont *contObj`: the continuation whose fiber it is**, nil for an agent's root fiber. Because the stack embeds its fiber, `s.cont` is the running continuation. With one swap per switch, this invariant holds:
+
+- **While `c` runs, `c.fib` holds its parent's fiber**, so `c.fib.cont` is its parent, and the top record of `c.fib` is the frame whose `resume` started `c`.
+- **While `c` is suspended, `c.fib` holds the innermost fiber of the chain it heads**, so `c.fib.cont` is the continuation that was running at the suspend.
+
+Take a chain running as `cⱼ … cₖ`, where each was resumed by the one before it, and `cₖ`'s `suspend` is handled at the resume that started `cⱼ`. One `swapFiber(&cⱼ.fib)` gives the agent the handler's fiber, and `cⱼ` the suspending fiber `Fₖ`. Every inner `cₘ` still holds `Fₘ₋₁`, so the chain is intact and its head names its innermost member. Resuming `cⱼ` later is one swap too: the agent gets `Fₖ` back, so `s.cont` is `cₖ`, and `cⱼ` holds the new resumer's fiber, which makes it `cⱼ`'s parent. **Install, suspend and completion each cost one swap, at any nesting depth.** The reference's re-entry of the inner `Prompt`s, its `compose (ctxt code) (vs', es')`, is this structure.
+
+**The stack stays at 320 B.** The 8 bytes `cont` adds are paid by narrowing `mayNotLeave` from `int` to `int32` beside `cmThreadIdx`, which had four bytes of padding after it. `mayNotLeave` is a nesting count of lift reallocs, so 2³¹ is not a bound it can reach. The fiber's first 128 bytes, the seven fields F4 kept at base's offsets, do not move.
+
+### (c) `resume`
+
+At `resume $ct hdl*`, in the frame loop:
+
+1. Pop the reference. A null traps `"null continuation reference"`.
+2. Load `state`. If its generation is not the reference's `Addr`, or its phase is neither fresh nor suspended, trap `"continuation already consumed"`. Otherwise compare-and-swap it to running, and a lost race traps the same way.
+3. Publish the resumer's `pc + 1` and `ctrl` with `callFrom`, which gives the depth.
+4. A fresh continuation whose target is a host function runs it in place with `runHost`, with no swap, and is done. A host function cannot suspend (`eval.ml`'s `HostFunc` arm runs it atomically), so no handler can be asked.
+5. Otherwise `swapFiber(&c.fib)`, and move the `args` values from the resumer's fiber, now `c.fib`, onto the agent's (e).
+6. A fresh continuation then pushes its function's record with `pushCall(…, recCont)`, after the depth check `opCall` makes. A failure there leaves the fiber the way completion does (d), so no swapped-in fiber is left without a record.
+7. `continue frames`. The loop reads the new top record: the function's first instruction, or the instruction after the `suspend`.
+
+The handlers are not copied anywhere. They are the resume instruction's own `Func.HandlerVector(pc)`, read when a suspend asks (d), from the resumer's record.
+
+### (d) `suspend`, completion, and an exception leaving a continuation
+
+**The search.** At `suspend $t`, with `tag` the resolved `*tagInst`, walk `c = s.cont`, then `c = c.fib.cont`, while `c` is not nil and has no barrier (f). At each `c`, the top record of `c.fib` is the resumer, and its `fn.HandlerVector(pc - 1)` is its clauses. The first `OnLabel` clause, in wire order, whose tag resolves in the **resumer's** instance to `tag` matches. Identity is the reference's: `handle_table` resolves in `c.frame.inst`, and `List.mem_assq` compares physically. `OnSwitch` clauses are skipped, as `Suspending (_, _, None, _)` matches only the suspend list.
+
+**A match at head `h`:**
+
+1. Publish the suspend's `pc + 1` and `ctrl` on the suspending frame's record.
+2. Set `h.args` to the tag's results: they are what the next resume pushes, and they become `suspend`'s results.
+3. `swapFiber(&h.fib)`: the agent has the handler's fiber, and `h` holds the suspending one.
+4. Move the tag's parameters from `h.fib` onto the agent's fiber. The move truncates `h.fib`'s arrays, which is a write to `h`.
+5. Store the state at generation + 1 and suspended. This is the release edge (i), so it comes after every write to `h`, the move's included: from this store on, another agent may resume `h` and swap its fiber.
+6. Push `ref{Obj: &h.hdr, Addr: gen + 1}`, and branch to the clause's label with `branchTo` against the resumer's `ctrl`, as `catchThrown` does. A branch to the function's outermost label is `IsReturn` and returns through `returnCall`.
+
+**No match** is `*Suspension`, a new exported error type whose `Error()` begins `"unhandled tag"`. It unwinds like a trap, through every continuation it is inside. The harness's `isSuspension` becomes `errors.As` against it, the predicate ADR 0163's consequences hand this slice.
+
+**Completion.** A continuation's bottom record has kind `recCont`. `popCall`'s non-frame arm sends that kind to the continuation's return:
+
+1. Give back the frame and check result arity, as a frame return does.
+2. `swapFiber(&c.fib)` with `c = s.cont`, and store phase done.
+3. Move `c.ft.Results` from `c.fib` onto the parent's fiber.
+
+It reports `again`, so the frame loop goes on in the resumer, past the `resume`. This is `Prompt (hso, (vs', [])) -> vs'`. A tail call from the bottom function keeps the record's kind, as `tailRec` keeps every kind.
+
+**An exception or a trap leaving a continuation.** When `unwind` pops a `recCont`, it leaves the fiber as completion does, without moving values. Then it goes on in the parent: an `*Uncaught` is tried against the resumer's record, whose `ctrl` is the resume site's. This is the `Prompt`'s `is_jumping` arm: transparent. A continuation unwound this way is done. Its reference was consumed by the resume that started it.
+
+### (e) Moving values between fibers
+
+Values move by type list. `moveIn(c, ts)` reads the top values that `ts` types from `c.fib`'s operand arrays, at two cursors, one per array. It pushes them onto the agent's fiber in `ts`'s order, through the typed pushes, and truncates the source and its sequence arrays.
+
+- **The typed pushes** (`pushNum`, `pushV128`, `pushRef`) rebuild the destination's push-sequence tracking in order. That tracking is what `drop` and `select` read to tell which array holds the top (ADRs 0023 and 0024). A slice copy would carry the source's sequence numbers into a fiber whose counter never issued them.
+- **No scratch buffer.** The values are read in place from the fiber they leave. A buffer on the stack would cost the 320 B class, and one on the heap would allocate per switch.
+
+### (f) Host frames: a barrier ends the search
+
+A nested driver on a stack is `CanonCaller.Realloc`'s `invoke(…, recBarrier)`, the only one ADR 0162 has. If it runs on a continuation's fiber, it counts itself on that continuation, and uncounts itself when its driver returns, whatever the outcome. The search (d) stops at a continuation with a nonzero count. So a suspension that would capture a Go frame is unhandled, which is the reference's outcome for the same program: its host `invoke` starts a fresh configuration with no `Prompt`.
+
+F4 left one question about this path to E1, in `stack`'s doc: an async lower's later realloc runs on its caller's stack after the adapter has returned. No component path decodes with this gate on, since the gate is internal, so no such realloc can run on a continuation's fiber in this slice. Public reach for the gate reopens the question.
+
+The plan's sketch said such a search *"traps by name"*. The reference makes it a suspension, not a trap, so it is `*Suspension` here. An `Invoke` from a host function gets a new stack, whose root fiber has no continuation, so the same holds there by construction.
+
+### (g) One-shot
+
+`state` is `gen<<2 | phase`, with four phases: fresh, suspended, running and done. `resume` is a compare-and-swap from fresh or suspended to running at the reference's generation, and `suspend` stores generation + 1. So every reference a suspend has superseded, and every reference to a running or finished continuation, fails the compare. That is the reference's `cont := None`, with the object reused, so a suspend allocates nothing.
+
+**The generation is 32 bits, because `Addr` is.** A suspend that would wrap it replaces the head with a new object:
+
+1. Allocate a new head and take the old one's fiber with two swaps, `swapFiber(&n.fib)` then `swapFiber(&h.fib)`.
+2. Re-point the one link that names the old head: the fiber whose `cont` is `h`.
+3. Store the old head done.
+
+Every stale reference then names an object that can never be resumed. Without this, a reference held across 2³² suspends would match again. A witness drives the wrap through a test door that sets the generation.
+
+### (h) The depth budget
+
+A fresh continuation's function is pushed at the resumer's depth + 1, so a resume chain counts toward `callBudget`, as `eval.ml` nests a `Prompt`'s frames inside its resumer's configuration. **A suspended continuation keeps the depths its frames had.** A resume does not rebase them, because rebasing costs in proportion to the depth, the cost (c) exists to avoid. So the budget bounds each continuation's frames from its first resume. The memory a guest's suspended continuations hold is heap that the guest allocated, bounded as its GC objects are, and this record adds no limit of its own. That is a stated limit, not a guarantee.
+
+### (i) A continuation on a second agent
+
+Ruling (a) on #1531 asks this record three things: whether a shared table of `contref` validates under the gate, what S-4's edge is, and how a module that relies on it is told apart from a standard one.
+
+- **No shared table is needed, and none is admitted.** Burroughs' agents share their instance: `thread.spawn` refuses an entry outside the spawning instance (`ErrForeignEntry`, ADR 0068), and its agents run that instance's functions over its tables. So a plain `(table … (ref null $ct))` already reaches every agent. Tables stay unshareable (`ErrSharedTable`), and nothing about validation changes.
+- **The edge is the state word.** The suspend's store at (d) step 5 is the release, and the resume's compare-and-swap at (c) step 2 is the acquire. Both are `sync/atomic` operations, which Go's memory model makes sequentially consistent. So every write the suspending agent made before the suspend happens before everything the resuming agent does after the resume. That is B-MM-1's acquire edge at a stack-switch resume, and S-4 applies it to stack switches as written. The table write and read that carry the reference need their own ordering from the guest, as any value passed between agents through a non-atomic table does.
+- **What is Burroughs-only** is the second agent: its spawn is `"burroughs" "spawn"` or `Instance.Spawn`, which only this engine provides. The continuation half of such a module is the standard proposal's.
+- **No §7 text is needed.** S-4 says stack switches are boundary transitions for §4 purposes, with B-MM-1 applying. B-MM-1 names stack-switch resume among its crossings and puts the acquire edge on the resuming agent. A resume on a second agent is the case where that edge has a subject. Neither clause says a continuation stays on one agent. This is the record's reading, and it is the question the ruling sends to Scott if it is wrong.
+
+S4 (#1531) registers the case and builds its witness, which includes the racing second resume its issue names. This slice makes the edge exist, and its own one-shot witnesses run on one agent.
+
+### (j) What E1 leaves declined
+
+`cont.bind`, `resume_throw` and `resume_throw_ref` are E2's (#1527), and `switch` is E3's (#1528). They keep D1's decline arm, so `CapContinuations` stays registered until E3, and the lane's `unimplemented` column falls to those four instructions' vectors. A §3 Stop's walk reads the running fiber's records alone. Walking suspended continuations is S-3's, decided at W1 (#14).
+
+## Forecast, written before the numbers exist
+
+**Protocol.** ADR 0162's: janus.local, the `measured` group, the toolchain `go.mod` pins, ten interleaved rounds and a null arm, benchstat, one callbench row per A/B. The A/B is against the commit E1 lands on, and its head is declared on #1526 before the run. **arm64 is unmeasured unless orion is in the run.** If it is not, the report says so in those words.
+
+**E1** changes nothing a non-continuation instruction executes. Its frame-loop arms call out of line, `popCall`'s and `unwind`'s new arms sit behind the existing non-frame kind test, and the stack keeps its size and its first 128 bytes. So every line is null: a move of 1% or more at p < 0.05 breaks it.
+
+1. loopbench `Tight` and `Wide`, and every membench row.
+2. invokebench `Empty`.
+3. callbench `Leaf` (`ns/call`) and `ThrowAcross8` (`ns/throw`), the latter because `unwind` gains an arm.
+
+A null broken on the fast side is reported with its attribution and triggers nothing, as Scott ruled for ADR 0162's unit. A null broken on the slow side holds the slice: the arm that moved is found by the static diff of `runFrame`, `popCall` and `unwind` against base, and repaired before merge. A switch's own cost is not forecast here. It is S2's subject (the plan's `switchbench`), measured against the reference row the plan names.
+
+## Witnesses, with their neuters pre-registered
+
+- **The lane re-pinned from its printed literal**, with each column's direction stated in the PR. The exit is the plan's: `cont.wast`'s vectors over `cont.new`, `resume` and `suspend` pass, and none fails.
+- **The generation wrap** (g): a continuation is suspended with its generation set by a test door to 2³² − 1, so the next suspend wraps. A reference held from generation 0 then traps as consumed. *Neuter:* the wrap branch removed, so the object itself returns to generation 0, and the old reference resumes it.
+- **The barrier** (f): a suspend inside a realloc on a continuation's fiber, with a matching handler outside the realloc, is `*Suspension`. *Neuter:* the count not taken, and the handler outside is reached.
+- **The allocation** (a): `alloc` takes 48 bytes per object, read as B/op from `testing.Benchmark`, and so did base's 40-byte struct. *Neuter:* a 16-byte field added to `gcObj`, and the read is 64.
+- **The stack's class**: `TestAnInvokeAllocatesInBasesSizeClasses` is unchanged and passes. *Neuter:* `mayNotLeave` back to `int`, and the stack is 328 B, past its bound.
+- **The rotation** (b): a three-deep chain suspends to its outermost handler, is resumed from a different frame, and completes, and each level's results reach its own resumer. *Neuter:* the suspend swapping with the innermost continuation rather than the head, which leaves the agent on the wrong fiber.
+
+## Consequences
+
+- The board, the all-gates board and the threads lane do not move: the gate is off there.
+- `cont.wast`'s continuation vectors over the three instructions read pass. Those that need `cont.bind`, `resume_throw` or `switch` stay `unimplemented` until E2 and E3.
+- **E2 inherits** `moveIn`, the handler read and the `recCont` record. `resume_throw` and `resume_throw_ref` raise at the continuation's suspend point after the swap, and `cont.bind` is a partial `moveIn` into a new object.
+- **E3 inherits** the search, with `OnSwitch` clauses, and a swap whose target is a second continuation rather than the handler's fiber.
+- **S1 inherits** a `cont.new` that allocates one object, with every fiber array grown on first use.
+- **S4 inherits** (i)'s edge.
+- **W1 inherits** a suspended continuation that is a heap object holding a fiber, walkable through its records and the chain's `cont` links.
+- **Postscripts** go in E1's PR, by symbol: `callRec`'s kind list, `popCall`, `unwind`, `stack.mayNotLeave`, `gcObj`, and `isSuspension`'s doc.
+
+## Rollback
+
+Revert the slice. The gate is off by default and internal, so nothing outside the lanes and internal tests reaches a continuation. Every non-continuation path returns to its `23c68f6a` code, apart from `mayNotLeave`'s width and `gcObj`'s field, which revert with it.
+
+## Postscript, 2026-12-08: the first A/B broke the null on the slow side, and the repair
+
+The A/B was declared on [#1526](https://github.com/scttfrdmn/burroughs/issues/1526) before it ran: head `7b3dcebc` against `23c68f6a`, on janus.local `measured`, tasks 342–345, each submitted with 0 tasks running.
+
+- **Three lines broke on the slow side:**
+  - invokebench `Empty` +2.10% (p=0.035), with the null arm `~`;
+  - membench `InitUnaligned` +1.40% (p=0.004);
+  - membench `V128StoreAligned` +2.06% (p=0.009).
+- **Two lines moved on the fast side, which triggers nothing:** membench `V128StoreUnaligned` −1.90% (p=0.002), and callbench `Leaf` −1.30% `ns/call` (p=0.000).
+- `ThrowAcross8` read −0.41% `ns/throw`, and loopbench read `~`.
+
+The forecast above holds the slice in that case. The static diff against base (amd64, go1.26.11, `go tool objdump`, displacements and immediates normalised) found three sites:
+
+- **`invoke` carried (f)'s barrier count on every `Invoke`:** eight instructions. The count moved to `CanonCaller.Realloc`, around the one nested driver, and `invoke` is instruction-identical to base.
+- **`runFrame`'s arm called `contOp` and continued the frame loop.**
+  - That loop gained 104 instructions and differed from base in 2084 lines, renamed registers throughout.
+  - The arm now calls `contTurn`, which the compiler does not inline. It publishes the pc and view and returns `errContOp`, and the driver (`execute`) runs the instruction and re-enters the loop.
+  - The repaired loop differs from base in 172 lines, in about ten arms. With base's decline text in the arm the loop is instruction-identical, so those lines are the arm's.
+  - Inlined, `contTurn` differs in 1150 lines: that is the directive's neuter.
+- **`popCall` passed its record to `contReturned`**, which made it compute the record's address before its kind test, on every frame's return. `contReturned` now re-derives the record.
+
+The forecast's *"Its frame-loop arms call out of line"* still holds, in a different shape. The arm makes one call and returns. The instruction runs between two runs of the frame loop rather than as a turn inside it. Decisions (a)–(j) do not change. The repaired head takes its own A/B under this record's protocol and forecast, declared on #1526 before the run.
+
+## Amendment: E1 lands with `V128StoreAligned` at its measured cost
+
+**Scott's ruling, in session on 2026-12-08, on PR #1550's *Decisions needed*:** *"Land, record it"*. It is recorded on [#1526](https://github.com/scttfrdmn/burroughs/issues/1526#issuecomment-7529043077) by the actor it was given to, so it has no independent provenance (*a `Status:` field is a citation to an approval*, [the law](../laws/decisions-and-thesis.md#a-status-field-is-a-citation-to-an-approval-and-approvals-are-artifacts-with-provenance)). It amends the forecast's hold for one line, and no line's threshold.
+
+**The repaired head's run**, 8c41d35e on tasks 346–349, declared before it ran:
+- `Empty`, loopbench, callbench and the other membench rows held.
+- Two lines broke on the slow side: membench `InitUnaligned` **+2.82%** (p=0.035) and `V128StoreAligned` **+1.28%** (p=0.029).
+- Neither has an instruction difference on its path. The functions they run moved by half a 64-byte line, because the repair left `runFrame` 32 bytes shorter after rounding.
+
+**The attribution run**, task 350, declared before it ran with its reading:
+- The arm is a local, never-merged 89843f17: 8c41d35e's code, plus two inert pads that put 390 of the package's 408 functions at base's 64-byte phase.
+- `InitUnaligned` read `~` (p=0.579), so it is layout.
+- `V128StoreAligned` read **+2.12%** (p=0.000), slower than base in all ten rounds, though every function on its path is identical to base in code, displacements included, and in phase.
+- What still differs is absolute addresses: text beyond its 64-byte phase, and data. The arm does not match them. The reading declared before the run made a surviving break the code's, so the slice was held for this ruling.
+
+**The ruling:**
+- **E1 lands with `V128StoreAligned` at its measured +1.28% as built, and +2.12% with layout matched.** The row is synthetic: straight-line `v128.store`s, one per three instructions, on a path E1 does not change.
+- **A slow-side break in a later slice's forecast still holds that slice.** This ruling is about one line of one run, and the threshold stays at 1%.
+- **Nothing pads the tree to match a base's layout.** The arm is evidence only.

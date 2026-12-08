@@ -1040,10 +1040,25 @@ func (c *CanonCaller) Realloc(origPtr, origSize, align, newSize uint32) (uint32,
 	// parameter of the push. Until then it was said through a stack field, `floorKind`, which the push cleared and
 	// this cleared too, so an invoke that refused before its push left no kind for the stack's next one: a
 	// parameter leaves nothing to clear.
+	//
+	// **On a continuation's fiber, the nested driver counts itself there while it runs** (ADR 0164 (f)), so a
+	// suspend's handler search stops at that continuation rather than capture this function's Go frames. The driver
+	// ends on the fiber it began on: everything it resumed has finished, suspended back to it or unwound through it
+	// by then. The count is here and not in `invoke`, because this is the one nested driver, and `invoke` is every
+	// `Invoke`'s path. E1's first build counted in `invoke`, eight instructions there, and its A/B on #1526 broke a
+	// null forecast at invokebench `Empty` +2.10% (p=0.035), a line the frame loop's arm and `popCall` were also on
+	// (ADR 0164's postscript).
 	saved := c.st.ctxSlots
 	c.st.ctxSlots = [2]uint32{}
 	c.st.mayNotLeave++
+	k := c.st.cont
+	if k != nil {
+		k.barriers++
+	}
 	err = target.inst.invoke(target.fn, ft, c.st, c.depth, recBarrier)
+	if k != nil {
+		k.barriers--
+	}
 	c.st.mayNotLeave--
 	c.st.ctxSlots = saved
 	if err != nil {
