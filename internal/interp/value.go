@@ -848,7 +848,7 @@ const (
 	// that caller later, possibly on another goroutine, so a barrier can sit above a frame suspended in a
 	// different host call.
 	//
-	// A barrier on a continuation's fiber counts itself on that continuation while its driver runs (`invoke`), and
+	// A barrier on a continuation's fiber counts itself on that continuation while its driver runs (`Realloc`), and
 	// a suspend's handler search stops there (ADR 0164 (f)), so no suspension captures the host frames under it.
 	recBarrier
 	// recCont is a continuation's bottom record: the frame of the function `cont.new` named, pushed by that
@@ -915,7 +915,7 @@ func (s *stack) popCall() (again bool, err error) {
 		// A continuation's bottom record is the one non-frame kind that is not a floor (ADR 0164 (d)). Tested
 		// here, behind the frame test every return already makes, so a frame's return executes nothing new.
 		if r.kind == recCont {
-			return s.contReturned(r)
+			return s.contReturned()
 		}
 		return false, nil
 	}

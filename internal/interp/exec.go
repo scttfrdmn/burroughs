@@ -1687,20 +1687,14 @@ frames:
 					st.pushI32(int32(mem.grow(uint64(uint32(st.popI32())), st.t)))
 				}
 
-			case opContNew, opResume, opSuspend:
-				// Stack switching's three E1 executes (#1526, ADR 0164), reached only under Features.StackSwitching,
-				// which no public door turns on. **One out-of-line call, in a return arm's shape**, so the loop's own
-				// code is the one every other instruction runs (ADR 0164's forecast): `contOp` leaves the next turn
-				// set up on the top record, on whichever fiber the instruction left the agent.
-				if again, rerr := st.contOp(in, ins.Op, uint32(ins.Imm0), pc, ctrl); !again {
-					return rerr
-				}
-				continue frames
-
-			case opContBind, opResumeThrow, opResumeThrowRef, opSwitch:
-				// The four E1 leaves, declined by name until E2 (#1527) and E3 (#1528): see
-				// ErrContinuationUnimplemented.
-				return continuationUnimplemented{op: ins.Op}
+			case opContNew, opContBind, opSuspend, opResume, opResumeThrow, opResumeThrowRef, opSwitch:
+				// Stack switching's seven, reached only under Features.StackSwitching, which no public door turns
+				// on. **A return arm, and the driver runs the instruction** (#1526, ADR 0164): the arm publishes its
+				// pc and view, and `execute` runs `contOp`, which executes E1's three and declines the other four by
+				// name until E2 (#1527) and E3 (#1528). The arm is base's one arm for all seven, so the loop's own
+				// code is the one every other instruction runs (ADR 0164's forecast; `execute`'s doc says what a
+				// call here cost).
+				return st.contTurn(pc, ctrl)
 
 			default:
 				return unsupported(ins)

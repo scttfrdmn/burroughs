@@ -119,7 +119,7 @@ type contObj struct {
 	// results, which become that `suspend`'s results.
 	args []binary.ValType
 
-	// barriers counts nested drivers running on this continuation's own fiber (`invoke`). A suspend's handler
+	// barriers counts nested drivers running on this continuation's own fiber (`CanonCaller.Realloc`). A suspend's handler
 	// search stops at a continuation with one, so no suspension captures a host frame (ADR 0164 (f)).
 	barriers int32
 }
@@ -211,18 +211,42 @@ func (s *stack) resume(pc int, ctrl []label) error {
 	return nil
 }
 
-// contOp is the frame loop's one arm for the three instructions E1 executes (ADR 0164). It is out of line so the
-// loop's own code is the one every other instruction runs, and it answers the loop as `returnCall` does: again when
-// the loop goes on from the top record, and otherwise the error that ends the driver, nil when a floor returned.
-// Each instruction leaves the top record set up for the next turn: `cont.new` publishes its own pc, a resume is on
-// the continuation's fiber, and a suspend is on the handler's.
-func (s *stack) contOp(in *Instance, op, imm uint32, pc int, ctrl []label) (again bool, err error) {
+// errContOp is the frame loop's answer for the seven stack-switching instructions (ADR 0164): the arm has published
+// its pc and view into the top record, and the driver runs the instruction (`execute`, whose doc says why the loop
+// returns rather than calls). It never leaves the driver, so no caller of `Invoke` sees it.
+var errContOp = errors.New("interp: a continuation instruction for the driver")
+
+// contTurn is the frame loop's arm for the seven: it publishes the instruction's pc and view and answers
+// `errContOp`.
+//
+// **Not inlined, and the directive is the repair** for E1's A/B on #1526, whose broken forecast `execute`'s doc
+// records. Inlined, the two stores make the register allocator rename registers through the loop.
+//
+// NEUTER, run (2026-12-08, amd64, go1.26.11, `go tool objdump` against base 23c68f6a): the directive removed, and
+// `runFrame` differs from base in 1150 lines with displacements and immediates normalised, where it differs in 172
+// with it.
+//
+//go:noinline
+func (s *stack) contTurn(pc int, ctrl []label) error {
+	s.publishCall(pc, ctrl)
+	return errContOp
+}
+
+// contOp runs the instruction at the top record's published pc after the frame loop returned `errContOp`: one of
+// E1's three, or one of the four it declines by name. It answers the driver as `returnCall` answers the loop: again
+// when the loop goes on from the top record, and otherwise the error that ends the driver, nil when a floor
+// returned. Each instruction leaves the top record set up for the next turn: `cont.new` on its own frame after
+// itself, a resume on the continuation's fiber, and a suspend on the handler's.
+func (s *stack) contOp() (again bool, err error) {
+	r := &s.recs[len(s.recs)-1]
+	in, pc, ctrl := r.owner, r.pc-1, r.ctrl
+	ins := r.fn.Body[pc]
+	op, imm := ins.Op, uint32(ins.Imm0)
 	switch op {
 	case opContNew:
 		if err := in.contNew(s, imm); err != nil {
 			return false, err
 		}
-		s.publishCall(pc, ctrl)
 		return true, nil
 	case opResume:
 		if err := s.resume(pc, ctrl); err != nil {
@@ -238,8 +262,11 @@ func (s *stack) contOp(in *Instance, op, imm uint32, pc int, ctrl []label) (agai
 			return s.returnCall()
 		}
 		return true, nil
+	case opContBind, opResumeThrow, opResumeThrowRef, opSwitch:
+		// The four E1 leaves, declined by name until E2 (#1527) and E3 (#1528): see ErrContinuationUnimplemented.
+		return false, continuationUnimplemented{op: op}
 	}
-	return false, fmt.Errorf("%w: contOp reached with opcode %#02x, which is not one of E1's three",
+	return false, fmt.Errorf("%w: contOp reached with opcode %#02x, which is not one of the seven",
 		ErrEngineInvariant, op)
 }
 
@@ -359,7 +386,12 @@ func (s *stack) retireHead(h *contObj) *contObj {
 // contReturned is a continuation's return, popCall's arm for its bottom record (ADR 0164 (d)): the pin's
 // `Prompt (hso, (vs', [])) -> vs'`. It gives back the frame, checks the arity as a frame's return does, goes back
 // to the resumer's fiber, and moves the results there. The frame loop goes on in the resumer, after its `resume`.
-func (s *stack) contReturned(r *callRec) (again bool, err error) {
+//
+// **It re-derives the record popCall has just popped, one past the records' end**, rather than take it as an
+// argument: a pointer argument made popCall compute the record's address before its kind test, which is on every
+// frame's return (E1's static diff on #1526).
+func (s *stack) contReturned() (again bool, err error) {
+	r := &s.recs[:len(s.recs)+1][len(s.recs)]
 	s.giveFrame(r.locals)
 	if gotNum, gotRef := len(s.num)-r.base.num, len(s.refs)-r.base.ref; gotNum != r.results || gotRef != r.refResults {
 		return false, fmt.Errorf("%w: a continuation's function declares %d numeric and %d reference results "+

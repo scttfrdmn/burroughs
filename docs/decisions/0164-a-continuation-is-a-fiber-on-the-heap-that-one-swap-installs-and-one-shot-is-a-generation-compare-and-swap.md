@@ -184,3 +184,26 @@ A null broken on the fast side is reported with its attribution and triggers not
 ## Rollback
 
 Revert the slice. The gate is off by default and internal, so nothing outside the lanes and internal tests reaches a continuation. Every non-continuation path returns to its `23c68f6a` code, apart from `mayNotLeave`'s width and `gcObj`'s field, which revert with it.
+
+## Postscript, 2026-12-08: the first A/B broke the null on the slow side, and the repair
+
+The A/B was declared on [#1526](https://github.com/scttfrdmn/burroughs/issues/1526) before it ran: head `7b3dcebc` against `23c68f6a`, on janus.local `measured`, tasks 342–345, each submitted with 0 tasks running.
+
+- **Three lines broke on the slow side:**
+  - invokebench `Empty` +2.10% (p=0.035), with the null arm `~`;
+  - membench `InitUnaligned` +1.40% (p=0.004);
+  - membench `V128StoreAligned` +2.06% (p=0.009).
+- **Two lines moved on the fast side, which triggers nothing:** membench `V128StoreUnaligned` −1.90% (p=0.002), and callbench `Leaf` −1.30% `ns/call` (p=0.000).
+- `ThrowAcross8` read −0.41% `ns/throw`, and loopbench read `~`.
+
+The forecast above holds the slice in that case. The static diff against base (amd64, go1.26.11, `go tool objdump`, displacements and immediates normalised) found three sites:
+
+- **`invoke` carried (f)'s barrier count on every `Invoke`:** eight instructions. The count moved to `CanonCaller.Realloc`, around the one nested driver, and `invoke` is instruction-identical to base.
+- **`runFrame`'s arm called `contOp` and continued the frame loop.**
+  - That loop gained 104 instructions and differed from base in 2084 lines, renamed registers throughout.
+  - The arm now calls `contTurn`, which the compiler does not inline. It publishes the pc and view and returns `errContOp`, and the driver (`execute`) runs the instruction and re-enters the loop.
+  - The repaired loop differs from base in 172 lines, in about ten arms. With base's decline text in the arm the loop is instruction-identical, so those lines are the arm's.
+  - Inlined, `contTurn` differs in 1150 lines: that is the directive's neuter.
+- **`popCall` passed its record to `contReturned`**, which made it compute the record's address before its kind test, on every frame's return. `contReturned` now re-derives the record.
+
+The forecast's *"Its frame-loop arms call out of line"* still holds, in a different shape. The arm makes one call and returns. The instruction runs between two runs of the frame loop rather than as a turn inside it. Decisions (a)–(j) do not change. The repaired head takes its own A/B under this record's protocol and forecast, declared on #1526 before the run.

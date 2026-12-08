@@ -302,11 +302,12 @@ const barrierSrc = `(module
 // TestASuspendUnderAReallocIsUnhandled is ADR 0164 (f)'s witness: a suspend inside a realloc running on a
 // continuation's fiber is the unhandled-suspension outcome, though a handler for its tag sits outside the realloc.
 // The reference's host `invoke` starts a configuration with no `Prompt`, so the same program is unhandled there;
-// here the realloc's driver counts itself on the continuation (`invoke`), and the search stops at it.
+// here the realloc's driver counts itself on the continuation (`CanonCaller.Realloc`), and the search stops at it.
 //
-// NEUTER, run (2026-12-08, darwin/arm64): `invoke`'s count not taken, so the search reaches `run`'s handler past
-// the realloc's Go frames. The handler then runs inside the realloc's driver, on `run`'s fiber, and the run
-// panics "index out of range [-1]", repanicked through `Invoke`.
+// NEUTER, run (2026-12-08, darwin/arm64): the count not taken, so the search reaches `run`'s handler past the
+// realloc's Go frames. The handler then runs inside the realloc's driver, on `run`'s fiber, and the run panics
+// "index out of range [-1]", repanicked through `Invoke`. Run twice: with the count in `invoke`, and again after
+// E1's A/B moved it to `CanonCaller.Realloc` (`Realloc`'s doc says why).
 func TestASuspendUnderAReallocIsUnhandled(t *testing.T) {
 	realloc := &Extern{}
 	lower := CanonLowerExtern(ft(nil, nil), func(c *CanonCaller, _ []Value) ([]Value, error) {

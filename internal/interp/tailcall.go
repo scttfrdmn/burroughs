@@ -151,6 +151,23 @@ func (s *stack) tailRec(owner *Instance, fn *binary.Func, ft *binary.FuncType) e
 // every non-nil return (ADR 0143 moved its target's declaration after the nil test, since `errors.As(err, &t)` sends
 // `t` to the heap). The one `errors.As` left is `unwind`'s, on the error path.
 //
+// # A continuation instruction is run here, between two runs of the frame loop
+//
+// The seven stack-switching instructions publish their pc and view into the top record and return `errContOp`. This
+// loop runs the instruction (`contOp`: E1's three execute, and the other four are declined by name), which leaves
+// the next turn set up on the top record, and re-enters `runFrame`, or ends the driver with the error or nil the
+// instruction answered. The test sits after the nil test, so a floor's return asks nothing new.
+//
+// **The arm returns rather than calls because a call in the frame loop perturbed every other arm.** E1's first build
+// had the call in the loop. Its `runFrame` on amd64 gained 104 instructions and differed from base in 2084 lines with
+// displacements and immediates normalised, which is register renaming throughout. Its A/B on #1526 broke ADR 0164's
+// null forecast at membench `InitUnaligned` +1.40% and `V128StoreAligned` +2.06%, with `V128StoreUnaligned` −1.90%
+// the other way. Publishing inline and returning still differed in 1150 lines. **This arm, one call to a helper the
+// compiler does not inline (`contTurn`) and a return, differs from base in 172 lines**: `st`'s register renamed
+// in about ten arms, at base's instruction count to within two. With base's decline text restored in the arm, the
+// loop is instruction-identical to base, so those 172 lines are this arm's whole cost to the loop. Whether they cost
+// time is the A/B's question, answered on #1526, and not this comment's.
+//
 // [ADR 0143]: ../../docs/decisions/0143-a-frames-control-labels-and-numeric-locals-live-on-its-stack-beside-its-operands-and-the-frame-owner-gives-them-back-when-the-frame-ends.md
 // [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 func (s *stack) execute() error {
@@ -158,6 +175,15 @@ func (s *stack) execute() error {
 		err := runFrame(s)
 		if err == nil {
 			return nil
+		}
+		if err == errContOp {
+			var again bool
+			if again, err = s.contOp(); again {
+				continue
+			}
+			if err == nil {
+				return nil
+			}
 		}
 		var resumed bool
 		if resumed, err = s.unwind(err); !resumed {

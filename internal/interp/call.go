@@ -335,18 +335,7 @@ func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, dept
 	// now. A tail call in the floor keeps all four (`tailRec`).
 	r := &st.recs[len(st.recs)-1]
 	locals, base, wantNum, wantRef := r.locals, r.base, r.results, r.refResults
-	// A driver nested on a continuation's fiber counts itself there while it runs, so a suspend's handler search
-	// stops at that continuation rather than capture the Go frames under this call (ADR 0164 (f)). The driver ends
-	// on the fiber it began on: everything it resumed has finished, suspended back to it or unwound through it by
-	// then. A root on a fresh stack has no continuation, and its search ends at the root by construction.
-	c := st.cont
-	if c != nil {
-		c.barriers++
-	}
 	err := st.execute()
-	if c != nil {
-		c.barriers--
-	}
 	st.giveFrame(locals)
 	if err != nil {
 		return err
