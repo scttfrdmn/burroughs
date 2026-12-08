@@ -135,12 +135,12 @@ var (
 	// type. They were refused *"malformed reference type: 0x65"* and *"malformed definition type: 0x65"*, so the
 	// same proposal was refused two different ways depending on which encoding the decoder met first.
 	//
-	// **Its second shape is a proposal half-implemented** (ADR 0163 (i)): stack switching decodes and
-	// validates behind its gate, and the interpreter refuses one of its seven instructions at execution with
-	// an error wrapping this one (`interp.ErrContinuationUnimplemented`): `switch`, until E3 (#1528). E1
-	// (#1526) and E2 (#1527) execute the other six.
-	// Here a gate does exist, and it is on; what the engine lacks is the execution, so the decline is this
-	// one, not ErrFeatureDisabled.
+	// **Its second shape was a proposal half-implemented** (ADR 0163 (i)): stack switching decoded and
+	// validated behind its gate, and the interpreter refused its instructions at execution with an error
+	// wrapping this one (`interp.ErrContinuationUnimplemented`), until E1 (#1526), E2 (#1527) and E3
+	// (#1528) executed all seven and E3 deleted that error (ADR 0164 (o)). A gate did exist there, and it
+	// was on; what the engine lacked was the execution, so the decline was this one, not
+	// ErrFeatureDisabled. The shape has no member now, and the next half-implemented proposal is its next.
 	ErrUnimplementedProposal = errors.New("not implemented by this engine")
 
 	// ErrSharedTable is a tabletype whose limits flags set the shared bit — `require (not

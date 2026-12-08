@@ -253,22 +253,17 @@ func isSuspension(err error) bool {
 	return errors.As(err, &s)
 }
 
-// isUnimplemented is the board's UnimplementedFunc: the engine's own sentinel for an instruction
-// it decodes and validates but does not execute, mapped to the capability that tracks it (ADR
-// 0163 (i)). One arm per run-time capability in the registry.
-func isUnimplemented(err error) Capability {
-	if errors.Is(err, interp.ErrContinuationUnimplemented) {
-		return CapContinuations
-	}
-	return CapNone
-}
-
 // runTimeCapabilityOwners names, for each run-time capability, the test that asserts its
 // population, since no corpus walk over Needs can (ADR 0163 (i)).
 // TestEveryNeededCapabilityIsRegistered's used-members arm reads it.
-var runTimeCapabilityOwners = map[Capability]string{
-	CapContinuations: "TestStackSwitchingProposalLane",
-}
+//
+// **It is empty since E3 (#1528, ADR 0164 (o))**, and so is the board's UnimplementedFunc, which
+// `engine` no longer passes: CapContinuations, the one run-time capability, retired when the
+// interpreter ran the last of the seven, and the function that mapped its sentinel went with the
+// sentinel. An armless one would have answered CapNone for every error, which is a nil predicate's
+// answer with a body to read. The route stays in Engine for the next run-time capability, which
+// brings its own mapping and its own owner here.
+var runTimeCapabilityOwners = map[Capability]string{}
 
 // instantiate is the interpreter's module entry point: it turns a scored module command into
 // something invoke can be called on.
@@ -995,7 +990,7 @@ var interpPayloads = map[interp.RefPayload]RefPayload{
 func engine() Engine {
 	return Engine{
 		Decode: decode, ReadText: readText, Assemble: assemble, IsGated: isGated, IsTrap: isTrap,
-		IsException: isException, IsSuspension: isSuspension, IsUnimplemented: isUnimplemented,
+		IsException: isException, IsSuspension: isSuspension,
 		Validate: validateModule, IsDeclined: isDeclined,
 		Invoke: invoke, ReadGlobal: readGlobal, InstantiateLinked: instantiateLinked,
 	}

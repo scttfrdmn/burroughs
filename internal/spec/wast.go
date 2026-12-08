@@ -483,16 +483,16 @@ const (
 	CapValidator Capability = "validator"
 
 	// CapContinuations is the interpreter's continuations: executing stack switching's seven
-	// instructions (ADR 0163 (i)). E1 (#1526) and E2 (#1527) execute six, so since E2 the
-	// capability an action lacks is `switch`, E3's (#1528).
+	// instructions (ADR 0163 (i)). E1 (#1526), E2 (#1527) and E3 (#1528) execute them, and
+	// engineCapabilities declares it since E3 (ADR 0164 (o)).
 	//
-	// **The first capability the engine reports at run time rather than the classifier at
+	// **The first capability the engine reported at run time rather than the classifier at
 	// parse time.** A command cannot be said to need it from its shape: an `assert_return` over a
 	// function that happens to reach `cont.new` reads exactly like one that does not. So no
-	// command's `Needs` is ever this, and the run loop books it from the engine's own answer
-	// (Engine.IsUnimplemented) after an action has run. Its registry entry says so with
-	// `RunTime`, and TestEveryNeededCapabilityIsRegistered's used-members arm skips it for that
-	// reason, logged. Its population is the stack-switching lane's, which pins it per file.
+	// command's `Needs` was ever this, and the run loop booked it from the engine's own answer
+	// (Engine.IsUnimplemented) after an action had run. Its registry entry, from D1 (#1525) to E3,
+	// said so with `RunTime`, and its population was the stack-switching lane's, which pinned it
+	// per file until the column read 0.
 	CapContinuations Capability = "continuations"
 )
 
@@ -536,19 +536,12 @@ type capEntry struct {
 // That was the intended ending, and it is the same shape as the deadcode allowlist's:
 // a deferral retired by a component landing, not by an entry outliving the reason for it.
 //
-// **CapContinuations is the second entry, since D1 (#1525)**, and the first run-time one:
-// see its constant. The board holds no stack-switching construct and the gate is off there,
-// so the board's fourth column stays at zero. The entry's population is the stack-switching
-// lane's.
-var capabilityIssues = map[Capability]capEntry{
-	CapContinuations: {
-		Issue: "#1528",
-		Retires: "when E3 (#1528) executes `switch`, the last of the seven stack-switching instructions " +
-			"to run: interp's declining case in contOp is deleted, this entry with it, and the " +
-			"stack-switching lane's unimplemented column reads 0",
-		RunTime: true,
-	},
-}
+// **CapContinuations was the second entry, from D1 (#1525) to E3 (#1528)**, and the first
+// run-time one. Its condition was "when E3 executes `switch`, the last of the seven
+// stack-switching instructions to run: interp's declining case in contOp is deleted, this entry
+// with it, and the stack-switching lane's unimplemented column reads 0". It retired by
+// CapWatReader's motion, in one commit, and the lane's pins are where the column's 0 is read.
+var capabilityIssues = map[Capability]capEntry{}
 
 // engineCapabilities is what the engine actually has, stated explicitly rather than left
 // to omission: guard 1 of decision 0010 says the classifier computes what a command needs
@@ -575,9 +568,10 @@ var capabilityIssues = map[Capability]capEntry{
 // name, which is the drift a stale test-name citation causes: it reads as a second,
 // missing control. Swept with #88.)
 var engineCapabilities = map[Capability]bool{
-	CapWatReader:   true,
-	CapInterpreter: true,
-	CapValidator:   true,
+	CapWatReader:     true,
+	CapInterpreter:   true,
+	CapValidator:     true,
+	CapContinuations: true,
 }
 
 // EngineCapabilities returns the capabilities the engine has, sorted. Board runners
