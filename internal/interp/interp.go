@@ -1072,7 +1072,10 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 		// flat factor) is a claim about allocation counts that belongs to `make bench` and
 		// benchstat, not to a grave's sweep. Stated, not fixed, and not asserted as a
 		// number nobody ran.
-		num: make([]uint64, 0, len(fn.Body)),
+		//
+		// The operands are the stack's fiber's since ADR 0162's F4 (#1524), and this is the fiber the stack starts
+		// with (`TestEveryFiberIsMadeInsideItsOwner`).
+		fiber: fiber{num: make([]uint64, 0, len(fn.Body))},
 
 		// Propagation site 3 of 4 (decision 0050). A boundary `Invoke` runs on the host's thread, as
 		// do the other two sites that hand over `&in.host`. The fourth is `runEntry`, T-1's spawn

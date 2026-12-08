@@ -144,7 +144,7 @@ func (in *Instance) runConst(expr []binary.Instr, numWant, refWant int, site str
 	// propagation behaviourally observable at all: see `TestTheHostThreadTakesTheFirstIDAndIsNotSpecial`.
 	// Its first record is a root, as every new stack's is (ADR 0162, `run`), and its root block holds it (`rootBlock`).
 	// A constant expression has no locals, so the block's frame struct goes unused.
-	st := &stack{t: &in.host, num: make([]uint64, 0, max(numWant, len(expr)))}
+	st := &stack{t: &in.host, fiber: fiber{num: make([]uint64, 0, max(numWant, len(expr)))}}
 	st.takeRoot()
 	if err := in.run(fn, nil, st, numWant, refWant); err != nil {
 		return nil, err

@@ -33,7 +33,7 @@ func TestTheOperandGuardsAnswerAsTheyDidBeforeTheyInlined(t *testing.T) {
 	var asked int
 	for depth := range 4 {
 		for n := range 4 {
-			st := &stack{num: make([]uint64, depth), refs: make([]ref, depth)}
+			st := &stack{fiber: fiber{num: make([]uint64, depth), refs: make([]ref, depth)}}
 			for _, g := range []struct {
 				name string
 				got  error
