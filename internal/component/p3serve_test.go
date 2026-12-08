@@ -613,13 +613,15 @@ func startBurroughsServe(t *testing.T, gate string) *burroughsServe {
 // a witness that makes eight instances would otherwise decode it eight times. Without it each instance is made from
 // the bytes, as p3serve's witnesses have made theirs since ADR 0137. connState, if set, is the server's ConnState hook,
 // for a witness that reads a connection's end once the server has closed it (ADR 0149); nil leaves the server as
-// httptest.NewServer makes it.
+// httptest.NewServer makes it. departed, if set, is the server's departure door (`HTTPServer.departed`), set before the
+// server serves (#1547).
 type servedFixture struct {
 	wasm      string
 	ceiling   int
 	preopens  []Preopen
 	loadOnce  bool
 	connState func(net.Conn, http.ConnState)
+	departed  func()
 }
 
 // startServed is startBurroughsServe for any served fixture.
@@ -656,6 +658,7 @@ func startServed(t *testing.T, gate string, f servedFixture) *burroughsServe {
 		t.Fatalf("HTTPHandlerExport = %q, want wasi:http/handler@0.3.0#handle", export)
 	}
 	srv := NewHTTPServer(spawn, export, f.ceiling)
+	srv.departed = f.departed // before the server serves, so every abort it starts reads it after the write
 	ts := httptest.NewUnstartedServer(srv)
 	ts.Config.ConnState = f.connState // httptest's own hook calls it holding the server's lock, so it must not block
 	ts.Start()

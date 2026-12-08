@@ -564,10 +564,17 @@ const p3holdReleased = `200, body "hold released by \"release\\n\"; context aliv
 // startHold serves p3hold at ceiling, its state directory a writable preopen at /state, as F15 ran it.
 func startHold(t *testing.T, gate string, ceiling int) (*burroughsServe, string) {
 	t.Helper()
+	return startHoldDoor(t, gate, ceiling, nil)
+}
+
+// startHoldDoor is startHold with departed as the server's departure door (`HTTPServer.departed`, #1547).
+func startHoldDoor(t *testing.T, gate string, ceiling int, departed func()) (*burroughsServe, string) {
+	t.Helper()
 	state := t.TempDir()
 	return startServed(t, gate, servedFixture{
 		wasm: p3holdWasm, ceiling: ceiling, loadOnce: true,
 		preopens: []Preopen{{Host: state, Guest: "/state", Writable: true}},
+		departed: departed,
 	}), state
 }
 
@@ -896,7 +903,7 @@ func TestARetiredInstanceKeepsItsOtherTasks(t *testing.T) {
 
 // TestADepartureTheAbortHasNotReachedCutsTheBody is row 4 with its departure's abort held from landing: two /stream
 // tasks of p3hold share one instance at ceiling 2, the first's client goes mid-body, and a test door
-// (servedBodyDeparted) holds that departure's abort, the request context's own goroutine, at its start. The first's
+// (`HTTPServer.departed`) holds that departure's abort, the request context's own goroutine, at its start. The first's
 // guest then reads its signal's failure, writes chunk 2 and ends, so its body reaches its end with the abort started
 // and not landed. **The body is cut there, and the instance retired**, read at the place both of the first's parts have
 // finished, with the door still held; then the door opens, and the second's response arrives whole.
@@ -911,20 +918,19 @@ func TestARetiredInstanceKeepsItsOtherTasks(t *testing.T) {
 func TestADepartureTheAbortHasNotReachedCutsTheBody(t *testing.T) {
 	for _, gate := range cmThreadsStates {
 		t.Run("cm-threads="+gate, func(t *testing.T) {
-			// The door: each departure's abort records its start and waits for the door. Registered before the server, so
-			// it is undone after its Close.
+			// The door: each departure's abort on this witness's server records its start and waits for the door. It is the
+			// server's own (#1547), so no other server's abort reaches it, and nothing is left to undo after the server's
+			// Close.
 			door, entered := make(chan struct{}), make(chan struct{}, 1)
 			open := sync.OnceFunc(func() { close(door) })
-			servedBodyDeparted = func() {
+			a, _ := startHoldDoor(t, gate, 2, func() {
 				select {
 				case entered <- struct{}{}:
 				default:
 				}
 				<-door
-			}
-			t.Cleanup(func() { open(); servedBodyDeparted = nil })
-			a, _ := startHold(t, gate, 2)
-			t.Cleanup(open) // and opened before the server's Close too, so no abort is held past it
+			})
+			t.Cleanup(open) // registered after the server's, so it runs first: no abort is held past the server's Close
 			first := openStream(t, a.serveArm)
 			waitHeld(t, a, 1, 1)
 			waitStreamsQuiet(t, a, 1)
@@ -961,6 +967,50 @@ func TestADepartureTheAbortHasNotReachedCutsTheBody(t *testing.T) {
 					"%s, whole", got, p3holdStreamRest)
 			}
 		})
+	}
+}
+
+// TestAnEarlierServersAbortNeverCallsALaterServersDoor is #1547's witness: a departure's abort calls its own server's
+// door and no other's, though it starts after a second server has installed a door of its own. That is the order a
+// straggler takes, an abort of a test that has ended running into the next test's door, made here on purpose: the
+// first server's /stream is mid-body when the second server is started, and its client goes only after.
+//
+// One gate state, because the door is read at the abort's start, before any gate's code runs.
+//
+// NEUTER, run (2026-12-08, darwin/arm64): the door back as a package `var` that startServed writes, which is the shape
+// before #1547. Under -race this witness fails twice: it names the second server's door called for the first server's
+// departure, and the race detector reports startServed's write against the abort's read, as `make ci`'s race step
+// read on #1546's gate. Without -race it fails the first way alone.
+func TestAnEarlierServersAbortNeverCallsALaterServersDoor(t *testing.T) {
+	gate := cmThreadsStates[0]
+	signal := func(c chan struct{}) func() {
+		return func() {
+			select {
+			case c <- struct{}{}:
+			default:
+			}
+		}
+	}
+	enteredA, enteredB := make(chan struct{}, 1), make(chan struct{}, 1)
+	a, _ := startHoldDoor(t, gate, 1, signal(enteredA))
+	first := openStream(t, a.serveArm)
+	waitHeld(t, a, 1, 1)
+	waitStreamsQuiet(t, a, 1)
+	startHoldDoor(t, gate, 1, signal(enteredB)) // installed while the first's request is mid-body
+
+	first.c.Close() // so the first's abort starts after the second's door exists
+	select {
+	case <-enteredA:
+	case <-enteredB:
+		t.Fatalf("the first server's departure called the second server's door: an abort reached a door that is not " +
+			"its own server's (#1547)")
+	case <-time.After(p3serveGuard): // a harness hang guard
+		t.Fatalf("the first server's client went and neither door was called within %s", p3serveGuard)
+	}
+	select {
+	case <-enteredB:
+		t.Fatalf("the first server's departure called its own door and the second server's too (#1547)")
+	default:
 	}
 }
 

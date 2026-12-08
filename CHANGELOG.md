@@ -245,6 +245,18 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A served body's departure door is its server's, not a package `var`**
+  ([grave #1547](https://github.com/scttfrdmn/burroughs/issues/1547), found by `make ci`'s race step on #1546's
+  head).
+  - **What went wrong.** `TestADepartureTheAbortHasNotReachedCutsTheBody` installed its door in `servedBodyDeparted`,
+    and `copyBody`'s abort read it. An abort is its request context's own goroutine, and nothing a test waits on
+    bounds it. So an earlier test's abort read the door after that test ended and raced the witness's install. An
+    abort that read it after the install would also have called the witness's door for another server's departure.
+  - **The fix.** The door is `HTTPServer.departed`, set before the server serves.
+  - **The witness.** `TestAnEarlierServersAbortNeverCallsALaterServersDoor` starts a second server while the first's
+    body is mid-stream, then departs the first's client. Under the old shape it names the foreign door, and under
+    -race it also reports the race. The engine never set the door, so nothing a guest observes changes.
+
 - **`TestStopBringsATailCallLoopToASafepoint` checks the park it names**
   ([grave #1545](https://github.com/scttfrdmn/burroughs/issues/1545), found in F3 of ADR 0162). It called `Stop`
   before the guest's call was counted. `Stop`'s predicate (ADR 0074) reads that as a world already stopped, so the
