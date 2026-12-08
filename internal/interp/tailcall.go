@@ -154,7 +154,7 @@ func (s *stack) tailRec(owner *Instance, fn *binary.Func, ft *binary.FuncType) e
 // # A continuation instruction is run here, between two runs of the frame loop
 //
 // The seven stack-switching instructions publish their pc and view into the top record and return `errContOp`. This
-// loop runs the instruction (`contOp`: E1's three execute, and the other four are declined by name), which leaves
+// loop runs the instruction (`contOp`: E1's and E2's six execute, and `switch` is declined by name), which leaves
 // the next turn set up on the top record, and re-enters `runFrame`, or ends the driver with the error or nil the
 // instruction answered. The test sits after the nil test, so a floor's return asks nothing new.
 //

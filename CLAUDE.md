@@ -46,8 +46,9 @@ and a Wasm-to-Wasm call benchmark (#1519). The first artifact was D1
 the proposal decodes, validates and reads as text behind `gate:stack-switching`, off by default and internal only.
 Since E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526),
 [0164](docs/decisions/0164-a-continuation-is-a-fiber-on-the-heap-that-one-swap-installs-and-one-shot-is-a-generation-compare-and-swap.md)),
-the interpreter runs `cont.new`, `resume` and `suspend` on the frame stack, and it declines the other four
-instructions by name until E2 (#1527) and E3 (#1528). This sentence said *no continuation runs yet* until the slice
+the interpreter runs `cont.new`, `resume` and `suspend` on the frame stack, and since E2
+([#1527](https://github.com/scttfrdmn/burroughs/issues/1527)) `cont.bind`, `resume_throw` and `resume_throw_ref`. It
+declines `switch` by name until E3 (#1528). This sentence said *no continuation runs yet* until the slice
 that ran one, and *no v2 artifact has landed yet* before that.
 Do not reach ahead of the phase without a decision doc approving
 it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated

@@ -136,9 +136,9 @@ var (
 	// same proposal was refused two different ways depending on which encoding the decoder met first.
 	//
 	// **Its second shape is a proposal half-implemented** (ADR 0163 (i)): stack switching decodes and
-	// validates behind its gate, and the interpreter refuses four of its seven instructions at execution with
-	// an error wrapping this one (`interp.ErrContinuationUnimplemented`): `cont.bind`, `resume_throw` and
-	// `resume_throw_ref` until E2 (#1527), and `switch` until E3 (#1528). E1 (#1526) executes the other three.
+	// validates behind its gate, and the interpreter refuses one of its seven instructions at execution with
+	// an error wrapping this one (`interp.ErrContinuationUnimplemented`): `switch`, until E3 (#1528). E1
+	// (#1526) and E2 (#1527) execute the other six.
 	// Here a gate does exist, and it is on; what the engine lacks is the execution, so the decline is this
 	// one, not ErrFeatureDisabled.
 	ErrUnimplementedProposal = errors.New("not implemented by this engine")
