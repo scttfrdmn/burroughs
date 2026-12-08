@@ -211,7 +211,7 @@ func TestEveryStackFieldIsTheFibersOrTheAgents(t *testing.T) {
 }
 
 // fiberOwners are the types a fiber is made inside, each with the field it is made in: a stack's is its embedded
-// fiber, and a continuation's will be its own (ADR 0164, E1, #1526; the field name is the v0.19.0 plan's, #1517).
+// fiber, and a continuation's will be its own (E1, #1526; the field name is the v0.19.0 plan's, #1517).
 var fiberOwners = map[string]string{
 	"stack":   "fiber",
 	"contObj": "fib",
