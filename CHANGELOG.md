@@ -106,9 +106,10 @@ cut only on Scott's separate word.
   - **Text.** `(cont $ft)`, `contref`, `nullcontref` and the seven instructions read and encode, folded and flat,
     with `(on $t $l)` and `(on $t switch)` clauses. A `cont` type written with an inline signature is refused at
     encode, by name.
-  - **The interpreter does not execute them.** Each of the seven returns
+  - **The interpreter did not execute them.** Each of the seven returned
     `interp.ErrContinuationUnimplemented`, naming the instruction, until E1
-    ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526)).
+    ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526), the entry above) ran three. The other four
+    still return it.
   - **The harness** reads `assert_suspension` and books an action the engine cannot run as `unimplemented`, against
     a new run-time capability, `continuations` (#1526). The stack-switching lane goes from 0 pass, 157 fail and
     5 unsupported to 112 pass, 0 fail, 0 unsupported and 47 unimplemented, plus 3 bound. `validation.wast` and
@@ -265,6 +266,13 @@ cut only on Scott's separate word.
     separate word (ADR 0004).
 
 ### Fixed
+
+- **Six sentences that E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526)) made false now say what runs.**
+  Four comments said the interpreter declines all seven continuation instructions until E1, or that only the tests
+  swap a fiber. One said the decline lives in an `exec.go` arm that `contOp` replaced. D1's entry above said the
+  interpreter does not execute them. ADR 0162 gains a postscript: it twice says a suspend that reaches a realloc's
+  barrier traps by name, and E1 makes that the reference's unhandled suspension (ADR 0164 (f)). That departure from
+  stamped text is reported for Scott's ruling, not taken. No code changes.
 
 - **A served body's departure door is its server's, not a package `var`**
   ([grave #1547](https://github.com/scttfrdmn/burroughs/issues/1547), found by `make ci`'s race step on #1546's

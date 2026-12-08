@@ -308,3 +308,9 @@ The remaining ~12 ns per `Invoke` is the frame loop's own root entry and exit, r
 - **Public reach.** `gate:stack-switching` stays internal by Scott's ruling 2 on #1517, and this record adds no reach.
 - **A suspend across a host call.** It traps at the barrier, by name. *Trigger:* a consumer that needs a realloc, or a host function, to suspend.
 - **The spellings** `callRec`, `pushCall`, `popCall`, `execute` and `recKind`. They are signatures, and the slices' to settle.
+
+## Postscript (2026-12-08): a search that reaches a barrier is a suspension, not a trap
+
+This record says twice that a suspend whose handler search reaches a `barrier` traps by name: in [Host calls stay Go calls](#host-calls-stay-go-calls), and as the last-but-one entry of [What this does not decide](#what-this-does-not-decide). E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526), PR [#1550](https://github.com/scttfrdmn/burroughs/pull/1550), on main since `c1b34855`) does not trap there. Under [ADR 0164 (f)](0164-a-continuation-is-a-fiber-on-the-heap-that-one-swap-installs-and-one-shot-is-a-generation-compare-and-swap.md#f-host-frames-a-barrier-ends-the-search), the search stops at a continuation that a realloc is running on, and the suspend is the unhandled-suspension outcome (`*Suspension`). That is the reference's outcome for the same program, because its host `invoke` starts a configuration with no `Prompt`. `TestASuspendUnderAReallocIsUnhandled` is the witness. The barrier record itself, and the nested driver it floors, are as this record decided.
+
+The two sentences are left as written. Departing from them reverses a stamped record's text, which is one of the three subjects that reach Scott. So the departure is reported for his ruling on the PR that adds this postscript, not taken here. If he rules for the trap, the repair is one arm in `suspend`'s search, plus the witness's expected outcome.

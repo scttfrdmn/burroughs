@@ -31,9 +31,9 @@ import (
 //
 // # Nothing here executes
 //
-// Validation is the whole of what D1 gives these instructions. The interpreter declines all seven
-// by name until E1 (#1526), and that decline is `interp.ErrContinuationUnimplemented`'s business,
-// not this file's.
+// Validation is the whole of what D1 gives these instructions. The interpreter executes three since
+// E1 (#1526) and declines the other four by name until E2 (#1527) and E3 (#1528), and that decline
+// is `interp.ErrContinuationUnimplemented`'s business, not this file's.
 const (
 	opContNew        = 0xe0
 	opContBind       = 0xe1
