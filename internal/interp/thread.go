@@ -255,6 +255,12 @@ type thread struct {
 	// [0067]: ../../docs/decisions/0067-a-caller-count-joins-the-blocked-mark-because-sp-2s-predicate-is-about-callers-and-a-thread-is-not-one.md
 	callers int
 
+	// stacks is the stack each of `callers` runs on, in the order they entered: what a walk at a stop presents as
+	// this thread's running stacks (ADR 0165 (f)). `enterCall` appends and `leaveCall` removes, under `world.mu`
+	// for `callers`' reason, so at a stop every stack here is parked or blocked, which is the population `Stop`'s
+	// predicate counts. A list and not one pointer, because the host thread has a caller per concurrent `Invoke`.
+	stacks []*stack
+
 	// parked is how many of this thread's callers are stopped at a safepoint for the round
 	// `world.resume` names — the third term of `world.atSafepointLocked`, beside `blocked` and
 	// `callers`. Moved by `parkAtSafepoint`; [ADR 0074][0074]'s one new field.
@@ -882,11 +888,13 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 	// one adds none.
 	//
 	// [0070]: ../../docs/decisions/0070-an-embedder-panic-is-repaired-inside-the-defers-that-already-exist.md
-	guestRunning := false
+	//
+	// The flag is the running stack, for `invokeIndex`'s reason (ADR 0165 (f)).
+	var running *stack
 	defer func() {
 		r := recover()
-		if guestRunning {
-			t.leaveCall()
+		if running != nil {
+			t.leaveCall(running)
 		}
 		leaveGuest()
 		if r == nil {
@@ -923,16 +931,16 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 	// function that already has an open-coded one takes both off that path, at 25–29 ns/call. The one
 	// error path below is `invoke`'s return, which this already covers by uncounting after it.
 	// The panic case is the flag in the `defer` above rather than a second `defer` here — ADR 0070.
-	t.enterCall()
-	guestRunning = true
+	t.enterCall(st)
+	running = st
 	// Assigned to the named result rather than declared, which is not a style choice: the `defer` above
 	// writes `err` on the sentinel path, and a `:=` here would shadow nothing but would make the two
 	// writers two variables to a later reader.
 	//
 	// A spawned agent's entry is its stack's first driver, so its frame is the stack's root (ADR 0162).
 	err = in.invoke(fn, ft, st, 0, recRoot)
-	guestRunning = false
-	t.leaveCall()
+	running = nil
+	t.leaveCall(st)
 	return err
 }
 
