@@ -82,6 +82,11 @@ cut only on Scott's separate word.
     [#1559](https://github.com/scttfrdmn/burroughs/issues/1559) records what would repair that.
   - `TestAWalkAtAStopPresentsEveryRunningAndSuspendedContinuationStack` is the witness. Each of its four neuters
     fails it by the stack it removes. `TestTheContinuationRegistryKeepsNothingAlive` is its weak half.
+  - **Its registered A/B caught a retention defect before it landed.** `leaveCall`'s first removal left the departed
+    stack in the list's backing array. `slices.Delete` clears it, and `TestALeftCallLeavesNoStackOnItsThread` is its
+    witness. The A/B's one band break, NewToCompletion at depth 1000 reading faster with fewer collections, was not
+    that defect. ADR 0165 (m) places it in the collector's pacing at Go's 4 MB heap floor, with the live heap and the
+    time outside the collector the same on both arms.
 - **Contract §10.5's continuation walk is decided and stamped: the maps are engine-maintained, and the record stack is
   the map** (ADR 0165, row W1 of the v0.19.0 plan, Scott's stamp of 2026-12-09, recorded on
   [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316)). This is Scott's lean of
