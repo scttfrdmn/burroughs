@@ -86,7 +86,8 @@ cut only on Scott's separate word.
     stack in the list's backing array. `slices.Delete` clears it, and `TestALeftCallLeavesNoStackOnItsThread` is its
     witness. The A/B's one band break, NewToCompletion at depth 1000 reading faster with fewer collections, was not
     that defect. ADR 0165 (m) places it in the collector's pacing at Go's 4 MB heap floor, with the live heap and the
-    time outside the collector the same on both arms.
+    time outside the collector the same on both arms. It lands over the forecast's hold on Scott's ruling of
+    2026-12-09, *"proceed as recommended"* (ADR 0165 (n)), and that row's figure is recorded as the collector's.
 - **Contract §10.5's continuation walk is decided and stamped: the maps are engine-maintained, and the record stack is
   the map** (ADR 0165, row W1 of the v0.19.0 plan, Scott's stamp of 2026-12-09, recorded on
   [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316)). This is Scott's lean of
