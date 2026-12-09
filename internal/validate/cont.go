@@ -32,8 +32,8 @@ import (
 // # Nothing here executes
 //
 // Validation is the whole of what D1 gives these instructions. The interpreter executes three since
-// E1 (#1526) and three more since E2 (#1527), and declines `switch` by name until E3 (#1528). That
-// decline is `interp.ErrContinuationUnimplemented`'s business, not this file's.
+// E1 (#1526), three more since E2 (#1527), and `switch` since E3 (#1528), all in `internal/interp`'s
+// cont.go, not here.
 const (
 	opContNew        = 0xe0
 	opContBind       = 0xe1

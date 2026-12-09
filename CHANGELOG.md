@@ -70,6 +70,26 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **`gate:stack-switching` runs `switch`, and the proposal's own suite is green**
+  ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528), row E3 of the v0.19.0 plan, ADR 0164's E3
+  amendment). That is the gate's acceptance condition (contract §9), and not its flip: the gate is still off by
+  default and internal only, so nothing an embedder runs changes.
+  - **A switch suspends up to the first resume with an `(on $tag switch)` clause and runs its target in that
+    resume's place**, with the switch's arguments and a reference to the suspended computation last. It is a
+    suspend's capture and a resume's install in one turn of the frame loop, so no handler code runs between them. A
+    resume's `(on $tag $l)` clause for the same tag does not handle a switch.
+  - **The target is checked first and consumed last.** A null or consumed target traps before any handler search,
+    and a switch nothing handles is `interp.Suspension`, `unhandled tag`, with its target still resumable, as the
+    reference consumes it only where the switch is handled.
+  - A host function can be a switch target through a declared subtype whose last parameter is the abstract
+    `(ref null cont)`, and it runs on the handling resume's stack, as a resume's does.
+  - The stack-switching lane's `cont.wast` goes from 71 to 75 pass and from 4 to 0 unimplemented. The lane reads
+    159 pass, 0 fail, 0 unsupported and 0 unimplemented over its four files. The board, the all-gates lane and the
+    threads lane do not move.
+  - **The decline is gone.** `interp.ErrContinuationUnimplemented` is deleted with the last instruction it named, and
+    the harness's `continuations` capability retires from the registry into the engine's declared capabilities.
+  - Every function on a non-continuation path is instruction-identical to E2's, so the slice takes no A/B (the
+    amendment's (p)).
 - **`gate:stack-switching` runs `cont.bind`, `resume_throw` and `resume_throw_ref`**
   ([#1527](https://github.com/scttfrdmn/burroughs/issues/1527), row E2 of the v0.19.0 plan, ADR 0164's E2
   amendment). The gate is still off by default and internal only, so nothing an embedder runs changes.
@@ -80,9 +100,9 @@ cut only on Scott's separate word.
     has not started, and at the `suspend` for one that has. Its handler clauses apply to a later suspend, as a
     `resume`'s do. `resume_throw_ref` traps a null exception reference before either continuation trap.
   - The stack-switching lane's `cont.wast` goes from 57 to 71 pass and from 18 to 4 unimplemented, and
-    `resume_throw.wast` from 16 to 27 pass and from 11 to 0 unimplemented, with 0 fail. The 4 left reach `switch`,
-    E3's ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528)), which `CapContinuations` now names. The board,
-    the all-gates lane and the threads lane do not move.
+    `resume_throw.wast` from 16 to 27 pass and from 11 to 0 unimplemented, with 0 fail. The 4 left reached `switch`,
+    which E3 ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528), the entry above) runs. The board, the
+    all-gates lane and the threads lane do not move.
   - Every function on a non-continuation path is instruction-identical to E1's, so the slice takes no A/B (the
     amendment's (m)).
 
@@ -124,11 +144,12 @@ cut only on Scott's separate word.
     encode, by name.
   - **The interpreter did not execute them.** Each of the seven returned
     `interp.ErrContinuationUnimplemented`, naming the instruction, until E1
-    ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526), the entry above) ran three, and E2
-    ([#1527](https://github.com/scttfrdmn/burroughs/issues/1527)) three more. Only `switch` still returns it.
+    ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526), the entry above) ran three, E2
+    ([#1527](https://github.com/scttfrdmn/burroughs/issues/1527)) three more, and E3
+    ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528)) the last, which deleted the sentinel.
   - **The harness** reads `assert_suspension` and books an action the engine cannot run as `unimplemented`, against
-    a new run-time capability, `continuations` (#1526). The stack-switching lane goes from 0 pass, 157 fail and
-    5 unsupported to 112 pass, 0 fail, 0 unsupported and 47 unimplemented, plus 3 bound. `validation.wast` and
+    a new run-time capability, `continuations` (#1526), which E3 retired. The stack-switching lane goes from 0 pass,
+    157 fail and 5 unsupported to 112 pass, 0 fail, 0 unsupported and 47 unimplemented, plus 3 bound. `validation.wast` and
     `validation_gc.wast` pass whole. The 256-file board does not move. The all-gates-on lane fails `tag.wast:18`
     and `:22`, because the proposal allows tag results; both are pre-registered (ADR 0163's amendment).
 

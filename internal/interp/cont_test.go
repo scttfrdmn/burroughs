@@ -4,7 +4,6 @@ package interp
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"runtime"
 	"strings"
@@ -43,49 +42,158 @@ func contInst(t *testing.T, wat string) *Instance {
 	return in
 }
 
-// TestEachContinuationInstructionIsDeclinedByName is ADR 0163 (i)'s arm, asserted per instruction:
-// a *validated* module whose exported function reaches one of the instructions still declined gets
-// ErrContinuationUnimplemented, naming the instruction, and not a trap or "no arm for opcode".
+// switchTypes is the symmetric coroutine type the proposal's own examples switch through: a `$ks` takes the
+// continuation it was switched from and answers i32, so `switch $ks $sw` is `[(ref null $ks)] -> [(ref null $ks)]`.
+// `$k0` is a plain `[] -> [i32]` continuation for a resume to handle the switch from, and `$sw` is the switch's tag,
+// `[] -> [i32]` because every computation here answers i32.
+const switchTypes = `(rec (type $fs (func (param (ref null $ks)) (result i32))) (type $ks (cont $fs)))
+	(type $f0 (func (result i32))) (type $k0 (cont $f0))
+	(tag $sw (result i32))`
+
+// TestASwitchAnswersTheReferencesOutcome is the row the decline test gave up at E3 (#1528, ADR 0164 (n)), where the
+// decline and its test were deleted with the last instruction it named, and the trap order it pre-registers: a
+// switch checks its target before it searches for a handler, as the stack-switching pin's instruction-time `Switch`
+// arms do, so a null or consumed target traps even where no handler exists. The lane asserts the rest.
 //
-// **One row since E2** (#1527, ADR 0164 (k), (l)). E1 (#1526) took `cont.new`, `resume` and `suspend`
-// out of the decline, and E2 took `cont.bind`, `resume_throw` and `resume_throw_ref`:
-// TestEachE1InstructionAnswersTheReferencesOutcome and TestEachE2InstructionAnswersTheReferencesOutcome
-// are where their rows went.
+// The other six instructions' rows left the decline test at E1 (#1526) and E2 (#1527):
+// TestEachE1InstructionAnswersTheReferencesOutcome and TestEachE2InstructionAnswersTheReferencesOutcome.
 //
-// Each row's body reaches its instruction as the first thing it executes, so the error is the
-// instruction's and not some earlier arm's.
-func TestEachContinuationInstructionIsDeclinedByName(t *testing.T) {
+// NEUTER, run (2026-12-08, darwin/arm64): `switchTo` searching for its handler before it checks the target. Both rows
+// read "unhandled tag (a switch reached no resume with an (on $tag switch) clause for its tag)" where they want the
+// trap. The lane stays green under it: no vector in the pin's suite switches to a bad target with no handler around.
+func TestASwitchAnswersTheReferencesOutcome(t *testing.T) {
 	rows := []struct {
-		op   uint32
-		name string
-		wat  string
+		name, body, want string
 	}{
-		{opSwitch, "switch", `(module (rec (type $ft (func (param (ref null $ct)))) (type $ct (cont $ft)))
-			(tag $swap) (func (export "f") (drop (switch $ct $swap (ref.null $ct)))))`},
-	}
-	if len(rows) != 1 {
-		t.Fatalf("%d rows, want one per opcode E2 leaves declined (1)", len(rows))
+		{"null", `(drop (switch $ks $sw (ref.null $ks))) (i32.const 0)`, "null continuation reference"},
+		{"consumed", `(local $k (ref null $ks))
+			(local.set $k (cont.new $ks (ref.func $ret)))
+			(drop (resume $ks (ref.null $ks) (local.get $k)))
+			(drop (switch $ks $sw (local.get $k))) (i32.const 0)`, "continuation already consumed"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			in := contInst(t, row.wat)
+			in := contInst(t, `(module `+switchTypes+` (elem declare func $ret)
+				(func $ret (type $fs) (i32.const 7))
+				(func (export "f") (result i32) `+row.body+`))`)
 			_, err := in.Invoke("f")
 			var tr *Trap
-			if errors.As(err, &tr) {
-				t.Fatalf("Invoke returned a trap (%v); a missing engine feature is never the module's failure", err)
+			if !errors.As(err, &tr) || tr.Reason != row.want {
+				t.Errorf("Invoke's error is %v, want the trap %q, which comes before the handler search", err, row.want)
 			}
-			for _, sentinel := range []error{ErrContinuationUnimplemented, binary.ErrUnimplementedProposal, ErrUnsupported} {
-				if !errors.Is(err, sentinel) {
-					t.Errorf("Invoke's error %v does not wrap %q", err, sentinel)
-				}
+		})
+	}
+}
+
+// TestAnUnhandledSwitchLeavesItsTargetResumable is ADR 0164 (n)'s claim order: the stack-switching pin consumes a
+// switch's target in the `Prompt` arm that handles the switch, so a switch nothing handles is the `Suspension`
+// outcome and its target is still fresh. `unhandled` switches to `$k` with no resume around it, and `run` then
+// resumes the same reference, which answers `$ret`'s 7.
+//
+// NEUTER, run (2026-12-08, darwin/arm64): `switchTo` claiming its target before the handler search. `run` traps
+// "continuation already consumed". The lane stays green under it.
+func TestAnUnhandledSwitchLeavesItsTargetResumable(t *testing.T) {
+	in := contInst(t, `(module `+switchTypes+` (elem declare func $ret)
+		(global $k (mut (ref null $ks)) (ref.null $ks))
+		(func $ret (type $fs) (i32.const 7))
+		(func (export "make") (global.set $k (cont.new $ks (ref.func $ret))))
+		(func (export "unhandled") (result i32) (drop (switch $ks $sw (global.get $k))) (i32.const 0))
+		(func (export "run") (result i32) (resume $ks (ref.null $ks) (global.get $k))))`)
+	if _, err := in.Invoke("make"); err != nil {
+		t.Fatalf("make: %v", err)
+	}
+	_, err := in.Invoke("unhandled")
+	var s *Suspension
+	if !errors.As(err, &s) || !strings.HasPrefix(err.Error(), "unhandled tag") {
+		t.Fatalf("unhandled: %v, want a *Suspension beginning \"unhandled tag\"", err)
+	}
+	out, err := in.Invoke("run")
+	if err != nil || len(out) != 1 || int32(out[0].Bits) != 7 {
+		t.Errorf("run, resuming the switch's target after the switch went unhandled: %v, %v; want [7]", out, err)
+	}
+}
+
+// TestASwitchPassesASuspendClauseForItsTag is ADR 0164 (n)'s search arm: a switch is handled by the first resume
+// with an `(on $tag switch)` clause, the pin's `List.memq` over a prompt's switch list, and a resume whose clause
+// for the same tag is a suspend's `(on $tag $l)` does not handle it.
+//
+// `f` resumes `$a` under `(on $sw switch)`. `$a` resumes `$b` under `(on $sw $h)`, and answers 100 more than that
+// resume. `$b` switches to `$c`, which answers 42. The outer resume handles the switch, so `$c` runs in `$a`'s place
+// and `f` answers 42; a search that took the inner clause would run `$c` in `$b`'s place, and `f` would answer 142.
+//
+// NEUTER, run (2026-12-08, darwin/arm64): `handlerFor` taking a clause of either kind for a switch. `f` answers 142,
+// and the lane loses one `cont.wast` vector.
+func TestASwitchPassesASuspendClauseForItsTag(t *testing.T) {
+	in := contInst(t, `(module `+switchTypes+`
+		(type $fi (func (param i32) (result i32))) (type $ki (cont $fi))
+		(elem declare func $a $b $c)
+		(func $c (type $fs) (i32.const 42))
+		(func $b (result i32) (drop (switch $ks $sw (cont.new $ks (ref.func $c)))) (i32.const 1))
+		(func $a (result i32)
+			(drop (block $h (result (ref null $ki))
+				(return (i32.add (i32.const 100) (resume $k0 (on $sw $h) (cont.new $k0 (ref.func $b)))))))
+			(i32.const 200))
+		(func (export "f") (result i32) (resume $k0 (on $sw switch) (cont.new $k0 (ref.func $a)))))`)
+	out, err := in.Invoke("f")
+	if err != nil || len(out) != 1 || int32(out[0].Bits) != 42 {
+		t.Errorf("f: %v, %v; want [42], the target run in place of the outer resume's continuation", out, err)
+	}
+}
+
+// TestASwitchToAHostFunctionGetsItsArgumentsInOrder is the host branch of ADR 0164 (n)'s install: a fresh target
+// over an imported host function runs on the handling resume's fiber, as a resume's host branch does, with the
+// switch's arguments and the reference to the switching computation last. `bound` binds the first argument before
+// the switch, so it is on the target's own fiber and the rest join it there, (k)'s rule for a resume.
+//
+// **The host function's type is a declared subtype of the target's**, `$fh <: $fs`, whose last parameter is the
+// abstract `(ref null cont)`. A switch target's last parameter names a concrete continuation type, and a host
+// function cannot be linked over a type that names an index (`hostTypeIsLinkable`, decision 0069), so contravariance
+// is the only way a host function becomes a switch target. The host's Go type is read from the decoded module, since
+// no exported `binary` constructor spells the abstract `cont`.
+//
+// The host function answers `10*a + len(args)`, so a missing reference reads as 41 or as an underflow, and both rows
+// answer 42 only with (4, ref) in that order.
+//
+// NEUTER, run (2026-12-08, darwin/arm64): `switchTo`'s host branch without its bound arm, so the switch's values go
+// to the resumer's fiber and the bound 4 stays on the target's. The `bound` row fails "engine invariant broken: stack
+// has 0 values, an instruction wanted 1". No vector in the pin's suite switches to a host function.
+func TestASwitchToAHostFunctionGetsItsArgumentsInOrder(t *testing.T) {
+	const types = `(rec (type $fs (sub (func (param i32 (ref null $ks)) (result i32)))) (type $ks (cont $fs)))
+		(type $fh (sub $fs (func (param i32 (ref null cont)) (result i32))))
+		(type $fz (func (param (ref null $ks)) (result i32))) (type $kz (cont $fz))
+		(type $f0 (func (result i32))) (type $k0 (cont $f0))`
+	rows := []struct{ name, sw string }{
+		{"unbound", `(switch $ks $sw (i32.const 4) (cont.new $ks (ref.func $host)))`},
+		{"bound", `(switch $kz $sw (cont.bind $ks $kz (i32.const 4) (cont.new $ks (ref.func $host))))`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			src := `(module ` + types + `
+				(import "env" "host" (func $host (type $fh)))
+				(tag $sw (result i32))
+				(elem declare func $host $a)
+				(func $a (result i32) (drop ` + row.sw + `) (drop) (i32.const 0))
+				(func (export "f") (result i32) (resume $k0 (on $sw switch) (cont.new $k0 (ref.func $a)))))`
+			img, err := text.EncodeModule([]byte(src))
+			if err != nil {
+				t.Fatalf("encode: %v", err)
 			}
-			if errors.Is(err, ErrUnsupportedOp) {
-				t.Errorf("Invoke's error %v wraps ErrUnsupportedOp: the arm exists, and it is this decline", err)
+			m, err := (&binary.Decoder{Features: contFeatures}).DecodeModule(img)
+			if err != nil {
+				t.Fatalf("decode: %v", err)
 			}
-			want := fmt.Sprintf("interp: stack switching: %s (%#02x): continuations are not implemented by this engine",
-				row.name, row.op)
-			if err == nil || err.Error() != want {
-				t.Errorf("Invoke's error is %v, want %q", err, want)
+			if _, verr := validate.Module(m); verr != nil {
+				t.Fatalf("validate: %v", verr)
+			}
+			// $fh is the third type: the rec group's two, then it.
+			host := HostExtern(m.Types[2].Func, func(_ *Caller, args []Value) ([]Value, error) {
+				return []Value{I32(10*int32(args[0].Bits) + int32(len(args)))}, nil
+			})
+			in := hostLink(t, src, contFeatures, hostImports(map[string]Extern{"host": host}))
+			out, err := in.Invoke("f")
+			if err != nil || len(out) != 1 || int32(out[0].Bits) != 42 {
+				t.Errorf("f: %v, %v; want [42], 10*4 + 2 with the switch's argument first and its reference last",
+					out, err)
 			}
 		})
 	}
@@ -105,8 +213,8 @@ func TestSpellerNamesAContinuationTypeAsOne(t *testing.T) {
 	}
 }
 
-// TestEachE1InstructionAnswersTheReferencesOutcome is the three rows TestEachContinuationInstructionIsDeclinedByName
-// gave up at E1 (#1526, ADR 0164), each with the outcome the stack-switching pin's `eval.ml` gives the same body:
+// TestEachE1InstructionAnswersTheReferencesOutcome is the three rows the decline test gave up at E1 (#1526, ADR 0164),
+// before E3 (#1528) deleted it, each with the outcome the stack-switching pin's `eval.ml` gives the same body:
 // `cont.new` over a function returns, a `suspend` nothing handles is the `Suspension` outcome with "unhandled tag",
 // and a `resume` of a null traps "null continuation reference". The lane asserts the rest; these say each arm is
 // reached and is not the decline.
@@ -141,8 +249,8 @@ func TestEachE1InstructionAnswersTheReferencesOutcome(t *testing.T) {
 	})
 }
 
-// TestEachE2InstructionAnswersTheReferencesOutcome is the three rows TestEachContinuationInstructionIsDeclinedByName
-// gave up at E2 (#1527, ADR 0164 (k), (l)), each with the trap the stack-switching pin's `eval.ml` gives the same
+// TestEachE2InstructionAnswersTheReferencesOutcome is the three rows the decline test gave up at E2 (#1527, ADR 0164
+// (k), (l)), each with the trap the stack-switching pin's `eval.ml` gives the same
 // body, and `resume_throw_ref`'s trap order: its `ResumeThrowRef` arms test the exception reference before the
 // continuation, so a body with both null traps "null exception reference". The lane asserts the rest.
 //

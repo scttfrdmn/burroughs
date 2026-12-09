@@ -46,11 +46,16 @@ type stackSwitchingLaneRow struct {
 // stack-switching pin f0b43ef, under DefaultFeatures plus GC, exception handling and stack
 // switching.
 //
-// **A reading, not a forecast, and pasted from the literal the test prints.** This is E2's
-// reading (#1527, ADR 0164 (k), (l)): the interpreter executes six of the seven instructions and
-// declines `switch` by name until E3 (#1528). The lane's first board (#1518) was taken before the
-// proposal decoded, and every column has moved since. Re-pin from the printed literal and say which
-// way each column went.
+// **A reading, not a forecast, and pasted from the literal the test prints.** This is E3's
+// reading (#1528, ADR 0164 (n), (o)): the interpreter executes all seven instructions, and the
+// proposal's own suite is green on every column, which is the gate's acceptance condition (contract
+// §9) and not its flip. The lane's first board (#1518) was taken before the proposal decoded, and
+// every column has moved since. Re-pin from the printed literal and say which way each column went.
+//
+// **What E3 moved: cont.wast's pass 71 → 75 and its unimplemented 4 → 0, and nothing else.** The 4
+// were the vectors that reached `switch`, and each now passes. NEUTER, run (2026-12-08,
+// darwin/arm64): `switchTo`'s install without the `moveIn` of the switch's arguments. cont.wast reads
+// 74 pass and 1 fail, "engine invariant broken: stack has 0 values, an instruction wanted 1".
 //
 // **What E2 moved: cont.wast's pass 57 → 71 and its unimplemented 18 → 4, and resume_throw.wast's
 // pass 16 → 27 and its unimplemented 11 → 0, and nothing else.** No vector fails. The 4 left reach
@@ -69,7 +74,7 @@ type stackSwitchingLaneRow struct {
 var stackSwitchingLane = map[string]stackSwitchingLaneRow{
 	"cont.wast": {
 		Heads: map[string]int{"assert_exception": 3, "assert_invalid": 15, "assert_return": 21, "assert_suspension": 5, "assert_trap": 7, "module": 24, "register": 3},
-		Pass:  71, Fail: 0, Unsupported: 0, Gated: 0, Unimplemented: 4, Bound: 3,
+		Pass:  75, Fail: 0, Unsupported: 0, Gated: 0, Unimplemented: 0, Bound: 3,
 	},
 	"resume_throw.wast": {
 		Heads: map[string]int{"assert_exception": 2, "assert_invalid": 5, "assert_return": 5, "assert_trap": 4, "module": 11},
@@ -113,12 +118,14 @@ var stackSwitchingLane = map[string]stackSwitchingLaneRow{
 // And `StackSwitching` itself since D1 (#1525), which is what lets the lane ask the proposal's
 // questions at all; with it off, every module that spells the proposal is declined.
 //
-// # The fourth column's owner
+// # The fourth column, after its owner retired
 //
-// CapContinuations is a run-time capability, so no corpus walk over `Needs` can see its use
-// (runTimeCapabilityOwners names this test as the one that does). So every `unimplemented` vector
-// here must be booked against it, per file: an unimplemented vector booked against anything else
-// is a gap this lane is not where the registry says it is.
+// CapContinuations was a run-time capability, so no corpus walk over `Needs` could see its use,
+// and this test was its owner: every `unimplemented` vector here had to be booked against it, per
+// file. It retired at E3 (#1528, ADR 0164 (o)) with the column at 0, and engineCapabilities declares
+// it. The pins above read that 0, and the check below says the stronger thing a 0 total cannot:
+// that nothing is booked against any capability at all, so a declared one cannot come back here
+// under a new name.
 func TestStackSwitchingProposalLane(t *testing.T) {
 	paths := testenv.RequireFetchedProposal(t, suiteDir, stackSwitchingProposal,
 		testenv.StackSwitchingRefDecodeML, stackSwitchingLaneFiles)
@@ -160,10 +167,11 @@ func TestStackSwitchingProposalLane(t *testing.T) {
 				strata[fl.Stratum.String()]++
 			}
 		}
-		if got := r.UnimplementedByCapability[CapContinuations]; got != r.Unimplemented {
-			t.Errorf("%s: %d unimplemented vectors, %d of them booked against %s (%v): every gap on this "+
-				"lane is the continuations one", name, r.Unimplemented, got, CapContinuations,
-				r.UnimplementedByCapability)
+		for c, n := range r.UnimplementedByCapability {
+			if n != 0 {
+				t.Errorf("%s: %d vectors booked unimplemented against %s; the engine executes all seven "+
+					"instructions since E3 (#1528), so no gap on this lane has an owner", name, n, c)
+			}
 		}
 		rows[name] = stackSwitchingLaneRow{
 			Heads: heads, Pass: r.Pass, Fail: r.Fail, Unsupported: r.Unsupported,

@@ -475,6 +475,8 @@ type stack struct {
 // Since E1 (#1526) its callers are cont.go's: `resume` installing a continuation, `suspend` capturing a chain, and
 // a continuation's return and unwind putting its resumer's fiber back (ADR 0164 (b)). Since E2 (#1527), `cont.bind`
 // visits a continuation's fiber and comes back, and a `resume_throw` installs one as `resume` does (ADR 0164 (k), (l)).
+// Since E3 (#1528), a suspend's capture is `capture`, which `switchTo` shares, and a switch installs its target as
+// `resume` does, visiting a bound host target's fiber as `resume`'s host branch does (ADR 0164 (n)).
 func (s *stack) swapFiber(f *fiber) {
 	s.fiber, *f = *f, s.fiber
 }

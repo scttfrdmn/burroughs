@@ -12,9 +12,14 @@ import (
 )
 
 // The stack-switching proposal's seven single-byte opcodes (the third pin's decode.ml, 0xe0-0xe6),
-// which decode and validate behind Features.StackSwitching since D1 (#1525). Since E1 (#1526, ADR 0164)
-// this package executes `cont.new`, `resume` and `suspend`, since E2 (#1527) `cont.bind`, `resume_throw`
-// and `resume_throw_ref`, and it declines `switch` until E3 (#1528).
+// which decode and validate behind Features.StackSwitching since D1 (#1525). This package executes
+// all seven: `cont.new`, `resume` and `suspend` since E1 (#1526, ADR 0164), `cont.bind`, `resume_throw`
+// and `resume_throw_ref` since E2 (#1527), and `switch` since E3 (#1528).
+//
+// **Nothing declines one any more** (ADR 0164 (o)). Until E3 a dispatch arm returned
+// `ErrContinuationUnimplemented`, wrapping `binary.ErrUnimplementedProposal` and `ErrUnsupported`, for
+// each instruction not yet run, refused by name on #1120's precedent rather than as "no arm". E3 deleted
+// it with its last member, and the board's `CapContinuations` with it.
 const (
 	opContNew        = 0xe0
 	opContBind       = 0xe1
@@ -24,49 +29,6 @@ const (
 	opResumeThrowRef = 0xe5
 	opSwitch         = 0xe6
 )
-
-// ErrContinuationUnimplemented is a stack-switching instruction reached by the interpreter, which has
-// no continuations yet (ADR 0163 (i)).
-//
-// **Refused by name, on #1120's precedent, and never as ErrUnsupportedOp's "no arm".** The arm
-// exists: it is this decline. Reporting "no arm for opcode e3" would file a proposal whose decoding
-// and validation are done in the same bucket as an opcode nobody has looked at, and the board's
-// buckets are a work plan only while each key names the thing actually missing.
-//
-// The error a site returns wraps three sentinels, each for a different reader:
-//   - this one, so a caller can ask about continuations specifically;
-//   - binary.ErrUnimplementedProposal, the decoder's name for a proposal this engine only partly
-//     implements, whose doc records this as its second shape;
-//   - ErrUnsupported, which is what the public doors' publicError classifies as the public
-//     ErrUnsupported. No public door decodes a continuation instruction today, because the gate is
-//     internal (Scott's ruling 2 on #1517), so that classification is the path a public gate would
-//     take, not one a caller can reach.
-//
-// It is never a trap. A trap is the module's own failure, and this is the engine's.
-//
-// It retires with E3 (#1528), when `switch` executes and `contOp`'s declining case is deleted. E1
-// (#1526) runs `cont.new`, `resume` and `suspend`, and E2 (#1527) `cont.bind`, `resume_throw` and
-// `resume_throw_ref`, so the case declines `switch` alone.
-var ErrContinuationUnimplemented = errors.New("continuations are not implemented by this engine")
-
-// continuationUnimplemented is the error the dispatch returns for one of the seven, with the
-// instruction named by the reference's own constructor (binary.OpMnemonic), so the name comes from
-// the generated table rather than from a list kept here.
-type continuationUnimplemented struct{ op uint32 }
-
-func (e continuationUnimplemented) Error() string {
-	name, ok := binary.OpMnemonic(e.op)
-	if !ok {
-		name = "unknown"
-	}
-	return fmt.Sprintf("interp: stack switching: %s (%#02x): %s", name, e.op, ErrContinuationUnimplemented)
-}
-
-// Unwrap is the multi-error form, so errors.Is answers yes for each of the three sentinels the
-// type's doc names and the message carries only the one sentence.
-func (e continuationUnimplemented) Unwrap() []error {
-	return []error{ErrContinuationUnimplemented, binary.ErrUnimplementedProposal, ErrUnsupported}
-}
 
 // A continuation's phase, the low two bits of contObj.state (ADR 0164 (g)). The bits above are its generation.
 const (
@@ -126,19 +88,24 @@ type contObj struct {
 	barriers int32
 }
 
-// Suspension is a `suspend` that found no handler: the stack-switching pin's `Suspension.error … "unhandled
-// tag"`, raised by its top-level `eval` (ADR 0164 (d)). **Its own outcome, not a trap**: the harness's
-// `assert_suspension` reads it, and `assert_trap` does not. It unwinds like a trap, through every continuation it
-// is inside, and no `try_table` catches it, since it is not an exception.
+// Suspension is a `suspend` or a `switch` that found no handler: the stack-switching pin's `Suspension.error …
+// "unhandled tag"`, raised by its top-level `eval` (ADR 0164 (d), (n)). **Its own outcome, not a trap**: the
+// harness's `assert_suspension` reads it, and `assert_trap` does not. It unwinds like a trap, through every
+// continuation it is inside, and no `try_table` catches it, since it is not an exception.
 //
 // Exported for `*Trap`'s and `*Uncaught`'s reason: the harness's `isSuspension` needs an `errors.As` target at
 // the package boundary.
 type Suspension struct {
 	tag *tagInst
+	// switched is a `switch`'s, whose tag carries no values: the switch's own operands go to its target.
+	switched bool
 }
 
 // Error begins with the reference's text, which `assert_suspension` matches as a prefix (ADR 0045).
 func (s *Suspension) Error() string {
+	if s.switched {
+		return "unhandled tag (a switch reached no resume with an (on $tag switch) clause for its tag)"
+	}
 	n, r := countByArray(s.tag.typ.Params)
 	return fmt.Sprintf("unhandled tag (a suspend with %d numeric and %d reference values reached no handler)", n, r)
 }
@@ -247,11 +214,11 @@ func (s *stack) contTurn(pc int, ctrl []label) error {
 	return errContOp
 }
 
-// contOp runs the instruction at the top record's published pc after the frame loop returned `errContOp`: one of
-// E1's three, or one of the four it declines by name. It answers the driver as `returnCall` answers the loop: again
-// when the loop goes on from the top record, and otherwise the error that ends the driver, nil when a floor
-// returned. Each instruction leaves the top record set up for the next turn: `cont.new` on its own frame after
-// itself, a resume on the continuation's fiber, and a suspend on the handler's.
+// contOp runs the instruction at the top record's published pc after the frame loop returned `errContOp`, one of
+// the seven. It answers the driver as `returnCall` answers the loop: again when the loop goes on from the top
+// record, and otherwise the error that ends the driver, nil when a floor returned. Each instruction leaves the top
+// record set up for the next turn: `cont.new` and `cont.bind` on their own frame after themselves, a resume on the
+// continuation's fiber, a suspend on the handler's, and a switch on its target's.
 func (s *stack) contOp() (again bool, err error) {
 	r := &s.recs[len(s.recs)-1]
 	in, pc, ctrl := r.owner, r.pc-1, r.ctrl
@@ -289,8 +256,10 @@ func (s *stack) contOp() (again bool, err error) {
 		}
 		return true, nil
 	case opSwitch:
-		// The one E2 leaves, declined by name until E3 (#1528): see ErrContinuationUnimplemented.
-		return false, continuationUnimplemented{op: op}
+		if err := in.switchTo(s, imm, uint32(ins.Imm1), pc, ctrl); err != nil {
+			return s.raiseAtTop(err)
+		}
+		return true, nil
 	}
 	return false, fmt.Errorf("%w: contOp reached with opcode %#02x, which is not one of the seven",
 		ErrEngineInvariant, op)
@@ -306,7 +275,9 @@ func (s *stack) contOp() (again bool, err error) {
 //     is a trap, and the match lets it go. The resume published its pc and view before it could fail, and a failure
 //     after its swap went back (`leaveCont`), so the resumer's record is on top either way;
 //   - `resume_throw` and `resume_throw_ref` (`resumeThrow`), the resumer's for a fresh continuation and the
-//     suspender's for a suspended one.
+//     suspender's for a suspended one;
+//   - a failed `switch` (`switchTo`), the switcher's for a failure before its capture, which is a trap or an
+//     unhandled switch, and the handling resume's frame for a fresh host target's throw, as a resume's host branch.
 func (s *stack) raiseAtTop(err error) (again bool, _ error) {
 	r := &s.recs[len(s.recs)-1]
 	c, cerr := r.owner.raiseOrCatch(s, r.ctrl, err)
@@ -456,18 +427,19 @@ func (s *stack) popPayload(tg *tagInst) (*excObj, error) {
 	return exc, nil
 }
 
-// handlerFor is a suspend's handler search (ADR 0164 (d)): the continuation whose resume holds the first clause
-// `(on $t $l)` for tag, innermost resume first, and that clause's label. Each continuation's resumer is the top
-// record of its `fib`, its clauses are that frame's instruction's vector, and a tag index resolves in the
-// resumer's instance and matches by identity, the pin's `handle_table` and `List.mem_assq`. `(on $t switch)`
-// clauses are not a suspend's. The search stops at a continuation a nested driver runs on (`barriers`), and at
-// the agent's root fiber.
-func (s *stack) handlerFor(tag *tagInst) (h *contObj, label uint32, ok bool) {
+// handlerFor is the handler search a suspend and a switch share (ADR 0164 (d), (n)): the continuation whose resume
+// holds the first clause of kind for tag, innermost resume first, and that clause's label. Each continuation's
+// resumer is the top record of its `fib`, its clauses are that frame's instruction's vector, and a tag index
+// resolves in the resumer's instance and matches by identity, the pin's `handle_table` with `List.mem_assq` for a
+// suspend's `(on $t $l)` and `List.memq` for a switch's `(on $t switch)`. A clause of the other kind is passed, as
+// the pin's prompt passes a suspension its own list does not hold. The search stops at a continuation a nested
+// driver runs on (`barriers`), and at the agent's root fiber.
+func (s *stack) handlerFor(tag *tagInst, kind binary.HandlerKind) (h *contObj, label uint32, ok bool) {
 	for c := s.cont; c != nil && c.barriers == 0; c = c.fib.cont {
 		r := &c.fib.recs[len(c.fib.recs)-1]
 		hs, _ := r.fn.HandlerVector(r.pc - 1)
 		for _, hd := range hs {
-			if hd.Kind != binary.OnLabel {
+			if hd.Kind != kind {
 				continue
 			}
 			tg, err := r.owner.tagFor(hd.TagIndex)
@@ -495,21 +467,11 @@ func (in *Instance) suspend(st *stack, tagIdx uint32, pc int, ctrl []label) (ret
 	if err != nil {
 		return false, err
 	}
-	h, label, ok := st.handlerFor(tag)
+	h, label, ok := st.handlerFor(tag, binary.OnLabel)
 	if !ok {
 		return false, &Suspension{tag: tag}
 	}
-	st.callFrom(pc, ctrl)
-	gen := uint32(h.state.Load()>>2) + 1
-	head := h
-	if gen == 0 {
-		head = st.retireHead(h)
-		st.swapFiber(&h.fib)
-		h.state.Store(uint64(math.MaxUint32)<<2 | contDone)
-	} else {
-		st.swapFiber(&h.fib)
-	}
-	head.args = tag.typ.Results
+	head, gen := st.capture(h, pc, ctrl, tag.typ.Results)
 	if merr := st.moveIn(head, tag.typ.Params); merr != nil {
 		return false, merr
 	}
@@ -525,6 +487,121 @@ func (in *Instance) suspend(st *stack, tagIdx uint32, pc int, ctrl []label) (ret
 	}
 	r.pc, r.ctrl = c.PC, r.ctrl[:c.Level]
 	return false, nil
+}
+
+// capture is the half of a suspension that `suspend` and `switch` share (ADR 0164 (d), (n)): the suspending frame's
+// record saves its pc and view, h, the continuation whose resumer handles it, takes its next generation (or
+// `retireHead`'s new object when that wraps), and one swap leaves the agent on h's resumer's fiber with h holding the
+// suspending one. args is what h's next resume pushes. The caller moves values off h's fiber and then stores the
+// head suspended at gen, in that order, for the edge's reason (`suspend`'s doc).
+func (s *stack) capture(h *contObj, pc int, ctrl []label, args []binary.ValType) (head *contObj, gen uint32) {
+	s.callFrom(pc, ctrl)
+	gen = uint32(h.state.Load()>>2) + 1
+	head = h
+	if gen == 0 {
+		head = s.retireHead(h)
+		s.swapFiber(&h.fib)
+		h.state.Store(uint64(math.MaxUint32)<<2 | contDone)
+	} else {
+		s.swapFiber(&h.fib)
+	}
+	head.args = args
+	return head, gen
+}
+
+// switchTo is `switch $ct1 $tag`: `[t1* (ref null $ct1)] -> [t2*]`, the pin's `Switch` arm and the `Prompt` arm
+// that handles it (ADR 0164 (n)). It suspends the running computation up to the first resume whose clauses hold
+// `(on $tag switch)`, and runs the target in that resume's place, with the switch's arguments and a reference to
+// the suspended computation last. No handler code runs: the frame loop's next turn is the target's.
+//
+// **The target is checked first and claimed last.** A null or consumed one traps at the instruction, before any
+// search, as the pin's instruction-time arms do. An unhandled switch leaves it unclaimed, because the pin consumes
+// it only in the prompt that handles the switch. The claim is the resume's compare-and-swap, and only a second agent
+// can make it fail after the check.
+func (in *Instance) switchTo(st *stack, ct1, tagIdx uint32, pc int, ctrl []label) error {
+	if st.lacksRef(1) {
+		return st.refUnderflow(1)
+	}
+	r := st.popRef()
+	if r.Null {
+		return trapNullCont
+	}
+	t := r.Obj.cont
+	if t == nil {
+		return fmt.Errorf("%w: switch to a reference that names no continuation", ErrEngineInvariant)
+	}
+	s0 := t.state.Load()
+	phase := s0 & contPhaseMask
+	if s0>>2 != uint64(r.Addr) || phase > contSuspended {
+		return trapContConsumed
+	}
+	tag, err := in.tagFor(tagIdx)
+	if err != nil {
+		return err
+	}
+	h, _, ok := st.handlerFor(tag, binary.OnSwitch)
+	if !ok {
+		return &Suspension{tag: tag, switched: true}
+	}
+	if !t.state.CompareAndSwap(s0, s0&^contPhaseMask|contRunning) {
+		return trapContConsumed
+	}
+	// The target's last parameter is the continuation type the switching computation becomes, and that type's
+	// parameters are the switch's results: what the suspended computation's next resume pushes.
+	ft1 := &in.mod.Types[in.mod.Types[ct1].Cont].Func
+	ft2 := &in.mod.Types[in.mod.Types[ft1.Params[len(ft1.Params)-1].Index()].Cont].Func
+	resumer := &h.fib.recs[len(h.fib.recs)-1]
+	depth := resumer.depth
+	target := t.target
+	if phase == contFresh {
+		t.target = funcTarget{}
+		if depth >= callBudget {
+			t.state.Store(s0&^contPhaseMask | contDone)
+			return trapExhaustion
+		}
+	}
+	head, gen := st.capture(h, pc, ctrl, ft2.Params)
+	self := ref{Obj: &head.hdr, Addr: gen}
+	moved := t.args[:len(t.args)-1]
+	if phase == contFresh && target.host != nil {
+		// A host function runs atomically on the resumer's fiber (resume's host branch, ADR 0164 (c)), and its
+		// results are the resumer's. Its parameters are the switch's arguments and `self`, under any a bind left
+		// on the target's own fiber (ADR 0164 (k)).
+		t.state.Store(s0&^contPhaseMask | contDone)
+		var merr error
+		if len(t.args) < len(t.ft.Params) {
+			st.swapFiber(&t.fib)
+			merr = st.moveIn(head, moved)
+			st.pushRef(self)
+			st.swapFiber(&t.fib)
+			if merr == nil {
+				merr = st.moveIn(t, t.ft.Params)
+			}
+		} else {
+			merr = st.moveIn(head, moved)
+			st.pushRef(self)
+		}
+		head.state.Store(uint64(gen)<<2 | contSuspended)
+		if merr != nil {
+			return merr
+		}
+		return target.runHost(st, depth)
+	}
+	st.swapFiber(&t.fib)
+	merr := st.moveIn(head, moved)
+	st.pushRef(self)
+	head.state.Store(uint64(gen)<<2 | contSuspended)
+	if merr != nil {
+		st.leaveCont()
+		return merr
+	}
+	if phase == contFresh {
+		if err := st.pushCall(target.inst, target.fn, t.ft, depth+1, recCont); err != nil {
+			st.leaveCont()
+			return err
+		}
+	}
+	return nil
 }
 
 // retireHead replaces h, a chain's head whose next suspend or bind would wrap its 32-bit generation, with a new

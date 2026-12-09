@@ -47,9 +47,11 @@ the proposal decodes, validates and reads as text behind `gate:stack-switching`,
 Since E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526),
 [0164](docs/decisions/0164-a-continuation-is-a-fiber-on-the-heap-that-one-swap-installs-and-one-shot-is-a-generation-compare-and-swap.md)),
 the interpreter runs `cont.new`, `resume` and `suspend` on the frame stack, and since E2
-([#1527](https://github.com/scttfrdmn/burroughs/issues/1527)) `cont.bind`, `resume_throw` and `resume_throw_ref`. It
-declines `switch` by name until E3 (#1528). This sentence said *no continuation runs yet* until the slice
-that ran one, and *no v2 artifact has landed yet* before that.
+([#1527](https://github.com/scttfrdmn/burroughs/issues/1527)) `cont.bind`, `resume_throw` and `resume_throw_ref`.
+Since E3 ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528)) it runs `switch`, the last of the seven, and the
+proposal's own suite is green on its lane: the gate's acceptance condition, not its flip, which stays out of v0.19.0.
+This sentence said *no continuation runs yet* until the slice that ran one, *no v2 artifact has landed yet* before
+that, and *it declines `switch` by name* until E3.
 Do not reach ahead of the phase without a decision doc approving
 it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
 tables are how those artifacts are known to be right; they are never the deliverable.
