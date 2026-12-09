@@ -70,6 +70,19 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **§4 B-MM-1's stack-switch resume crossing has its litmus case: a continuation resumed on a second agent**
+  ([#1531](https://github.com/scttfrdmn/burroughs/issues/1531), row S4 of the v0.19.0 plan). The battery's deferral of
+  this crossing to v2 expired with `gate:stack-switching`'s first mechanism. The case
+  `b-mm-1-stack-switch-resume-on-a-second-agent` was registered before its witness. No engine code changes: ADR 0164
+  (i) already made the suspend's state store the release and the resume's compare-and-swap the acquire.
+  - **The resume on a second agent sees the suspender's writes.** One agent fills a word and suspends. Its handler
+    hands the reference through a table slot behind an atomic flag. A second agent resumes it, and the continuation
+    loads the word there. The case is registered as **structural-by-redundancy**: a reference exists only after its
+    suspend, so any race-free carrier orders the fill too. Its neuter, the state word made plain, was run and stayed
+    silent, as registered.
+  - **Two resumes racing on one reference: exactly one runs, and the other traps `continuation already consumed`.**
+    This is the half that discriminates. Its neuter, the compare-and-swap split into a load and a store, failed every
+    run on darwin/arm64 and on linux/amd64, with and without `-race`.
 - **Contract §7 S-1 is witnessed for `gate:stack-switching`: a continuation is created small and grows**
   ([#1529](https://github.com/scttfrdmn/burroughs/issues/1529), row S1 of the v0.19.0 plan). No engine code
   changes, since ADR 0164 and ADR 0162 already decided the initial size and the growth hook.

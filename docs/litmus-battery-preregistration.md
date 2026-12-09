@@ -1099,7 +1099,14 @@ share its tables.
   2. **One-shot broken:** the resume's compare-and-swap is replaced by an atomic load and an atomic store. **Expected
      to fail the racing half**, by both resumes returning in some round, or by a `-race` report on the fiber they
      would then share.
-- **Status:** blocked — #1531
+- **Watched dying, run (2026-12-09), against the two registrations above.** Both came out as registered.
+  1. **The state word made plain:** the first half stayed silent under `-race`, 3 of 3 runs on darwin/arm64. That is
+     the structural-by-redundancy reading, run.
+  2. **One-shot broken:** the racing half failed 3 of 3 runs without `-race` on darwin/arm64, with both resumes
+     running, or the two resumers sharing one fiber. It also failed 3 of 3 runs on linux/amd64 (janus `build`, pueue
+     task 354). Every `-race` run reported races, the first written in `swapFiber` under `resume`.
+  R stays at 200. The neutered racing half failed by round 41 in every run that named a round.
+- **Status:** implemented — TestBMM1AStackSwitchResumeOnASecondAgentSeesTheSuspendersWrites
 
 ### B-MM-2 — a wake synchronizes every write, not the futex word
 
