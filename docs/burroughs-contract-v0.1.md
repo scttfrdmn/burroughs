@@ -423,6 +423,15 @@ commits to that reading.*
 - **S-3.** All continuation stacks MUST be enumerable and walkable at a
   §3 stop, so the guest GC can scan them. The walk interface is part of
   this contract (open: §10.5).
+  *Resolved by Scott's stamp on #14 (ADR 0165): **the maps are
+  engine-maintained, and the record stack is the map.** At a §3 stop, the
+  engine presents every agent's running stack and every live suspended
+  continuation's stack, oldest frame first. Each frame names its function,
+  its instruction position, and its local and operand values, with Wasm
+  references apart from numbers. Building the map costs a switch nothing.
+  Which numeric values are pointers is the guest's own metadata, keyed by
+  function and instruction position, and the engine maintains no pointer
+  map.*
 - **S-4.** Stack switches are boundary transitions for §4 purposes
   (B-MM-1 applies).
 
@@ -594,8 +603,10 @@ commits to that reading.*
    on #13 (ADR 0160): the MUST is engine shutdown, and the MAY is the
    Component Model's `subtask.cancel`, a v3 matter. Kept in place for item
    3's reason.
-5. The continuation walk interface for GC scanning (S-3) — cooperative
-   metadata vs engine-maintained maps.
+5. The continuation walk interface for GC scanning (S-3) — **resolved** by
+   Scott's stamp on #14 (ADR 0165): engine-maintained maps, where the
+   engine's record stack is the map and the guest keeps its pointer maps.
+   Kept in place for item 3's reason.
 6. **GOOS=wasip3 ABI negotiation**: which of §§2–8 become the reference
    host requirements in an eventual Go port proposal, and which stay
    Burroughs extensions.
