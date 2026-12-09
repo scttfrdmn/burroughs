@@ -79,6 +79,9 @@ cut only on Scott's separate word.
   - The guest keeps its own pointer maps, keyed by function and instruction position.
   - The record changes no code. Its §7 S-3 and §10.5 wording was stamped as written, and it lands in its own PR.
     W2, the walk itself, is scheduled on milestone 18.
+  - **The contract text** is amended in place with a note, as on #12 and #13, rather than re-versioned (ADR 0004):
+    - §7 S-3 keeps its MUST and its *"(open: §10.5)"*, and gains the stamped resolution, as written, as a note;
+    - §10 item 5 is marked resolved in place, kept for item 3's reason.
 - **v0.19.0's release witness: one WAT guest runs every continuation artifact end to end**
   ([#1532](https://github.com/scttfrdmn/burroughs/issues/1532), row C7 of the v0.19.0 plan). The guest goes through
   the internal API with `gate:stack-switching` on, since the gate is internal by Scott's ruling 2 on #1517.
