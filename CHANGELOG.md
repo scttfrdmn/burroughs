@@ -26,6 +26,20 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`scripts/unfired.py` no longer counts its own previous posting as citations**
+  ([grave #1566](https://github.com/scttfrdmn/burroughs/issues/1566), found at v0.19.0's step 7 on #1564).
+  - **What went wrong.** The cut procedure's step 7 posts the tool's output on the release issue after the tag, so the
+    next cut's window holds it. Each listing line carries a law's anchor and its title, and either counts as a
+    citation. So every law listed as unfired at one cut read as fired at the next, and no law could appear on two
+    consecutive lists. At v0.19.0's cut the tool read 3 of 123 laws unfired. With v0.18.0's posted listing removed,
+    the same window reads 119, and 116 of those were on v0.18.0's list too.
+  - **The fix.** A line exactly as the tool prints it, for a law in the population, is dropped from the evidence
+    before matching. The drop is line-scoped, so a citation elsewhere in the same comment still counts.
+    `TestUnfiredListsWhatWasNotCitedAndOmitsWhatWas` gains both rows, and with the drop neutered it fails on the
+    listing's row alone. The routes half reads the refusal log, so it was never affected.
+
 ## [0.19.0] - 2026-12-09
 *Implements contract v0.1.*
 
