@@ -13,6 +13,12 @@ What "fired" means here, because the list is only as honest as that definition:
   head branch, in a merged PR's body, or in an issue or PR comment. A law applied without being named is not
   counted, which makes this list an upper bound on what is unused. That is the safe direction for a list whose
   purpose is to propose retirements to a principal.
+- **This tool's own listing of a law is not a citation of it** (grave #1566). Step 7 posts the output on the
+  release issue after the tag, so the next cut's window holds it. Each listing line carries the law's anchor and
+  its title. Left in, it fired every law it listed, so no law could appear on two consecutive lists: v0.19.0's
+  cut read 3 of 123 unfired, and 119 with its predecessor's listing removed. A line exactly as `main` prints it for a law in the
+  population is dropped before matching. The drop is line-scoped, so a citation elsewhere in the same comment
+  still counts.
 - A **hook route** fired when the refusal log has an entry with its slug in the window. The log is untracked
   and per-machine (scripts/refusals.sh says why), so this half is about this machine's sessions only.
 
@@ -95,6 +101,17 @@ def fetch_evidence(tag: str, head: str, since: str) -> str:
     return "\n".join(parts)
 
 
+def listing(family: str, slug: str, title: str) -> str:
+    """One unfired law, as main prints it."""
+    return f"  {family}#{slug}  {title}"
+
+
+def drop_listings(evidence: str, population: list[tuple[str, str, str]]) -> str:
+    """The evidence without this tool's own listing lines (grave #1566): a listing of a law is not a citation."""
+    own = {listing(*law).rstrip() for law in population}
+    return "\n".join(ln for ln in evidence.splitlines() if ln.rstrip() not in own)
+
+
 def title_key(text: str) -> str:
     """A law's title as it is quoted: markup and the closing period dropped, whitespace folded, lower-cased."""
     return " ".join(re.sub(r"[*`_]", "", text).strip().rstrip(".").lower().split())
@@ -139,13 +156,14 @@ def main() -> int:
         window = f"{a.tag}..{a.head}, since {since}"
 
     population = laws()
+    evidence = drop_listings(evidence, population)
     folded = title_key(evidence)
     unfired_laws = [(fam, slug, title) for fam, slug, title in population
                     if not fired(evidence, folded, fam, slug, title)]
     print(f"unfired: {window}")
     print(f"laws: {len(unfired_laws)} of {len(population)} are neither cited by anchor nor quoted by title in the window")
-    for fam, slug, title in unfired_laws:
-        print(f"  {fam}#{slug}  {title}")
+    for law in unfired_laws:
+        print(listing(*law))
 
     slugs = routes()
     entries = []
