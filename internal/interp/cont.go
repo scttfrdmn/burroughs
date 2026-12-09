@@ -86,6 +86,11 @@ type contObj struct {
 	// barriers counts nested drivers running on this continuation's own fiber (`CanonCaller.Realloc`). A suspend's handler
 	// search stops at a continuation with one, so no suspension captures a host frame (ADR 0164 (f)).
 	barriers int32
+
+	// enlisted says the object is in a world's registry of suspended continuations (`stack.enlist`, ADR 0165 (b),
+	// (h)). The agent that stores the object suspended sets it before that store, so S-4's edge orders it for the
+	// agent that resumes next. In the padding after `barriers`, so the object keeps its size.
+	enlisted bool
 }
 
 // Suspension is a `suspend` or a `switch` that found no handler: the stack-switching pin's `Suspension.error …
@@ -343,6 +348,10 @@ func (s *stack) contBind(in *Instance, ct2 uint32) error {
 		c.state.Store(uint64(math.MaxUint32)<<2 | contDone)
 	}
 	head.args = rest
+	// A wrap's new object is suspended without a suspend when the bound continuation was (ADR 0165 (h)).
+	if phase == contSuspended && !head.enlisted {
+		s.enlist(head)
+	}
 	head.state.Store(uint64(gen)<<2 | phase)
 	s.pushRef(ref{Obj: &head.hdr, Addr: gen})
 	return nil
@@ -475,6 +484,9 @@ func (in *Instance) suspend(st *stack, tagIdx uint32, pc int, ctrl []label) (ret
 	if merr := st.moveIn(head, tag.typ.Params); merr != nil {
 		return false, merr
 	}
+	if !head.enlisted {
+		st.enlist(head)
+	}
 	head.state.Store(uint64(gen)<<2 | contSuspended)
 	st.pushRef(ref{Obj: &head.hdr, Addr: gen})
 	r := &st.recs[len(st.recs)-1]
@@ -581,6 +593,9 @@ func (in *Instance) switchTo(st *stack, ct1, tagIdx uint32, pc int, ctrl []label
 			merr = st.moveIn(head, moved)
 			st.pushRef(self)
 		}
+		if !head.enlisted {
+			st.enlist(head)
+		}
 		head.state.Store(uint64(gen)<<2 | contSuspended)
 		if merr != nil {
 			return merr
@@ -590,6 +605,9 @@ func (in *Instance) switchTo(st *stack, ct1, tagIdx uint32, pc int, ctrl []label
 	st.swapFiber(&t.fib)
 	merr := st.moveIn(head, moved)
 	st.pushRef(self)
+	if !head.enlisted {
+		st.enlist(head)
+	}
 	head.state.Store(uint64(gen)<<2 | contSuspended)
 	if merr != nil {
 		st.leaveCont()

@@ -70,6 +70,24 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **Contract §7 S-3 is implemented, internally: a walk at a §3 stop presents every agent's running stack and every
+  live suspended continuation's** ([#14](https://github.com/scttfrdmn/burroughs/issues/14), row W2 of the v0.19.0
+  plan, ADR 0165 and its W2 amendment). It is internal only, under `gate:stack-switching`. Each frame names its
+  function index, its pc, its locals and its operands, with references apart from numbers.
+  - A thread lists the stacks it has callers in, which `enterCall` and `leaveCall` maintain under the lock they
+    already take.
+  - A world keeps a weak registry of the continuations its agents have suspended. An object joins it at the first
+    store of its suspended phase, and leaves it when it is collected or done.
+  - The walk assumes that one world reaches its continuations, and
+    [#1559](https://github.com/scttfrdmn/burroughs/issues/1559) records what would repair that.
+  - `TestAWalkAtAStopPresentsEveryRunningAndSuspendedContinuationStack` is the witness. Each of its four neuters
+    fails it by the stack it removes. `TestTheContinuationRegistryKeepsNothingAlive` is its weak half.
+  - **Its registered A/B caught a retention defect before it landed.** `leaveCall`'s first removal left the departed
+    stack in the list's backing array. `slices.Delete` clears it, and `TestALeftCallLeavesNoStackOnItsThread` is its
+    witness. The A/B's one band break, NewToCompletion at depth 1000 reading faster with fewer collections, was not
+    that defect. ADR 0165 (m) places it in the collector's pacing at Go's 4 MB heap floor, with the live heap and the
+    time outside the collector the same on both arms. It lands over the forecast's hold on Scott's ruling of
+    2026-12-09, *"proceed as recommended"* (ADR 0165 (n)), and that row's figure is recorded as the collector's.
 - **Contract §10.5's continuation walk is decided and stamped: the maps are engine-maintained, and the record stack is
   the map** (ADR 0165, row W1 of the v0.19.0 plan, Scott's stamp of 2026-12-09, recorded on
   [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316)). This is Scott's lean of

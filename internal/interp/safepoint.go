@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 )
 
 // ErrStopDeadline is what `Stop` returns when the interval expired before every thread reached a
@@ -212,6 +214,13 @@ type world struct {
 	// [0069]: ../../docs/decisions/0069-a-host-function-is-a-caller-and-a-value-slice-a-host-call-marks-its-thread-blocked-and-shutdown-is-its-own-terminal-method.md
 	hostCalls int
 	idle      chan struct{}
+
+	// conts is the registry of continuations this world's agents have suspended, which a walk at a stop presents
+	// (ADR 0165 (b), `walk.go`). Weak, so it keeps no continuation alive that the guest has dropped. An object joins
+	// at the first store of its suspended phase (`stack.enlist`), and an entry leaves when it is collected or done,
+	// at a walk or when the slice would grow (`pruneContsLocked`). A running entry stays, since it suspends again
+	// without joining again. Guarded by `mu`.
+	conts []weak.Pointer[contObj]
 }
 
 // quiescentLocked reports whether no guest instruction of this instance can execute before something
@@ -1230,8 +1239,11 @@ func (t *thread) unmarkLocked() {
 // A nil thread or a nil world is a no-op, on `poll`'s ground: a thread with no world has no `Stop` that
 // could be walking it.
 //
+// **It lists st, the stack the caller runs on, in the same critical section** (ADR 0165 (f)), so the stacks a
+// walk at a stop presents are exactly the callers the stop counted (`thread.stacks`).
+//
 // [0074]: ../../docs/decisions/0074-stop-waits-on-sp-1s-own-predicate-over-the-caller-marks-because-an-arrival-is-a-caller-and-the-protocol-named-neither-end-of-it.md
-func (t *thread) enterCall() {
+func (t *thread) enterCall(st *stack) {
 	if t == nil || t.w == nil {
 		return
 	}
@@ -1240,6 +1252,7 @@ func (t *thread) enterCall() {
 	w.mu.Lock()
 	was := t.callers > t.blocked
 	t.callers++
+	t.stacks = append(t.stacks, st)
 	w.noteExecutingLocked(t, was)
 	w.mu.Unlock()
 }
@@ -1263,8 +1276,16 @@ func (t *thread) enterCall() {
 // default engine. The decrement above is the transition; this is where it is read. Same nil test, same
 // reason.
 //
+// It takes st off the thread's list, searching from the end, where a caller that leaves almost always is.
+// **Through `slices.Delete`, which clears the slot it vacates**, and that is the point of it: a removal by
+// `append` left the departed stack in the backing array past the list's end, so the last `Invoke`'s whole stack
+// stayed reachable from the thread until the next caller overwrote it. W2's registered A/B led here (#14):
+// switchbench's NewToCompletion at depth 1000 ran 3.6% faster with 2.5% fewer collections, and still 3.2% faster
+// against a layout-matched arm, which is what a retained stack does to the live heap the collector sizes its goal
+// from. `TestALeftCallLeavesNoStackOnItsThread` is its witness.
+//
 // [0074]: ../../docs/decisions/0074-stop-waits-on-sp-1s-own-predicate-over-the-caller-marks-because-an-arrival-is-a-caller-and-the-protocol-named-neither-end-of-it.md
-func (t *thread) leaveCall() {
+func (t *thread) leaveCall(st *stack) {
 	if t == nil || t.w == nil {
 		return
 	}
@@ -1273,6 +1294,12 @@ func (t *thread) leaveCall() {
 	w.mu.Lock()
 	was := t.callers > t.blocked
 	t.callers--
+	for i := len(t.stacks) - 1; i >= 0; i-- {
+		if t.stacks[i] == st {
+			t.stacks = slices.Delete(t.stacks, i, i+1)
+			break
+		}
+	}
 	w.noteExecutingLocked(t, was)
 	idle := w.releaseIfQuiescent()
 	stopped := w.releaseIfAtSafepoint()

@@ -861,7 +861,7 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	enterGuest()
 	// **The unwinding path's caller uncount rides this `defer` rather than adding a second one**, which
 	// is the whole shape of [ADR 0070][0070]: a second `defer` here is 0067's measured cliff, and the
-	// straight-line pair below stays straight-line. `guestRunning` is true across exactly `in.run`, so
+	// straight-line pair below stays straight-line. `running` is non-nil across exactly `in.run`, so
 	// none of the early returns between here and there can reach the repair — on every one of them no
 	// caller has been counted, and an unconditional uncount would take `callers` to -1.
 	//
@@ -881,11 +881,14 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	//
 	// [0070]: ../../docs/decisions/0070-an-embedder-panic-is-repaired-inside-the-defers-that-already-exist.md
 	// [ADR 0071]: ../../docs/decisions/0071-t-5-is-live-only-membership-a-bounded-status-record-a-fault-in-two-channels-and-a-sentinel-panic-for-the-terminal-unwind.md
-	guestRunning := false
+	//
+	// **The flag is the running stack, not a bool** (ADR 0165 (f)): `leaveCall` takes the stack off the thread's
+	// list, so the uncount needs it, and the one `defer` stays open-coded.
+	var running *stack
 	defer func() {
 		r := recover()
-		if guestRunning {
-			in.host.leaveCall()
+		if running != nil {
+			in.host.leaveCall(running)
 		}
 		leaveGuest()
 		if r == nil {
@@ -1133,11 +1136,11 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	// repaired by the flag in this function's existing `defer` above. An *embedder* panic is not an engine
 	// bug and is recoverable above `Invoke`, which is #650 — and a *terminal safepoint* is neither, which
 	// is #12: [ADR 0071]'s sentinel is the one panic this boundary converts rather than re-throws.
-	st.t.enterCall()
-	guestRunning = true
+	st.t.enterCall(st)
+	running = st
 	runErr := in.run(fn, &root.frame, st, numResults, refResults)
-	guestRunning = false
-	st.t.leaveCall()
+	running = nil
+	st.t.leaveCall(st)
 	if runErr != nil {
 		return nil, runErr
 	}
