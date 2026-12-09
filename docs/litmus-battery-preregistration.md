@@ -829,7 +829,9 @@ stop racing the resumed guest's read when the `Resume` acquire edge is missing �
   - **stack-switch resume — deferred to v2.** The crossing belongs to contract §7, and the engine has no
     stack switching, so there is nothing to resume. **Expiry:** `gate:stack-switching`'s first mechanism
     slice. That slice owes this crossing a case before its flip, as behaviour 4 requires of any default it
-    would make.
+    would make. *Superseded 2026-12-09: the case `b-mm-1-stack-switch-resume-on-a-second-agent` below is
+    registered under S4 ([#1531](https://github.com/scttfrdmn/burroughs/issues/1531)), and the line is kept so the
+    deferral stays visible.*
   So structural-by-identity and structural-by-redundancy are two strengths of the same category, and the
   charter carries both — one crossing is closed the strongest way available, one the redundant way, one is an
   open hole, and two are unbuilt. *As of 2026-10-24 the two unbuilt crossings have stated states: trap resume
@@ -1043,6 +1045,61 @@ memory-model witness remains B-MM-2. B-MM-1 is certified by construction with a 
 - **Arbiter:** **`-race` (Go's memory model), both arches** — as B-MM-1's recast is, and for the same limit
   (`-race` certifies Burroughs' Go implementation of the edge, not the guest-visible weak-memory model).
 - **Status:** implemented — TestBMM1AsyncWakeIsAnAcquireEdgeOverTheAddressSpace
+
+#### Case `b-mm-1-stack-switch-resume-on-a-second-agent`
+
+**Registered 2026-12-09, under S4 of the v0.19.0 plan ([#1531](https://github.com/scttfrdmn/burroughs/issues/1531)),
+before its witness is written.** It answers the deferral above, *"stack-switch resume — deferred to v2"*, whose expiry
+was `gate:stack-switching`'s first mechanism slice. The mechanism is
+[ADR 0164](decisions/0164-a-continuation-is-a-fiber-on-the-heap-that-one-swap-installs-and-one-shot-is-a-generation-compare-and-swap.md).
+Its (i) names the crossing's edge: the suspend's store to the continuation's state word is the release, and the
+resume's compare-and-swap is the acquire. It also says no shared table is needed, because the agents of one instance
+share its tables.
+
+**The reference needs a carrier, and the carrier is an edge too.**
+- A continuation reference exists only after the suspend, on the suspending agent. So it reaches the resuming agent
+  through a table slot, which the guest writes after the suspend and the resumer reads before the resume.
+- A slot is a plain access, so the guest must order it. This case orders it with an atomic flag.
+- **Any race-free carrier orders the suspender's earlier writes before the resumer's later reads**, by program order
+  and the carrier's own edge. So the state word's edge is redundant with the carrier, and **the memory half is
+  structural-by-redundancy**, like SP-6's crossing. The removal of the named edge is registered below as expected
+  *silent*, to be run rather than reasoned.
+- **The half that discriminates is one-shot:** two resumes racing on one reference, where only the compare-and-swap
+  decides which one runs.
+
+- **Discharges:** B-MM-1 (the stack-switch resume crossing), with contract §7 S-4 applying it to stack switches.
+- **Allowed:** in every round of the first half, the resume on agent B returns the word agent A filled before its
+  suspend. In every round of the racing half, exactly one of the two resumes returns that word, and the other traps
+  `continuation already consumed`. There is no `-race` report.
+- **Forbidden:** any of these:
+  - a resume on B that returns anything but the filled word, which would mean B read a pre-suspend value across the
+    resume;
+  - in the racing half, both resumes returning, or neither;
+  - any `-race` report.
+- **Witness:** one instance with a shared memory and a table of `(ref null $k)`, decoded with
+  `gate:stack-switching`, GC, exception handling and threads on.
+  - Agent A invokes `publish`. A fresh continuation fills a fresh 16-byte-aligned word with a plain `memory.fill`
+    and suspends. A's handler stores the reference in a fresh slot and sets that slot's flag with
+    `i32.atomic.store`.
+  - In the first half, agent B, a second agent of the same instance, spins on `i32.atomic.load` of the flag. It then
+    reads the slot and resumes the reference, and the continuation loads the word on B and returns it.
+  - In the racing half, two agents spin on one slot's flag, and both resume the same reference.
+  - R is 200 rounds per half, to be tuned when written.
+- **Floor:** every resumer observes its flag and reads a non-null reference before it resumes, so every round forms
+  the crossing.
+  - Whether the two racing resumes overlap is not observed, and the compare-and-swap must decide either way.
+  - The second neuter below is what shows the overlap happens often enough for the half to discriminate.
+- **Arbiter:** the outcome above, plus **`-race` (Go's memory model), both arches**. It is not the hardware (#742,
+  #795).
+- **Watched dying, registered before the witness:**
+  1. **The state word's edge removed**, on the first half only: the word becomes a plain field behind the same
+     three methods, so the suspend's store and the resume's compare-and-swap are plain accesses. **Expected
+     silent**, because the guest's flag still orders the fill before the load. It is recorded as the
+     structural-by-redundancy reading.
+  2. **One-shot broken:** the resume's compare-and-swap is replaced by an atomic load and an atomic store. **Expected
+     to fail the racing half**, by both resumes returning in some round, or by a `-race` report on the fiber they
+     would then share.
+- **Status:** blocked — #1531
 
 ### B-MM-2 — a wake synchronizes every write, not the futex word
 
