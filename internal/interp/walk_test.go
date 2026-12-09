@@ -370,6 +370,31 @@ func walkDiffers(where string, got, want []walkedAt) []string {
 	return bad
 }
 
+// TestALeftCallLeavesNoStackOnItsThread is `leaveCall`'s retention witness (ADR 0165 (f)): once a call has left,
+// no slot of its thread's list holds its stack, past the list's end included. A list that kept one would keep the
+// stack's whole fiber reachable until the next call overwrote the slot.
+//
+// NEUTER, run (2026-12-09, darwin/arm64): the removal by `append`, as W2 first wrote it: *"after the call left, slot
+// 0 of the thread's list still holds a stack"*.
+func TestALeftCallLeavesNoStackOnItsThread(t *testing.T) {
+	in := walkInst(t)
+	for range 3 {
+		if _, err := in.Invoke("entered"); err != nil {
+			t.Fatalf("entered: %v", err)
+		}
+	}
+	in.world.mu.Lock()
+	defer in.world.mu.Unlock()
+	if n := len(in.host.stacks); n != 0 {
+		t.Fatalf("after the calls left, the thread lists %d stacks, want 0", n)
+	}
+	for i, st := range in.host.stacks[:cap(in.host.stacks)] {
+		if st != nil {
+			t.Errorf("after the call left, slot %d of the thread's list still holds a stack", i)
+		}
+	}
+}
+
 // TestTheContinuationRegistryKeepsNothingAlive is ADR 0165 (b)'s weak half: an entry whose continuation the guest
 // has dropped is collected, and the next prune takes it out, while a suspended one stays. It drives the registry
 // directly, because a guest's dropped reference can sit in a stack's dead slots past its truncation, which is a

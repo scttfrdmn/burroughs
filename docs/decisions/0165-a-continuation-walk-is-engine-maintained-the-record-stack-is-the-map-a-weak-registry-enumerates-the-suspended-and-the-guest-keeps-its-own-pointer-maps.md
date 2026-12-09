@@ -1,6 +1,6 @@
 # 0165 — A continuation walk is engine-maintained: the record stack is the map, a weak registry enumerates the suspended, and the guest keeps its own pointer maps
 
-Date: 2026-12-09 · Status: **accepted** on Scott's stamp of the §7 S-3 and §10.5 wording as written, option (a), given in session on 2026-12-09 and recorded on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316). This is row W1 of the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which scheduled this record with S2's figures in hand and sent its contract wording to #14 for his stamp. The record was proposed until then, because the decision is contract §10.5's. **The stamp schedules W2, the walk, on milestone 18**, and the contract text lands in its own PR. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance. The plan's approval was given in session and is recorded by the actor it was given to, so it has no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** **Amended 2026-12-09, before W2's code, with its mechanism (f)–(j)**, which are decisions taken under the plan and not a ruling ([the W2 amendment](#amendment-2026-12-09-14-w2s-mechanism-how-a-walk-reaches-the-running-stacks-and-where-its-stop-ends)).
+Date: 2026-12-09 · Status: **accepted** on Scott's stamp of the §7 S-3 and §10.5 wording as written, option (a), given in session on 2026-12-09 and recorded on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316). This is row W1 of the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which scheduled this record with S2's figures in hand and sent its contract wording to #14 for his stamp. The record was proposed until then, because the decision is contract §10.5's. **The stamp schedules W2, the walk, on milestone 18**, and the contract text lands in its own PR. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance. The plan's approval was given in session and is recorded by the actor it was given to, so it has no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** **Amended 2026-12-09, before W2's code, with its mechanism (f)–(j)**, which are decisions taken under the plan and not a ruling ([the W2 amendment](#amendment-2026-12-09-14-w2s-mechanism-how-a-walk-reaches-the-running-stacks-and-where-its-stop-ends)), **and after its registered run broke forecast 2, with the defect it named and the re-run's forecast (k)–(l)** ([the W2 diagnosis](#amendment-2026-12-09-14-forecast-2-broke-on-one-row-a-layout-matched-arm-did-not-attribute-it-and-the-defect-it-named)).
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
 
@@ -169,3 +169,37 @@ The witness forecast (3) gains three neuters, one for each new mechanism. Each f
 - **`thread.stacks` is never appended:** no agent's running stack is presented.
 - **The agent's chain stops at its running fiber:** its root's frames are missing below a running continuation's.
 - **A suspended chain stops at its head's fiber:** a continuation suspended through a nested resume is presented without its outer frames.
+
+## Amendment (2026-12-09, #14): forecast 2 broke on one row, a layout-matched arm did not attribute it, and the defect it named
+
+Written after (j)'s registered run and its layout arm, and before the re-run.
+
+### (k) What broke, and what it was
+
+**The registered A/B broke forecast 2 on one row of six, in the faster direction.** The run was janus `measured`, pueue task 355: base `fcb0c493` against head `ef0b2211`, 10 rounds, 0 tasks concurrent at submit, go1.26.11 on both arms.
+- NewToCompletion at depth 1000 read −3.59% (p=0.000), and its slope −3.42%. Its collections per op fell 2.46%.
+- Every other row held its forecast:
+  - SuspendResume: −0.94% and −0.63%;
+  - Switch: +1.46% and +1.30%, with slopes +1.46% and +1.65%;
+  - NewToCompletion at depth 1: −1.55%.
+- invokebench's Empty read −1.96% (task 356), and forecast 4 holds.
+
+**Layout was the first suspect, and the arm ruled it out.** None of the row's functions changed size. What did change is where the code sits: importing `weak` links 2,144 bytes of runtime code ahead of the interpreter, which is 32 mod 64 and flips the 64-byte phase of most of the binary.
+
+So a local, never-pushed arm `L` was declared on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7542022131) before it ran:
+- **What `L` is:** base, plus the runtime code linked through an inert `weak.Make`, plus three 1-byte pads at W2's three size changes that are 32 mod 64.
+- **How well it matches head:** it disagrees with head's phase on 4 of 1,491 runtime functions and 5 of 404 interp functions, and on none of the row's path.
+- **What it read** (task 357): head against `L` was still **−3.18%** (p=0.000), with 3.14% fewer collections. **Layout does not account for it.**
+
+**A faster row with fewer collections, the same allocation, and no change on its own path is a heap-goal reading.** It pointed at something W2 keeps alive, and the code had it:
+- `leaveCall` removed the departed stack with `append(t.stacks[:i], t.stacks[i+1:]...)`, which leaves the stack in the backing array past the list's end.
+- So the last `Invoke`'s stack, with its depth-1000 fiber, stayed reachable from the thread until the next caller overwrote the slot.
+- A larger live heap raises Go's goal, so the row collected less often and ran faster. The memory it held was the cost.
+
+**The repair is `slices.Delete`, which clears the slot it vacates.** `TestALeftCallLeavesNoStackOnItsThread` is its witness. Its neuter, the `append` form, fails it: *"slot 0 of the thread's list still holds a stack"*. That is a defect the forecast caught before it landed, so it is recorded here and at the fix site rather than as a grave.
+
+### (l) The re-run's forecast
+
+The re-run uses the same host, group, toolchain, rounds and base, with the repaired head:
+1. Forecasts 1, 2 and 4 are judged as registered.
+2. **NewToCompletion at depth 1000 is within ±2% of base**, and its collections per op do not differ from base's at p<0.05. If it still reads outside the band, the break stays unattributed, and W2 stays held for Scott's ruling.

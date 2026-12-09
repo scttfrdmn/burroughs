@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1276,6 +1277,12 @@ func (t *thread) enterCall(st *stack) {
 // reason.
 //
 // It takes st off the thread's list, searching from the end, where a caller that leaves almost always is.
+// **Through `slices.Delete`, which clears the slot it vacates**, and that is the point of it: a removal by
+// `append` left the departed stack in the backing array past the list's end, so the last `Invoke`'s whole stack
+// stayed reachable from the thread until the next caller overwrote it. W2's registered A/B led here (#14):
+// switchbench's NewToCompletion at depth 1000 ran 3.6% faster with 2.5% fewer collections, and still 3.2% faster
+// against a layout-matched arm, which is what a retained stack does to the live heap the collector sizes its goal
+// from. `TestALeftCallLeavesNoStackOnItsThread` is its witness.
 //
 // [0074]: ../../docs/decisions/0074-stop-waits-on-sp-1s-own-predicate-over-the-caller-marks-because-an-arrival-is-a-caller-and-the-protocol-named-neither-end-of-it.md
 func (t *thread) leaveCall(st *stack) {
@@ -1289,7 +1296,7 @@ func (t *thread) leaveCall(st *stack) {
 	t.callers--
 	for i := len(t.stacks) - 1; i >= 0; i-- {
 		if t.stacks[i] == st {
-			t.stacks = append(t.stacks[:i], t.stacks[i+1:]...)
+			t.stacks = slices.Delete(t.stacks, i, i+1)
 			break
 		}
 	}
