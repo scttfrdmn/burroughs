@@ -1,6 +1,6 @@
 # 0165 — A continuation walk is engine-maintained: the record stack is the map, a weak registry enumerates the suspended, and the guest keeps its own pointer maps
 
-Date: 2026-12-09 · Status: **accepted** on Scott's stamp of the §7 S-3 and §10.5 wording as written, option (a), given in session on 2026-12-09 and recorded on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316). This is row W1 of the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which scheduled this record with S2's figures in hand and sent its contract wording to #14 for his stamp. The record was proposed until then, because the decision is contract §10.5's. **The stamp schedules W2, the walk, on milestone 18**, and the contract text lands in its own PR. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance. The plan's approval was given in session and is recorded by the actor it was given to, so it has no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** **Amended 2026-12-09, before W2's code, with its mechanism (f)–(j)**, which are decisions taken under the plan and not a ruling ([the W2 amendment](#amendment-2026-12-09-14-w2s-mechanism-how-a-walk-reaches-the-running-stacks-and-where-its-stop-ends)), **and after its registered run broke forecast 2, with the defect it named and the re-run's forecast (k)–(l)** ([the W2 diagnosis](#amendment-2026-12-09-14-forecast-2-broke-on-one-row-a-layout-matched-arm-did-not-attribute-it-and-the-defect-it-named)).
+Date: 2026-12-09 · Status: **accepted** on Scott's stamp of the §7 S-3 and §10.5 wording as written, option (a), given in session on 2026-12-09 and recorded on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316). This is row W1 of the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which scheduled this record with S2's figures in hand and sent its contract wording to #14 for his stamp. The record was proposed until then, because the decision is contract §10.5's. **The stamp schedules W2, the walk, on milestone 18**, and the contract text lands in its own PR. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance. The plan's approval was given in session and is recorded by the actor it was given to, so it has no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** **Amended 2026-12-09, before W2's code, with its mechanism (f)–(j)**, which are decisions taken under the plan and not a ruling ([the W2 amendment](#amendment-2026-12-09-14-w2s-mechanism-how-a-walk-reaches-the-running-stacks-and-where-its-stop-ends)), **and after its registered run broke forecast 2, with the defect it named and the re-run's forecast (k)–(l)** ([the W2 diagnosis](#amendment-2026-12-09-14-forecast-2-broke-on-one-row-a-layout-matched-arm-did-not-attribute-it-and-the-defect-it-named)), **and after the re-run broke (l)'s band, with the pacer reading that places the break in the collector (m)** ([the pacer amendment](#amendment-2026-12-09-14-the-re-run-broke-the-band-again-and-the-break-is-the-collectors-pacing-not-w2s-code)).
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
 
@@ -196,6 +196,8 @@ So a local, never-pushed arm `L` was declared on [#14](https://github.com/scttfr
 - So the last `Invoke`'s stack, with its depth-1000 fiber, stayed reachable from the thread until the next caller overwrote the slot.
 - A larger live heap raises Go's goal, so the row collected less often and ran faster. The memory it held was the cost.
 
+**The re-run falsified the last step, and (m) says why.** The row's heap goal sits at Go's 4 MB floor, which a larger live heap does not raise. At the floor, more live heap means less room per cycle and *more* collections. The defect was real and its repair stands, but it was not this break's cause.
+
 **The repair is `slices.Delete`, which clears the slot it vacates.** `TestALeftCallLeavesNoStackOnItsThread` is its witness. Its neuter, the `append` form, fails it: *"slot 0 of the thread's list still holds a stack"*. That is a defect the forecast caught before it landed, so it is recorded here and at the fix site rather than as a grave.
 
 ### (l) The re-run's forecast
@@ -203,3 +205,42 @@ So a local, never-pushed arm `L` was declared on [#14](https://github.com/scttfr
 The re-run uses the same host, group, toolchain, rounds and base, with the repaired head:
 1. Forecasts 1, 2 and 4 are judged as registered.
 2. **NewToCompletion at depth 1000 is within ±2% of base**, and its collections per op do not differ from base's at p<0.05. If it still reads outside the band, the break stays unattributed, and W2 stays held for Scott's ruling.
+
+## Amendment (2026-12-09, #14): the re-run broke the band again, and the break is the collector's pacing, not W2's code
+
+Written after (l)'s re-run and a diagnosis run, for Scott's ruling under (l).
+
+### (m) What the re-run read, and what the pacer shows
+
+**The re-run broke (l)'s band.** It ran on janus `measured` as pueue task 358: base `fcb0c493` against head `ce10b29b`, 10 rounds, 0 tasks concurrent at submit, go1.26.11 on both arms ([#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7542316925)).
+- NewToCompletion at depth 1000 read −2.52% per continuation (p=0.000), with collections per op −3.50% (p=0.000).
+- Every other forecast held. invokebench's Empty read ~ (task 359).
+- So under (l), W2 is held for Scott's ruling.
+
+**The diagnosis is not a registered reading.** It ran on janus `measured` as task 360, with 0 tasks concurrent at submit:
+- linux/amd64 test binaries of both arms, built at the pin;
+- `GODEBUG=gctrace=1,gcpacertrace=1`;
+- the row alone, 3 alternating rounds per arm.
+
+It reproduced the effect in every round: head was 2–4% faster with 1.7–3.0% fewer collections. Over each process's steady state, the pacer's own byte counts read:
+
+| | base | head |
+|---|---|---|
+| heap scan work per cycle | 1,487,552 B | 1,486,856 B |
+| stack and globals scan work | 22,760 and 186,058 B | 22,768 and 186,058 B |
+| heap at trigger | 3,926,256 B | 3,980,576 B |
+| cons/mark, per process | 0.050–0.057 | 0.039–0.045 |
+| mark wall time, per process | 135–139 ms | 119–123 ms |
+| assist CPU, per process | 23–24 ms | 36–38 ms |
+| wall time outside STW and mark | ~406 ms | ~405 ms |
+
+**What it says:**
+- **The live heap is the same** to 0.05%, so the break is not retention.
+- **The mutator's time outside the collector is the same**, so it is not W2's code on the row's path.
+- **The difference is the mark phase.** Head's pacer settles at a trigger about 54 KB later, under a goal pinned at the 4 MB floor.
+  - With less runway, its mutator assists more, so each mark ends sooner.
+  - A shorter mark sees less allocation, so cons/mark reads lower.
+  - A lower cons/mark keeps the trigger late.
+- That is a second equilibrium of the pacer's feedback at a floor-sized heap. Head's heap shape lands in it and base's does not. `L`, which matched head's code layout and not its heap shape, read like base.
+
+**What it does not say:** which of head's heap-shape differences selects the equilibrium. They are `thread` growing from 152 to 176 bytes and the one `stacks` backing array. Attributing that would take a heap-shape arm, base plus those two. Nothing in W2 would change on its reading, so the arm is offered to the ruling rather than run.
