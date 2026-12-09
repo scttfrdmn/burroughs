@@ -1,6 +1,6 @@
 # 0165 — A continuation walk is engine-maintained: the record stack is the map, a weak registry enumerates the suspended, and the guest keeps its own pointer maps
 
-Date: 2026-12-09 · Status: **accepted** on Scott's stamp of the §7 S-3 and §10.5 wording as written, option (a), given in session on 2026-12-09 and recorded on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316). This is row W1 of the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which scheduled this record with S2's figures in hand and sent its contract wording to #14 for his stamp. The record was proposed until then, because the decision is contract §10.5's. **The stamp schedules W2, the walk, on milestone 18**, and the contract text lands in its own PR. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance. The plan's approval was given in session and is recorded by the actor it was given to, so it has no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.**
+Date: 2026-12-09 · Status: **accepted** on Scott's stamp of the §7 S-3 and §10.5 wording as written, option (a), given in session on 2026-12-09 and recorded on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316). This is row W1 of the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which scheduled this record with S2's figures in hand and sent its contract wording to #14 for his stamp. The record was proposed until then, because the decision is contract §10.5's. **The stamp schedules W2, the walk, on milestone 18**, and the contract text lands in its own PR. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance. The plan's approval was given in session and is recorded by the actor it was given to, so it has no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** **Amended 2026-12-09, before W2's code, with its mechanism (f)–(j)**, which are decisions taken under the plan and not a ruling ([the W2 amendment](#amendment-2026-12-09-14-w2s-mechanism-how-a-walk-reaches-the-running-stacks-and-where-its-stop-ends)).
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
 
@@ -96,3 +96,76 @@ The stamp landed within milestone 18, so W2 implements (a)–(c), with a witness
 ## Rollback
 
 The contract text is Scott's stamp, so reversing it is his to rule, and that would supersede this record. W2's registry and walk are internal, so removing them touches no embedder. This section read *"before the stamp, there is nothing to roll back"* until the stamp.
+
+## Amendment (2026-12-09, #14): W2's mechanism, how a walk reaches the running stacks, and where its stop ends
+
+Drafted before W2's code, and committed before it. It adds mechanism to (a) and (b), states the walk's precondition, and moves the forecast's reading to an A/B. It reverses nothing (a)–(e) decided, and it changes no contract text.
+
+**Three of its points were added while the code was being written**, and each one names what found it:
+- (h)'s correction to (b)'s pruning came from the registry's own logic;
+- (g)'s rule of reading each fiber through its holder came from `TestEveryFiberIsMadeInsideItsOwner`, which failed the first draft;
+- the fourth neuter in (j) came from the witness gaining a nested chain.
+
+**(j)'s A/B forecasts were posted on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7541432268) before any W2 figure existed.** The witness's neuters were run before that comment, and the comment says so.
+
+### (f) A thread lists the stacks it has callers in
+
+(a) said a walk presents *"every agent's running stack, which is its fiber's records, as today"*. **"As today" named the records, not a way to reach them.** A `thread` has no link to the stacks running on it, and `TestEveryFrameIsARecordAtAStop` reaches its stack through a host function that the guest calls.
+
+So W2 adds the link where the callers are already counted:
+- `thread.enterCall` and `thread.leaveCall` take the stack, and keep `thread.stacks`, the stacks with a caller in them, under `world.mu`, which both of them already take.
+- It is a list because a thread can have more than one caller: concurrent embedder `Invoke`s share the host thread (ADR 0067).
+- **It is the population `Stop` already waits on.** Its predicate counts these callers, so at a stop, each stack in a thread's list is parked at a safepoint or blocked in a host call.
+
+What each `Invoke` and spawned entry pays is an append and a removal, under a lock it already takes, with no allocation after the list first grows. The slice header makes `thread` 24 bytes larger, which `Instance` carries once for its host thread. `stack` and `contObj` keep their sizes: the registry's flag fits in `contObj`'s padding. The removal searches from the end, because a caller that leaves is almost always the last one in. `invokeIndex` and `runEntry` keep their one open-coded `defer` (ADR 0067's cliff): its flag, a bool, becomes the stack pointer the uncount needs.
+
+### (g) A running stack is a chain of fibers, and so is a suspended one
+
+ADR 0164 (b)'s invariant makes both chains readable without a pointer of their own. **A walk reads each fiber through the object that holds it**, as `handlerFor` does, and never holds a fiber itself, because `TestEveryFiberIsMadeInsideItsOwner` keeps every fiber inside its owner:
+- **An agent.** While continuation `c` runs, the stack holds `c`'s fiber, and `c.fib` holds its parent's. So every fiber below the running one is held by the continuation one above it. The walk follows the holders from `st.cont` through each one's `fib.cont`, to the holder of the root's fiber, whose `fib.cont` is nil. It presents their fibers from that one back up, and the stack's own last, so the root's frames come first.
+- **A suspended head `h`.** `h` holds the innermost fiber of the chain it heads. Each holder's `fib.cont` holds the next fiber out, until the holder whose `fib.cont` is `h`. That holder's fiber is the outermost, and it is presented first.
+
+**A frame's operand slots** are its fiber's values from its record's base up to the next record's base, or up to the top for the fiber's last record. Each array (`num`, `refs`) is cut at its own base. **A frame's locals** are its `frame` struct's `num` and `refs`, where `isRef` says which slot is which.
+
+### (h) Registration is at every suspended store of an object not yet registered
+
+(b) named two joining points: a continuation's first suspend, and a wrapped head's suspend. **A third stores the suspended phase without any suspend:** `cont.bind` on a suspended continuation whose generation wraps, which moves it to a new object (0164 (k)).
+
+So the rule W2 implements is: at every store of the suspended phase, an object not yet registered joins the registry of its agent's world. That covers `suspend`, `switch`, and the bind wrap.
+
+The rule's mechanics:
+- **The flag** is a field on `contObj`. The suspending agent writes it before its state store, so S-4's edge orders it for whichever agent resumes next.
+- **The registry** is a slice on `world`, taken under `world.mu`. That makes a first suspend take the world lock once per object, and B-MM-3 allows it, because no guest runs while the lock is held.
+- **A stack with no thread or no world registers nothing**, on `poll`'s ground: no `Stop` could walk it.
+
+**(b)'s pruning is corrected in one word, and extended:**
+- (b) said a walk *"skips an entry whose pointer is nil, or whose phase is done or running, and prunes it"*. **A running entry is skipped and kept.** A running continuation suspends again without joining again, so pruning it would lose it from every later walk.
+- **Entries also leave when the slice would grow.** If only walks pruned, a guest that never stops would keep an entry for every continuation it ever suspended. So an enlist that finds the slice full prunes it first, and doubles it when the prune frees less than half. Each enlist then pays a constant share of the prunes, and the registry's length follows the live suspended population.
+
+**A fresh continuation's bound values are not presented.** A fresh continuation that `cont.bind` has filled holds values on its own fiber, but it has no frame, and (b) keeps every fresh continuation out of the registry. The stamped wording presents *"every live suspended continuation's stack"*, and a fresh one is not suspended. So a guest whose GC needs those values is W2's first gap. Its trigger is G1's consumer binding a pointer into a continuation it has not started.
+
+### (i) The walk's precondition: one world reaches its continuations
+
+(c) argued that *"no continuation's state can change, because changing one needs a running agent"*. **That holds inside one world, and a §3 stop is per instance** (ADR 0068). A continuation reference can cross into another instance's world through an imported table, a global, or a host function. An agent of that world can then resume the continuation while this world is stopped, and a walk reading its fiber would race with it.
+
+**W2 states the precondition and does not repair it.** Every repair puts a cost on `resume`: a check of the world on every resume, or a walker's claim that a concurrent resume would have to wait out. That is the switch path S-2 prices, and no consumer needs the repair: the fork runs one instance per world (G1). The walk's doc comment names the case, and it is filed as [#1559](https://github.com/scttfrdmn/burroughs/issues/1559) with that trigger and three options. v0.19.0's Known limits will name it too.
+
+### (j) The forecast's reading is an A/B
+
+Forecasts 1 and 2 above said *"within ±2% of task 353's"*. **A comparison with another day's medians is confounded by more than the band it judges.** `scripts/ab.sh`'s header records the thermal envelope on this hardware moving 4.1–9.1% on unchanged code fifteen minutes apart.
+
+So the reading is an `ab.sh` A/B on janus `measured`:
+- the base arm is `origin/main` at W2's branch point;
+- the rows are `switchbench`'s SuspendResume, Switch and NewToCompletion at both depths, read on `slope-ns/<unit>` and `ns/<unit>`, plus `invokebench`'s Empty;
+- task 353's medians are quoted beside the result.
+
+A fourth forecast is (f)'s, which the record did not have:
+
+4. **`invokebench`'s Empty moves by less than +2%.** Its two new terms are an append and a removal under the lock `enterCall` and `leaveCall` already take.
+
+A broken forecast holds W2's merge, under (r)'s rule in ADR 0164.
+
+The witness forecast (3) gains three neuters, one for each new mechanism. Each fails by the stack it removes, named:
+- **`thread.stacks` is never appended:** no agent's running stack is presented.
+- **The agent's chain stops at its running fiber:** its root's frames are missing below a running continuation's.
+- **A suspended chain stops at its head's fiber:** a continuation suspended through a nested resume is presented without its outer frames.
