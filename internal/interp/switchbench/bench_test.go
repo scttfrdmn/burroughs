@@ -16,8 +16,19 @@
 // for both continuations. In NewToCompletion it is the number of frames below the `resume`, since a fresh
 // continuation holds one frame of its own.
 //
-// Each op is one `Invoke` of the guest's `run`, which repeats the row's step a fixed number of times, so `sec/op` is
-// per `Invoke`. **The figure to read is the row's own unit**, reported through `b.ReportMetric`, as in `callbench`.
+// **The figures to read are the row's own, reported through `b.ReportMetric`** as in `callbench`, not `sec/op`. Each
+// op is two `Invoke`s of the guest's `run`: a long one, which repeats the row's step its full count, and a short one at
+// a tenth of the count. Each row reports three figures:
+//
+//	ns/<unit>        the long Invoke's time over its steps: (r)'s registered figure, Invoke's fixed cost diluted
+//	slope-ns/<unit>  the two Invokes' difference in time over their difference in steps: that fixed cost cancelled
+//	gcs/op           collections during the op, both Invokes
+//
+// **The slope is ADR 0164's (t) 1.** The registered run (janus task 351) broke (r)'s flatness on Switch because
+// each `Invoke`'s fresh continuations descend and grow their fibers, which 50,000 rounds did not dilute; the slope
+// removes that term, since both `Invoke`s pay it. `gcs/op` is there because NewToCompletion's term is the collector's
+// ((s), (t) 2), so a run shows it rather than leaving it to a diagnosis.
+//
 // The reference is `internal/component`'s `BenchmarkSwitchWasm`, the goroutine handoff that the rejected
 // goroutine-per-continuation design would have paid, run in the same task.
 //
@@ -37,7 +48,9 @@ package switchbench
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/interp"
@@ -46,12 +59,17 @@ import (
 )
 
 const (
-	// trips is SuspendResume's round trips per `Invoke`, and conts NewToCompletion's continuations. Each is large
-	// for `callbench`'s reason: `Invoke`'s fixed cost, and a deep row's one descent, have to be negligible beside it.
+	// trips is SuspendResume's round trips per long `Invoke`, and conts NewToCompletion's continuations. Each was
+	// chosen large for `callbench`'s reason, so that `Invoke`'s fixed cost and a deep row's one descent would be
+	// negligible beside it. Task 351 found that false for Switch's deep row, which is why the slope exists. Every
+	// count is a multiple of shortDiv.
 	trips = 100_000
 	conts = 50_000
 	// rounds is Switch's loop count per continuation. Each round is one switch by each, so a run makes 2·rounds.
 	rounds = 50_000
+
+	// shortDiv is how much shorter the short `Invoke` is than the long one ((t) 1).
+	shortDiv = 10
 
 	// pastBudget is a depth no guest can reach: twice the engine's call budget of 10000. It is a property of the
 	// engine this package cannot import, so TestEveryRowsDepthIsFrames reads the trap, not the budget.
@@ -136,6 +154,13 @@ type row struct {
 	unit  string
 }
 
+// short is the row at a tenth of its step count: the short `Invoke` of (t) 1. Every row's answer and units scale with
+// its step count, so all three divide.
+func (r row) short() row {
+	r.n, r.want, r.per = r.n/shortDiv, r.want/shortDiv, r.per/shortDiv
+	return r
+}
+
 // depths are the two depths each row runs at ((q)).
 var depths = []int32{1, 1000}
 
@@ -208,42 +233,65 @@ func (r row) check(got []interp.Value, err error) error {
 	return nil
 }
 
-// BenchmarkSwitch is the package's rows, one sub-benchmark each. See the package comment for each row's unit.
+// invoke runs the row's `run` once and answers its time and verdict.
+func (r row) invoke(in *interp.Instance) (time.Duration, error) {
+	depth, n := interp.I32(r.depth), interp.I32(r.n)
+	t0 := time.Now()
+	got, err := in.Invoke("run", depth, n)
+	d := time.Since(t0)
+	return d, r.check(got, err)
+}
+
+// BenchmarkSwitch is the package's rows, one sub-benchmark each. See the package comment for each row's figures.
 func BenchmarkSwitch(b *testing.B) {
 	for _, r := range rows() {
 		b.Run(r.name, func(b *testing.B) {
 			in := build(b, r.name, r.src)
 			defer func() { _ = in.Close() }()
-			depth, n := interp.I32(r.depth), interp.I32(r.n)
-			// Once outside the timed loop, so a broken guest fails here rather than inside the first measurement.
-			if err := r.check(in.Invoke("run", depth, n)); err != nil {
-				b.Fatal(err)
-			}
-			b.ReportAllocs()
-			var got []interp.Value
-			var err error
-			for b.Loop() {
-				if got, err = in.Invoke("run", depth, n); err != nil {
-					b.Fatal(r.check(got, err))
+			s := r.short()
+			// Once each outside the timed loop, so a broken guest fails here rather than inside the first measurement.
+			for _, x := range []row{r, s} {
+				if _, err := x.invoke(in); err != nil {
+					b.Fatal(err)
 				}
 			}
-			if cerr := r.check(got, err); cerr != nil {
-				b.Fatal(cerr)
+			b.ReportAllocs()
+			var long, short time.Duration
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			gcs := ms.NumGC
+			for b.Loop() {
+				dl, err := r.invoke(in)
+				if err != nil {
+					b.Fatal(err)
+				}
+				ds, err := s.invoke(in)
+				if err != nil {
+					b.Fatal(err)
+				}
+				long, short = long+dl, short+ds
 			}
-			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(r.per), r.unit)
+			runtime.ReadMemStats(&ms)
+			ops := float64(b.N)
+			b.ReportMetric(float64(long.Nanoseconds())/ops/float64(r.per), r.unit)
+			b.ReportMetric(float64((long-short).Nanoseconds())/ops/float64(r.per-s.per), "slope-"+r.unit)
+			b.ReportMetric(float64(ms.NumGC-gcs)/ops, "gcs/op")
 		})
 	}
 }
 
-// TestEveryRowComputesItsAnswer runs each row's guest once and checks its answer. No workflow passes `-bench`, so
-// this is the only place CI runs a guest, and a guest that broke would otherwise go unseen until a lab run.
+// TestEveryRowComputesItsAnswer runs each row's guest at its long and its short step count and checks both answers.
+// No workflow passes `-bench`, so this is the only place CI runs a guest, and a guest that broke would otherwise go
+// unseen until a lab run.
 func TestEveryRowComputesItsAnswer(t *testing.T) {
 	for _, r := range rows() {
 		t.Run(r.name, func(t *testing.T) {
 			in := build(t, r.name, r.src)
 			defer func() { _ = in.Close() }()
-			if err := r.check(in.Invoke("run", interp.I32(r.depth), interp.I32(r.n))); err != nil {
-				t.Fatal(err)
+			for _, x := range []row{r, r.short()} {
+				if _, err := x.invoke(in); err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}
