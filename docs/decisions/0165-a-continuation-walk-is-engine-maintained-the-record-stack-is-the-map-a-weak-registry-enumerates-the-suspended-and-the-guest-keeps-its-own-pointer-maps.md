@@ -68,9 +68,9 @@ Wasm references in operand and local slots are presented apart from numeric ones
 
 **Internal only, under `gate:stack-switching`,** by Scott's ruling 2 on #1517. A public walk is public API surface and waits for its consumer: G1's trigger, a Go backend that keeps pointers in locals across a park point. The contract wording below states the interface's semantics, not a Go signature, so it does not decide the surface.
 
-## The contract wording, for Scott's stamp on #14
+## The contract wording, stamped by Scott on #14 as written
 
-Proposed for §7 S-3. Its two sentences stay as written, with the resolution appended in the form S-1's stamped amendment takes, so the original stays visible:
+The wording was proposed as below and stamped without edits. For §7 S-3, its two sentences stay as written, with the resolution appended in the form S-1's stamped amendment takes, so the original stays visible:
 
 > - **S-3.** All continuation stacks MUST be enumerable and walkable at a §3 stop, so the guest GC can scan them. The walk interface is part of this contract. *Resolved by Scott's stamp on #14 (ADR 0165): **the maps are engine-maintained, and the record stack is the map.** At a §3 stop, the engine presents every agent's running stack and every live suspended continuation's stack, oldest frame first. Each frame names its function, its instruction position, and its local and operand values, with Wasm references apart from numbers. Building the map costs a switch nothing. Which numeric values are pointers is the guest's own metadata, keyed by function and instruction position, and the engine maintains no pointer map.*
 
