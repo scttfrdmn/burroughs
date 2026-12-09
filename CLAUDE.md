@@ -50,6 +50,11 @@ the interpreter runs `cont.new`, `resume` and `suspend` on the frame stack, and 
 ([#1527](https://github.com/scttfrdmn/burroughs/issues/1527)) `cont.bind`, `resume_throw` and `resume_throw_ref`.
 Since E3 ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528)) it runs `switch`, the last of the seven, and the
 proposal's own suite is green on its lane: the gate's acceptance condition, not its flip, which stays out of v0.19.0.
+Since W2 ([#14](https://github.com/scttfrdmn/burroughs/issues/14),
+[0165](docs/decisions/0165-a-continuation-walk-is-engine-maintained-the-record-stack-is-the-map-a-weak-registry-enumerates-the-suspended-and-the-guest-keeps-its-own-pointer-maps.md))
+a walk at a §3 stop presents every running stack and every suspended continuation's, internally, and §10.5 is resolved
+in the contract's text. **`v0.19.0` is the release that carries the plan's every row.** §7 work past it, a consumer's
+reach and the fork's half, is on milestone 4 until a next plan schedules it, and no such plan exists yet.
 This sentence said *no continuation runs yet* until the slice that ran one, *no v2 artifact has landed yet* before
 that, and *it declines `switch` by name* until E3.
 Do not reach ahead of the phase without a decision doc approving

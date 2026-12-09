@@ -26,6 +26,247 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-09
+*Implements contract v0.1.*
+
+**What this release is: v2's engine half.** The stack-switching proposal decodes, validates, reads as text and runs,
+behind `gate:stack-switching`. The gate is off by default and internal only. Its own suite is green on its lane: that is
+the gate's acceptance condition (contract §9), and not its flip. To make a continuation capturable, every Wasm frame
+became a record on its stack, and Wasm calls stopped recursing on the Go stack (ADR 0162). That change is on by default,
+and it is the one change an embedder runs. The plan and Scott's rulings are on
+[#1517](https://github.com/scttfrdmn/burroughs/issues/1517).
+
+- **A continuation is a fiber on the heap**, which one swap installs (ADR 0164). One-shot is a generation
+  compare-and-swap. A switch, a suspend and a resume are turns of one frame loop, and a switch's cost is flat in stack
+  depth (§7 S-2).
+- **A continuation is created small and grows** to the root stack's depth (§7 S-1).
+- **A continuation resumed on a second agent sees the writes made before its suspend**, and a racing second resume traps
+  as consumed (§4 B-MM-1's stack-switch crossing).
+- **At a §3 stop, a walk presents every running stack and every suspended continuation's**, frame by frame. That is §7
+  S-3. Its interface, §10.5, is resolved on Scott's stamp ([#14](https://github.com/scttfrdmn/burroughs/issues/14), ADR
+  0165), and the walk is internal.
+
+**The phase line stays at v2.** This release discharges the v0.19.0 plan, the engine's half of contract §7. What reach a
+consumer needs, and the fork's half, are the next v2 milestone's.
+
+The milestone's outcome witness is C7 ([#1532](https://github.com/scttfrdmn/burroughs/issues/1532)). It is one WAT guest
+with the gate on, driven through the internal API, and it runs:
+- green threads through `switch`;
+- a generator through `suspend` and `resume`;
+- 5000 frames of recursion inside a continuation;
+- a `resume_throw` caught inside the continuation;
+- a stop and resume of two agents, one of which resumes the other's continuation.
+
+**Every measured figure in this block was taken on janus (x86-64, i9-9960X), in pueue's `measured` group, on the pinned
+go1.26.11, as a benchstat A/B. arm64 is unmeasured throughout.**
+
+**What changes by default.** With no configuration:
+- **Wasm calls do not recurse on the Go stack**
+  ([#1521](https://github.com/scttfrdmn/burroughs/issues/1521)–[#1523](https://github.com/scttfrdmn/burroughs/issues/1523),
+  ADR 0162). A call pushes a record and a return pops it, inside one frame loop, so the Go stack under guest code no
+  longer grows with Wasm call depth. What a guest observes is unchanged, and every lane reads what it read before.
+  - `callBudget` stays 10000, and what it bounds is now the heap the active chain holds.
+  - A tail call rebuilds its record in place and allocates nothing.
+  - Host calls stay Go calls. A canon lower's realloc runs over a barrier record, and an embedder's `Invoke` from a
+    host function gets a new stack.
+  - **Measured as one unit (F1–F3), at the landed head against the pre-F1 main, by Scott's ruling:**
+    - callbench's worst row is +0.27% per call;
+    - TailChain is −67.83% per call, at 0 allocations a call;
+    - ThrowAcross8 is −38.52%;
+    - the Serve rows are −5% to −13%;
+    - the per-instruction rows are faster.
+  - **invokebench `Empty` is +2.37%**, about 12 ns an `Invoke`. Scott ruled that the line's amended value on
+    2026-12-07 (ADR 0162's second amendment).
+- **`gate:stack-switching` changes nothing an embedder runs.** It has no environment variable and no public
+  `Feature`, by Scott's ruling 2 on #1517.
+
+**Instruments:**
+- **C7's witness,** `TestTheV0190GuestRunsEveryContinuationEndToEnd`. Each of its five parts has an engine neuter that
+  fails that part alone, by name.
+- **The stack-switching lane,** `TestStackSwitchingProposalLane`, over the proposal's four files at a third pinned
+  reference authority ([#1518](https://github.com/scttfrdmn/burroughs/issues/1518)). It is off the 256-file board.
+- **The §7 witnesses:**
+  - S-1: `cont.new`'s size bound and the depth a continuation reaches, each with a neuter;
+  - S-2: `internal/interp/switchbench`;
+  - S-3: the walk's witness, with four neuters, plus its registry's weak half and its retention witness;
+  - B-MM-1's stack-switch case: `TestBMM1AStackSwitchResumeOnASecondAgentSeesTheSuspendersWrites`, with two neuters.
+- **The frame stack's witnesses:** `TestGoStackIsFlatInWasmDepth`, `TestAnInvokeAllocatesInBasesSizeClasses`,
+  `TestEveryFrameIsARecordAtAStop`, and the fiber controls `TestSwapFiberMovesEveryFiberField`,
+  `TestEveryStackFieldIsTheFibersOrTheAgents` and `TestEveryFiberIsMadeInsideItsOwner`.
+- **Cost benchmarks:** `internal/interp/callbench`, the first that measures a Wasm-to-Wasm call, and
+  `internal/interp/switchbench`.
+- **Lab tooling:** `scripts/ab.sh`'s per-round table names each row's rounds
+  ([#1534](https://github.com/scttfrdmn/burroughs/issues/1534)).
+
+**Platforms:** unchanged from v0.18.0. 64-bit Linux and macOS are built and tested. Windows is measured and unsupported,
+with each recurring failure mapped to an open issue in the triage map.
+
+**The contract:** v0.1, with one clause amended in place on Scott's stamp on
+[#14](https://github.com/scttfrdmn/burroughs/issues/14), of 2026-12-09 (PR
+[#1560](https://github.com/scttfrdmn/burroughs/pull/1560); ADR 0165). It is amended with a note rather than
+re-versioned, as on #12 and #13 (ADR 0004).
+- **§7 S-3 keeps its MUST and its *"(open: §10.5)"*, and gains the stamped resolution, as written:** the maps are
+  engine-maintained, and the record stack is the map. The guest keeps its own pointer maps.
+- **§10 item 5 is marked resolved in place**, kept for item 3's reason.
+
+**Board** (`make conformance`, suite pin de54fd27):
+- **Core:** 63769 pass, 0 fail, 0 unsupported, 1368 gated, 0 unimplemented, over 256 files. Unchanged from v0.18.0.
+- **All gates on:** 65107 pass, 2 fail, 0 gated. It was 65109 and 0 at v0.18.0. The two are `tag.wast:18` and `:22`,
+  which the stack-switching proposal makes valid by allowing tag results. Both were pre-registered (ADR 0163's
+  amendment) and are pinned in `TestGrave206KnownFailures`.
+- **Threads lane:** 576 pass, 41 fail, 2 bound, over 4 files. Unchanged. All 41 failures are superseded-corpus rows,
+  with 0 engine defects.
+- **Stack-switching lane** (pin f0b43efd): 159 pass, 0 fail, 0 unsupported, 0 unimplemented, 3 bound, over 4 files. It
+  read 0 pass, 157 fail and 5 unsupported at its first reading.
+
+The frame stack is on the board's path in every lane, and it left every figure unchanged. The continuation instructions
+are on the stack-switching lane's path only.
+
+**Known limits, open on default-on paths, each with its issue:**
+- **Shutdown:**
+  - **One host wait `Close` cannot end is named** (contract §2 T-5.4, ADR 0158): a path that `Stat`s as a regular
+    file or directory and is swapped for a FIFO before its open. `Close` then waits out its bound and returns
+    `ErrCloseIncomplete`.
+  - **A host call `Close` ended still runs:** the writer's `Write`, the reader's `Read`, or the FIFO's open runs until
+    it returns, and what it returns reaches no one.
+  - **A component call that `Close` ends at a parked wait reports `ErrTerminated` or a host trap
+    (`errThreadKilled`), by a race** ([#1508](https://github.com/scttfrdmn/burroughs/issues/1508)). Whether a public
+    caller ever sees the second as a `*Trap` is unread.
+  - **ADR 0155's limits:** a stopper that touches memory through another agent's open `Caller`, or a host function
+    that stops its own world and then touches memory through its own `Caller`, waits for a `Resume`. No site does
+    either.
+  - **ADR 0154's open question:** the two HTTP-timeout timers cancel a round trip whose own goroutine then stores its
+    result off any agent, during a stop.
+- **Cost:** a `call_indirect` allocates once per call, a trap description formatted whether or not the call traps
+  ([#1535](https://github.com/scttfrdmn/burroughs/issues/1535)). A preview-1 write to a pipe from a spawned thread
+  costs ×4.4 ([#1503](https://github.com/scttfrdmn/burroughs/issues/1503)). A served Go guest's p99 is its own GC cycle
+  at interpreter speed, which splits across two requests about once in 55 per instance, read locally by M3's ranking.
+  The levers are [#1505](https://github.com/scttfrdmn/burroughs/issues/1505).
+- **Preview 1:** `fd_read` allocates a host buffer of the guest's iovec length before it checks how much it will read
+  ([#1498](https://github.com/scttfrdmn/burroughs/issues/1498)).
+- **A WASI 0.3 fork guest's poll test has parked in `waitable-set.wait` with nothing pending**, on CI's Windows and
+  Linux race lanes, and its cause is unread ([#1486](https://github.com/scttfrdmn/burroughs/issues/1486)).
+- **Serve:**
+  - **Body accounting:** a response body the guest ends before its declared `Content-Length` reads as whole, and a
+    declared length never reached, such as a HEAD response's, is unread on wasmtime
+    ([#1438](https://github.com/scttfrdmn/burroughs/issues/1438)).
+  - **A response whose body is a stream the host produces**, such as a `client.send` response's body handed straight
+    back, is answered with the 500 page ([#1386](https://github.com/scttfrdmn/burroughs/issues/1386)), since a
+    host-to-host copy is not built ([#1273](https://github.com/scttfrdmn/burroughs/issues/1273)).
+  - **ADR 0149's drain:** a client that withholds the rest of a declared body until it has read the response's end
+    waits on the drain; past `net/http`'s bound the close still resets, as `net/http`'s does; `ReadTimeout` no longer
+    bounds a drain after a cut Read; and Close ends no drain already begun.
+  - **ADR 0137's postscript:** once every declared byte is written, a guest that keeps its stream open is waited on
+    after its client has gone. For a body its client cuts, Burroughs resolves the transmission future
+    `connection-terminated`, and for trailers resolved as an error, their own code, where wasmtime 49.0.3 resolves `ok`
+    for both.
+- **Components:** a nested component's core modules decode with the default feature set, not the configuration's
+  `Features` ([#1440](https://github.com/scttfrdmn/burroughs/issues/1440)).
+- **Tail calls into a canon lower:** a `return_call` to a canon-lowered import would dereference nil, since the
+  tail-call arm for a host import calls a function a canon adapter does not have. Tail calls are on by default, and no
+  fixture reaches it ([#1446](https://github.com/scttfrdmn/burroughs/issues/1446)).
+- **WASI 0.3 gaps:**
+  - **Guest-defined resources:** `resource.new` and `resource.rep` refuse at call
+    ([#1251](https://github.com/scttfrdmn/burroughs/issues/1251)).
+  - **Sync streams:** a sync `stream.read` is refused at instantiate
+    ([#1272](https://github.com/scttfrdmn/burroughs/issues/1272)), and a sync `stream.write` is bound as the async form
+    ([#1389](https://github.com/scttfrdmn/burroughs/issues/1389), item 1).
+  - **Host-to-host copy:** a host-produced stream handed to `write-via-stream` is refused at call (#1273), serve's
+    limit above.
+  - **Async host import results:** the result type isn't checked against the host's declaration
+    ([#1279](https://github.com/scttfrdmn/burroughs/issues/1279)).
+  - **Zero-length reads:** a zero-length read of a host-produced stream diverges from wasmtime
+    ([#1302](https://github.com/scttfrdmn/burroughs/issues/1302)).
+- **Futures and streams** ([#1389](https://github.com/scttfrdmn/burroughs/issues/1389), items 2–4), carried from
+  v0.16.0:
+  - a passed stream handle stays in the guest's table, where the pin's lift removes it;
+  - `future.write`'s `def:GuestBuffer` alignment and range traps aren't modelled;
+  - `waitable.join`'s sync-waiter check covers future ends only, not a waiting sync `subtask.cancel`.
+- **Canonopt validation:** three rules that need flattening at load are unenforced: the post-return type, the lift
+  callee's type, and memory or realloc required by the signature
+  ([#1321](https://github.com/scttfrdmn/burroughs/issues/1321)). The pin's "realloc is required" rule is not enforced
+  at instantiate for any canon, so a string-carrying `stream.read` that declares none fails at the first name it
+  lowers, and `future.read`'s realloc is dropped at decode
+  ([#1393](https://github.com/scttfrdmn/burroughs/issues/1393)).
+- **Error classes:** a `flags` type with no labels or more than 32, and a cross-component handle refusal, reach an
+  embedder unclassified through some doors, so `burroughs run` exits 1 for the first
+  ([#1331](https://github.com/scttfrdmn/burroughs/issues/1331)). `ErrUnsupportedForm`'s doc says it is unreachable
+  from outside, and `burroughs run` reaches it ([#1346](https://github.com/scttfrdmn/burroughs/issues/1346)).
+- **Stdin:** a stdin producer blocked in `Read` at `Close` consumes one more chunk of the reader. A cancellable
+  reader is a public-API question ([#1274](https://github.com/scttfrdmn/burroughs/issues/1274)).
+- **Sockets:** IPv6 and wildcard listeners, the listen backlog, and the remaining accept errors are unmeasured
+  ([#1285](https://github.com/scttfrdmn/burroughs/issues/1285)). Name lookup does no IDNA or percent-decoding
+  ([#1287](https://github.com/scttfrdmn/burroughs/issues/1287)). UDP's named limits are ADR 0140's: a send blocks its
+  agent when the kernel cannot take the datagram at once, wasmtime's Linux and Windows readings are unmeasured, and
+  `disconnect` is `not-supported` on the BSDs but darwin.
+- **`wasi:http`:** the client diverges from wasmtime 49.0.3 in a `DNS-error`'s `rcode`, which is none where wasmtime's
+  is a string, in response header order, which is sorted since Go's `Header` is a map, and in a value carried through
+  a transmission future, whose strings are made none. Several of its error rows are unmeasured
+  ([#1395](https://github.com/scttfrdmn/burroughs/issues/1395)). When the host calls an async export, `task.cancel`
+  resolves the caller at the task's exit, where the pin resolves at the call, and only a top-level own argument
+  crosses (ADR 0136).
+- **`wasi:filesystem`:** an append is not atomic against another process's (ADR 0138), and `wasi:filesystem@0.2`'s
+  `get-directories` still answers an empty list.
+- **Cross-component calls:** borrow, stream, future, nested and async-arm handles are refused by name rather than
+  moved ([#1317](https://github.com/scttfrdmn/burroughs/issues/1317)). A sync cross-component caller waiting for its
+  callee's run slot counts as executing, so a Stop of the caller would wait on it
+  ([#1406](https://github.com/scttfrdmn/burroughs/issues/1406)).
+- **Close:** a stackless park has no Close arm, so a delivery that Close's stop drops would leave its waiter parked
+  until the 30 s park bound. No result store is such a delivery today
+  ([#1405](https://github.com/scttfrdmn/burroughs/issues/1405)).
+- **ADR 0128's limit:** after a guest wait ends, an embedder program that later deadlocks outside any guest wait
+  may hang where it would have died with Go's fatal, because the wait's stopped timer stays in a P's heap for a
+  while.
+- **Carried from earlier releases, still open:**
+  - a Phase 4 fork guest whose goroutine spins without allocating is never preempted
+    ([#1064](https://github.com/scttfrdmn/burroughs/issues/1064));
+  - a Go runtime fatal on CI's arm64 runner in `internal/spec`, specific to that runner's CPU so far as anything has
+    measured ([#1089](https://github.com/scttfrdmn/burroughs/issues/1089)).
+- **Behind `gate:stack-switching`, which is off by default and internal only.** These are not on a default-on path:
+  - **No public door reaches it**, by Scott's second ruling on the plan, above: there is no environment variable and
+    no public `Feature`. Public reach is decided when a consumer needs it.
+  - **The proposal's own suite is the only oracle.** wasmtime 51 refuses the proposal on darwin/arm64 ("not supported
+    on this compiler configuration"), and janus has no wasmtime.
+  - **A suspend or switch whose handler search reaches a canon lower's realloc is an unhandled suspension**, the
+    reference's outcome, where ADR 0162's stamped text says it traps by name. That is open for Scott's ruling
+    ([#1562](https://github.com/scttfrdmn/burroughs/issues/1562)).
+  - **The walk (§7 S-3) is internal**, and has no public surface:
+    - it assumes one world reaches its continuations ([#1559](https://github.com/scttfrdmn/burroughs/issues/1559));
+    - a running agent's innermost frame is presented at its last call's or entry's pc, not at the poll it parked at
+      ([#1563](https://github.com/scttfrdmn/burroughs/issues/1563));
+    - a fresh continuation's bound values are not presented (ADR 0165 (h)).
+  - **S-2's departure:** a fresh continuation's first run allocates about 4.1 KB, and its collector cost grows with
+    the live stack's depth. switchbench's NewToCompletion row read +16.27% from depth 1 to 1000 on its registered
+    run (ADR 0164), recorded as S-2's departure.
+  - **The walk's registry costs a weak handle per suspended continuation:** +2 allocs/op on SuspendResume and +4 on
+    Switch, at depth 1.
+- **Behind `MaxInstanceTasks` above one, which is off by default.** These are not on a default-on path:
+  - **F15's guest-side neuters are not read on Burroughs**, ADR 0148's row 7, deferred by Scott's ruling because the
+    neuter builds were never made ([#1453](https://github.com/scttfrdmn/burroughs/issues/1453)).
+  - **The guest's support is asserted, not checked** (ADR 0148), and serve has no public place for a park, so C5
+    asserts that eight requests share an instance and not that they share it promptly. Tasks of one instance never
+    run in parallel.
+- **Behind `gate:cm-shared-memory`, which is off by default.** These are not on a default-on path, and all are
+  carried from v0.16.0. Its Windows limit is gone: the 128-page cap no longer binds on the default build (ADR 0153).
+  - **A loop with no call holds off a stop-the-world** in a multi-threaded wasip3 guest until it ends, as in a
+    wasip1 one: Go's wasm `blockGeneric`, hashing one large write, is such a loop, and C3 hashes in 4 KiB writes for
+    that reason ([#1064](https://github.com/scttfrdmn/burroughs/issues/1064)).
+  - **Refused by name, not built** (ADR 0130): a spawned agent's late result store that would need `cabi_realloc`
+    off its own goroutine, and a spawned agent's `thread.new-indirect`, `thread.resume-later`, `thread.suspend` and
+    switching calls.
+  - **The spawn door must be imported by the core module that exports `mstart`**; another shape is refused at link
+    (ADR 0131).
+  - **ADR 0132's named limit:** an agent's exit or trap tears down its own core instance's agents. A run lifted from
+    another core instance and parked inside this one's code is not reached. No committed guest has that shape.
+  - **A host goroutine's list-carrying result store is refused** in an instance whose agents run free: a UDP
+    receive's datagram and a name lookup's address list go through `offAgentHeap`, which refuses a realloc. The
+    receive's refusal is now measured and pinned by `TestAUDPReceiveInAFreeInstanceIsRefusedAtItsStore`, and its
+    repair is not designed. A resolution there can also still land before the lower's status check
+    ([#1417](https://github.com/scttfrdmn/burroughs/issues/1417)).
+- **Behind `gate:gc`, which is off by default:** `array.new*`'s backing allocation is not polled, so a `Stop` can
+  exceed 1 ms on a large array ([#1138](https://github.com/scttfrdmn/burroughs/issues/1138)), a named limit by
+  Scott's ruling of 2026-12-03 that SP-1 reading (a) is complete.
+
 ### Added
 
 - **`internal/interp/callbench`, the base arm for the frame-stack slices**
@@ -24385,7 +24626,8 @@ conformance claim is made for this version.*
   different condition (duplicate or misordered sections), now named as such
   and tracked as not-yet-enforced.
 
-[Unreleased]: https://github.com/scttfrdmn/burroughs/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/scttfrdmn/burroughs/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/scttfrdmn/burroughs/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/scttfrdmn/burroughs/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/scttfrdmn/burroughs/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/scttfrdmn/burroughs/compare/v0.15.0...v0.16.0

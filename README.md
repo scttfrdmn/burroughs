@@ -80,8 +80,8 @@ whose output `go test` asserts.
 ## What's different
 
 - **Designed for Go's runtime.** The [host contract](docs/burroughs-contract-v0.1.md) is written to what Go's runtime
-  expects of its host: OS threads, engine-driven safepoints, a boundary memory model, and growable stacks. Not all
-  of it is built yet. Threads are, and growable stacks are the v2 rung.
+  expects of its host: OS threads, engine-driven safepoints, a boundary memory model, and growable stacks. Threads
+  are built. Growable stacks are the v2 rung, and their engine half runs behind an internal gate.
 - **Pure Go, and an interpreter.** No cgo, no compiler, and no rung on the published ladder adds one.
 - **Every outcome is told apart.** Malformed, invalid, declined, unsupported and gated are separate errors with separate
   exit codes, and a trap is a type a caller can match.
@@ -102,10 +102,12 @@ it does not show.
 
 ## Status
 
-*Written against `v0.18.0`.*
+*Written against `v0.19.0`.*
 
-- **The stack-switching phase**, v2, since 2026-12-04 (decision 0161). None of it is built yet. v1, threads and
-  safepoints, closed with `v0.18.0`. The MVP core suite is green.
+- **The stack-switching phase**, v2, since 2026-12-04 (decision 0161). Its engine half is built, behind
+  `gate:stack-switching`, which is off by default and has no public door. Behind it, the stack-switching proposal
+  decodes, validates and runs, and its own suite is green on its lane. To get there, Wasm calls stopped recursing on the
+  Go stack, which is on by default. v1, threads and safepoints, closed with `v0.18.0`. The MVP core suite is green.
 - **On by default:** threads, SIMD, relaxed SIMD, extended constant expressions, tail calls, multi-memory, memory64,
   and the component model. Exception handling and GC stay off.
 - **WASI preview 1** runs, with explicit preopens and no default grant. A guest can start its own threads on that
