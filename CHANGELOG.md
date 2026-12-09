@@ -70,15 +70,15 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
-- **Contract §10.5's continuation walk is decided, as proposed and awaiting Scott's stamp: the maps are
-  engine-maintained, and the record stack is the map** (ADR 0165, row W1 of the v0.19.0 plan,
-  [#14](https://github.com/scttfrdmn/burroughs/issues/14)). This is Scott's lean of 2026-08-03, read against S2's
-  figures.
+- **Contract §10.5's continuation walk is decided and stamped: the maps are engine-maintained, and the record stack is
+  the map** (ADR 0165, row W1 of the v0.19.0 plan, Scott's stamp of 2026-12-09, recorded on
+  [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316)). This is Scott's lean of
+  2026-08-03, read against S2's figures.
   - A switch builds nothing, because every frame is already a record (ADR 0162). A per-world registry of weak
     pointers enumerates the suspended continuations, and each continuation joins it at its first suspend.
   - The guest keeps its own pointer maps, keyed by function and instruction position.
-  - The record changes no code and no contract text. Its §7 S-3 and §10.5 wording is on #14 for Scott's stamp,
-    because it is contract text. W2, the walk itself, waits for the stamp.
+  - The record changes no code. Its §7 S-3 and §10.5 wording was stamped as written, and it lands in its own PR.
+    W2, the walk itself, is scheduled on milestone 18.
 - **§4 B-MM-1's stack-switch resume crossing has its litmus case: a continuation resumed on a second agent**
   ([#1531](https://github.com/scttfrdmn/burroughs/issues/1531), row S4 of the v0.19.0 plan). The battery's deferral of
   this crossing to v2 expired with `gate:stack-switching`'s first mechanism. The case

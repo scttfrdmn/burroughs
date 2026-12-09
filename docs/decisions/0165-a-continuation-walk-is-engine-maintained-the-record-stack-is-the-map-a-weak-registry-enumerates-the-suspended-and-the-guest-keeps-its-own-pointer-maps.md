@@ -1,6 +1,6 @@
 # 0165 — A continuation walk is engine-maintained: the record stack is the map, a weak registry enumerates the suspended, and the guest keeps its own pointer maps
 
-Date: 2026-12-09 · Status: **proposed.** This is row W1 of the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which schedules this record with S2's figures in hand and sends its contract wording to [#14](https://github.com/scttfrdmn/burroughs/issues/14) for his stamp. **The decision is contract §10.5's, so it is §-text, and this record is accepted by Scott's stamp on that wording and not before.** Until then nothing rests on it: W2, the walk itself, waits for the stamp, and the contract is unchanged. The plan's approval was given in session and is recorded by the actor it was given to, so it has no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.**
+Date: 2026-12-09 · Status: **accepted** on Scott's stamp of the §7 S-3 and §10.5 wording as written, option (a), given in session on 2026-12-09 and recorded on [#14](https://github.com/scttfrdmn/burroughs/issues/14#issuecomment-7540732316). This is row W1 of the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which scheduled this record with S2's figures in hand and sent its contract wording to #14 for his stamp. The record was proposed until then, because the decision is contract §10.5's. **The stamp schedules W2, the walk, on milestone 18**, and the contract text lands in its own PR. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance. The plan's approval was given in session and is recorded by the actor it was given to, so it has no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.**
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
 
@@ -80,7 +80,7 @@ And §10.5:
 
 ## Forecast for W2, written before the walk exists
 
-If the stamp lands, W2 implements (a)–(c) with a witness that walks every continuation at a §3 Stop:
+The stamp landed within milestone 18, so W2 implements (a)–(c), with a witness that walks every continuation at a §3 Stop. This section read *"if the stamp lands"* until the stamp. Its three forecasts are unchanged:
 
 1. **The switch path does not move.** On janus `measured`, `switchbench`'s SuspendResume and Switch slopes stay within ±2% of task 353's, at both depths. The registry write happens once per continuation object, at its first suspend, and no row's continuation suspends for the first time inside the timed loop more than once per `Invoke`.
 2. **NewToCompletion does not move**, within ±2%, because its continuations never suspend.
@@ -91,8 +91,8 @@ If the stamp lands, W2 implements (a)–(c) with a witness that walks every cont
 - S-3's open question closes on the lean, with its falsifier read: *"priced at switch time"* is zero at the switch, because the map is built at call push, which ADR 0162 already pays for its own reasons.
 - A walk's own cost is proportional to the live frames it reads, as S2 found Go's collector's is. That is the cost a guest GC pays per collection, and it is the guest's to schedule.
 - The guest's pointer maps are not specified by the contract. The fork's first form needs none (G1). When it does, its maps are keyed by what (a) presents.
-- If the stamp does not land within milestone 18, W2 is carried on milestone 4, and S-3 stays open with this record proposed.
+- The stamp landed within milestone 18, so W2 is on it, and the fallback this line stated is not taken: W2 carried on milestone 4, with S-3 open and this record proposed.
 
 ## Rollback
 
-Before the stamp, there is nothing to roll back: the contract and the tree are unchanged. After W2, the registry and the walk are internal, so removing them touches no embedder.
+The contract text is Scott's stamp, so reversing it is his to rule, and that would supersede this record. W2's registry and walk are internal, so removing them touches no embedder. This section read *"before the stamp, there is nothing to roll back"* until the stamp.
