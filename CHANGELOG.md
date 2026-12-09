@@ -70,6 +70,15 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **Contract §7 S-1 is witnessed for `gate:stack-switching`: a continuation is created small and grows**
+  ([#1529](https://github.com/scttfrdmn/burroughs/issues/1529), row S1 of the v0.19.0 plan). No engine code
+  changes, since ADR 0164 and ADR 0162 already decided the initial size and the growth hook.
+  - **`cont.new` makes one allocation**, the continuation object, of at most `unsafe.Sizeof(contObj{})` × 9/8 bytes.
+    It is read as a slope over 99 continuations, so `Invoke`'s own allocations cancel.
+  - **A continuation recurses as deep as the root stack**, to `callBudget` − 1 below an export, and traps
+    `call stack exhausted` one level further, including after a suspend at the bottom and a resume.
+  - Each half has a neuter that was run. A worst-case record array pre-committed by `cont.new` fails the size bound,
+    and a fiber fixed at 64 records fails the depth.
 - **`gate:stack-switching` runs `switch`, and the proposal's own suite is green**
   ([#1528](https://github.com/scttfrdmn/burroughs/issues/1528), row E3 of the v0.19.0 plan, ADR 0164's E3
   amendment). That is the gate's acceptance condition (contract §9), and not its flip: the gate is still off by
