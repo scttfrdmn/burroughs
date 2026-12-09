@@ -1,6 +1,6 @@
 # 0164 — A continuation is a fiber on the heap that one swap installs, `resume` and `suspend` are turns of the frame loop, and one-shot is a generation compare-and-swap
 
-Date: 2026-12-08 · Status: **accepted** on the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which schedules this record before E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526)) and pre-registers E1's forecast in it. Its cross-agent decision (i) is the mechanism Scott's ruling (a) on [#1531](https://github.com/scttfrdmn/burroughs/issues/1531) assigns to this record, *"cross-agent resume is a Burroughs-specific extension, behind the internal-only gate, decided in E1's continuation ADR"*, given in session on 2026-12-06. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No contract text changes**: (i) reads S-4 and B-MM-1 as written and says why no §7 sentence is needed, which is the question the ruling sends to Scott if the answer is yes. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** [ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)'s record stack gains a fourth record kind, which extends it. The record is committed before its implementation, which follows in the same slice. **Amended 2026-12-08 on Scott's ruling, after E1's judged runs: E1 lands with membench `V128StoreAligned` at its measured cost** ([the amendment](#amendment-e1-lands-with-v128storealigned-at-its-measured-cost)). **Amended again 2026-12-08, before E2's code, with E2's decisions (k)–(m)**, which are decisions taken under the plan and not a ruling ([the E2 amendment](#amendment-2026-12-08-1527-e2s-decisions-contbind-resume_throw-and-resume_throw_ref)). **And before E3's code, with E3's decisions (n)–(p)**, likewise decisions taken ([the E3 amendment](#amendment-2026-12-08-1528-e3s-decisions-switch-and-the-declines-retirement)).
+Date: 2026-12-08 · Status: **accepted** on the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which schedules this record before E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526)) and pre-registers E1's forecast in it. Its cross-agent decision (i) is the mechanism Scott's ruling (a) on [#1531](https://github.com/scttfrdmn/burroughs/issues/1531) assigns to this record, *"cross-agent resume is a Burroughs-specific extension, behind the internal-only gate, decided in E1's continuation ADR"*, given in session on 2026-12-06. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No contract text changes**: (i) reads S-4 and B-MM-1 as written and says why no §7 sentence is needed, which is the question the ruling sends to Scott if the answer is yes. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** [ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)'s record stack gains a fourth record kind, which extends it. The record is committed before its implementation, which follows in the same slice. **Amended 2026-12-08 on Scott's ruling, after E1's judged runs: E1 lands with membench `V128StoreAligned` at its measured cost** ([the amendment](#amendment-e1-lands-with-v128storealigned-at-its-measured-cost)). **Amended again 2026-12-08, before E2's code, with E2's decisions (k)–(m)**, which are decisions taken under the plan and not a ruling ([the E2 amendment](#amendment-2026-12-08-1527-e2s-decisions-contbind-resume_throw-and-resume_throw_ref)). **And before E3's code, with E3's decisions (n)–(p)**, likewise decisions taken ([the E3 amendment](#amendment-2026-12-08-1528-e3s-decisions-switch-and-the-declines-retirement)). **And 2026-12-09, before S2's bench, with its forecast (q)–(r)** ([the S2 amendment](#amendment-2026-12-09-1530-s2s-forecast-written-before-switchbench-has-run)), **and after its registered run broke (r) 1 on two rows, with the terms and the re-run's forecast (s)–(u)** ([the S2 diagnosis](#amendment-2026-12-09-1530-rs-flatness-forecast-broke-on-two-rows-the-two-terms-and-the-slope-it-is-read-on-next)).
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)). Citations into the stack-switching pin (`f0b43ef`) name a symbol in `interpreter/exec/eval.ml` too, for the reason [ADR 0163](0163-stack-switching-decodes-validates-and-reads-as-text-behind-an-internal-gate-and-the-interpreter-declines-its-seven-instructions-by-name-until-e1.md) (g) gives.
 
@@ -304,3 +304,80 @@ As (m): E3's code is in `cont.go`, behind `contOp`, so `runFrame`, `popCall`, `u
 - **The target left unclaimed** (n, step 2): an unhandled switch is `*Suspension`, and the same target reference then resumes. *Neuter:* the claim made before the search.
 - **The search passes a suspend's clause** (n, step 2): a switch inside an inner resume that has an `OnLabel` clause for the tag, under an outer resume with the `OnSwitch` clause, installs the target under the outer resumer. The target's result reaches the outer resume. *Neuter:* `handlerFor` matching either kind of clause.
 - **The retirement** (o): `TestNoCapabilityOutlivesItsComponent` passes with `CapContinuations` declared and unregistered.
+
+## Amendment (2026-12-09, #1530): S2's forecast, written before `switchbench` has run
+
+S2 measures contract §7 S-2, which says switch cost *"SHOULD be O(register save/restore) with no host-call round trip on the switch path"*. The plan reads that as a checkable claim: **a switch's cost is flat in stack depth**, because a switch copies no frames. Option B above is the design that would copy them. The *Forecast* section above left a switch's own cost to this row, so this is that forecast. It is committed before `internal/interp/switchbench` is written or run, on any host.
+
+### (q) The rows, and what depth means in each
+
+`internal/interp/switchbench` has three rows, each run at depth 1 and at depth 1000. Each row reports its own unit through `b.ReportMetric`, as `callbench`'s do. One op is one `Invoke` that repeats the row's step a fixed number of times, so `Invoke`'s own cost is diluted.
+
+- **SuspendResume** reports `ns/trip`. One trip is a `suspend` that a resume's clause handles, plus the `resume` that installs the continuation again: two swaps.
+- **Switch** reports `ns/switch`. Two continuations under one resume's `(on $tag switch)` clause switch to each other, and each switch is counted.
+- **NewToCompletion** reports `ns/cont`. One step is a `cont.new` over a leaf, a `resume` and the leaf's return.
+
+**What depth means differs by row, and in each it is the depth a copying design would pay for:**
+- In SuspendResume and Switch, depth is the number of frames the switching continuation holds above its own bottom record when it switches, in Switch for both continuations. Those are the frames option B would copy, and the ones (n) says a switch does not touch: *"two swaps and two moves, whatever the depth of either chain"*.
+- In NewToCompletion, depth is the number of frames below the `resume`, on the resumer's fiber. A fresh continuation holds one frame, so the only depth it could pay for is the resumer's.
+
+### (r) The forecast
+
+The figures are read on janus's `measured` group (pueue), with go1.26.11 and `-count=10`, from `benchstat`'s medians. The host, group, task id and concurrent-task count are recorded with them, per the fleet's provenance rule.
+
+1. **Flat in depth, which is S-2's checkable reading.** For each row, the depth-1000 median is within ±5% of the depth-1 median. A copy of 1000 frames would cost on the order of a thousand times a swap, so ±5% leaves room for the cache effects of a larger live fiber and still refuses any copying term.
+2. **Below the reference.** Each row's per-switch figure is below `BenchmarkSwitchWasm`'s per-handoff figure, read in the same pueue task: its `ns/op` divided by the twenty goroutine handoffs its doc counts in one op. The division leaves the fixture's guest code inside the reference figure, so it overstates a handoff. That makes this forecast easier to meet, and the report says so rather than quoting the two as a like-for-like ratio. SuspendResume's `ns/trip` is two switches, so its per-switch figure is half of it. NewToCompletion's `ns/cont` is two switches plus a `cont.new` and a return, and it is compared whole.
+
+**A broken flatness forecast holds S2** until the depth-dependent term is found, named, and either removed or recorded as S-2's departure for W1 (#14), which reads these figures as #14's *"measurements in hand"*. **A broken reference forecast is reported and holds nothing.** S-2 is a SHOULD over the design's shape, and the goroutine handoff is the cost the rejected option A would have paid, not a bound the contract states.
+
+**arm64:** orion's `measured` group runs the same task if orion is free, and its figures are reported beside janus's under the same forecast. Scott cleared orion for this repository's arm64 runs in session on 2026-10-28 (*"run on orion it is not being used"*). That is recorded by the actor it was given to, so it has no independent provenance, and the commits resting on it are `Ratio-Class: carried`. If orion is not free, arm64 is reported as unmeasured.
+
+**No A/B.** S2 adds a package and changes no engine code, so no arm differs from another.
+
+## Amendment (2026-12-09, #1530): (r)'s flatness forecast broke on two rows, the two terms, and the slope it is read on next
+
+Written after (r)'s registered run and its diagnosis, and before `switchbench` changes or runs again.
+
+### (s) What broke, and what each term is
+
+**The registered run broke (r) 1 on two rows of three.** It ran on janus `measured`, pueue task 351, with 0 tasks concurrent at submit, go1.26.11 linux/amd64 and `-count=10`. Medians, depth 1 against depth 1000:
+
+| row | depth 1 | depth 1000 | Δ | (r) 1 |
+|---|---|---|---|---|
+| SuspendResume | 212.5 ns/trip | 216.8 ns/trip | +2.00% | holds |
+| Switch | 163.2 ns/switch | 179.4 ns/switch | +9.93% | **broken** |
+| NewToCompletion | 1.426 µs/cont | 1.658 µs/cont | +16.27% | **broken** |
+
+(r) 2 holds on every row. `BenchmarkSwitchWasm` read 88.15 µs/op in the same task, which is 4.41 µs per handoff. Every row's per-switch figure is below that, and the overstatement (r) 2 names still applies.
+
+The diagnosis ran on janus `measured` too, as pueue task 352, from a scratch file that is not committed. It is posted on #1530. It found two terms, and **neither is a switch copying frames**:
+
+- **Switch's term is the `Invoke`'s fixed cost.** Each `Invoke` makes two fresh continuations, and each descends 1000 frames and grows its fiber on the way. That is 1.785 MiB and 6096 allocations per op at depth 1000, against 15.76 KiB and 46 at depth 1, and it triggers about one collection per op where depth 1 triggers none. The package's premise was that *"a deep row's one descent"* is negligible beside 2·`rounds` switches, and that premise was false at 50,000 rounds. At ten times the rounds, depth 1000 reads 160.2 ns/switch against depth 1's 157.8, a +1.5% gap. The slope between the two round counts is about 157.8 ns/switch at depth 1 and 158.2 at depth 1000.
+- **NewToCompletion's term is the collector's.** Its first run allocates about 4.1 KB for each fresh continuation:
+  - its first record array, `minRecs` = 16 records, about 2.6 KB;
+  - its first label array, about 1 KB;
+  - the 384-byte object;
+  - a frame.
+
+  So every step allocates, and collections run throughout the row. Collections per op rise from 76.3 at depth 1 to 106.0 at depth 1000. `GODEBUG=gctrace=1` names the reason, read on darwin/arm64 outside any queue, so its counts are a diagnosis and not a result. The heap goal is Go's 4 MB minimum at both depths, and the depth-1000 root stack keeps about 1 MB live after each mark. That cuts the headroom from about 4 MB to about 3 MB, so the same allocation triggers more collections, and each of them marks more. With the collector off, the row reads 1.679 µs ±21% at depth 1 and 1.720 µs ±14% at depth 1000. Those do not separate, but the spread is too wide to be evidence on its own. The collection count is the evidence.
+
+### (t) The decisions
+
+1. **Switch's term is removed from the reading, and the registered figure stays.**
+   - Every row also reports `slope-ns/<unit>`. Each op runs the row's `Invoke` twice, once at its step count and once at a tenth of it, and the slope is the difference of the two times over the difference of the two step counts. The descent, the fiber growth and the collections they trigger are the same in both `Invoke`s, so they cancel.
+   - `ns/<unit>` is kept and timed on the long `Invoke` alone, so it is (r)'s registered figure and is still judged under (r).
+   - Every row also reports `gcs/op`, so a collector term is seen in every run rather than only in a diagnosis.
+2. **NewToCompletion's term is recorded as S-2's departure for W1 (#14).**
+   - No switch copies a frame, but the collector costs each step more as the live frame stack grows, because a continuation's first run allocates and every collection marks the whole stack.
+   - How a collector sees a continuation's frames is #14's subject, so the departure is W1's to price.
+   - Removing the term is not S2's call. It would change how a fiber is sized at its first growth, through `minRecs` and `minLabels`, which every fiber's growth shares, the root's included. So the lever is named here and left alone.
+
+### (u) The re-run's forecast
+
+It runs on the same host, group, toolchain and count as (r), plus orion's `measured` group if orion is free, and each host's result is judged separately.
+
+1. **SuspendResume's and Switch's `slope-ns/<unit>` are flat:** each row's depth-1000 median is within ±5% of its depth-1 median.
+2. **NewToCompletion's slope is not flat, and its `gcs/op` is higher at depth 1000 than at depth 1.** That is the departure (t) 2 records. If the slope reads flat, the departure stays recorded from tasks 351 and 352, and the report says the re-run did not reproduce it.
+3. **The registered `ns/<unit>` figures are judged under (r) unchanged.** Switch and NewToCompletion are expected to break again, and (r) 2 is read on them as before.
+
+**A broken (u) 1 holds S2**, under (r)'s rule.

@@ -70,6 +70,22 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **`internal/interp/switchbench`: contract §7 S-2 measured, a switch is flat in stack depth, and a fresh
+  continuation's collector cost is not**
+  ([#1530](https://github.com/scttfrdmn/burroughs/issues/1530), row S2 of the v0.19.0 plan, ADR 0164's two S2
+  amendments). No engine code changes.
+  - **Three rows, each at depth 1 and depth 1000:** SuspendResume (`ns/trip`), Switch (`ns/switch`) and
+    NewToCompletion (`ns/cont`). Depth is what a frame-copying design would pay for. Each row reports its registered
+    figure, a `slope-ns/<unit>` against an `Invoke` a tenth as long, and `gcs/op`. `TestEveryRowComputesItsAnswer`
+    checks every guest's answer at both step counts, and `TestEveryRowsDepthIsFrames` requires every deep guest to
+    trap `call stack exhausted` past the call budget, so a flat reading cannot come from a depth that is not frames.
+  - **The registered forecast broke on two rows, and both terms are named.** Switch read +9.93% and NewToCompletion
+    +16.27% from depth 1 to 1000 on janus. Switch's term is each `Invoke`'s fixed cost, the fresh continuations'
+    descent and fiber growth, and its slope is flat (+2.28% on the re-run, SuspendResume's +0.57%).
+    NewToCompletion's term is the collector's: a fresh continuation's first run allocates about 4.1 KB, and the
+    deeper stack's live bytes mean more collections, each marking more. It is recorded as S-2's departure for W1
+    ([#14](https://github.com/scttfrdmn/burroughs/issues/14)). Every row is below the goroutine handoff the rejected
+    design would have paid. arm64 is unmeasured.
 - **Contract §7 S-1 is witnessed for `gate:stack-switching`: a continuation is created small and grows**
   ([#1529](https://github.com/scttfrdmn/burroughs/issues/1529), row S1 of the v0.19.0 plan). No engine code
   changes, since ADR 0164 and ADR 0162 already decided the initial size and the growth hook.
