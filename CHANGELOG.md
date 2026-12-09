@@ -70,6 +70,18 @@ cut only on Scott's separate word.
     `RequireProposal` assumes the suite's checkout ships the directory. The 256-file board does not move.
   - The derived pin nickname in `TestReferenceCitationsNameTheirPinInThePath` no longer takes a fragment of a
     hyphenated proposal name. `stack` matched four unrelated prose sites.
+- **v0.19.0's release witness: one WAT guest runs every continuation artifact end to end**
+  ([#1532](https://github.com/scttfrdmn/burroughs/issues/1532), row C7 of the v0.19.0 plan). The guest goes through
+  the internal API with `gate:stack-switching` on, since the gate is internal by Scott's ruling 2 on #1517.
+  `TestTheV0190GuestRunsEveryContinuationEndToEnd` was pre-registered on #1532 before it was written, and has five
+  parts:
+  - green threads: four continuations in a ring, scheduled through `switch`;
+  - a generator through `suspend` and `resume`;
+  - recursion 5000 deep inside a continuation;
+  - `resume_throw` caught by a handler inside the continuation;
+  - a stop and a resume of two agents spinning inside continuations, one of which then resumes the other's.
+
+  Each part has its own engine neuter, run, which fails that part alone and by name.
 - **§4 B-MM-1's stack-switch resume crossing has its litmus case: a continuation resumed on a second agent**
   ([#1531](https://github.com/scttfrdmn/burroughs/issues/1531), row S4 of the v0.19.0 plan). The battery's deferral of
   this crossing to v2 expired with `gate:stack-switching`'s first mechanism. The case
