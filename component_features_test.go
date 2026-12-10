@@ -24,8 +24,8 @@ const atomicsComponent = "internal/component/testdata/atomics-component-synth.wa
 //   - **Supplied → the capability takes effect.** The atomics refusal is gone; the component decodes.
 //     (This fixture exports `hello`, not `wasi:cli/run`, so `Run` then reports no run export — a
 //     *world* mismatch, which is the proof that the *feature* refusal is no longer what stops it.)
-//   - **Unrecognized → refused by name.** This one has **no consumer and cannot have one**: exactly one
-//     capability is defined, so nothing but a constructed value can be unrecognized. It is a
+//   - **Unrecognized → refused by name.** This one has **no consumer and cannot have one**: only the defined
+//     capabilities have consumers, so nothing but a constructed value can be unrecognized. It is a
 //     **structural guard on the surface's precedent**, not a guest-driven witness, and it is what lets
 //     the container be extensible without becoming a place where a typo is silently ignored.
 func TestComponentConfigFeaturesIsTheCallerSuppliedCapabilitySurface(t *testing.T) {
@@ -75,7 +75,48 @@ func TestComponentConfigFeaturesIsTheCallerSuppliedCapabilitySurface(t *testing.
 	if !errors.Is(err, ErrUnsupported) {
 		t.Errorf("an unrecognized capability's refusal is %v, want ErrUnsupported", err)
 	}
-	if got := err.Error(); !strings.Contains(got, "no-such-capability") || !strings.Contains(got, "threads") {
-		t.Errorf("refusal %q must name the unrecognized value AND what is recognized", got)
+	if got := err.Error(); !strings.Contains(got, "no-such-capability") {
+		t.Errorf("refusal %q must name the unrecognized value", got)
 	}
+	for _, f := range recognizedFeatures {
+		if got := err.Error(); !strings.Contains(got, `"`+string(f)+`"`) {
+			t.Errorf("refusal %q must name every recognized capability, and %q is missing", got, f)
+		}
+	}
+}
+
+// TestComponentConfigRefusesStackSwitchingByName is ADR 0166's component-path row: [FeatureStackSwitching] is a
+// recognized capability that this path does not accept, so both component doors refuse it as ErrUnsupported, naming
+// it and the path that does accept it, before anything is decoded. The reason is ADR 0164 (f)'s open question about an
+// async lower's later realloc, which only the component path has.
+//
+// NEUTER, run (2026-12-10, darwin/arm64): resolveFeatures' path check dropped, and both rows fail. Run reaches the
+// world mismatch, "component: no callable run export: no wasi:cli/run export", and LoadComponent loads the fixture
+// with no error.
+func TestComponentConfigRefusesStackSwitchingByName(t *testing.T) {
+	wasm, err := os.ReadFile(atomicsComponent)
+	if err != nil {
+		t.Fatalf("fixture missing (it is committed): %v", err)
+	}
+	cfg := ComponentConfig{Stdout: io.Discard, Features: []Feature{FeatureStackSwitching}}
+	check := func(t *testing.T, door string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("%s with FeatureStackSwitching: %v, want ErrUnsupported", door, err)
+		}
+		if got := err.Error(); !strings.Contains(got, `"stack-switching"`) || !strings.Contains(got, "wasip1") {
+			t.Fatalf("%s's refusal %q must name the capability and the path that accepts it", door, got)
+		}
+	}
+	t.Run("Run", func(t *testing.T) {
+		_, err := cfg.Run(wasm)
+		check(t, "Run", err)
+	})
+	t.Run("LoadComponent", func(t *testing.T) {
+		c, err := cfg.LoadComponent(wasm)
+		if c != nil {
+			c.Close()
+		}
+		check(t, "LoadComponent", err)
+	})
 }

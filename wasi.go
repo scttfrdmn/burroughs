@@ -51,6 +51,10 @@ type WASIP1Config struct {
 	//
 	// Supplying [FeatureThreads] here also admits a guest with real threads, which is why the
 	// preview-1 host's fd table is locked as of the same change rather than later.
+	//
+	// [FeatureStackSwitching] is accepted on this path only (ADR 0166), and opens GC and exception
+	// handling with stack switching for this guest's decode. Its consumer is the Phase 4 fork's goroutine
+	// switch, whose guests are `wasip1` commands.
 	Features []Feature
 }
 
@@ -197,7 +201,7 @@ func (c WASIP1Config) features() (*binary.Features, error) {
 	if len(c.Features) == 0 {
 		return nil, nil
 	}
-	f, err := resolveFeatures(c.Features)
+	f, err := resolveFeatures(c.Features, pathWASIP1)
 	if err != nil {
 		return nil, err
 	}

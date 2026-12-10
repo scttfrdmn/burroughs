@@ -54,9 +54,14 @@ Since W2 ([#14](https://github.com/scttfrdmn/burroughs/issues/14),
 [0165](docs/decisions/0165-a-continuation-walk-is-engine-maintained-the-record-stack-is-the-map-a-weak-registry-enumerates-the-suspended-and-the-guest-keeps-its-own-pointer-maps.md))
 a walk at a §3 stop presents every running stack and every suspended continuation's, internally, and §10.5 is resolved
 in the contract's text. **`v0.19.0` is the release that carries the plan's every row.** §7 work past it, a consumer's
-reach and the fork's half, is on milestone 4 until a next plan schedules it, and no such plan exists yet.
+reach and the fork's half, is the v0.20.0 plan ([#1570](https://github.com/scttfrdmn/burroughs/issues/1570),
+milestone 19, approved by Scott in plan mode on 2026-12-10), with its work rows on milestone 4. Since A2
+([#1572](https://github.com/scttfrdmn/burroughs/issues/1572),
+[0166](docs/decisions/0166-stack-switching-is-reachable-on-the-wasip1-path-through-one-named-capability-that-opens-gc-and-exception-handling-with-it-and-the-component-path-refuses-it-by-name.md))
+the gate is not internal only: a `wasip1` guest reaches it by naming `FeatureStackSwitching`, which opens GC and
+exception handling with it, and the component path refuses that capability by name. No gate flips in v0.20.0.
 This sentence said *no continuation runs yet* until the slice that ran one, *no v2 artifact has landed yet* before
-that, and *it declines `switch` by name* until E3.
+that, *it declines `switch` by name* until E3, and *no such plan exists yet* until #1570.
 Do not reach ahead of the phase without a decision doc approving
 it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
 tables are how those artifacts are known to be right; they are never the deliverable.

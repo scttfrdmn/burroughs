@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,7 +35,8 @@ const componentsGateEnv = "BURROUGHS_COMPONENTS"
 func componentsEnabled() bool { return os.Getenv(componentsGateEnv) != "0" }
 
 // Feature names a WebAssembly proposal capability an embedder enables for a component's core
-// modules ([ComponentConfig.Features]). It is the engine's first caller-supplied capability surface
+// modules ([ComponentConfig.Features]) or for a `wasip1` guest ([WASIP1Config.Features]); a capability
+// one path does not accept is refused there by name. It is the engine's first caller-supplied capability surface
 // (ADR 0088, ruled on #798): a **named set** rather than one field per capability, because a field
 // per capability would grow the public surface every time a feature question arrives — the drift
 // that decision exists to prevent. The container is extensible; its contents are guest-driven, so
@@ -56,24 +59,77 @@ type Feature string
 // question (#799), deliberately not answered by supplying this capability.
 const FeatureThreads Feature = "threads"
 
+// FeatureStackSwitching enables the stack-switching proposal for a `wasip1` guest ([WASIP1Config.Features]),
+// together with the two proposals a stack-switching module cannot be written without: **GC**, for the
+// `(ref ht)` / `(ref null ht)` prefix every continuation's type is spelled in, and **exception handling**, for
+// the tag section `suspend`, `switch` and every handler clause name (ADR 0166). GC is one gate, so a guest that
+// supplies this capability gets all of GC's region, not only the prefix; #1138's stop latency for a large
+// `array.new*` applies to it.
+//
+// **It is wasip1 only.** [ComponentConfig] refuses it by name, because an async lower's later realloc runs on
+// its caller's stack after the adapter returns, and ADR 0164 (f) left that question for when the component
+// path gets the gate. No `wasip1` guest has a lower, so the question does not arise there.
+//
+// Supplying it is an embedder saying what their artifact needs, not a gate flipping: `gate:stack-switching`,
+// `gate:gc` and `gate:exception-handling` stay off by default. The consumer that forced it is the Phase 4 fork's
+// goroutine switch (#1533, #1570), whose guests are `wasip1` commands that park a goroutine through `switch`.
+const FeatureStackSwitching Feature = "stack-switching"
+
+// featurePath names which public door is resolving a capability set, because one capability is accepted on
+// one door only: [FeatureStackSwitching] is refused on the component path (ADR 0166).
+type featurePath int
+
+const (
+	pathComponent featurePath = iota // ComponentConfig.Run and ComponentConfig.LoadComponent
+	pathWASIP1                       // WASIP1Config.Run, Start and IsCommand
+)
+
+// recognizedFeatures is every capability name this build accepts on some path, in the order the unknown-name
+// refusal lists them. NEUTER, run (2026-12-10, darwin/arm64): drop FeatureStackSwitching here, and cmd/burroughs'
+// TestTheGatedHintNamesEveryCapability fails, the refusal 'does not name "stack-switching" among what this build
+// recognizes'. This package's own unknown-name row reads this list, so it cannot see the neuter.
+var recognizedFeatures = []Feature{FeatureThreads, FeatureStackSwitching}
+
 // resolveFeatures maps the caller's named capabilities onto the decoder's feature set, starting from
 // the default. An unrecognized name is **refused by name**: the set must not silently accept a
 // capability this engine does not implement, which is the guard that lets the container be
-// extensible without becoming a place where typos pass.
-func resolveFeatures(fs []Feature) (bin.Features, error) {
+// extensible without becoming a place where typos pass. A recognized name the caller's path does not
+// accept is refused by name too, naming the path that does.
+func resolveFeatures(fs []Feature, path featurePath) (bin.Features, error) {
 	feats := bin.DefaultFeatures()
 	for _, f := range fs {
 		switch f {
 		case FeatureThreads:
 			feats.Threads = true
+		case FeatureStackSwitching:
+			if path != pathWASIP1 {
+				// NEUTER: drop this refusal, and TestComponentConfigRefusesStackSwitchingByName's two rows fail.
+				return bin.Features{}, fmt.Errorf("%w: feature %q is accepted on the wasip1 path only; the "+
+					"component path refuses it until an async lower's later realloc is answered (ADR 0166, "+
+					"ADR 0164 (f))", ErrUnsupported, string(f))
+			}
+			// NEUTER: drop any one of these three, and TestAWASIP1CommandSuspendsAndResumesWithStackSwitching's three
+			// supplied rows are ErrGated naming the dropped gate.
+			feats.StackSwitching = true
+			feats.GC = true
+			feats.ExceptionHandling = true
 		default:
 			// "feature", not "component feature": this resolver serves the wasip1 path too as of #813,
 			// and a message naming one caller's path is wrong for the other. Found by running it there.
-			return bin.Features{}, fmt.Errorf("%w: unknown feature %q; this build recognizes %q",
-				ErrUnsupported, string(f), string(FeatureThreads))
+			return bin.Features{}, fmt.Errorf("%w: unknown feature %q; this build recognizes %s",
+				ErrUnsupported, string(f), quotedFeatures())
 		}
 	}
 	return feats, nil
+}
+
+// quotedFeatures lists [recognizedFeatures] as `"threads", "stack-switching"`, for a refusal to name.
+func quotedFeatures() string {
+	q := make([]string, len(recognizedFeatures))
+	for i, f := range recognizedFeatures {
+		q[i] = strconv.Quote(string(f))
+	}
+	return strings.Join(q, ", ")
 }
 
 // ComponentConfig runs a WebAssembly **component** whose world is `wasi:cli/run` — the p3 track's
@@ -236,7 +292,7 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 	// NEUTER, run: drop this line, and TestPreopensReachBothConfiguredPaths' Run rows exit 3, granted nothing, and
 	// TestAPreopenThatIsNotADirectoryFailsTheRun's Run succeeds.
 	h.Preopens = c.hostPreopens()
-	feats, ferr := resolveFeatures(c.Features)
+	feats, ferr := resolveFeatures(c.Features, pathComponent)
 	if ferr != nil {
 		return 0, ferr
 	}
@@ -375,7 +431,7 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 		h.Preopens = c.hostPreopens()
 		return h
 	}
-	feats, ferr := resolveFeatures(c.Features)
+	feats, ferr := resolveFeatures(c.Features, pathComponent)
 	if ferr != nil {
 		return nil, ferr
 	}

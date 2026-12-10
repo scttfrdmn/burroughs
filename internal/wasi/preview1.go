@@ -110,7 +110,9 @@ type host struct {
 	// than a discovery.** [Config.Features] now lets a caller supply `Threads`, so the front door no
 	// longer enforces the single-thread property and the lock the note demanded *"in the same change"*
 	// is `mu` below. The fork's harness still does not reuse this table; what changed is that the
-	// public path can now admit a guest that would.
+	// public path can now admit a guest that would. **And since v0.10.0 the default set has `Threads` on**
+	// (ADR 0106), so the paragraph above saying that set has it off is history: a caller who supplies
+	// nothing reaches this table from more than one agent, and `mu` is the only thing keeping it sound.
 	//
 	// **The prior question was asked before the lock, and it goes the other way from §2 T-6.** T-6 made
 	// a guest's non-shared globals **per-agent** because Go's register bank is per-*thread* state. A
