@@ -431,7 +431,7 @@ Written after (w)'s registered run and its diagnosis. Nothing in (v) to (x) is e
 
 The registered run is pueue task 361 on janus `measured`:
 - 0 tasks concurrent at submit;
-- go1.26.11 linux/amd64, `-count=10`, at `1484a7d7`.
+- go1.26.11 linux/amd64, `-count=10`, at `1484a7d7`. That is the rows' commit before the branch was rebased past #1582, which changed only ADR 0167 and `CHANGELOG.md`. So its Go tree is the one the rows' PR merges.
 
 orion did not resolve, so arm64 is unmeasured. Medians:
 
