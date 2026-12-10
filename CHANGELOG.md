@@ -57,6 +57,19 @@ cut only on Scott's separate word.
     with its own compare-and-swap, which S4's case never reached.
   - A third half stops the world with a switched-out continuation in the table and an agent spinning, and the round
     completes after `Resume`.
+- **The Phase 4 fork's goroutine switch is designed, before any of its code**
+  ([ADR 0167](docs/decisions/0167-gos-wasm-goroutine-switch-parks-through-switch-under-goexperiment-burroughsswitch-keeps-the-unwind-for-a-redirected-gobuf-and-keeps-callersave-so-its-gc-needs-no-walk.md),
+  row D7 of the v0.20.0 plan, [#1575](https://github.com/scttfrdmn/burroughs/issues/1575)).
+  - Under GOEXPERIMENT `burroughsswitch`, a goroutine parks through `switch`: `mcall` switches to its M's `g0`, and
+    `gogo` switches to a target parked at its natural point.
+  - A redirected gobuf keeps today's unwind, delivered on the target's own stack: `recovery`, `morestack` and
+    `Goexit`.
+  - `callerSave` is kept, so Go's GC needs nothing from §7 S-3's walk.
+  - **M1's forecast is corrected before any figure exists.** The plan forecast park and unpark *"linear under
+    unwind"*. That is false of a goroutine that parks repeatedly at one depth, because today's lazy rebuild re-enters
+    only the frames a goroutine returns through. So M1 has two rows: ParkSteady, flat in depth in both arms, and
+    ParkCycle, linear in both, with the unwind arm's slope at least 1.5× the switch arm's.
+  - No Burroughs mechanism is missing, and no engine or fork code changes.
 
 ### Changed
 
