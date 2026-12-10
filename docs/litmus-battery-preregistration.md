@@ -1144,7 +1144,7 @@ registered as expected *silent*, to be run rather than reasoned. **The racing ha
 to one reference, and only `switchTo`'s compare-and-swap decides which one runs it.
 
 - **Discharges:** B-MM-1 (the stack-switch crossing, by `switch`), with contract §7 S-4 applying it to stack switches.
-- **Allowed:**
+- **Allowed:** only these, in every round of each half:
   - in every round of the first half, `steal` on B returns the word A filled before its `switch`;
   - in every round of the racing half, exactly one of two `steal`s on one slot returns that word, and the other traps
     `continuation already consumed`;
@@ -1152,7 +1152,7 @@ to one reference, and only `switchTo`'s compare-and-swap decides which one runs 
     spinning in the guest, the stop counts one caller and one parked, and after `Resume` the round completes as in
     the first half;
   - no `-race` report.
-- **Forbidden:**
+- **Forbidden:** any of these:
   - a `steal` that returns anything but the filled word, which would mean B read a pre-switch value across the
     crossing;
   - in the racing half, both `steal`s returning the word, or neither;
@@ -1166,7 +1166,7 @@ to one reference, and only `switchTo`'s compare-and-swap decides which one runs 
     raises an arrival word with an atomic store and spins on the slot's gate. With B's arrival read, the test calls
     `Stop`, reads the counts, calls `Resume`, and opens the gate. B then switches to `$g` as in the first half.
   - R is 200 rounds per half, to be tuned when written.
-- **Floor:**
+- **Floor:** every round forms the crossing it is about:
   - every `steal` observes its flag and reads a non-null reference before it switches, so every round forms the
     crossing;
   - whether the two racing `switch`es overlap is not observed, and the compare-and-swap must decide either way; the
