@@ -26,6 +26,23 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+
+- **`FeatureStackSwitching`, a `wasip1` guest's capability to run the stack-switching proposal** (ADR 0166, on Scott's
+  answer of 2026-12-10; [#1572](https://github.com/scttfrdmn/burroughs/issues/1572)). It is not a flip:
+  `gate:stack-switching`, `gate:gc` and `gate:exception-handling` stay off by default, and every lane's board is
+  unchanged.
+  - `WASIP1Config.Run`, `Start` and `IsCommand` accept it, and so does `burroughs run --features=stack-switching`. It
+    opens stack switching, GC and exception handling for that guest's decode, because a stack-switching module needs
+    GC's reference types and exception handling's tags.
+  - GC is one gate, so such a guest gets all of GC's region. #1138's stop latency for a large `array.new*` applies.
+  - `ComponentConfig.Run` and `LoadComponent` refuse it by name as `ErrUnsupported`, until ADR 0164 (f)'s question
+    about an async lower's later realloc is answered.
+  - The CLI's hint for a gated `wasip1` command named only `--features=threads`, and now names every capability. The
+    unknown-name refusal lists every capability too. A test derives the constants with a parser and ties both lists
+    to them.
+  - Its consumer is the Phase 4 fork's goroutine switch (#1533, #1570).
+
 ### Changed
 
 - **A handler search that reaches a realloc's barrier is an unhandled suspension, on Scott's ruling**. The ruling is
@@ -35,8 +52,8 @@ cut only on Scott's separate word.
     carried since #1551 and listed in v0.19.0's Known limits.
   - ADR 0162 gains a pointer under `Status:` and the ruling's dated record in its postscript, and each of its two
     sentences points there.
-  - No code changes. Nothing an embedder runs changes, because `gate:stack-switching` is off by default and
-    internal only.
+  - No code changes. Nothing an embedder runs reaches the ruled case. The barrier is a realloc's, which only the
+    component path runs, and the component path refuses `FeatureStackSwitching` (Added above).
 
 ### Fixed
 

@@ -104,6 +104,12 @@ type Preopen struct {
 // its own feature set instead"* is no longer the only route; the public path is now a route as well,
 // and the consequence is recorded where it bites rather than here — see [host.mu], because this set
 // having `Threads` off is what used to make the fd table's lock unnecessary.
+//
+// **Two later facts, recorded here because every paragraph above predates both.** `gate:threads` has
+// defaulted on since v0.10.0 (ADR 0106), so this set has had `Threads` on since then, and the first
+// paragraph's *"which have `Threads` off"* describes the set as it was. And since ADR 0166 a caller can
+// supply `FeatureStackSwitching` on the public path, which opens stack switching, GC and exception
+// handling for that decode. This function stays the default and opens none of them.
 func GuestFeatures() bin.Features { return bin.DefaultFeatures() }
 
 // newHost builds the per-run host from a config, setting EVERY field whose absence is not a valid state.

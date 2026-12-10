@@ -105,8 +105,10 @@ it does not show.
 *Written against `v0.19.0`.*
 
 - **The stack-switching phase**, v2, since 2026-12-04 (decision 0161). Its engine half is built, behind
-  `gate:stack-switching`, which is off by default and has no public door. Behind it, the stack-switching proposal
-  decodes, validates and runs, and its own suite is green on its lane. To get there, Wasm calls stopped recursing on the
+  `gate:stack-switching`, which is off by default. Behind it, the stack-switching proposal decodes, validates and runs,
+  and its own suite is green on its lane. On main since v0.19.0, a `wasip1` guest reaches it by naming one capability,
+  `FeatureStackSwitching` or `--features=stack-switching`, which opens GC and exception handling with it for that
+  guest. The component path refuses that capability by name. To get there, Wasm calls stopped recursing on the
   Go stack, which is on by default. v1, threads and safepoints, closed with `v0.18.0`. The MVP core suite is green.
 - **On by default:** threads, SIMD, relaxed SIMD, extended constant expressions, tail calls, multi-memory, memory64,
   and the component model. Exception handling and GC stay off.

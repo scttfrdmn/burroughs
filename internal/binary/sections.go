@@ -127,8 +127,10 @@ type Features struct {
 	// rejection (§9 G-3). Found by #67's cross-check corpus.
 	ExtendedConst bool // i32/i64 add, sub, mul in a constant expression — a position, not an opcode
 
-	// StackSwitching is the stack-switching proposal (ADR 0163), off by default and internal only
-	// (Scott's ruling 2 on #1517): no environment variable and no public Feature reach it.
+	// StackSwitching is the stack-switching proposal (ADR 0163), off by default. No environment variable
+	// reaches it. One public capability does, since ADR 0166: `FeatureStackSwitching` on the wasip1 path,
+	// whose resolver sets GC and ExceptionHandling with it. This field read *"internal only … no public
+	// Feature"* until that capability landed (#1572).
 	//
 	// **It implies neither GC nor exception handling**, and a decode with it on and either off is not
 	// refused for that: each construct is declined by the gate that owns it, #395's arrangement. So
