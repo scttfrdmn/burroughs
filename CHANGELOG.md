@@ -26,6 +26,18 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Changed
+
+- **A handler search that reaches a realloc's barrier is an unhandled suspension, on Scott's ruling**. The ruling is
+  option (a) of 2026-12-09, recorded on [#1562](https://github.com/scttfrdmn/burroughs/issues/1562).
+  - ADR 0162, which is stamped, said twice that such a `suspend` traps by name. E1 made it `*Suspension` instead, the
+    reference's outcome for the same program (ADR 0164 (f)), and E3 did the same for `switch`. The departure was
+    carried since #1551 and listed in v0.19.0's Known limits.
+  - ADR 0162 gains a pointer under `Status:` and the ruling's dated record in its postscript, and each of its two
+    sentences points there.
+  - No code changes. Nothing an embedder runs changes, because `gate:stack-switching` is off by default and
+    internal only.
+
 ### Fixed
 
 - **`scripts/unfired.py` no longer counts its own previous posting as citations**
