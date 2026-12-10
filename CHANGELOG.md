@@ -97,6 +97,15 @@ cut only on Scott's separate word.
     sentences points there.
   - No code changes. Nothing an embedder runs reaches the ruled case. The barrier is a realloc's, which only the
     component path runs, and the component path refuses `FeatureStackSwitching` (Added above).
+- **The toolchain pin moves from go1.26.11 to go1.26.12**
+  ([#1585](https://github.com/scttfrdmn/burroughs/issues/1585)). It clears three `net/http` advisories, each fixed in
+  go1.26.12 and each reachable through `wasi:http`'s outgoing client:
+  - **GO-2026-7049:** an HTTPS proxy's HTTP/2 connection pooled under the target's authority;
+  - **GO-2026-7051:** excessive CPU in IDNA processing;
+  - **GO-2026-7052:** excessive CPU in `net/http/httputil`'s ReverseProxy forwarding many trailers.
+
+  `make ci`'s vuln gate refused main's tree on go1.26.11 once the advisories reached the database. The language line
+  stays `go 1.26`. This is its own gated change, as every toolchain bump is.
 
 ### Fixed
 
