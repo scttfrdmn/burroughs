@@ -831,7 +831,9 @@ stop racing the resumed guest's read when the `Resume` acquire edge is missing �
     slice. That slice owes this crossing a case before its flip, as behaviour 4 requires of any default it
     would make. *Superseded 2026-12-09: the case `b-mm-1-stack-switch-resume-on-a-second-agent` below is
     registered under S4 ([#1531](https://github.com/scttfrdmn/burroughs/issues/1531)), and the line is kept so the
-    deferral stays visible.*
+    deferral stays visible. On 2026-12-10 the case
+    `b-mm-1-stack-switch-to-a-continuation-suspended-on-another-agent` below was registered under E4
+    ([#1573](https://github.com/scttfrdmn/burroughs/issues/1573)), for the same crossing reached by `switch`.*
   So structural-by-identity and structural-by-redundancy are two strengths of the same category, and the
   charter carries both — one crossing is closed the strongest way available, one the redundant way, one is an
   open hole, and two are unbuilt. *As of 2026-10-24 the two unbuilt crossings have stated states: trap resume
@@ -1107,6 +1109,90 @@ share its tables.
      task 354). Every `-race` run reported races, the first written in `swapFiber` under `resume`.
   R stays at 200. The neutered racing half failed by round 41 in every run that named a round.
 - **Status:** implemented — TestBMM1AStackSwitchResumeOnASecondAgentSeesTheSuspendersWrites
+
+#### Case `b-mm-1-stack-switch-to-a-continuation-suspended-on-another-agent`
+
+**Registered 2026-12-10, under E4 of the v0.20.0 plan ([#1573](https://github.com/scttfrdmn/burroughs/issues/1573)),
+before its witness is written.** The case above witnesses the crossing a cross-agent `resume` makes. A cross-agent
+`switch` is the crossing goroutine migration needs (G1, [#1533](https://github.com/scttfrdmn/burroughs/issues/1533)):
+an M is an agent, and a goroutine parked on one M is switched to from another. Nothing witnesses it.
+- `switch` reaches the crossing by a different path from `resume`. It suspends the running computation and installs
+  its target in one step, with no handler code between them.
+- [ADR 0164](decisions/0164-a-continuation-is-a-fiber-on-the-heap-that-one-swap-installs-and-one-shot-is-a-generation-compare-and-swap.md)
+  (i)'s edge holds for it by construction: the suspending `switch` stores the state word of the computation it
+  suspends, which is the release, and a later `switch` to that reference claims it with its own compare-and-swap,
+  which is the acquire. That compare-and-swap is `switchTo`'s, not the one `resume` makes.
+
+**The shape is the one the fork will emit, hand-written in WAT.** The fork's design is D7's to decide
+([#1575](https://github.com/scttfrdmn/burroughs/issues/1575)); this case asks only the engine, in this shape:
+- each agent's root `resume`s a fresh continuation under `(on $sw switch)`, as the fork's per-agent root will;
+- one continuation type, `$ks`, of `[(ref null $ks)] -> [i32]`, and one tag `$sw` of `[] -> [i32]`, so a `switch` hands
+  its target the switcher's reference and answers the reference it is later switched back with;
+- the references travel through a plain instance table every agent reaches (ADR 0164 (i)), behind an atomic flag per
+  slot.
+
+**Each round's flow.**
+- **On agent A, `park`:** the root runs `$g`, which fills a fresh 16-byte-aligned word with a plain `memory.fill` and
+  then `switch`es to a fresh scheduler continuation. The scheduler receives `$g`'s reference, stores it in a fresh
+  slot, raises the slot's flag with `i32.atomic.store`, and returns, which ends A's root.
+- **On agent B, `steal`:** B spins on the flag with `i32.atomic.load`. It then runs its own root continuation, which
+  reads the slot and `switch`es to `$g`. `$g` continues on B, loads the word, and returns it, which ends B's root.
+
+**The memory half is structural-by-redundancy, as in the case above.** The flag orders A's fill before B's load by
+program order and its own edge, so the state word's edge is not the only one. The neuter below that removes it is
+registered as expected *silent*, to be run rather than reasoned. **The racing half discriminates**: two agents switch
+to one reference, and only `switchTo`'s compare-and-swap decides which one runs it.
+
+- **Discharges:** B-MM-1 (the stack-switch crossing, by `switch`), with contract §7 S-4 applying it to stack switches.
+- **Allowed:** only these, in every round of each half:
+  - in every round of the first half, `steal` on B returns the word A filled before its `switch`;
+  - in every round of the racing half, exactly one of two `steal`s on one slot returns that word, and the other traps
+    `continuation already consumed`;
+  - in every round of the stop half, `Stop` returns nil within its deadline with `$g` suspended in its slot and B
+    spinning in the guest, the stop counts one caller and one parked, and after `Resume` the round completes as in
+    the first half;
+  - no `-race` report.
+- **Forbidden:** any of these:
+  - a `steal` that returns anything but the filled word, which would mean B read a pre-switch value across the
+    crossing;
+  - in the racing half, both `steal`s returning the word, or neither;
+  - a `Stop` that errors, or a round that does not complete after `Resume`;
+  - any `-race` report.
+- **Witness:** one instance with a shared memory and a table of `(ref null $ks)`, decoded with `gate:stack-switching`,
+  GC, exception handling and threads on.
+  - The first half runs `park` on A and then `steal` on B, R rounds, a fresh slot and word each.
+  - The racing half runs `park` on A and then two `steal`s on one slot, on two agents.
+  - The stop half runs `park` on A to completion, so `$g` is suspended in its slot. Then B runs `stealGated`, which
+    raises an arrival word with an atomic store and spins on the slot's gate. With B's arrival read, the test calls
+    `Stop`, reads the counts, calls `Resume`, and opens the gate. B then switches to `$g` as in the first half.
+  - R is 200 rounds per half, to be tuned when written.
+- **Floor:** every round forms the crossing it is about:
+  - every `steal` observes its flag and reads a non-null reference before it switches, so every round forms the
+    crossing;
+  - whether the two racing `switch`es overlap is not observed, and the compare-and-swap must decide either way; the
+    second neuter below is what shows the overlap happens often enough for the half to discriminate;
+  - in the stop half, `park` has returned and B's arrival has been read before `Stop` is called, so the stop lands
+    with B in the guest and a suspended continuation in the table, rather than before either exists.
+- **Arbiter:** the outcome above, plus **`-race` (Go's memory model), both arches**. It is not the hardware (#742,
+  #795).
+- **Watched dying, registered before the witness:**
+  1. **The state word's edge removed**, on the first half only, as in the case above: the word becomes a plain field
+     behind the same three methods. **Expected silent**, because the guest's flag still orders the fill before the
+     load. It is recorded as the structural-by-redundancy reading.
+  2. **`switchTo`'s one-shot broken:** its compare-and-swap is replaced by an atomic load and an atomic store, and
+     `resume`'s is left alone. **Expected to fail the racing half**, by both `steal`s returning in some round, or by a
+     `-race` report on the fiber they would then share.
+- **Forecast: no engine change.** If the witness fails with the engine as it is, that is a missing mechanism, and
+  ADR 0164 is amended before any repair.
+- **Watched dying, run (2026-12-10), against the two registrations above.** Both came out as registered, and the
+  forecast held: the witness passed on its first run with no engine change, and 3 of 3 `-race` runs were silent.
+  1. **The state word made plain:** the first half stayed silent under `-race`, 3 of 3 runs on darwin/arm64. That is
+     the structural-by-redundancy reading, run.
+  2. **`switchTo`'s one-shot broken:** the racing half failed 3 of 3 runs without `-race` on darwin/arm64. Two
+     panicked in the frame loop, and one failed at round 26 with `steal` leaving no value on the stack, each a shape
+     of two agents running on one fiber. Every `-race` run reported races, the first in `swapFiber`.
+  Neither neuter was run on linux/amd64; CI runs the witness itself on both architectures. R stays at 200.
+- **Status:** implemented — TestBMM1AStackSwitchToAContinuationSuspendedOnAnotherAgentSeesItsWrites
 
 ### B-MM-2 — a wake synchronizes every write, not the futex word
 
