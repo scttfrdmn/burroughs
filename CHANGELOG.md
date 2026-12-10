@@ -42,6 +42,21 @@ cut only on Scott's separate word.
     unknown-name refusal lists every capability too. A test derives the constants with a parser and ties both lists
     to them.
   - Its consumer is the Phase 4 fork's goroutine switch (#1533, #1570).
+- **A `switch` to a continuation another agent suspended sees that agent's writes, and a racing second `switch`
+  traps** ([#1573](https://github.com/scttfrdmn/burroughs/issues/1573), row E4 of the v0.20.0 plan). This is the
+  engine's half of goroutine migration. The litmus case
+  `b-mm-1-stack-switch-to-a-continuation-suspended-on-another-agent` was registered before its witness. No engine
+  code changes, as forecast.
+  - The guest has the shape the fork will emit: each agent's root resumes under `(on $sw switch)`, and references
+    travel through a plain table behind an atomic flag. Agent A's continuation fills a word and switches to a
+    scheduler, which publishes its reference. Agent B switches to it, and it loads the word on B.
+  - The memory half is **structural-by-redundancy**, as S4's was. Its neuter, the state word made plain, was run and
+    stayed silent, as registered.
+  - The racing half discriminates. Two agents switch to one reference, and exactly one runs it. With `switchTo`'s
+    compare-and-swap replaced by a load and a store, it failed every run, as registered. `switch` claims its target
+    with its own compare-and-swap, which S4's case never reached.
+  - A third half stops the world with a switched-out continuation in the table and an agent spinning, and the round
+    completes after `Resume`.
 
 ### Changed
 

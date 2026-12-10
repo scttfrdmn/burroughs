@@ -1184,7 +1184,15 @@ to one reference, and only `switchTo`'s compare-and-swap decides which one runs 
      `-race` report on the fiber they would then share.
 - **Forecast: no engine change.** If the witness fails with the engine as it is, that is a missing mechanism, and
   ADR 0164 is amended before any repair.
-- **Status:** registered, not yet implemented.
+- **Watched dying, run (2026-12-10), against the two registrations above.** Both came out as registered, and the
+  forecast held: the witness passed on its first run with no engine change, and 3 of 3 `-race` runs were silent.
+  1. **The state word made plain:** the first half stayed silent under `-race`, 3 of 3 runs on darwin/arm64. That is
+     the structural-by-redundancy reading, run.
+  2. **`switchTo`'s one-shot broken:** the racing half failed 3 of 3 runs without `-race` on darwin/arm64. Two
+     panicked in the frame loop, and one failed at round 26 with `steal` leaving no value on the stack, each a shape
+     of two agents running on one fiber. Every `-race` run reported races, the first in `swapFiber`.
+  Neither neuter was run on linux/amd64; CI runs the witness itself on both architectures. R stays at 200.
+- **Status:** implemented — TestBMM1AStackSwitchToAContinuationSuspendedOnAnotherAgentSeesItsWrites
 
 ### B-MM-2 — a wake synchronizes every write, not the futex word
 
