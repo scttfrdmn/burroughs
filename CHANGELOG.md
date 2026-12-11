@@ -120,6 +120,9 @@ cut only on Scott's separate word.
     - without the Feature, `ErrGated`.
   - **Under `-race`,** only the cross-agent row runs, because the one-agent row is not on the engine's cross-agent
     paths.
+  - **On the Go-allocator fallback, which only Windows' race job runs,** the guest runs out of memory at the 128-page
+    shared-memory cap, as C3's does. The triage map names the row against
+    [#1494](https://github.com/scttfrdmn/burroughs/issues/1494).
   - **Its neuters**, the spawn-only build and the spawn build at `GOMAXPROCS=1`, each fail at their count.
 
 ### Changed

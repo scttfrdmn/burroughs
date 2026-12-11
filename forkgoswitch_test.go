@@ -35,6 +35,11 @@ const goswitchDir = "internal/wasi/testdata/goswitch020"
 // locally, against 85 s for the cross-agent row. CI sets BURROUGHS_NO_SKIP=1, so the row is not created rather than
 // skipped, and it runs in every plain lane.
 //
+// **On the Go-allocator fallback (`burroughs_noreserve`) the cross-agent row fails, by #1494's named limit.** A shared
+// memory cannot grow past 128 pages there, so the guest dies at exit 2, *"out of memory: cannot allocate 524288-byte
+// block (1867776 in use)"*, as C3's multi-M guest does. Only Windows' race job runs the fallback, and the triage map
+// names the row there.
+//
 // NEUTERS, run (2026-12-11, darwin/arm64), each with the same stdout as stock's, so each fails at its count:
 //   - **the spawn-only build** (`burroughsspawn` alone, never committed; its sha256 is in PROVENANCE) in the
 //     cross-agent row: it counts 0, so the count is a reading of `switch` and not of the agents alone;
@@ -52,14 +57,21 @@ func TestAForkBuiltGoProgramParksItsGoroutinesWithSwitchAcrossAgents(t *testing.
 	supplied := []burroughs.Feature{burroughs.FeatureStackSwitching}
 	run := func(t *testing.T, wasm []byte, procs string) (stdout string, crossings uint64) {
 		t.Helper()
-		var out bytes.Buffer
+		var out, errOut bytes.Buffer
 		stop := interp.CountCrossAgentSwitches()
 		code, err := burroughs.WASIP1Config{
-			Args: []string{"goswitch020", procs}, Stdout: &out, Stderr: io.Discard, Features: supplied,
+			Args: []string{"goswitch020", procs}, Stdout: &out, Stderr: &errOut, Features: supplied,
 		}.Run(wasm)
 		crossings = stop()
 		if err != nil || code != 0 {
-			t.Fatalf("Run at GOMAXPROCS=%s = (%d, %v), want (0, nil)\nstdout: %s", procs, code, err, out.String())
+			// The guest's stderr is the cause of a nonzero exit, such as a Go runtime fatal, so it is printed here: on
+			// #1591's first Windows run the row failed at exit 2 with its stderr discarded, and the log held no cause.
+			msg := errOut.String()
+			if len(msg) > 2048 {
+				msg = msg[:2048] + "…"
+			}
+			t.Fatalf("Run at GOMAXPROCS=%s = (%d, %v), want (0, nil)\nstdout: %s\nstderr: %s", procs, code, err,
+				out.String(), msg)
 		}
 		return out.String(), crossings
 	}
