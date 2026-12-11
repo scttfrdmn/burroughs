@@ -108,6 +108,23 @@ cut only on Scott's separate word.
   - **The first ParkCycle never parked at depth.** On one P, a receive with a sender already waiting doesn't park. A
     `call_indirect` count caught it, and the row now pins its phase.
   - arm64 is unmeasured.
+- **v0.20.0's release witness: a fork-built Go program parks its goroutines through `switch` across agents, on the
+  public path** (row C8 of the v0.20.0 plan, [#1579](https://github.com/scttfrdmn/burroughs/issues/1579)).
+  - **What is committed.** `internal/wasi/testdata/goswitch020/` holds K2's guest built under `burroughsspawn` and
+    `burroughsswitch`, and the same source under `burroughsswitch` alone. Its `PROVENANCE` follows threads012's form,
+    with stock Go's native stdout as the oracle.
+  - **What it asserts.** `TestAForkBuiltGoProgramParksItsGoroutinesWithSwitchAcrossAgents` runs both through
+    `WASIP1Config.Run` with `FeatureStackSwitching`:
+    - at `GOMAXPROCS=4`, stock's stdout, and a count of switches to a continuation another agent suspended above 0;
+    - on one agent, stock's stdout and a count of 0;
+    - without the Feature, `ErrGated`.
+  - **Under `-race`,** only the cross-agent row runs, because the one-agent row is not on the engine's cross-agent
+    paths.
+  - **On the Go-allocator fallback, which only Windows' race job builds,** the cross-agent row is not created. Its
+    guest runs out of memory at the 128-page shared-memory cap there, as C3's does
+    ([#1494](https://github.com/scttfrdmn/burroughs/issues/1494)). It took four agents 284 s and 415 s to get there on
+    that job, and a neighbouring test's 60 s join timed out on both runs.
+  - **Its neuters**, the spawn-only build and the spawn build at `GOMAXPROCS=1`, each fail at their count.
 
 ### Changed
 

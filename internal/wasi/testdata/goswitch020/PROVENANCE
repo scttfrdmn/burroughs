@@ -1,0 +1,41 @@
+v0.20.0's release witness guests (C8, #1579): K2's guest (#1577), built by the Phase 4 fork under ADR 0167. The
+binaries are not reproducible from this repository alone: they come from the Phase 4 fork.
+
+Fork tree:    the Phase 4 fork's local checkout, branch wasip3/k2
+Fork commit:  7b27a301b8e10d35fd78fea7d7b89cdead41b4b3
+              (its src/ is identical to the code commit a0f8d2582e4df298aa7fec8c948d0315ad82f4d5; the two commits
+              after it change only the fork's records)
+Toolchain:    go version go1.28-devel_1b803994ed Mon Nov 30 00:23:21 2026 -0800 darwin/arm64
+              (the fork's bin/go, with cmd/link reinstalled at the code commit; a guest's runtime is compiled from the
+              fork tree's src/, which was at the fork commit above for every build below)
+Built on:     darwin/arm64, 2026-12-11
+Guest source: guest.go.txt in this directory, copied to main.go beside a go.mod reading `module k2guest` and `go 1.26`,
+              in a scratch directory outside any checkout. Its one argument is GOMAXPROCS.
+
+  goswitch020.wasm
+    GOEXPERIMENT=burroughsspawn,burroughsswitch GOOS=wasip1 GOARCH=wasm $(fork)/bin/go build -trimpath -o goswitch020.wasm .
+    sha256: 4df7d18f274961499f201f41b8609814bb674f97d43e4c02442fe346b03e4d92
+    bytes:  2667491
+
+  goswitch020-sw.wasm
+    GOEXPERIMENT=burroughsswitch GOOS=wasip1 GOARCH=wasm $(fork)/bin/go build -trimpath -o goswitch020-sw.wasm .
+    sha256: bb055898f014fd542eeaf9de42399e18e1766fa29dc6e633b47ba63c9f4b7c02
+    bytes:  2531174
+
+Each was built twice from the same source, and the two outputs were byte-identical (cmp). Each is also byte-identical
+to the build K2's reading took at the code commit (ADR 0167, K2's reading).
+
+goswitch020.wasm imports "burroughs" "spawn", exports mstart and declares a shared memory: the fork's spawn door, which
+the public WASIP1 path serves (internal/wasi/spawn.go). Both binaries declare the stack-switching proposal's types and
+instructions, so both need FeatureStackSwitching (ADR 0166).
+
+EXPECTED OUTPUT (stock Go, natively, from the same source, `go run . 4` and `go run . 1` with go1.27.5 darwin/arm64):
+stdout-4.txt and stdout-1.txt in this directory. They differ only in the rendezvous line, whose quorum is
+min(3, GOMAXPROCS). The engine's stdout for each committed binary at its argument was compared with them by cmp, and
+was identical. stderr is not part of the oracle: it carries figures that differ run to run.
+
+THE SPAWN-ONLY NEUTER (not committed). The same source built by the same recipe with GOEXPERIMENT=burroughsspawn alone:
+    sha256: 83d97eb8961830c1a3488c91c3cbdfe07c049234515a482da1cca21c984c77a8
+    bytes:  2662941
+It parks by today's unwind, so no switch crosses agents. What it does under the witness is recorded at
+TestAForkBuiltGoProgramParksItsGoroutinesWithSwitchAcrossAgents.

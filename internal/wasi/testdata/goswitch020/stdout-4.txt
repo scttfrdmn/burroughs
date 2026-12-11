@@ -1,0 +1,13 @@
+rendezvous met: 3 of 4 workers spinning at once
+digest 194b925792819171
+pairs 4331531169582204872
+pool 168427301430
+deepParks 100167100
+recoverAcrossPark: recovered boom 7, then 8
+growWithParks 6565612
+goexits 1225
+goexits again 1225
+sleepers 190
+many 126865
+gc VERIFIED nodes 50 finalized 0 collections 8
+done

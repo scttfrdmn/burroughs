@@ -1,0 +1,477 @@
+// K2's guest (Burroughs #1577, ADR 0167): goroutines park through `switch` and
+// migrate across agents. Built with GOEXPERIMENT=burroughsspawn,burroughsswitch,
+// every M is a Burroughs agent, so a goroutine parked on one M and resumed on
+// another is a switch to a continuation another agent suspended. Its stdout is
+// compared by cmp with stock Go's, run natively from the same source at the
+// same argument.
+//
+// The one argument is GOMAXPROCS, 4 if absent. The witness runs it at 4, where
+// the engine's count of cross-agent switches must be above 0, and at 1.
+//
+//  1. threads012's rendezvous (Burroughs internal/wasi/testdata/threads012):
+//     `workers` goroutines spin until `quorum` are inside at once, which only
+//     that many Ms executing guest code at once can pass. At GOMAXPROCS=1 the
+//     quorum is 1, so the line reads the same on every engine.
+//  2. Every way K1's guest parks a goroutine, now with several Ps, so work
+//     stealing moves runnable goroutines between Ms: ping-pong pairs running at
+//     once, a worker pool under a contended mutex, goroutines parked deep
+//     through collections, recover across a park, stack growth between parks,
+//     Goexit from depth, timer sleeps, and a thousand goroutines woken at once.
+//  3. threads012's checksummed ring, mutated while collections are forced.
+//
+// stdout carries only what is identical whatever the build, the engine and the
+// schedule. stderr carries what is not.
+package main
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	workers     = 4
+	rounds      = 200000
+	spinBound   = 1 << 26
+	nodes       = 50
+	collections = 8
+	mutations   = 600
+)
+
+var (
+	quorum  int32 = 3
+	inside  atomic.Int32
+	met     atomic.Bool
+	gaveUp  atomic.Bool
+	most    atomic.Int32
+	longest atomic.Int64
+)
+
+// meet is threads012's rendezvous, unchanged but for the quorum.
+func meet() {
+	inside.Add(1)
+	seen := int32(0)
+	i := int64(0)
+	for ; i < spinBound; i++ {
+		if met.Load() || gaveUp.Load() {
+			break
+		}
+		n := inside.Load()
+		if n > seen {
+			seen = n
+		}
+		if n >= quorum {
+			met.Store(true)
+			break
+		}
+	}
+	if i == spinBound {
+		gaveUp.Store(true)
+	}
+	inside.Add(-1)
+	for m := most.Load(); seen > m && !most.CompareAndSwap(m, seen); m = most.Load() {
+	}
+	for l := longest.Load(); i > l && !longest.CompareAndSwap(l, i); l = longest.Load() {
+	}
+}
+
+func chain(seed uint64) uint64 {
+	x := seed*0x9E3779B97F4A7C15 + 1
+	for i := 0; i < rounds; i++ {
+		x ^= x >> 33
+		x *= 0xFF51AFD7ED558CCD
+		x ^= x >> 29
+		x += uint64(i)
+	}
+	return x
+}
+
+func rendezvous() uint64 {
+	results := make([]uint64, workers)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			meet()
+			results[w] = chain(uint64(w) + 1)
+		}(w)
+	}
+	wg.Wait()
+	var digest uint64
+	for w, r := range results {
+		digest = digest*1099511628211 ^ r ^ uint64(w)
+	}
+	return digest
+}
+
+// mix is a little CPU work between parks, so the Ps stay busy and steal.
+func mix(x uint64) uint64 {
+	for i := 0; i < 64; i++ {
+		x ^= x >> 31
+		x *= 0x9E3779B97F4A7C15
+	}
+	return x
+}
+
+// pairs runs p ping-pong pairs at once, each passing a value n times.
+func pairs(p, n int) uint64 {
+	sums := make([]uint64, p)
+	var wg sync.WaitGroup
+	for k := 0; k < p; k++ {
+		a, b := make(chan uint64), make(chan uint64)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for v := range a {
+				b <- mix(v)
+			}
+			close(b)
+		}()
+		go func(k int) {
+			defer wg.Done()
+			v := uint64(k + 1)
+			for i := 0; i < n; i++ {
+				a <- v
+				v = <-b
+				sums[k] += v & 0xffff
+			}
+			close(a)
+			for range b {
+			}
+		}(k)
+	}
+	wg.Wait()
+	var s uint64
+	for k, v := range sums {
+		s = s*31 + v + uint64(k)
+	}
+	return s
+}
+
+// pool runs w workers over j jobs from one channel, adding into one total
+// under a mutex they contend for, so they park in the channel and in the lock.
+func pool(w, j int) uint64 {
+	jobs := make(chan int)
+	var mu sync.Mutex
+	var total uint64
+	var wg sync.WaitGroup
+	for i := 0; i < w; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for v := range jobs {
+				r := mix(uint64(v))
+				mu.Lock()
+				total += r & 0xffffff
+				mu.Unlock()
+			}
+		}()
+	}
+	for v := 0; v < j; v++ {
+		jobs <- v
+	}
+	close(jobs)
+	wg.Wait()
+	return total
+}
+
+func descend(d int, in <-chan int, out chan<- int, acc int) int {
+	if d == 0 {
+		keep := make([]int, 64)
+		for i := range keep {
+			keep[i] = acc + i
+		}
+		v := <-in
+		ok := 1
+		for i := range keep {
+			if keep[i] != acc+i {
+				ok = 0
+			}
+		}
+		out <- v + acc + ok*1000000
+		return acc
+	}
+	var pad [16]int
+	pad[d%16] = d
+	r := descend(d-1, in, out, acc+pad[d%16])
+	return r + pad[d%16]
+}
+
+// deepParks parks n goroutines at depth d, collects while they are parked,
+// then wakes them all at once, so idle Ps steal the woken ones.
+func deepParks(n, d int) int {
+	ins := make([]chan int, n)
+	out := make(chan int, n)
+	var wg sync.WaitGroup
+	for i := range ins {
+		ins[i] = make(chan int, 1)
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			descend(d, ins[i], out, i)
+		}(i)
+	}
+	runtime.Gosched()
+	for i := 0; i < 3; i++ {
+		_ = make([]byte, 1<<20)
+		runtime.GC()
+	}
+	for i := n - 1; i >= 0; i-- {
+		ins[i] <- i * 7
+	}
+	sum := 0
+	for i := 0; i < n; i++ {
+		sum += <-out
+	}
+	wg.Wait()
+	return sum
+}
+
+func recoverAcrossPark() string {
+	ch := make(chan int)
+	res := make(chan string)
+	go func() {
+		got := func() (s string) {
+			defer func() {
+				if r := recover(); r != nil {
+					s = fmt.Sprint("recovered ", r)
+				}
+			}()
+			v := <-ch
+			if v == 7 {
+				panic(fmt.Sprintf("boom %d", v))
+			}
+			return "no panic"
+		}()
+		v2 := <-ch
+		res <- fmt.Sprintf("%s, then %d", got, v2)
+	}()
+	ch <- 7
+	ch <- 8
+	return <-res
+}
+
+func grow(d int) int {
+	if d == 0 {
+		return 0
+	}
+	var buf [64]byte
+	buf[d%64] = byte(d)
+	return grow(d-1) + int(buf[d%64])
+}
+
+// growWithParks grows four goroutines' stacks between parks at once. Depths
+// stay under Burroughs' 10000-frame call budget, as K1's guest's do.
+func growWithParks() int {
+	res := make(chan int)
+	for g := 0; g < 4; g++ {
+		ch := make(chan int)
+		go func() {
+			total := 0
+			for d := range ch {
+				total += grow(d)
+				runtime.Gosched()
+			}
+			res <- total
+		}()
+		go func() {
+			for _, d := range []int{10, 1000, 4000, 8000} {
+				ch <- d
+			}
+			close(ch)
+		}()
+	}
+	s := 0
+	for g := 0; g < 4; g++ {
+		s += <-res
+	}
+	return s
+}
+
+func exitAt(d int) {
+	if d == 0 {
+		runtime.Goexit()
+	}
+	exitAt(d - 1)
+}
+
+func goexits(n int) int {
+	var wg sync.WaitGroup
+	count := make(chan int, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			defer func() { count <- i }()
+			exitAt(i % 5)
+			panic("unreachable")
+		}(i)
+	}
+	wg.Wait()
+	close(count)
+	s := 0
+	for v := range count {
+		s += v
+	}
+	return s
+}
+
+func sleepers(n int) int {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	order := 0
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			time.Sleep(time.Duration(i) * time.Millisecond)
+			mu.Lock()
+			order += i
+			mu.Unlock()
+		}(i)
+	}
+	wg.Wait()
+	return order
+}
+
+func many(n int) int {
+	start := make(chan struct{})
+	out := make(chan int, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			<-start
+			out <- int(mix(uint64(i)) & 0xff)
+		}(i)
+	}
+	runtime.Gosched()
+	close(start)
+	s := 0
+	for i := 0; i < n; i++ {
+		s += <-out
+	}
+	return s
+}
+
+type node struct {
+	id, pay, sum uint32
+	next         *node
+}
+
+func checksum(n *node) uint32 {
+	var succ uint32
+	if n.next != nil {
+		succ = n.next.id
+	}
+	return n.id*2654435761 ^ n.pay*40503 ^ succ*2246822519
+}
+
+var (
+	head      *node
+	finalized uint32
+	finMu     sync.Mutex
+)
+
+// ring is threads012's GC half.
+func ring() (string, int, uint32) {
+	var prev *node
+	for i := 0; i < nodes; i++ {
+		n := &node{id: uint32(i) + 1}
+		if prev != nil {
+			prev.next = n
+		} else {
+			head = n
+		}
+		runtime.SetFinalizer(n, func(*node) { finMu.Lock(); finalized++; finMu.Unlock() })
+		prev = n
+	}
+	prev.next = head
+	for n, i := head, 0; i < nodes; n, i = n.next, i+1 {
+		n.sum = checksum(n)
+	}
+	done := make(chan struct{})
+	go func() {
+		n := head
+		for i := 0; i < mutations; i++ {
+			n.pay = uint32(i)*2654435761 + 1
+			n.sum = checksum(n)
+			n = n.next
+		}
+		close(done)
+	}()
+	for i := 0; i < collections; i++ {
+		runtime.GC()
+	}
+	<-done
+	seen, bad := 0, uint32(0)
+	for n, i := head, 0; i < nodes; i++ {
+		if n == nil || n.sum != checksum(n) {
+			bad = 1
+			break
+		}
+		seen++
+		n = n.next
+	}
+	finMu.Lock()
+	fin := finalized
+	finMu.Unlock()
+	verdict := "VERIFIED"
+	if bad != 0 || seen != nodes || fin != 0 {
+		verdict = "FAILED"
+	}
+	return verdict, seen, fin
+}
+
+func main() {
+	procs := 4
+	if len(os.Args) > 1 {
+		p, err := strconv.Atoi(os.Args[1])
+		if err != nil || p < 1 {
+			fmt.Fprintln(os.Stderr, "usage: k2guest [GOMAXPROCS]")
+			os.Exit(2)
+		}
+		procs = p
+	}
+	runtime.GOMAXPROCS(procs)
+	if int32(procs) < quorum {
+		quorum = int32(procs)
+	}
+
+	var out []string
+	say := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
+
+	digest := rendezvous()
+	if met.Load() {
+		say("rendezvous met: %d of %d workers spinning at once", quorum, workers)
+	} else {
+		say("rendezvous NOT MET: at most %d of %d workers spinning at once", most.Load(), workers)
+	}
+	say("digest %016x", digest)
+	say("pairs %d", pairs(16, 2000))
+	say("pool %d", pool(8, 20000))
+	say("deepParks %d", deepParks(100, 50))
+	say("recoverAcrossPark: %s", recoverAcrossPark())
+	say("growWithParks %d", growWithParks())
+	say("goexits %d", goexits(50))
+	say("goexits again %d", goexits(50))
+	say("sleepers %d", sleepers(20))
+	say("many %d", many(1000))
+	verdict, seen, fin := ring()
+	say("gc %s nodes %d finalized %d collections %d", verdict, seen, fin, collections)
+	say("done")
+
+	// Written once, at the end: clause 3 recorded that print takes locks while
+	// a collection may be stopping the world.
+	for _, l := range out {
+		fmt.Fprintln(os.Stdout, l)
+	}
+	fmt.Fprintf(os.Stderr, "procs %d; rendezvous: most spinning at once %d; longest spin %d iterations\n",
+		procs, most.Load(), longest.Load())
+	if !met.Load() || verdict != "VERIFIED" {
+		os.Exit(1)
+	}
+}
