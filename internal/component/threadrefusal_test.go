@@ -38,7 +38,7 @@ import (
 // `canon`'s `default` wording restores `canon built-in 0x26 is not modeled (this slice: …)` with no
 // sentinel. Measured: **three tests fail, not one** — this one on `errors.Is` at both gate settings,
 // `TestTheThreadBuiltinNamesAgreeWithThePinnedTable` on its vacuity guard (*"no discriminant decodes to
-// a thread-built-in refusal"*), and the public boundary's nine-cell table on the sentinel **and** the
+// a thread-built-in refusal"*), and the public boundary's table (nine cells then) on the sentinel **and** the
 // message, through all three doors. That spread is the evidence the repair is load-bearing at the
 // boundary and not only here.
 //

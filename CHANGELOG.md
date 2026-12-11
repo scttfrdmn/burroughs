@@ -26,6 +26,25 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A component whose core module uses a proposal whose gate is off is refused as `ErrGated`, and `burroughs run`
+  exits 6 on it, not 1** ([grave #1596](https://github.com/scttfrdmn/burroughs/issues/1596), found by v0.20.0's site
+  fact pass, #1597).
+  - **What went wrong.** The component loader wraps the decoder's refusal without classifying it. The core door and
+    the wasip1 door each test the decoder's gate sentinel first and cross it as `ErrGated` (grave #301's order), but
+    no component door tested it. So at `ComponentConfig.Run`, `ComponentConfig.LoadComponent` and the bare
+    `LoadComponent` the error matched no public sentinel, and the CLI exited 1, the code for the invocation's own
+    failure. A GC struct type was the observed case. The same is true of any gate-off proposal in a core module, and
+    it was true at v0.19.0.
+  - **The fix.** Each component door tests the gate sentinel first and crosses it as `ErrGated`.
+    - `TestEveryEntryPointClassifiesARefusalTheSameWay` gains the row, so its grid is four refusals by three doors.
+    - `TestRunRefusesAComponentWhoseCoreModuleIsGated` asserts the CLI's exit 6 and that the refusal names the
+      proposal.
+    - With the three predicates falsified, the row fails at every door on `errors.Is`, and the CLI exits 1.
+  - **No capability is hinted for a component.** None opens a core proposal on the component path, since ADR 0166
+    refuses `FeatureStackSwitching` there. So the CLI's gated hint stays a `wasip1` command's.
+
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*
 

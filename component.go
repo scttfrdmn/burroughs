@@ -298,6 +298,18 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 	}
 	in, err := component.InstantiateWithHostFeatures(wasm, h, feats)
 	if err != nil {
+		// A core module using a proposal whose gate is off: the verdict core `Instantiate` and the wasip1 path
+		// report, and first for their reason (grave #301), since the module is well-formed. The loader wraps the
+		// decoder's error unclassified, and until #1596 no component door tested it: the error crossed with no
+		// public sentinel, and the CLI exited 1.
+		//
+		// NEUTER, run (2026-12-11, darwin/arm64): falsify this arm's predicate and its twins' at the two LoadComponent
+		// doors, and TestEveryEntryPointClassifiesARefusalTheSameWay's gated-core-module row fails at all three doors on
+		// errors.Is, and cmd/burroughs' TestRunRefusesAComponentWhoseCoreModuleIsGated exits 1. Each door's arm is its
+		// own code, so each door's cell fails on its own arm.
+		if errors.Is(err, bin.ErrFeatureDisabled) {
+			return 0, fmt.Errorf("%w: %w", ErrGated, err)
+		}
 		// A core module the validator refuses or declines (#1162): the same two verdicts core `Instantiate`
 		// reports, classified the same way at all three component doors.
 		// A canon option the component model refuses, a mistyped `realloc` (#1134 class C) or a sync-typed function
@@ -329,8 +341,10 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 		// **Added for symmetry, and UNREACHABLE from outside today** — said plainly rather than
 		// presented as covered. `ErrUnsupportedForm` is raised while binding a component, and no
 		// committed fixture reaches it through a public entry point: the test that exercises it
-		// calls `walkComponent` directly with a stub host. So the nine-cell table in
-		// `componenterrclass_test.go` marks this row unreachable and does not assert it here.
+		// calls `walkComponent` directly with a stub host. The table in `componenterrclass_test.go` reaches the
+		// sentinel by another route, #957's by-name decode refusal, and says why that does not cover this
+		// binding-stage producer. Until #1596 this sentence said the table marked the row unreachable, which
+		// stopped being true when #957 made it live.
 		//
 		// It is still written, because the alternative is three entry points that agree only by
 		// coincidence of which refusals happen to be reachable this month. When a fixture does
@@ -449,6 +463,10 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 		in, err = loaded.Instantiate(host(c.Stdin))
 	}
 	if err != nil {
+		// A gated core module (#1596), first — see ComponentConfig.Run.
+		if errors.Is(err, bin.ErrFeatureDisabled) {
+			return nil, fmt.Errorf("%w: %w", ErrGated, err)
+		}
 		// #1162's two verdicts, and #1134's canon option — see ComponentConfig.Run.
 		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) {
 			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -630,6 +648,10 @@ func LoadComponent(wasm []byte) (*Component, error) {
 		in, err = loaded.Instantiate(component.NewHost(io.Discard, io.Discard, nil))
 	}
 	if err != nil {
+		// A gated core module (#1596), first — see ComponentConfig.Run.
+		if errors.Is(err, bin.ErrFeatureDisabled) {
+			return nil, fmt.Errorf("%w: %w", ErrGated, err)
+		}
 		// #1162's two verdicts, and #1134's canon option — see ComponentConfig.Run.
 		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) {
 			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)

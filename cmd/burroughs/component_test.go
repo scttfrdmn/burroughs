@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -177,6 +178,34 @@ func TestRunRefusesAComponentWhenExplicitlyGatedOff(t *testing.T) {
 	}
 	if got := errBuf.String(); !strings.Contains(got, "gate:components") {
 		t.Errorf("stderr = %q, want it to name gate:components (refuse by name)", got)
+	}
+}
+
+// TestRunRefusesAComponentWhoseCoreModuleIsGated is #1596's CLI exit. A component whose core module uses a
+// proposal whose gate is off (GC: a struct type) is well-formed, so it exits 6 naming the proposal, as the same
+// core module does on its own. Until #1596 every component door let the decoder's refusal cross with no public
+// sentinel, and this exited 1, the code for the invocation's own failure. When `gate:gc` flips, this fails as an
+// exit 0 or a later refusal, and its subject moves to a proposal still gated off.
+func TestRunRefusesAComponentWhoseCoreModuleIsGated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gated-core.wasm")
+	gated := []byte{
+		0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
+		0x01, 0x0d, // core module section, 13 bytes
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // core module preamble
+		0x01, 0x03, 0x01, 0x5f, 0x00, // type section: one struct type, no fields
+	}
+	if err := os.WriteFile(path, gated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if code := dispatch(&out, &errBuf, []string{"run", path}); code != exitGated {
+		t.Errorf("`run gated-core.wasm` exited %d, want %d (exitGated)\nstderr: %q", code, exitGated, errBuf.String())
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want empty: a gated component must not run", out.String())
+	}
+	if got := errBuf.String(); !strings.Contains(got, "gc: feature gate disabled") {
+		t.Errorf("stderr = %q, want it to name the gated proposal (gc)", got)
 	}
 }
 

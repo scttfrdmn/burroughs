@@ -11,6 +11,15 @@ import (
 	"github.com/scttfrdmn/burroughs"
 )
 
+// gatedCoreModuleComponent is a component whose only section is one core module, and the core module's
+// only section declares one GC struct type with no fields (#1596).
+var gatedCoreModuleComponent = []byte{
+	0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
+	0x01, 0x0d, // core module section, 13 bytes
+	0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // core module preamble
+	0x01, 0x03, 0x01, 0x5f, 0x00, // type section: one struct type, no fields
+}
+
 // TestEveryEntryPointClassifiesARefusalTheSameWay is the boundary's own witness: one refusal must
 // cross as one sentinel whichever door it came through.
 //
@@ -30,8 +39,9 @@ import (
 // than a missing convenience** — a sentinel exists so a caller can branch on it, and a boundary whose
 // answer depends on which function you called is one a caller cannot branch on at all.
 //
-// # Why nine cells and not three
+// # Why a grid and not three cells
 //
+// It was nine cells, three refusals by three doors, until #1596 added a fourth refusal that no door classified.
 // Three methods that agree today agree by coincidence unless the agreement is asserted per refusal.
 // The grid is every refusal against every entry point, so adding a fourth entry point or a fourth
 // refusal shows up as a missing row rather than as silence.
@@ -68,7 +78,10 @@ func TestEveryEntryPointClassifiesARefusalTheSameWay(t *testing.T) {
 	for _, r := range []struct {
 		refusal string
 		fixture string
-		async   string
+		// wasm, when non-nil, is the fixture's bytes in place of a committed file: for a component small
+		// enough to read in the row itself.
+		wasm  []byte
+		async string
 		// want is the public sentinel every reachable door must produce.
 		want error
 		// because is a phrase from the refusal's own message. It is what stops a cell passing on
@@ -131,11 +144,26 @@ func TestEveryEntryPointClassifiesARefusalTheSameWay(t *testing.T) {
 			want:    burroughs.ErrUnsupported,
 			because: "shared-everything-threads built-in",
 		},
+		// #1596: a component whose core module uses a proposal whose gate is off. The core and wasip1 paths
+		// refused it as ErrGated, and every component door let it cross with no public sentinel, so `burroughs
+		// run` exited 1. The row's proposal is GC, which no component door can turn on (ADR 0166 refuses
+		// FeatureStackSwitching there). **When `gate:gc` flips, this row fails as "accepted the fixture"**, and
+		// its subject moves to a proposal still gated off, since the subject is the classification and not GC.
+		{
+			refusal: "a core module using a proposal whose gate is off",
+			wasm:    gatedCoreModuleComponent,
+			async:   "0",
+			want:    burroughs.ErrGated,
+			because: "gc: feature gate disabled",
+		},
 	} {
 		t.Run(r.refusal, func(t *testing.T) {
-			wasm, err := os.ReadFile(r.fixture)
-			if err != nil {
-				t.Fatalf("the committed fixture is missing, so this row asserts nothing: %v", err)
+			wasm := r.wasm
+			if wasm == nil {
+				var err error
+				if wasm, err = os.ReadFile(r.fixture); err != nil {
+					t.Fatalf("the committed fixture is missing, so this row asserts nothing: %v", err)
+				}
 			}
 
 			if r.unreachable != "" {
