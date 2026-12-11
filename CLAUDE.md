@@ -59,7 +59,12 @@ milestone 19, approved by Scott in plan mode on 2026-12-10), with its work rows 
 ([#1572](https://github.com/scttfrdmn/burroughs/issues/1572),
 [0166](docs/decisions/0166-stack-switching-is-reachable-on-the-wasip1-path-through-one-named-capability-that-opens-gc-and-exception-handling-with-it-and-the-component-path-refuses-it-by-name.md))
 the gate is not internal only: a `wasip1` guest reaches it by naming `FeatureStackSwitching`, which opens GC and
-exception handling with it, and the component path refuses that capability by name. No gate flips in v0.20.0.
+exception handling with it, and the component path refuses that capability by name. Since C8
+([#1579](https://github.com/scttfrdmn/burroughs/issues/1579),
+[0167](docs/decisions/0167-gos-wasm-goroutine-switch-parks-through-switch-under-goexperiment-burroughsswitch-keeps-the-unwind-for-a-redirected-gobuf-and-keeps-callersave-so-its-gc-needs-no-walk.md))
+a Go program the fork builds under `burroughsswitch` parks its goroutines through `switch` across agents on that path,
+with stock Go's output. **`v0.20.0` is the release that carries that plan's every row.** No gate flips in it. v2's
+closing conditions are read against main on #1570, and the phase line moves on Scott's word.
 This sentence said *no continuation runs yet* until the slice that ran one, *no v2 artifact has landed yet* before
 that, *it declines `switch` by name* until E3, and *no such plan exists yet* until #1570.
 Do not reach ahead of the phase without a decision doc approving
