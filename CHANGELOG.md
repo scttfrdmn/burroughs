@@ -97,6 +97,17 @@ cut only on Scott's separate word.
     GC cycle hands the one P between Ms, and 16 switches crossed agents. A scratch count in the fork's scheduler agreed
     exactly. The witness's zero half is the build without `burroughsspawn`, on one agent, and M1's arms are built that
     way.
+- **M1, the thesis A/B: a goroutine parked through `switch` against today's unwind and rebuild, read against ADR 0167's
+  forecast** (row M1 of the v0.20.0 plan, [#1578](https://github.com/scttfrdmn/burroughs/issues/1578)). The figures are
+  from janus.
+  - **ParkSteady is flat in depth in both arms**, as forecast.
+  - **ParkCycle crosses over**, as forecast: at depth 1000 the switch arm takes 0.751 of the unwind arm's time.
+  - **One clause broke by 0.6%.** The unwind arm's per-frame slope is 1.491× the switch arm's, against 1.5×. A park
+    through `switch` adds nothing per frame. The term is the switch arm's call, 5.9 to 7.6% dearer per frame on
+    identical guest code, and #1589 separates its two candidate causes.
+  - **The first ParkCycle never parked at depth.** On one P, a receive with a sender already waiting doesn't park. A
+    `call_indirect` count caught it, and the row now pins its phase.
+  - arm64 is unmeasured.
 
 ### Changed
 
