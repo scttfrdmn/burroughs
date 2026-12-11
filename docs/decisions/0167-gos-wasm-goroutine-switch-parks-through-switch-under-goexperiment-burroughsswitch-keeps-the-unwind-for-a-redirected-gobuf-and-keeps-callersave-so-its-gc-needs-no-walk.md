@@ -127,7 +127,7 @@ If orion is not free, arm64 is reported as unmeasured, in those words.
 - **The fork:** its private tree, branch `wasip3/k2`, code commits `df62ebb4b3` and `a0f8d2582e` on K1's `aa503dab2f`, with the toolchain rebuilt for `cmd/link`.
 - **The guest:** a goroutine-heavy program with threads012's rendezvous. Its argument is `GOMAXPROCS`.
 - **Three builds of it,** each built twice and byte-identical: `burroughsspawn,burroughsswitch` (on), `burroughsspawn` alone (off), and `burroughsswitch` alone (switch-only).
-- **The engine:** each build run through `internal/wasi`'s `Run`, with stack switching, GC and exception handling on, which is what `FeatureStackSwitching` opens (ADR 0166). The engine is this tree at `1e20df6a`, counting with `CountCrossAgentSwitches`.
+- **The engine:** each build run through `internal/wasi`'s `Run`, with stack switching, GC and exception handling on, which is what `FeatureStackSwitching` opens (ADR 0166). The engine is this tree at `1e20df6a`, counting with `CountCrossAgentSwitches`. That is the hook's commit on `d023646d`, before its rebase onto `58153344`, where it is `90e299b8` with the same diff. `58153344` changed no engine file.
 - **The machine:** darwin/arm64, interactively, so no timing below is a result.
 - **The oracle:** stock go1.27.5's native output at the same argument, compared by `cmp`.
 
