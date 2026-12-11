@@ -1,6 +1,6 @@
 # 0164 — A continuation is a fiber on the heap that one swap installs, `resume` and `suspend` are turns of the frame loop, and one-shot is a generation compare-and-swap
 
-Date: 2026-12-08 · Status: **accepted** on the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which schedules this record before E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526)) and pre-registers E1's forecast in it. Its cross-agent decision (i) is the mechanism Scott's ruling (a) on [#1531](https://github.com/scttfrdmn/burroughs/issues/1531) assigns to this record, *"cross-agent resume is a Burroughs-specific extension, behind the internal-only gate, decided in E1's continuation ADR"*, given in session on 2026-12-06. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No contract text changes**: (i) reads S-4 and B-MM-1 as written and says why no §7 sentence is needed, which is the question the ruling sends to Scott if the answer is yes. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** [ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)'s record stack gains a fourth record kind, which extends it. The record is committed before its implementation, which follows in the same slice. **Amended 2026-12-08 on Scott's ruling, after E1's judged runs: E1 lands with membench `V128StoreAligned` at its measured cost** ([the amendment](#amendment-e1-lands-with-v128storealigned-at-its-measured-cost)). **Amended again 2026-12-08, before E2's code, with E2's decisions (k)–(m)**, which are decisions taken under the plan and not a ruling ([the E2 amendment](#amendment-2026-12-08-1527-e2s-decisions-contbind-resume_throw-and-resume_throw_ref)). **And before E3's code, with E3's decisions (n)–(p)**, likewise decisions taken ([the E3 amendment](#amendment-2026-12-08-1528-e3s-decisions-switch-and-the-declines-retirement)). **And 2026-12-09, before S2's bench, with its forecast (q)–(r)** ([the S2 amendment](#amendment-2026-12-09-1530-s2s-forecast-written-before-switchbench-has-run)), **and after its registered run broke (r) 1 on two rows, with the terms and the re-run's forecast (s)–(u)** ([the S2 diagnosis](#amendment-2026-12-09-1530-rs-flatness-forecast-broke-on-two-rows-the-two-terms-and-the-slope-it-is-read-on-next)).
+Date: 2026-12-08 · Status: **accepted** on the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517)), approved by Scott in session on 2026-12-05, which schedules this record before E1 ([#1526](https://github.com/scttfrdmn/burroughs/issues/1526)) and pre-registers E1's forecast in it. Its cross-agent decision (i) is the mechanism Scott's ruling (a) on [#1531](https://github.com/scttfrdmn/burroughs/issues/1531) assigns to this record, *"cross-agent resume is a Burroughs-specific extension, behind the internal-only gate, decided in E1's continuation ADR"*, given in session on 2026-12-06. Both approvals were given in session and are recorded by the actor they were given to, so they have no independent provenance, and every commit resting on this record is `Ratio-Class: carried`. **No contract text changes**: (i) reads S-4 and B-MM-1 as written and says why no §7 sentence is needed, which is the question the ruling sends to Scott if the answer is yes. **No public surface is added**: the gate stays internal (Scott's ruling 2 on #1517). **No stamped ADR is reversed.** [ADR 0162](0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md)'s record stack gains a fourth record kind, which extends it. The record is committed before its implementation, which follows in the same slice. **Amended 2026-12-08 on Scott's ruling, after E1's judged runs: E1 lands with membench `V128StoreAligned` at its measured cost** ([the amendment](#amendment-e1-lands-with-v128storealigned-at-its-measured-cost)). **Amended again 2026-12-08, before E2's code, with E2's decisions (k)–(m)**, which are decisions taken under the plan and not a ruling ([the E2 amendment](#amendment-2026-12-08-1527-e2s-decisions-contbind-resume_throw-and-resume_throw_ref)). **And before E3's code, with E3's decisions (n)–(p)**, likewise decisions taken ([the E3 amendment](#amendment-2026-12-08-1528-e3s-decisions-switch-and-the-declines-retirement)). **And 2026-12-09, before S2's bench, with its forecast (q)–(r)** ([the S2 amendment](#amendment-2026-12-09-1530-s2s-forecast-written-before-switchbench-has-run)), **and after its registered run broke (r) 1 on two rows, with the terms and the re-run's forecast (s)–(u)** ([the S2 diagnosis](#amendment-2026-12-09-1530-rs-flatness-forecast-broke-on-two-rows-the-two-terms-and-the-slope-it-is-read-on-next)). **And 2026-12-10, before S5's rows exist, with S5's forecast (v)–(x)**, under the v0.20.0 plan ([#1570](https://github.com/scttfrdmn/burroughs/issues/1570)) ([the S5 amendment](#amendment-2026-12-10-1574-s5s-forecast-s-1-and-s-2-at-a-goroutines-scale-written-before-its-rows-exist)), **and after its registered run broke (w) 1 and (w) 4 on one half each, with the terms (y)–(z)** ([the S5 reading](#amendment-2026-12-10-1574-s5s-run-broke-w-1-and-w-4-on-one-half-each-and-the-term-each-names)).
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)). Citations into the stack-switching pin (`f0b43ef`) name a symbol in `interpreter/exec/eval.ml` too, for the reason [ADR 0163](0163-stack-switching-decodes-validates-and-reads-as-text-behind-an-internal-gate-and-the-interpreter-declines-its-seven-instructions-by-name-until-e1.md) (g) gives.
 
@@ -381,3 +381,127 @@ It runs on the same host, group, toolchain and count as (r), plus orion's `measu
 3. **The registered `ns/<unit>` figures are judged under (r) unchanged.** Switch and NewToCompletion are expected to break again, and (r) 2 is read on them as before.
 
 **A broken (u) 1 holds S2**, under (r)'s rule.
+
+## Amendment (2026-12-10, #1574): S5's forecast, S-1 and S-2 at a goroutine's scale, written before its rows exist
+
+S5 is row S5 of the v0.20.0 plan ([#1570](https://github.com/scttfrdmn/burroughs/issues/1570)). G1 ([#1533](https://github.com/scttfrdmn/burroughs/issues/1533)) left *"S-1's sizing for a goroutine count in the thousands"* open. [ADR 0167](0167-gos-wasm-goroutine-switch-parks-through-switch-under-goexperiment-burroughsswitch-keeps-the-unwind-for-a-redirected-gobuf-and-keeps-callersave-so-its-gc-needs-no-walk.md) makes it a consumer's question: under `burroughsswitch` a parked goroutine holds its whole wasm stack in its continuation's fiber. S2 measured one switch with almost nothing live, and this row measures what thousands of live suspended continuations cost the engine and the collector. It is committed before the rows are written or run, on any host.
+
+### (v) The rows
+
+`switchbench` gains `BenchmarkLive`, at N = 0, 1000 and 10000 live suspended continuations, each at depth d = 1 and d = 32. The guest's `park` makes N continuations, each over a body that recurses to d frames above its bottom record and suspends. A handler stores each reference in an instance table, so all N stay live and suspended. `drop` nulls the table. One op is one `park`, the readings below, and one `drop`. Each op reports:
+
+- **`B/cont`:** the heap's in-use bytes after a `runtime.GC()` with the N live, minus the same after `drop` and another collection, over N. This is S-1's per-continuation footprint at depth d.
+- **`ns/first-suspend`:** `park`'s time over N. Each continuation's first run and first suspend are in it, and so is the registry's enlist (ADR 0165 (b)).
+- **`ms/gc`:** one `runtime.GC()` with the N live.
+- **`ns/cont` and `gcs/new`:** NewToCompletion's loop of 50,000 fresh continuations, run with the N live, its time per continuation and its collections. This is (t) 2's departure, read at a goroutine count.
+
+N = 0 is each depth's baseline, in the same task. It reports no `B/cont`.
+
+### (w) The forecast
+
+Read on janus's `measured` group, with go1.26.11 and `-count=10`, from benchstat's medians, with the host, group, task id and concurrent-task count recorded. orion's `measured` group runs the same task if it is free, and each host is judged separately. If orion is not free, arm64 is reported as unmeasured.
+
+1. **A continuation's footprint is a few kilobytes, and flat in N.**
+   - At d = 1, `B/cont` is between 3 KiB and 6 KiB. The basis is (s)'s inventory of a first run: a 16-record array of about 2.6 KB, a label array of about 1 KB, the 384-byte object and a frame.
+   - At each depth, 10000's `B/cont` is within ±10% of 1000's.
+   - At d = 32, `B/cont` is between 2× and 5× d = 1's. 33 or more records outgrow the first array twice, 16 to 32 to 64 (`growRecs` doubles), and only the 64-record array is live, at four times the first one's bytes. So the record array alone takes d = 1's 4.1 KB to about 12 KB, and the label array's growth adds to that.
+2. **A first suspend's cost is flat in N.** At each depth, 10000's `ns/first-suspend` is within ±15% of 1000's. The registry's enlist is amortized constant: an enlist that finds the slice full prunes it, and doubles it when the prune frees less than half (ADR 0165), which with every entry live is every time.
+3. **A collection's time grows linearly in the live count.** At each depth, (`ms/gc` at 10000 − at 0) is between 5× and 15× (`ms/gc` at 1000 − at 0). Linear is 10×, and the band is wide because 1000's increment is small beside the cycle's fixed cost.
+4. **More live continuations make a fresh one dearer and collections rarer.** This is Go's pacer at `GOGC=100`, not the engine:
+   - the heap goal is twice the live heap, or 4 MB when that is less;
+   - at N = 0 the live heap is under 4 MB, so the goal is the floor, and S2's NewToCompletion collects about 83 times per op;
+   - with N live, the goal rises with N, so `gcs/new` falls, but each collection marks the whole live set.
+
+   **Forecast:** at each depth, `gcs/new` is lower at 1000 than at 0 and lower again at 10000. `ns/cont` is higher at 1000 and at 10000 than at 0. Fewer collections are not less collector work here: per byte allocated, the mark work rises toward one byte marked per byte allocated as the live heap leaves the floor.
+
+**What a broken clause does.** Each break is reported with its attribution. A break of (1) or (2) is diagnosed before the cut, because each sizes the fork's goroutines (ADR 0167). A repair happens only on the A/B protocol, after the diagnosis names the term. A break of (3) or (4) holds nothing.
+
+### (x) No A/B, and the guards
+
+S5 adds a benchmark and changes no engine code, so no arm differs from another. The guest's answers are checked in CI, as S2's are:
+- `park` answers N, and its table holds N non-null references;
+- a continuation `park` made is suspended, not done, so a later `resume` of it would run;
+- each depth is frames: `park` at a depth past the call budget traps `call stack exhausted`.
+
+## Amendment (2026-12-10, #1574): S5's run broke (w) 1 and (w) 4 on one half each, and the term each names
+
+Written after (w)'s registered run and its diagnosis. Nothing in (v) to (x) is edited.
+
+### (y) The reading
+
+The registered run is pueue task 361 on janus `measured`:
+- 0 tasks concurrent at submit;
+- go1.26.11 linux/amd64, `-count=10`, at `1484a7d7`. That is the rows' commit before the branch was rebased past #1582, which changed only ADR 0167 and `CHANGELOG.md`. So its Go tree is the one the rows' PR merges.
+
+orion did not resolve, so arm64 is unmeasured. Medians:
+
+| row | N | d = 1 | d = 32 |
+|---|---|---|---|
+| `B/cont` | 1000 | 6.531 KiB | 22.02 KiB |
+| `B/cont` | 10000 | 6.531 KiB | 22.02 KiB |
+| `ns/first-suspend` | 1000 | 3.339 µs | 14.53 µs |
+| `ns/first-suspend` | 10000 | 3.174 µs | 14.65 µs |
+| `ms/gc` | 0 | 0.3951 | 0.4171 |
+| `ms/gc` | 1000 | 1.185 | 1.901 |
+| `ms/gc` | 10000 | 6.942 | 10.88 |
+| `ns/cont` | 0 | 1.645 µs | 1.712 µs |
+| `ns/cont` | 1000 | 1.463 µs | 1.364 µs |
+| `ns/cont` | 10000 | 1.452 µs | 1.207 µs |
+| `gcs/new` | 0 | 93.08 | 98.50 |
+| `gcs/new` | 1000 | 24.63 | 9.0 |
+| `gcs/new` | 10000 | 3.0 | 1.0 |
+
+Clause by clause:
+
+1. **Broken on its first half.** d = 1's `B/cont` is 6.531 KiB, above the 6 KiB ceiling. Flat in N holds, at 0.0% at both depths. d = 32 is 3.37× d = 1, inside 2× to 5×.
+2. **Holds.** 10000 against 1000 is −4.9% at d = 1 and +0.8% at d = 32.
+3. **Holds,** at 8.29× for d = 1 and 7.05× for d = 32.
+4. **Broken on its second half.**
+   - `gcs/new` falls with N at both depths, as forecast.
+   - `ns/cont` was forecast to rise with N live, and it falls: −11% at 1000 and −12% at 10000 for d = 1, and −20% and −29% for d = 32.
+
+### (z) The terms, and the decisions
+
+The diagnosis ran on janus `measured` as pueue task 362, at 0 tasks concurrent, from a scratch file that is not committed. It is posted on [#1574](https://github.com/scttfrdmn/burroughs/issues/1574).
+- With `runtime.MemProfileRate = 1`, it parks 1000 continuations and attributes the in-use bytes between the park and the drop to their allocation sites.
+- The sites sum to 6688 B at d = 1 and 22544 B at d = 32, which are the registered 6.531 KiB and 22.02 KiB to the byte.
+
+**(w) 1's term is a second label array, and the forecast's premise is where it went missing.** Per parked continuation:
+
+| term | d = 1 | d = 32 |
+|---|---|---|
+| label arrays (`roomForLabels`) | 3072 B in 2: 14 and 28 labels | 7168 B in 3: 14, 28 and 56 labels |
+| record array (`growRecs`) | 2688 B: 16 records | 9472 B: 64 records |
+| the object (`contNew`) | 384 B | 384 B |
+| frame structs and their slice (`takeFrame`) | 256 B in 2, and 16 B | 4224 B in 33, and 512 B |
+| locals region (`takeLocals`) | 256 B | 768 B in 2 |
+| operand array | 16 B | 16 B |
+| **total** | **6688 B** | **22544 B** |
+
+- **(s)'s inventory was a one-frame continuation's.** NewToCompletion's `$leaf` makes no call, so it has one frame and one label array. S5's `$body` at d = 1 is two frames, because depth counts the frames above the bottom one ((v)). The forecast carried the one-frame inventory to it.
+- **A continuation's second frame always takes a new label array, and both arrays stay live.**
+  - The first array is exactly `minLabels`, a root block's count (#1521), and the first frame takes some of that room.
+  - So the next frame enters with less than `minLabels` above its top, and `roomForLabels` gives it an array of its own, twice as large.
+  - By ADR 0143's design nothing is copied, and the frame below keeps its view in the old array.
+  - A suspended continuation's frames keep their views too, so every array they grew through is live while it is parked.
+- **Go's allocation header moves the record array up a size class.** A pointerful object over 512 B carries an 8-byte header. So 16 records of 144 B, which is 2304 B, take the 2688 B class. A label array of `minLabels` fits its class with the header, as #1521 sized it.
+- The rest, 544 B at d = 1, is the frame structs, the locals region and two small slices. (s) counted one frame of it.
+
+**(w) 4's term is the host's spare cores.**
+- The forecast's mechanism is collector work per byte allocated. But `ns/cont` is the timed goroutine's wall time, and on janus's 32 Ps the background mark workers take a cycle's marking off it. So fewer collections cost it less, however much each one marks.
+- Task 362 also ran `BenchmarkLive` at `-cpu=1`, `-count=5`, as a diagnosis rather than a registered result. There:
+  - `ns/cont` rose with N, as (w) 4 forecast: +46% at d = 1 and +62% at d = 32, both at 10000, and +31% at 1000 for d = 32;
+  - at 1000 for d = 1 it read −3%;
+  - `gcs/new` fell as it did at 32 Ps, and `B/cont` read 6688 B and 22544 B.
+
+**The decisions:**
+
+1. **No repair in S5.**
+   - The term is ADR 0143's view design, which is what keeps a warm call from allocating.
+   - Each of its levers changes every fiber's growth, the root's included, as (t) 2 said of `minRecs`.
+   - (w)'s rule holds a repair to the A/B protocol, and no consumer figure yet says this footprint binds.
+   - The levers are filed with that trigger, unscheduled, as [#1583](https://github.com/scttfrdmn/burroughs/issues/1583).
+2. **The figure that ADR 0167's goroutines pay is the measured one,** and M1 ([#1578](https://github.com/scttfrdmn/burroughs/issues/1578)) and K2 ([#1577](https://github.com/scttfrdmn/burroughs/issues/1577)) read against it:
+   - 6.53 KiB parked at d = 1 and 22.0 KiB at d = 32, flat in N to 10000;
+   - it is engine heap, beside whatever the goroutine holds in linear memory.
+3. **(w) 4's break holds nothing, under (w)'s rule.** M1's guest is a Go program whose collector shares its host the same way, so M1 records the host's P count beside its figures.

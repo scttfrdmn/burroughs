@@ -70,6 +70,21 @@ cut only on Scott's separate word.
     only the frames a goroutine returns through. So M1 has two rows: ParkSteady, flat in depth in both arms, and
     ParkCycle, linear in both, with the unwind arm's slope at least 1.5× the switch arm's.
   - No Burroughs mechanism is missing, and no engine or fork code changes.
+- **`switchbench`'s `BenchmarkLive`: contract §7 S-1 and S-2 at a goroutine's scale, with 1000 and 10000 live
+  suspended continuations** ([#1574](https://github.com/scttfrdmn/burroughs/issues/1574), row S5 of the v0.20.0
+  plan, ADR 0164's two S5 amendments). No engine code changes.
+  - **The rows:** N = 0, 1000 and 10000 parked continuations, each at depth 1 and 32. Each reports `B/cont`,
+    `ns/first-suspend` and `ms/gc`, and a fresh continuation's `ns/cont` and `gcs/new` with the N live.
+    `TestLiveParkHoldsSuspendedContinuations` and `TestLiveDepthIsFrames` check the guest's answers in CI.
+  - **A parked continuation is 6.53 KiB at depth 1 and 22.0 KiB at depth 32 on janus, flat in N.** A first suspend's
+    cost is flat in N, and a collection's time grows linearly in it.
+  - **Two forecast halves broke, and both terms are named.**
+    - Depth 1's footprint is above its 3–6 KiB band. A continuation's second frame always takes a new label array, and
+      the first stays live under the suspended frame's view (ADR 0143). The forecast's inventory was a one-frame
+      continuation's. The levers are filed, unscheduled, as [#1583](https://github.com/scttfrdmn/burroughs/issues/1583).
+    - A fresh continuation got cheaper with N live, not dearer, because janus's spare cores take the mark off the
+      timed goroutine. At `-cpu=1` it gets dearer, as forecast.
+  - arm64 is unmeasured.
 
 ### Changed
 
