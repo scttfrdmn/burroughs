@@ -91,6 +91,12 @@ type contObj struct {
 	// (h)). The agent that stores the object suspended sets it before that store, so S-4's edge orders it for the
 	// agent that resumes next. In the padding after `barriers`, so the object keeps its size.
 	enlisted bool
+
+	// by is the tag of the agent whose suspension made this object a chain's head, while a test counts cross-agent
+	// switches, and 0 otherwise (`CountCrossAgentSwitches`). It is written before the suspended store, so it rides
+	// the same edge as `enlisted`. In the padding after `enlisted`, so the object keeps its size
+	// (`TestTheCrossAgentTagTakesNoBytes`).
+	by uint16
 }
 
 // Suspension is a `suspend` or a `switch` that found no handler: the stack-switching pin's `Suspension.error …
@@ -342,6 +348,7 @@ func (s *stack) contBind(in *Instance, ct2 uint32) error {
 	if gen == 0 {
 		head = s.retireHead(c)
 		head.target, c.target = c.target, funcTarget{}
+		head.by = c.by
 	}
 	s.swapFiber(&c.fib)
 	if gen == 0 {
@@ -518,6 +525,10 @@ func (s *stack) capture(h *contObj, pc int, ctrl []label, args []binary.ValType)
 		s.swapFiber(&h.fib)
 	}
 	head.args = args
+	head.by = 0
+	if xagent.on.Load() {
+		head.by = s.xagentTag()
+	}
 	return head, gen
 }
 
@@ -557,6 +568,10 @@ func (in *Instance) switchTo(st *stack, ct1, tagIdx uint32, pc int, ctrl []label
 	}
 	if !t.state.CompareAndSwap(s0, s0&^contPhaseMask|contRunning) {
 		return trapContConsumed
+	}
+	// After the claim, which is the acquire of the edge `t.by` was written before.
+	if xagent.on.Load() && t.by != 0 {
+		st.xagentSwitch(t.by)
 	}
 	// The target's last parameter is the continuation type the switching computation becomes, and that type's
 	// parameters are the switch's results: what the suspended computation's next resume pushes.

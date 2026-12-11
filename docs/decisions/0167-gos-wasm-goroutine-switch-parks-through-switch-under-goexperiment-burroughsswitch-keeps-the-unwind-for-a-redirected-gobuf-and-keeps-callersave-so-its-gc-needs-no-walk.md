@@ -73,7 +73,7 @@ So M1 has two rows, and each arm has a different shape in each.
 
 ### The rows
 
-K2's guest source carries both rows as Go benchmarks. It is built twice at one fork commit: arm S with `burroughsswitch` on, and arm U with it off. `burroughsspawn` is on in both, and each arm runs at `GOMAXPROCS=1`, so neither row pays for migration. The test binary is a `wasip1` command, so each row runs as `burroughs run --features=stack-switching <arm>.wasm -- -test.bench=<row>` and prints benchmark lines benchstat reads. Each row runs at a parked depth d of 1, 10, 100 and 1000.
+K2's guest source carries both rows as Go benchmarks. It is built twice at one fork commit: arm S with `burroughsswitch` on, and arm U with it off. `burroughsspawn` is on in both, and each arm runs at `GOMAXPROCS=1`, so neither row pays for migration. **K2's reading falsified that premise under `burroughsspawn`, so the arms are built without it** (*K2's reading*, below). The test binary is a `wasip1` command, so each row runs as `burroughs run --features=stack-switching <arm>.wasm -- -test.bench=<row>` and prints benchmark lines benchstat reads. Each row runs at a parked depth d of 1, 10, 100 and 1000.
 
 - **ParkSteady:** a goroutine descends d frames, then loops on a receive and a send with a driver goroutine. One op is one unpark and one park of the deep goroutine, plus the driver's.
 - **ParkCycle:** each op, the goroutine descends d frames, parks on a receive, is woken, and returns through all d frames.
@@ -118,5 +118,40 @@ If orion is not free, arm64 is reported as unmeasured, in those words.
 ## Witnesses
 
 - **K1, one agent:** a guest covering goroutine ping-pong, N goroutines parked at depth, `panic` and `recover` across a park, a deep recursion that grows the stack, and `Goexit`. Its stdout is compared with stock Go's native output by `cmp`. It is built twice, byte-identical, and run through `FeatureStackSwitching`.
-- **K2, across agents,** at `GOMAXPROCS=4`. A count of switches whose target was last suspended on another agent is above 0, and at `GOMAXPROCS=1` it is 0. No such count exists in the engine today, so K2 adds it as a test-only hook, which is engine code in its own PR.
+- **K2, across agents,** at `GOMAXPROCS=4`. A count of switches whose target was last suspended on another agent is above 0, and at `GOMAXPROCS=1` it is 0. No such count exists in the engine today, so K2 adds it as a test-only hook, which is engine code in its own PR. **The zero half was falsified by K2's reading below**, and the witness keeps a different one.
 - **C8, the release witness:** K2's committed binary with its `PROVENANCE`, in threads012's form.
+
+## K2's reading ([#1577](https://github.com/scttfrdmn/burroughs/issues/1577), 2026-12-10)
+
+**Where it was taken:**
+- **The fork:** its private tree, branch `wasip3/k2`, code commits `df62ebb4b3` and `a0f8d2582e` on K1's `aa503dab2f`, with the toolchain rebuilt for `cmd/link`.
+- **The guest:** a goroutine-heavy program with threads012's rendezvous. Its argument is `GOMAXPROCS`.
+- **Three builds of it,** each built twice and byte-identical: `burroughsspawn,burroughsswitch` (on), `burroughsspawn` alone (off), and `burroughsswitch` alone (switch-only).
+- **The engine:** each build run through `internal/wasi`'s `Run`, with stack switching, GC and exception handling on, which is what `FeatureStackSwitching` opens (ADR 0166). The engine is this tree at `1e20df6a`, counting with `CountCrossAgentSwitches`. That is the hook's commit on `d023646d`, before its rebase onto `58153344`, where it is `90e299b8` with the same diff. `58153344` changed no engine file.
+- **The machine:** darwin/arm64, interactively, so no timing below is a result.
+- **The oracle:** stock go1.27.5's native output at the same argument, compared by `cmp`.
+
+| build | `GOMAXPROCS` | stdout | cross-agent switches | peak live agents |
+|---|---|---|---|---|
+| on | 4 | stock's, 3 of 3 | 12222, 13130, 11480 | 6 |
+| on | 1 | stock's | 16 | 3 |
+| off | 4 | stock's | 0 | 5 |
+| off | 1 | stock's | 0 | 3 |
+| switch-only | 1 | stock's | 0 | 1 |
+
+**K2 adds three things to the design above:**
+- **Each spawned M has its own root.** `mstart` exports an M root that stores the M's mp in a third global and resumes a `g0` root over the stock entry under `(on $sw switch)`, as `_start`'s root does for the first M.
+- **The table declares a minimum of 4096 under `burroughsspawn`, because it cannot grow once a second M exists.** [ADR 0075](0075-a-table-reserves-to-its-declared-max-under-a-measured-ceiling-and-refuses-to-relocate-with-a-sibling-agent.md) refuses to relocate a table a sibling agent could hold. So a K2 program can allocate at most 4096 `g`s, `g0`s included, and the next one throws by name. The neuter that declared 0 died that way at the first growth.
+- **`gogo` files the switcher under its M's `g0` slot, not the running continuation's,** and that changes which arm a preempted goroutine takes.
+  - A preemption runs `schedule` on the preempted goroutine's own continuation while that goroutine is already runnable. With several Ms, another M can start it before this one switches away, so filing under its slot would write that slot from two agents. `g0`'s own continuation is suspended in a `gogo` and only ever resumed to unwind, so the borrowed one serves in its place.
+  - A preempted goroutine's slot therefore stays null, and its next `gogo` takes the fresh arm. The redirected arm is left to `recovery`'s rewrite.
+
+**The zero half is falsified.** Under `burroughsspawn`, a run at `GOMAXPROCS=1` has 3 agents, not one, and 16 of its switches cross between them. Two independent counts agree on the 16:
+- the engine's count;
+- a scratch count in the fork's `execute` of goroutines resumed on another M than their last one. It was never committed.
+
+The fork's count names the mechanism. 14 of the 16 goroutines last parked in *"wait for GC cycle"*, and the sweeper and the scavenger once each: a GC cycle hands the one P between Ms.
+
+So the witness's zero half is the switch-only build, on one agent, where the count is 0 and the stdout is stock's. At `GOMAXPROCS=1` under `burroughsspawn`, the count is reported, not asserted.
+
+**M1's rows are built without `burroughsspawn`.** The rows section says each arm runs at `GOMAXPROCS=1`, *"so neither row pays for migration"*. Under `burroughsspawn` that is false at every GC cycle. Built with `burroughsswitch` on and off and no spawn, both arms run on one agent, which is the premise the forecast was written on. The forecast's numbers are unchanged.
