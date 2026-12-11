@@ -132,6 +132,14 @@ cut only on Scott's separate word.
     before matching. The drop is line-scoped, so a citation elsewhere in the same comment still counts.
     `TestUnfiredListsWhatWasNotCitedAndOmitsWhatWas` gains both rows, and with the drop neutered it fails on the
     listing's row alone. The routes half reads the refusal log, so it was never affected.
+- **`burroughs run -h` names every capability `--features` accepts**
+  ([grave #1588](https://github.com/scttfrdmn/burroughs/issues/1588), found preparing M1, #1578).
+  - **What went wrong.** The flag's usage read *"currently: threads"* from A2 (#1572), which made `stack-switching` a
+    second capability. The gated hint was repaired in A2, but the usage was a second copy of the recognized set, written
+    as prose. `hintedFeatures`' doc called itself the one copy, and no control had the usage in its domain.
+  - **The fix.** The usage lists `hintedFeatures`, so the CLI keeps one copy, as its doc says.
+    `TestTheGatedHintNamesEveryCapability` gains the usage as a third row, against the `Feature` constants its parser
+    derives. With the old literal back it fails, naming `stack-switching`.
 
 ## [0.19.0] - 2026-12-09
 *Implements contract v0.1.*

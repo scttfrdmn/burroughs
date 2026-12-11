@@ -267,12 +267,25 @@ func (f featureFlag) features() []burroughs.Feature { return []burroughs.Feature
 // hintedFeatures is every capability the gated hint names (ADR 0166). It read only `--features=threads` until
 // stack switching became a second capability, which is advice that cannot work for a stack-switching guest.
 //
-// **This is the one copy of the recognized set the CLI keeps**, and the flag above still does not consult it: a
-// hint is advice, and an advised name the engine does not know is refused there by name. What keeps it from drifting
-// is TestTheGatedHintNamesEveryCapability, which derives the package's [burroughs.Feature] constants with a parser.
+// **This is the one copy of the recognized set the CLI keeps.** The hint and `--features`' usage both read it
+// (capabilityHint, capabilityList). The flag's parse still does not consult it: a hint is advice, and an advised name
+// the engine does not know is refused there by name. What keeps it from drifting is TestTheGatedHintNamesEveryCapability,
+// which derives the package's [burroughs.Feature] constants with a parser.
 // NEUTER, run (2026-12-10, darwin/arm64): drop FeatureStackSwitching here, and that test fails with "the gated hint
 // … does not name --features=stack-switching".
+//
+// The usage read *"currently: threads"*, a second copy written as prose, from A2 until #1588. This comment called this
+// var the one copy throughout, and no control had the usage in its domain.
 var hintedFeatures = []burroughs.Feature{burroughs.FeatureThreads, burroughs.FeatureStackSwitching}
+
+// capabilityList lists hintedFeatures as `threads, stack-switching`, for `--features`' usage (#1588).
+func capabilityList() string {
+	parts := make([]string, len(hintedFeatures))
+	for i, f := range hintedFeatures {
+		parts[i] = string(f)
+	}
+	return strings.Join(parts, ", ")
+}
 
 // capabilityHint lists hintedFeatures as `--features=threads or --features=stack-switching`.
 func capabilityHint() string {
@@ -381,7 +394,7 @@ func run(stdout, stderr io.Writer, argv []string) error {
 		"relative one, and wasmtime's HOST::GUEST, are refused (#828)")
 	var feats featureFlag
 	fs.Var(&feats, "features", "proposal capabilities the guest requires, comma-separated "+
-		"(repeatable); currently: threads. An unrecognized name is refused (ADR 0088)")
+		"(repeatable); currently: "+capabilityList()+". An unrecognized name is refused (ADR 0088)")
 	var scratch scratchFlag
 	fs.Var(&scratch, "scratch", "grant a wasip1 command or a component a WRITABLE directory as HOST[:/GUEST] "+
 		"(repeatable). The only flag that lets a guest change the host's filesystem; writes are confined "+
