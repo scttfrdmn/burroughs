@@ -192,6 +192,9 @@ So the witness's zero half is the switch-only build, on one agent, where the cou
    d = 1.
 - **The null arm is within ±2%: holds,** at worst 0.18%.
 - **Not forecast, and recorded:** on ParkSteady, S is 1.8 to 3.1% slower than U.
+- **benchstat's reading,** taken after #1590 merged, over task 364's U, S and U2 logs. The protocol named benchstat, and
+  this section was first written from medians alone. Every S/U row differs at p ≤ 0.001 (n = 10), every U2/U row reads
+  `~` (p ≥ 0.28), and its medians are the table's, row for row.
 
 **(2)'s break is S's call, not S's park.** A park through `switch` adds nothing per frame: S's ParkCycle slope (817.6)
 equals S's descent with no park at depth (819.9, run 1 below). U's slope is its descent (761.7) plus about 457 ns per frame

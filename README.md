@@ -81,7 +81,8 @@ whose output `go test` asserts.
 
 - **Designed for Go's runtime.** The [host contract](docs/burroughs-contract-v0.1.md) is written to what Go's runtime
   expects of its host: OS threads, engine-driven safepoints, a boundary memory model, and growable stacks. Threads
-  are built. Growable stacks are the v2 rung, and their engine half runs behind an internal gate.
+  are built. Growable stacks are the v2 rung: a `wasip1` guest opts into them, and a Go program built by the Phase 4
+  fork parks its goroutines on them.
 - **Pure Go, and an interpreter.** No cgo, no compiler, and no rung on the published ladder adds one.
 - **Every outcome is told apart.** Malformed, invalid, declined, unsupported and gated are separate errors with separate
   exit codes, and a trap is a type a caller can match.
@@ -92,8 +93,9 @@ whose output `go test` asserts.
 Three things make the experimental apparatus:
 - **Burroughs**, the engine.
 - **The Phase 4 Go fork**, a modified Go toolchain whose `wasip1` port starts real threads through Burroughs' spawn
-  import, and whose `wasip3` port does the same inside a component through Burroughs' component spawn door. Stock
-  Go's `wasip1` port is single-threaded. The fork is not published.
+  import, and whose `wasip3` port does the same inside a component through Burroughs' component spawn door. Under
+  `burroughsswitch` its goroutines park through stack switching. Stock Go's `wasip1` port is single-threaded. The fork
+  is not published.
 - **The Go-runtime torture suite** ([#406](https://github.com/scttfrdmn/burroughs/issues/406)): Go programs built
   with the fork, each of whose observable results must match the same program built with stock Go.
 
@@ -102,14 +104,16 @@ it does not show.
 
 ## Status
 
-*Written against `v0.19.0`.*
+*Written against `v0.20.0`.*
 
 - **The stack-switching phase**, v2, since 2026-12-04 (decision 0161). Its engine half is built, behind
   `gate:stack-switching`, which is off by default. Behind it, the stack-switching proposal decodes, validates and runs,
-  and its own suite is green on its lane. On main since v0.19.0, a `wasip1` guest reaches it by naming one capability,
+  and its own suite is green on its lane. Since v0.20.0, a `wasip1` guest reaches it by naming one capability,
   `FeatureStackSwitching` or `--features=stack-switching`, which opens GC and exception handling with it for that
-  guest. The component path refuses that capability by name. To get there, Wasm calls stopped recursing on the
-  Go stack, which is on by default. v1, threads and safepoints, closed with `v0.18.0`. The MVP core suite is green.
+  guest. The component path refuses that capability by name. A Go program built by the Phase 4 fork under
+  `burroughsswitch` parks its goroutines through `switch` on that path, across agents, and its output matches stock
+  Go's byte for byte. To get there, Wasm calls stopped recursing on the Go stack, which is on by default. v1, threads
+  and safepoints, closed with `v0.18.0`. The MVP core suite is green.
 - **On by default:** threads, SIMD, relaxed SIMD, extended constant expressions, tail calls, multi-memory, memory64,
   and the component model. Exception handling and GC stay off.
 - **WASI preview 1** runs, with explicit preopens and no default grant. A guest can start its own threads on that
