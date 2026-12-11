@@ -35,10 +35,17 @@ const goswitchDir = "internal/wasi/testdata/goswitch020"
 // locally, against 85 s for the cross-agent row. CI sets BURROUGHS_NO_SKIP=1, so the row is not created rather than
 // skipped, and it runs in every plain lane.
 //
-// **On the Go-allocator fallback (`burroughs_noreserve`) the cross-agent row fails, by #1494's named limit.** A shared
-// memory cannot grow past 128 pages there, so the guest dies at exit 2, *"out of memory: cannot allocate 524288-byte
-// block (1867776 in use)"*, as C3's multi-M guest does. Only Windows' race job runs the fallback, and the triage map
-// names the row there.
+// **On the Go-allocator fallback (`burroughs_noreserve`) the cross-agent row is not created**, because its outcome
+// there is #1494's named limit and its cost falsified a neighbour:
+//   - **The outcome.** A shared memory cannot grow past 128 pages on the fallback, so the guest dies at exit 2, *"out of
+//     memory: cannot allocate 524288-byte block"*, as C3's multi-M guest does. Reproduced on darwin with
+//     `-tags burroughs_noreserve`, and read in the stderr of #1591's second Windows run.
+//   - **The cost.** It fails in 4 s locally. On Windows' race job, the only CI lane that builds the fallback, four agents
+//     ran for 284 s and 415 s before it did. On both of #1591's Windows runs,
+//     `TestAnEventOnOneAgentCarriesThePayloadAnotherAgentWrote` timed out at its 60 s join with its agents runnable. It
+//     passed on the three runs before the row existed.
+//
+// The row runs on every reservation-path lane, `-race` included.
 //
 // NEUTERS, run (2026-12-11, darwin/arm64), each with the same stdout as stock's, so each fails at its count:
 //   - **the spawn-only build** (`burroughsspawn` alone, never committed; its sha256 is in PROVENANCE) in the
@@ -76,17 +83,22 @@ func TestAForkBuiltGoProgramParksItsGoroutinesWithSwitchAcrossAgents(t *testing.
 		return out.String(), crossings
 	}
 
-	t.Run("across agents", func(t *testing.T) {
-		got, n := run(t, read(t, "goswitch020.wasm"), "4")
-		if want := string(read(t, "stdout-4.txt")); got != want {
-			t.Fatalf("stdout\n%s\nwant stock Go's\n%s", got, want)
-		}
-		if n == 0 {
-			t.Fatalf("0 switches to a continuation another agent suspended at GOMAXPROCS=4: no goroutine migrated " +
-				"across agents through switch")
-		}
-		t.Logf("%d cross-agent switches at GOMAXPROCS=4", n)
-	})
+	if fallbackBuild {
+		t.Log("the cross-agent row is not run on the Go-allocator fallback: its guest cannot grow its shared memory past " +
+			"128 pages there (#1494), and its run starves its neighbours (see the doc comment)")
+	} else {
+		t.Run("across agents", func(t *testing.T) {
+			got, n := run(t, read(t, "goswitch020.wasm"), "4")
+			if want := string(read(t, "stdout-4.txt")); got != want {
+				t.Fatalf("stdout\n%s\nwant stock Go's\n%s", got, want)
+			}
+			if n == 0 {
+				t.Fatalf("0 switches to a continuation another agent suspended at GOMAXPROCS=4: no goroutine migrated " +
+					"across agents through switch")
+			}
+			t.Logf("%d cross-agent switches at GOMAXPROCS=4", n)
+		})
+	}
 
 	if raceBuild {
 		t.Log("the one-agent row is not run under -race: one agent executes its guest code, so it is not on the " +
