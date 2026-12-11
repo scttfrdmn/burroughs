@@ -85,6 +85,18 @@ cut only on Scott's separate word.
     - A fresh continuation got cheaper with N live, not dearer, because janus's spare cores take the mark off the
       timed goroutine. At `-cpu=1` it gets dearer, as forecast.
   - arm64 is unmeasured.
+- **A test-only count of switches to a continuation another agent suspended, and the fork's goroutines migrating across
+  agents through `switch`** (row K2 of the v0.20.0 plan, [#1577](https://github.com/scttfrdmn/burroughs/issues/1577)).
+  - `interp.CountCrossAgentSwitches` counts a `switch` whose target another agent suspended. Each suspended head
+    carries its agent's tag in padding it already had, so a continuation is the size it was. While nothing counts, the
+    cost is one atomic load per suspension and per switch. It undercounts, and never overcounts. Its witness counts
+    exactly one per round on E4's guest, and 0 over 199 same-agent switches, and each half failed under its neuter.
+  - The fork's K2 builds `burroughsspawn` with `burroughsswitch`. A goroutine-heavy guest prints stock Go's stdout at
+    `GOMAXPROCS` 4 and 1, and the engine counts thousands of cross-agent switches at 4.
+  - **ADR 0167's forecast of 0 at `GOMAXPROCS=1` was wrong, and its K2 reading records why.** Under `burroughsspawn` a
+    GC cycle hands the one P between Ms, and 16 switches crossed agents. A scratch count in the fork's scheduler agreed
+    exactly. The witness's zero half is the build without `burroughsspawn`, on one agent, and M1's arms are built that
+    way.
 
 ### Changed
 
