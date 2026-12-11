@@ -97,6 +97,17 @@ cut only on Scott's separate word.
     GC cycle hands the one P between Ms, and 16 switches crossed agents. A scratch count in the fork's scheduler agreed
     exactly. The witness's zero half is the build without `burroughsspawn`, on one agent, and M1's arms are built that
     way.
+- **M1, the thesis A/B: a goroutine parked through `switch` against today's unwind and rebuild, read against ADR 0167's
+  forecast** (row M1 of the v0.20.0 plan, [#1578](https://github.com/scttfrdmn/burroughs/issues/1578)). The figures are
+  from janus.
+  - **ParkSteady is flat in depth in both arms**, as forecast.
+  - **ParkCycle crosses over**, as forecast: at depth 1000 the switch arm takes 0.751 of the unwind arm's time.
+  - **One clause broke by 0.6%.** The unwind arm's per-frame slope is 1.491× the switch arm's, against 1.5×. A park
+    through `switch` adds nothing per frame. The term is the switch arm's call, 5.9 to 7.6% dearer per frame on
+    identical guest code, and #1589 separates its two candidate causes.
+  - **The first ParkCycle never parked at depth.** On one P, a receive with a sender already waiting doesn't park. A
+    `call_indirect` count caught it, and the row now pins its phase.
+  - arm64 is unmeasured.
 
 ### Changed
 
@@ -132,6 +143,14 @@ cut only on Scott's separate word.
     before matching. The drop is line-scoped, so a citation elsewhere in the same comment still counts.
     `TestUnfiredListsWhatWasNotCitedAndOmitsWhatWas` gains both rows, and with the drop neutered it fails on the
     listing's row alone. The routes half reads the refusal log, so it was never affected.
+- **`burroughs run -h` names every capability `--features` accepts**
+  ([grave #1588](https://github.com/scttfrdmn/burroughs/issues/1588), found preparing M1, #1578).
+  - **What went wrong.** The flag's usage read *"currently: threads"* from A2 (#1572), which made `stack-switching` a
+    second capability. The gated hint was repaired in A2, but the usage was a second copy of the recognized set, written
+    as prose. `hintedFeatures`' doc called itself the one copy, and no control had the usage in its domain.
+  - **The fix.** The usage lists `hintedFeatures`, so the CLI keeps one copy, as its doc says.
+    `TestTheGatedHintNamesEveryCapability` gains the usage as a third row, against the `Feature` constants its parser
+    derives. With the old literal back it fails, naming `stack-switching`.
 
 ## [0.19.0] - 2026-12-09
 *Implements contract v0.1.*

@@ -61,7 +61,8 @@ func TestRunAStackSwitchingCommandWithTheFeature(t *testing.T) {
 // TestTheGatedHintNamesEveryCapability ties the CLI's one copy of the recognized set, [hintedFeatures], and the
 // engine's refusal of an unknown name to the package's [burroughs.Feature] constants, derived with a parser rather
 // than listed here: a list in this test would be a third copy, and a new capability would be missing from all three
-// at once. Both rows are asked of the running binary's stderr, because that is what a user reads.
+// at once. Its three rows are the gated hint, the refusal and `--features`' usage (#1588), each asked of the running
+// binary's stderr, because that is what a user reads.
 //
 // The derivation is calibrated against the two constants this test can name, so a parser that finds nothing cannot
 // pass it vacuously.
@@ -98,6 +99,23 @@ func TestTheGatedHintNamesEveryCapability(t *testing.T) {
 	for _, f := range declared {
 		if got := errBuf.String(); !strings.Contains(got, strconv.Quote(f)) {
 			t.Errorf("the unknown-name refusal %q does not name %q among what this build recognizes", got, f)
+		}
+	}
+
+	// `--features`' own usage, which `burroughs run -h` prints, and which read "currently: threads" from A2 until #1588.
+	// NEUTER, run (2026-12-11, darwin/arm64): the usage given back its literal "currently: threads", and this row
+	// fails with "… does not name stack-switching".
+	out.Reset()
+	errBuf.Reset()
+	dispatch(&out, &errBuf, []string{"run", "-h"})
+	_, entry, found := strings.Cut(errBuf.String(), "  -features value\n")
+	if !found {
+		t.Fatalf("`burroughs run -h` printed no --features entry, so this row has no subject\nstderr: %q", errBuf.String())
+	}
+	entry, _, _ = strings.Cut(entry, "\n  -")
+	for _, f := range declared {
+		if !strings.Contains(entry, f) {
+			t.Errorf("--features' usage %q does not name %s", strings.TrimSpace(entry), f)
 		}
 	}
 }

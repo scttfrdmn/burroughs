@@ -84,7 +84,8 @@ K2's guest source carries both rows as Go benchmarks. It is built twice at one f
    - In S, no switch copies a frame (S2's slopes, task 353).
    - In U, the frames unwound per park are the ones re-entered since the wake, and that count does not depend on d.
 2. **ParkCycle is linear in d in both arms,** because the descent is d calls in each.
-   - **U's slope exceeds S's by at least 1.5×.** Slope is the per-frame cost, (t(1000) − t(100)) / 900.
+   - **U's slope exceeds S's by at least 1.5×.** Slope is the per-frame cost, (t(1000) − t(100)) / 900. **M1's reading
+     broke this by 0.6%, and names S's call, not its park, as the term** (*M1's reading*, below).
    - Per frame, U pays the call and return S pays, plus a return of `1` in the unwind and a `call_indirect` with a `br_table` dispatch in the rebuild. That is two dispatches over S's two, so the forecast's 1.5× leaves room for the call and return being the larger cost.
 3. **The crossover is between depth 1 and depth 100 on ParkCycle.** S is faster than U at d = 100 and d = 1000. At d = 1, the two are within 2× of each other in either direction.
 
@@ -155,3 +156,65 @@ The fork's count names the mechanism. 14 of the 16 goroutines last parked in *"w
 So the witness's zero half is the switch-only build, on one agent, where the count is 0 and the stdout is stock's. At `GOMAXPROCS=1` under `burroughsspawn`, the count is reported, not asserted.
 
 **M1's rows are built without `burroughsspawn`.** The rows section says each arm runs at `GOMAXPROCS=1`, *"so neither row pays for migration"*. Under `burroughsspawn` that is false at every GC cycle. Built with `burroughsswitch` on and off and no spawn, both arms run on one agent, which is the premise the forecast was written on. The forecast's numbers are unchanged.
+
+## M1's reading ([#1578](https://github.com/scttfrdmn/burroughs/issues/1578), 2026-12-11)
+
+**Where it was taken:**
+- **The fork:** its private tree, branch `wasip3/k2` at K2's code, with no code change for M1. The record is `7b27a301b8`,
+  `phase4/switch-m1.md`.
+- **The source:** K2's guest, with both rows as Go benchmarks in a `_test.go` beside it.
+- **The arms,** built as `go test -c` binaries, each built twice and byte-identical: S with `burroughsswitch`, U without
+  it, and neither with `burroughsspawn`.
+- **The engine:** this tree at `58153344`, as `burroughs run --features=stack-switching`. That is before K2's count
+  (#1587), which costs arm S one atomic load per capture and per switch.
+- **The host:** janus.local, pueue `measured` task 364, with no other task queued or running when it was submitted.
+- **The protocol:** ten rounds, each running U, S and the null arm U2 once, in an order rotated by the round. Each row is
+  read by its median.
+
+| row | depth | U | S | S/U | null (U2/U) |
+|---|---|---|---|---|---|
+| ParkSteady | 1 | 345.6 µs | 356.4 µs | 1.031 | −0.12% |
+| ParkSteady | 10 | 345.3 µs | 351.7 µs | 1.018 | +0.02% |
+| ParkSteady | 100 | 345.2 µs | 351.3 µs | 1.018 | −0.18% |
+| ParkSteady | 1000 | 345.4 µs | 351.9 µs | 1.019 | −0.01% |
+| ParkCycle | 1 | 371.2 µs | 375.9 µs | 1.013 | +0.00% |
+| ParkCycle | 10 | 382.0 µs | 383.7 µs | 1.005 | −0.01% |
+| ParkCycle | 100 | 491.4 µs | 457.9 µs | 0.932 | −0.15% |
+| ParkCycle | 1000 | 1588.8 µs | 1193.7 µs | 0.751 | −0.02% |
+
+**Against the forecast:**
+1. **ParkSteady is flat in d in both arms: holds.** t(1000) against t(1) is −0.06% in U and −1.26% in S. So nothing holds
+   the cut.
+2. **U's ParkCycle slope is at least 1.5× S's: broken, by 0.6%.**
+   - U's slope is 1219.3 ns per frame and S's is 817.6, a ratio of 1.491.
+   - Both arms are linear: from depth 10 to 100, the slopes are 1215.4 and 823.6.
+3. **The crossover is between depth 1 and depth 100: holds.** S/U is 0.932 at d = 100, 0.751 at d = 1000, and 1.013 at
+   d = 1.
+- **The null arm is within ±2%: holds,** at worst 0.18%.
+- **Not forecast, and recorded:** on ParkSteady, S is 1.8 to 3.1% slower than U.
+
+**(2)'s break is S's call, not S's park.** A park through `switch` adds nothing per frame: S's ParkCycle slope (817.6)
+equals S's descent with no park at depth (819.9, run 1 below). U's slope is its descent (761.7) plus about 457 ns per frame
+for the unwind and the rebuild. The ratio fell short because S pays more for the same descent, on guest code that is
+byte-identical in both arms apart from its PC constants:
+- **+7.6% per frame** in run 1's ParkCycle, where neither arm unwinds;
+- **+5.9% per frame** in a descent with no park (task 365).
+
+So the excess is the engine's. Every goroutine in arm S runs on a continuation's stack, and arm S's module also declares GC
+types and a contref table. The reading does not separate those two, and #1589 is where they are separated. With S's calls
+at U's cost, the ratio would be about 1.60.
+
+**Run 1 (task 363) is not M1's ParkCycle, and is kept as the record of why:**
+- **It never parked at depth.** On one P, a receive parks only if no sender is already waiting, and that build's warm-up
+  let the driver send first. So its worker took the value without parking, and from then on parked at the top of its
+  stack.
+- **A count caught it.** U's `call_indirect`s per op were 16 at d = 1 and at d = 1000. A park at depth d under the unwind
+  arm rebuilds d frames, so the count must be about d. The counter was scratch, in an extracted copy of the engine.
+- **The repair pins the phase.** The worker sets a flag just before its receive, and the driver yields until it is set.
+  After it, at d = 1000, U makes 1017 `call_indirect`s per op and S makes 8, with 4 `switch`es.
+- **Its ParkSteady agrees with run 2's** within 0.3% on every row.
+
+**arm64 is unmeasured.** orion.local did not resolve at any check during the session. The protocol names no other arm64
+host, and a second lab host is a decision doc's business.
+
+**This section discharges closing condition 3 of the plan (#1570), M1 recorded.**
