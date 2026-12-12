@@ -45,3 +45,16 @@ The record agrees with itself in five places, each changed in the PR that lands 
 **No code changes.** This is a records decision. The check is that the five agree: `CLAUDE.md`, this ADR, the README, ADR 0099's section and the `v0.18.0` marker.
 
 **This ADR is the thing to supersede** when the phase changes again, for ADR 0099's reason: a phase claim needs a citable home with a number.
+
+## Superseded, 2026-12-11: the project is in the v3 component-model phase (ADR 0168)
+
+**This record is superseded** by
+[ADR 0168](0168-the-project-is-in-the-component-model-phase-on-scotts-word-after-v0-20-0-discharged-v2s-closing-conditions-and-adr-0161-is-superseded.md),
+as its own Consequences said a phase change would do. Scott moved the phase line from v2 to v3 in session on
+2026-12-11, after `v0.20.0` discharged the closing conditions of v2's plan
+([#1570](https://github.com/scttfrdmn/burroughs/issues/1570)). His ruling on
+[#1598](https://github.com/scttfrdmn/burroughs/issues/1598) counts §7 S-3 as held by the engine-maintained map.
+
+The body above and its `Status:` are kept as written. It was true from 2026-12-04 to 2026-12-11, and the record shows
+what was decided and on what premise. Its *"No v2 artifact exists"* was overtaken before this supersession: §7's
+engine half landed in `v0.19.0` and its consumer's reach in `v0.20.0`.

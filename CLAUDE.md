@@ -33,10 +33,23 @@ Ask the instrument: `go test ./internal/spec/ -run TestPhase1Files -v` prints th
 - **v2 — stack switching.** Contract §7: growable continuations, morestack analog.
 - **v3 — component model + WASI 0.3.** Contract §6.
 
-Current phase: **v2**, by Scott's word in session on 2026-12-04, after the signed `v0.18.0` tag discharged
-every closing condition of v1's plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)) and milestone 3
-closed at 33 issues ([0161](docs/decisions/0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md),
-superseding 0099). **v2's continuations run, behind an internal gate:** contract §7's engine half is
+Current phase: **v3**, by Scott's word in session on 2026-12-11. The signed `v0.20.0` tag discharged every closing
+condition of v2's plan ([#1570](https://github.com/scttfrdmn/burroughs/issues/1570)), and his ruling on
+[#1598](https://github.com/scttfrdmn/burroughs/issues/1598) counts §7 S-3 as held by the engine-maintained map
+([0168](docs/decisions/0168-the-project-is-in-the-component-model-phase-on-scotts-word-after-v0-20-0-discharged-v2s-closing-conditions-and-adr-0161-is-superseded.md),
+superseding 0161). **v3's artifacts already exist**, built ahead of the phase line by decision doc (below).
+**What v3 lacks is its closing conditions.** They need a plan on milestone 5 (`v3 component model + WASI 0.3`) that
+reads contract §6 against main, and no such plan exists yet. v2's carried limits are filed issues with their triggers:
+#1559 and #1563 for the walk, and #1592 for the component path's refusal of `FeatureStackSwitching`. Milestone 4 is
+closed. No gate flipped with the move.
+Do not reach ahead of the phase without a decision doc approving
+it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
+tables are how those artifacts are known to be right; they are never the deliverable.
+
+v2 was the phase from 2026-12-04 to 2026-12-11, by Scott's word in session on 2026-12-04, after the signed `v0.18.0`
+tag discharged every closing condition of v1's plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)) and
+milestone 3 closed at 33 issues ([0161](docs/decisions/0161-the-project-is-in-the-stack-switching-phase-on-scotts-word-after-v0-18-0-discharged-v1s-closing-conditions-and-adr-0099-is-superseded.md),
+superseding 0099). The paragraph below is v2's record as it stood at the move. **v2's continuations run, behind an internal gate:** contract §7's engine half is
 the v0.19.0 plan ([#1517](https://github.com/scttfrdmn/burroughs/issues/1517), milestone 18, approved by Scott in
 session on 2026-12-05), with a decision doc before each design's code; §7 work it does not schedule stays on
 milestone 4 (`v2 stack switching`). Its first rows were harness — the stack-switching proposal's pin and lane (#1518)
@@ -64,12 +77,10 @@ exception handling with it, and the component path refuses that capability by na
 [0167](docs/decisions/0167-gos-wasm-goroutine-switch-parks-through-switch-under-goexperiment-burroughsswitch-keeps-the-unwind-for-a-redirected-gobuf-and-keeps-callersave-so-its-gc-needs-no-walk.md))
 a Go program the fork builds under `burroughsswitch` parks its goroutines through `switch` across agents on that path,
 with stock Go's output. **`v0.20.0` is the release that carries that plan's every row.** No gate flips in it. v2's
-closing conditions are read against main on #1570, and the phase line moves on Scott's word.
+closing conditions are read against main on #1570, and the phase line moves on Scott's word. He moved it on
+2026-12-11 (0168).
 This sentence said *no continuation runs yet* until the slice that ran one, *no v2 artifact has landed yet* before
 that, *it declines `switch` by name* until E3, and *no such plan exists yet* until #1570.
-Do not reach ahead of the phase without a decision doc approving
-it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
-tables are how those artifacts are known to be right; they are never the deliverable.
 
 v1 was the phase from the signed `v0.4.0` tag of 2026-08-28 — *"v0's closure set is complete"*, all twelve
 conditions discharged (#464, #499), the `v0 interpreter` milestone closed at 99 issues — to 2026-12-04. The
@@ -80,7 +91,8 @@ paragraphs below are v1's record, kept because they are where its lessons were p
 gate, and [0099](docs/decisions/0099-the-project-is-in-the-threads-phase-recorded-outside-the-agent-brief-because-a-phase-claim-needs-a-citable-home.md)
 recorded the phase as v1 until 0161 superseded it. Since `v0.14.0` a component is served WASI 0.3, and since
 `v0.17.0` `burroughs serve` runs a Go `net/http` service with concurrent requests. Neither moved the phase line,
-which is Scott's to move. v3's work is still ahead of the phase line, now v2, and still by decision doc.
+which is Scott's to move. v3's work stayed ahead of the phase line through v2, by decision doc, until 0168 moved the
+line to it. This sentence read *"v3's work is still ahead of the phase line, now v2"* until that move.
 
 **v1's artifacts have started, and this paragraph said they had not for as long as that was false.** It
 read *"the §§2–5 boundary work … has not started"* — true when written, and left standing across the
