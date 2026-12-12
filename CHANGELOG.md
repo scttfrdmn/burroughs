@@ -26,6 +26,21 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Changed
+
+- **The phase line moves from v2 to v3, component model and WASI 0.3**
+  ([ADR 0168](docs/decisions/0168-the-project-is-in-the-component-model-phase-on-scotts-word-after-v0-20-0-discharged-v2s-closing-conditions-and-adr-0161-is-superseded.md)).
+  Scott made the move in session on 2026-12-11, after `v0.20.0` discharged v2's closing conditions.
+  - His ruling on [#1598](https://github.com/scttfrdmn/burroughs/issues/1598) counts §7 S-3 as held by the
+    engine-maintained map. A public walk waits for a consumer.
+  - ADR 0168 supersedes ADR 0161, which gains a section saying so, with its body kept as written.
+  - `CLAUDE.md`'s *Current phase* and the README's status name v3, and the `v0.20.0` block's phase sentence gains a
+    marker.
+  - **v3's artifacts already exist,** built ahead of the phase line by decision doc. Its closing conditions need their
+    own plan on milestone 5.
+  - Milestone 4 is closed. Its open issues (#1559, #1563, #1592) stay open, off the milestone, with their triggers.
+  - No gate flips. `v1.0.0` still waits for Scott's separate word (ADR 0004).
+
 ### Fixed
 
 - **A component whose core module uses a proposal whose gate is off is refused as `ErrGated`, and `burroughs run`
@@ -68,6 +83,11 @@ are on [#1570](https://github.com/scttfrdmn/burroughs/issues/1570).
 
 **The phase line stays at v2.** This release discharges the v0.20.0 plan's rows. The plan's v2 closing conditions are
 read against main on #1570, and the phase line moves on Scott's word.
+
+> **Superseded on 2026-12-11, after the cut, by [ADR
+> 0168](docs/decisions/0168-the-project-is-in-the-component-model-phase-on-scotts-word-after-v0-20-0-discharged-v2s-closing-conditions-and-adr-0161-is-superseded.md).**
+> Scott moved the phase line to v3 in session that day, ruling on #1598. The sentence above is left exactly as
+> written. It was true when the tag was cut, and the tag's copy is unchanged.
 
 The milestone's outcome witness is C8 ([#1579](https://github.com/scttfrdmn/burroughs/issues/1579)). It is a Go program
 built by the fork, committed with its `PROVENANCE`, and run through the public `WASIP1Config.Run` with
