@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -1727,9 +1728,17 @@ func (w *walker) liftSignature(cn Canon) *FuncType {
 }
 
 // CallRun invokes the component's `wasi:cli/run` export, whatever version it names
-// (`wasi:cli/run@0.2.3`, `@0.2.0`, …), so a caller need not know the world's exact version. There is
-// one such export in a `wasi:cli/run` world; if none, ErrNoRun.
+// (`wasi:cli/run@0.3.2`, `@0.2.0`, …), so a caller need not know the world's exact version. If none,
+// ErrNoRun.
 //
+// **A component may export more than one, and runExport chooses** (grave #1618). This comment said
+// *"There is one such export in a `wasi:cli/run` world"* and the loop called the first match in Go's
+// map order, which is random. The premise is false for upstream's own guests: every Rust
+// `wasm32-wasip3` test in wasi-testsuite exports `@0.2.0` (Rust std's `main`, written there as
+// `unreachable!()`) beside `@0.3.2` (the test), so `burroughs run wall-clock.wasm` exited 0, 0, 0, 0,
+// 4, 4 over six identical runs.
+//
+
 // It returns the run's exit code (ADR 0120), which has three sources, in order:
 //   - a guest's `wasi:cli/exit` call, which unwinds the run as an exitError and is its code with a nil error
 //     (#1262). An exit is not a trap, so a caller never sees it as one;
@@ -1739,10 +1748,7 @@ func (w *walker) liftSignature(cn Canon) *FuncType {
 //
 // A trap or any other failure is `(0, err)`.
 func (in *Instantiated) CallRun() (exitCode int, err error) {
-	for name := range in.export.exports {
-		if !strings.HasPrefix(name, "wasi:cli/run") {
-			continue
-		}
+	if name, ok := runExport(in.export.exports); ok {
 		res, fn, cerr := in.callResult(name)
 		// NEUTER: drop this unwrap, and TestP3StdMatchesWasmtime and TestP3SysMatchesWasmtime get the exit
 		// as an error in place of code 7.
@@ -1759,6 +1765,75 @@ func (in *Instantiated) CallRun() (exitCode int, err error) {
 		return 0, nil
 	}
 	return 0, fmt.Errorf("%w: no wasi:cli/run export", ErrNoRun)
+}
+
+// runExport chooses the `wasi:cli/run` export CallRun calls: the one with the highest version, so an
+// `@0.3` export wins over an `@0.2` one (grave #1618).
+//
+// **The rule is the oracle's.** Wasmtime 49.0.3's run command (`src/commands/run.rs`, the component
+// arm) calls the p3 `wasi:cli/run@0.3` export when p3 is enabled and the component has one, and falls
+// back to the p2 `@0.2` export otherwise. This engine serves WASI 0.3 to every component, so p3 is
+// always enabled here, and "the highest version" is that rule with a total order over what remains: a
+// higher patch within a family, then a release over its pre-releases, then the name itself, so no two
+// exports ever tie and the choice never depends on map order again.
+//
+// NEUTER: return the first prefixed name in map order, and
+// TestCallRunChoosesTheHighestRunExportEveryTime fails within its repetitions.
+func runExport(exports map[string]compDef) (string, bool) {
+	best, found := "", false
+	for name := range exports {
+		if !strings.HasPrefix(name, "wasi:cli/run") {
+			continue
+		}
+		if !found || runVersionLess(best, name) {
+			best, found = name, true
+		}
+	}
+	return best, found
+}
+
+// runVersionLess orders two `wasi:cli/run[@VERSION]` names by VERSION: numeric MAJOR.MINOR.PATCH, a
+// release above its pre-releases, an unversioned name below every versioned one, and the names
+// themselves as the last key.
+func runVersionLess(a, b string) bool {
+	va, pa, oka := runVersion(a)
+	vb, pb, okb := runVersion(b)
+	if oka != okb {
+		return !oka
+	}
+	for i := range va {
+		if va[i] != vb[i] {
+			return va[i] < vb[i]
+		}
+	}
+	if (pa == "") != (pb == "") {
+		return pa != "" // a pre-release is below its release
+	}
+	if pa != pb {
+		return pa < pb
+	}
+	return a < b
+}
+
+// runVersion parses the `@MAJOR.MINOR.PATCH[-PRE]` suffix of a `wasi:cli/run` export name.
+func runVersion(name string) (v [3]int, pre string, ok bool) {
+	_, ver, has := strings.Cut(name, "@")
+	if !has {
+		return v, "", false
+	}
+	ver, pre, _ = strings.Cut(ver, "-")
+	parts := strings.Split(ver, ".")
+	if len(parts) != 3 {
+		return v, "", false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return [3]int{}, "", false
+		}
+		v[i] = n
+	}
+	return v, pre, true
 }
 
 // runReturnedErr reports whether a `run` export's result is `err`. `wasi:cli/run`'s `run` returns a
