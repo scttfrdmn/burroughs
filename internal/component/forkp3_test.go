@@ -5,6 +5,7 @@ package component
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -332,7 +334,10 @@ func runForkP3(t *testing.T, name string, stdin io.Reader) (code int, stdout, st
 func runForkP3Host(t *testing.T, name string, guard time.Duration, newHost func(out, errb io.Writer) *Host) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errb bytes.Buffer
+	tr := &builtinTrace{}
+	builtinWrap = tr.wrap // this instantiation's walk only (no test in the package runs in parallel)
 	in, err := InstantiateWithHost(readForkP3(t, name), newHost(&out, &errb))
+	builtinWrap = nil
 	if err != nil {
 		t.Fatalf("%s did not instantiate: %v", name, err)
 	}
@@ -351,7 +356,7 @@ func runForkP3Host(t *testing.T, name string, guard time.Duration, newHost func(
 		return r.code, out.String(), errb.String()
 	case <-time.After(guard):
 		// The stacks are taken before the deferred Close, which would move every goroutine named here.
-		t.Fatalf("%s's run did not return within %v. %s", name, guard, forkP3Place(goroutineStacks(), in.w))
+		t.Fatalf("%s's run did not return within %v. %s", name, guard, forkP3Place(goroutineStacks(), in.w, tr))
 	}
 	return 0, "", ""
 }
@@ -369,7 +374,7 @@ func runForkP3Host(t *testing.T, name string, guard time.Duration, newHost func(
 //
 // Run with the guard shrunk to 20 ms: plain, p3poll's goroutine read parked in waitable-set.wait with 1 timer
 // pending, a wait for its timer; under `-race` (80 ms), runnable in `interp.(*global).set`, a run still computing.
-func forkP3Place(stacks string, w *walker) string {
+func forkP3Place(stacks string, w *walker, tr *builtinTrace) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d goroutine(s) parked in waitable-set.wait's select, where the fork's netpoller waits, with %d "+
 		"wait-for/wait-until timer(s) pending; the run's goroutine:", len(parkedIn(stacks, parkFrames[0])),
@@ -382,6 +387,10 @@ func forkP3Place(stacks string, w *walker) string {
 	b.WriteString("\n" + agentsPlace(stacks))
 	b.WriteString("\nthe instance's waitable sets and wakers:")
 	describeWaitState(&b, w, "")
+	fmt.Fprintf(&b, "\nthe guest's last async built-in calls, oldest first:")
+	for _, ln := range tr.lines() {
+		b.WriteString("\n  " + ln)
+	}
 	return b.String()
 }
 
@@ -460,6 +469,94 @@ func endState(m waitable) string {
 		return " (" + e.endStateName() + ")"
 	}
 	return ""
+}
+
+// builtinTrace is the last forkP3TraceLen async built-in calls one instance's guest made, oldest first. #1486's place
+// report needs it beside the table's state, because on janus that state read "nothing in flight" and said nothing of
+// what the guest last asked for. A wait is recorded as it enters, so the one a hang is parked in is the last line.
+//
+// It is installed through builtinWrap around one InstantiateWithHost, so the walk wraps that instance's built-ins and
+// no other test's.
+type builtinTrace struct {
+	mu   sync.Mutex
+	ring [forkP3TraceLen]string
+	n    int
+}
+
+const forkP3TraceLen = 48
+
+func (tr *builtinTrace) add(s string) {
+	tr.mu.Lock()
+	tr.ring[tr.n%forkP3TraceLen] = s
+	tr.n++
+	tr.mu.Unlock()
+}
+
+// lines returns the recorded calls, oldest first, each numbered by its place in the whole run.
+func (tr *builtinTrace) lines() []string {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	var out []string
+	for i := max(0, tr.n-forkP3TraceLen); i < tr.n; i++ {
+		out = append(out, fmt.Sprintf("%d %s", i, tr.ring[i%forkP3TraceLen]))
+	}
+	return out
+}
+
+// wrap is builtinWrap's shape. It records each call of fn with its arguments and results, and for waitable-set.wait
+// and .poll the event they stored. The arguments are formatted before the call, because a scoped built-in's are lent
+// from the calling stack (ADR 0144).
+func (tr *builtinTrace) wrap(op byte, fn interp.CanonFunc) interp.CanonFunc {
+	name := asyncBuiltinName(op)
+	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
+		a := make([]string, len(args))
+		for i, v := range args {
+			a[i] = strconv.FormatInt(int64(int32(v.Bits)), 10)
+		}
+		call := name + "(" + strings.Join(a, ", ") + ")"
+		var ptr uint64
+		if len(args) == 2 {
+			ptr = uint64(uint32(args[1].Bits))
+		}
+		if op == 0x20 {
+			tr.add("enter " + call)
+		}
+		res, err := fn(c, args)
+		var lb strings.Builder
+		lb.WriteString(call + " =")
+		for _, v := range res {
+			lb.WriteString(" " + strconv.FormatInt(int64(int32(v.Bits)), 10))
+		}
+		line := lb.String()
+		if err != nil {
+			line += " error: " + err.Error()
+		}
+		if (op == 0x20 || op == 0x21) && err == nil && len(args) == 2 {
+			if b, rerr := c.Read(ptr, 8); rerr == nil {
+				line += fmt.Sprintf(", event (%d, %d)", binary.LittleEndian.Uint32(b[0:4]), binary.LittleEndian.Uint32(b[4:8]))
+			}
+		}
+		tr.add(line)
+		return res, err
+	}
+}
+
+// asyncBuiltinName names an async built-in by its canon opcode, as asyncBuiltinFunc's cases do.
+func asyncBuiltinName(op byte) string {
+	if op >= 0x0e && op <= 0x14 {
+		return streamBuiltins[op-0x0e].name
+	}
+	if n, ok := asyncBuiltinNames[op]; ok {
+		return n
+	}
+	return fmt.Sprintf("async built-in 0x%02x", op)
+}
+
+var asyncBuiltinNames = map[byte]string{
+	0x05: "task.cancel", 0x06: "subtask.cancel", 0x09: "task.return", 0x0a: "context.get", 0x0b: "context.set",
+	0x0d: "subtask.drop", 0x15: "future.new", 0x16: "future.read", 0x17: "future.write", 0x18: "future.cancel-read",
+	0x19: "future.cancel-write", 0x1a: "future.drop-readable", 0x1b: "future.drop-writable", 0x1f: "waitable-set.new",
+	0x20: "waitable-set.wait", 0x21: "waitable-set.poll", 0x22: "waitable-set.drop", 0x23: "waitable.join",
 }
 
 // pendingHostWaits counts the wait-for and wait-until timers started and not yet fired, cancelled or stopped, in w's
