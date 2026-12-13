@@ -5,6 +5,7 @@ package component
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -332,7 +334,10 @@ func runForkP3(t *testing.T, name string, stdin io.Reader) (code int, stdout, st
 func runForkP3Host(t *testing.T, name string, guard time.Duration, newHost func(out, errb io.Writer) *Host) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errb bytes.Buffer
+	tr := &builtinTrace{}
+	builtinWrap = tr.wrap // this instantiation's walk only (no test in the package runs in parallel)
 	in, err := InstantiateWithHost(readForkP3(t, name), newHost(&out, &errb))
+	builtinWrap = nil
 	if err != nil {
 		t.Fatalf("%s did not instantiate: %v", name, err)
 	}
@@ -351,7 +356,7 @@ func runForkP3Host(t *testing.T, name string, guard time.Duration, newHost func(
 		return r.code, out.String(), errb.String()
 	case <-time.After(guard):
 		// The stacks are taken before the deferred Close, which would move every goroutine named here.
-		t.Fatalf("%s's run did not return within %v. %s", name, guard, forkP3Place(goroutineStacks(), in.w))
+		t.Fatalf("%s's run did not return within %v. %s", name, guard, forkP3Place(goroutineStacks(), in.w, tr))
 	}
 	return 0, "", ""
 }
@@ -369,7 +374,7 @@ func runForkP3Host(t *testing.T, name string, guard time.Duration, newHost func(
 //
 // Run with the guard shrunk to 20 ms: plain, p3poll's goroutine read parked in waitable-set.wait with 1 timer
 // pending, a wait for its timer; under `-race` (80 ms), runnable in `interp.(*global).set`, a run still computing.
-func forkP3Place(stacks string, w *walker) string {
+func forkP3Place(stacks string, w *walker, tr *builtinTrace) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d goroutine(s) parked in waitable-set.wait's select, where the fork's netpoller waits, with %d "+
 		"wait-for/wait-until timer(s) pending; the run's goroutine:", len(parkedIn(stacks, parkFrames[0])),
@@ -380,7 +385,184 @@ func forkP3Place(stacks string, w *walker) string {
 		}
 	}
 	b.WriteString("\n" + agentsPlace(stacks))
+	b.WriteString("\nthe instance's waitable sets and wakers:")
+	describeWaitState(&b, w, "")
+	fmt.Fprintf(&b, "\nthe guest's last async built-in calls, oldest first:")
+	for _, ln := range tr.lines() {
+		b.WriteString("\n  " + ln)
+	}
 	return b.String()
+}
+
+// describeWaitState writes, for w's table and every nested one's, what #1486's two readings turn on: whether the
+// event the parked wait needs exists, and if it does, where it is. Per instance it writes the wakers
+// hostWaitPendingLocked counts, the run slot and its in-host window, and per waitable set its waiters, its ready
+// queue and each member's state. A waitable that has an event and is joined to no set is listed too.
+//
+// Read in one critical section, so the line is one state of the table. The readings it tells apart:
+//   - **No member has an event, and no waker is pending:** the event was never made. Nothing the host holds can
+//     wake the wait, so a producer or a resolution did not happen.
+//   - **No member has an event, and a result store is queued** (`queued stores` above zero, or a timer `resolving`):
+//     the event is made but not yet applied. The store waits for a window that may not close.
+//   - **A member has an event and is not in the ready queue:** it became ready by a path that did not signal its set.
+//   - **A member has an event and is queued:** the set holds the event, and the waiter did not wake to take it.
+//
+// #1486: TestForkWasip3PollMatchesWasmtime parked in waitable-set.wait with no wait-for timer pending, five times on
+// CI, and its report could not tell these apart. pendingHostWaits counts only timers not yet fired, so a timer that
+// fired and whose store was queued read as "0 pending". This is the instrument #1486 asks for, added before any
+// repair.
+//
+// NEUTER, run (2026-12-13, darwin/arm64, the guard at 2 s), once per reading. Each run's first line was #1486's own:
+// *"1 goroutine(s) parked in waitable-set.wait's select … with 0 wait-for/wait-until timer(s) pending"*. The
+// lines this adds told the three apart, each naming the wait-for timer's subtask in set 3:
+//   - with signalLocked's close dropped, the subtask reads `event true, queued true`;
+//   - with its append dropped, `event true, queued false`;
+//   - with hostWait.fire's resolve dropped, `event false`, with no waker pending.
+//
+// With the guard at 40 ms and no neuter, the run read parked with `timers 1`, a wait for its timer.
+func describeWaitState(b *strings.Builder, w *walker, path string) {
+	if h := w.async; h != nil {
+		h.mu.Lock()
+		fmt.Fprintf(b, "\n  instance %q: waker pending %t (timers %d, resolving %d, producer reads %d, socket %d, file %d, "+
+			"http %d, sync lowers %d); run slot held %t (depth %d, scheduler %t), in-host depth %d, queued stores %d",
+			path, h.hostWaitPendingLocked(), len(h.hostWaits), h.hostWaitsResolving, h.producerReads, h.sockPending,
+			h.filePending, h.httpPending, len(h.syncLowerCalls), h.runChain != nil, h.runDepth, h.schedHolds,
+			h.window.inHost, len(h.window.hostStores))
+		index := make(map[waitable]int)
+		for i := range h.entries {
+			if m, ok := handleWaitable(h, uint32(i)); ok {
+				index[m] = i
+			}
+		}
+		for i, e := range h.entries {
+			s, ok := e.(*waitableSet)
+			if !ok {
+				continue
+			}
+			fmt.Fprintf(b, "\n    set %d: %d waiting, %d ready-queue entr(ies), %d member(s)", i, s.waiting, len(s.ready),
+				len(s.members))
+			for _, m := range s.members {
+				at, held := index[m]
+				if !held {
+					at = -1 // a member the table no longer holds
+				}
+				fmt.Fprintf(b, "\n      %T %d%s: event %t, queued %t", m, at, endState(m), m.hasPendingEventLocked(),
+					slices.Contains(s.ready, m))
+			}
+		}
+		for i := range h.entries {
+			if m, ok := handleWaitable(h, uint32(i)); ok && m.currentSet() == nil && m.hasPendingEventLocked() {
+				fmt.Fprintf(b, "\n    %T %d%s: event true, joined to no set", m, i, endState(m))
+			}
+		}
+		h.mu.Unlock()
+	}
+	for i, c := range w.children {
+		describeWaitState(b, c, fmt.Sprintf("%s/%d", path, i))
+	}
+}
+
+// endState is a stream end's lifecycle state in parentheses, or nothing for a waitable that has none. The caller
+// holds asyncHandles.mu.
+func endState(m waitable) string {
+	if e, ok := m.(interface{ endStateName() string }); ok {
+		return " (" + e.endStateName() + ")"
+	}
+	return ""
+}
+
+// builtinTrace is the last forkP3TraceLen async built-in calls one instance's guest made, oldest first. #1486's place
+// report needs it beside the table's state, because on janus that state read "nothing in flight" and said nothing of
+// what the guest last asked for. A wait is recorded as it enters, so the one a hang is parked in is the last line.
+//
+// It is installed through builtinWrap around one InstantiateWithHost, so the walk wraps that instance's built-ins and
+// no other test's.
+//
+// **Run (2026-12-13, janus.local build task 374, go1.26.11):** eight `-race` copies on cores 0–3, 18 of 1600 hung.
+// All 18 traces end in p3poll's phase 5: stream.new for r3 and w3, then stdout's "read timed out: true" with no
+// stream.read before it, then w3's 4-byte write BLOCKED and a wait with no timer. The 5 ms deadline had elapsed before
+// the read was issued, and main's write to the unbuffered pipe has no other reader. That is #1486's cause, recorded
+// there, and the witness's repair is #1655.
+type builtinTrace struct {
+	mu   sync.Mutex
+	ring [forkP3TraceLen]string
+	n    int
+}
+
+const forkP3TraceLen = 48
+
+func (tr *builtinTrace) add(s string) {
+	tr.mu.Lock()
+	tr.ring[tr.n%forkP3TraceLen] = s
+	tr.n++
+	tr.mu.Unlock()
+}
+
+// lines returns the recorded calls, oldest first, each numbered by its place in the whole run.
+func (tr *builtinTrace) lines() []string {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	var out []string
+	for i := max(0, tr.n-forkP3TraceLen); i < tr.n; i++ {
+		out = append(out, fmt.Sprintf("%d %s", i, tr.ring[i%forkP3TraceLen]))
+	}
+	return out
+}
+
+// wrap is builtinWrap's shape. It records each call of fn with its arguments and results, and for waitable-set.wait
+// and .poll the event they stored. The arguments are formatted before the call, because a scoped built-in's are lent
+// from the calling stack (ADR 0144).
+func (tr *builtinTrace) wrap(op byte, fn interp.CanonFunc) interp.CanonFunc {
+	name := asyncBuiltinName(op)
+	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
+		a := make([]string, len(args))
+		for i, v := range args {
+			a[i] = strconv.FormatInt(int64(int32(v.Bits)), 10)
+		}
+		call := name + "(" + strings.Join(a, ", ") + ")"
+		var ptr uint64
+		if len(args) == 2 {
+			ptr = uint64(uint32(args[1].Bits))
+		}
+		if op == 0x20 {
+			tr.add("enter " + call)
+		}
+		res, err := fn(c, args)
+		var lb strings.Builder
+		lb.WriteString(call + " =")
+		for _, v := range res {
+			lb.WriteString(" " + strconv.FormatInt(int64(int32(v.Bits)), 10))
+		}
+		line := lb.String()
+		if err != nil {
+			line += " error: " + err.Error()
+		}
+		if (op == 0x20 || op == 0x21) && err == nil && len(args) == 2 {
+			if b, rerr := c.Read(ptr, 8); rerr == nil {
+				line += fmt.Sprintf(", event (%d, %d)", binary.LittleEndian.Uint32(b[0:4]), binary.LittleEndian.Uint32(b[4:8]))
+			}
+		}
+		tr.add(line)
+		return res, err
+	}
+}
+
+// asyncBuiltinName names an async built-in by its canon opcode, as asyncBuiltinFunc's cases do.
+func asyncBuiltinName(op byte) string {
+	if op >= 0x0e && op <= 0x14 {
+		return streamBuiltins[op-0x0e].name
+	}
+	if n, ok := asyncBuiltinNames[op]; ok {
+		return n
+	}
+	return fmt.Sprintf("async built-in 0x%02x", op)
+}
+
+var asyncBuiltinNames = map[byte]string{
+	0x05: "task.cancel", 0x06: "subtask.cancel", 0x09: "task.return", 0x0a: "context.get", 0x0b: "context.set",
+	0x0d: "subtask.drop", 0x15: "future.new", 0x16: "future.read", 0x17: "future.write", 0x18: "future.cancel-read",
+	0x19: "future.cancel-write", 0x1a: "future.drop-readable", 0x1b: "future.drop-writable", 0x1f: "waitable-set.new",
+	0x20: "waitable-set.wait", 0x21: "waitable-set.poll", 0x22: "waitable-set.drop", 0x23: "waitable.join",
 }
 
 // pendingHostWaits counts the wait-for and wait-until timers started and not yet fired, cancelled or stopped, in w's

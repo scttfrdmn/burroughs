@@ -607,6 +607,11 @@ func (w *walker) aliasStep(a Alias) error {
 // ErrLinkRefused reports an import or alias that names nothing the engine can supply.
 var ErrLinkRefused = errors.New("component: link refused")
 
+// builtinWrap, when set, wraps each async canon built-in a walk binds: a test seam for #1486, whose place report
+// prints a guest's last built-in calls. It is nil on every production path. It is read once per binding at walk time,
+// so a call pays nothing for it. A test sets it around one instantiation only, and resets it before any other walk.
+var builtinWrap func(op byte, fn interp.CanonFunc) interp.CanonFunc
+
 // resolverFor builds the interp resolver for a real core module: it maps the module's import
 // module-string through the instantiation args to the supplying core instance, and returns that
 // instance's export by reference. A canon-lowered func import is materialized as a HostExtern whose
@@ -677,6 +682,9 @@ func (w *walker) resolverFor(m *bin.Module, args []CoreInstantiateArg) interp.Im
 		if d.asyncBuiltin {
 			if fn, ok := w.asyncBuiltinFunc(d.asyncBuiltinOp, d.asyncBuiltinSlot, d.asyncBuiltinForm,
 				d.asyncBuiltinResult); ok {
+				if builtinWrap != nil {
+					fn = builtinWrap(d.asyncBuiltinOp, fn)
+				}
 				if !asyncBuiltinMayLeaveExempt(d.asyncBuiltinOp) {
 					fn = mayLeaveGuard(name, fn)
 				}
