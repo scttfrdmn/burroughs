@@ -108,6 +108,6 @@ An in-process runner would have to simulate each of those, and every simulation 
 - **The runner is an instrument,** charged to the WASI 0.3 interfaces it judges, and its PR states its `unsupported` delta as structural.
 - **The pin goes stale by design** (#42's posture): upstream additions arrive only when `rev` is bumped.
 - **What this record does not decide:**
-  - the component-model suite's lane (C1, ADR 0170);
+  - the component-model suite's lane (C1, #1603, which has its own design record);
   - any gate's position;
   - any CLI flag. A test that needs a flag the CLI lacks is mapped `refused:` or filed, and is never answered by adding a flag in the lane's PR.
