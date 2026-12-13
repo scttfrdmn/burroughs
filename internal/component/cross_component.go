@@ -205,6 +205,14 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	if herr != nil {
 		return refuseHandles(aft, herr)
 	}
+	// **Both async arms cross their arguments as the sync arm does** (#1644): `onStart`'s params are the
+	// caller's words, so each is lifted from the caller and lowered for the callee before the callee runs, by
+	// the plan flatNorm makes. A result needs nothing here: a sync callee's crosses through crossComponentValue's
+	// typed conversion, and an async callee's is lifted by its own `task.return`.
+	//
+	// NEUTER THIS by handing the callee `onStart()` unchanged in either arm, and that arm's row of
+	// TestAnAsyncCrossComponentLowerCrossesItsArgumentsAsTheModelDoes traps at the callee's `unreachable`.
+	norm := flatNormOf(callee.sig)
 	if !callee.async {
 		// **An async lower of a SYNC lift runs the callee inline** (#1050). `liftAsAsyncImpl` drives a callback
 		// lift's loop, and it read a sync callee's return value as a packed callback code: 42 decoded to
@@ -222,7 +230,10 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 		// reads 200.
 		return w.lowerExtern(aft, mayLeaveGuard("cross-component async lower of a sync lift",
 			asyncLowerFunc(func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
-				params := onStart()
+				params, nerr := norm.crossParams("an async cross-component argument", onStart())
+				if nerr != nil {
+					return nil, nerr
+				}
 				// Under the caller's blocked mark, as the sync arm runs its callee (ADR 0104's amendment).
 				res, cerr := callee.invokeWithCaller(w.callerChainContext(c), params, c)
 				if cerr != nil {
@@ -237,8 +248,8 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 			}, hasResult, w.async)), opts), true
 	}
 	return w.lowerExtern(aft, mayLeaveGuard("cross-component async lower",
-		asyncLowerFuncFor(func(st *subtask) asyncLowerImpl { return liftAsAsyncImpl(callee, st, w.async) }, hasResult,
-			w.async)), opts), true
+		asyncLowerFuncFor(func(st *subtask) asyncLowerImpl { return liftAsAsyncImpl(callee, st, w.async, norm) },
+			hasResult, w.async)), opts), true
 }
 
 // callerChainContext is the context a guest-to-guest call made inline carries to its callee: the calling
@@ -693,15 +704,21 @@ var answerInsideHandBack bool
 // the returned closure requests the child's lift-task cancellation through the child's own handle table.
 //
 // `st` is the parent's subtask for this call, given its `cancelTransfer`: after `onCancel`, the child task's
-// #726 hand-back, if the request armed one.
-func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles) asyncLowerImpl {
+// #726 hand-back, if the request armed one. `norm` is the call's argument plan (#1644), applied to `onStart`'s
+// params before the callee's task is made.
+func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm flatNorm) asyncLowerImpl {
 	return func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
 		// `onStart` lifts the caller's flat params and moves the subtask STARTING→STARTED. It must run
 		// **before** the goroutine, synchronously, because the model's `on_start` reads the caller's flat
 		// args (`CoreValueIter(flat_args)`, def:canon_lower:"CoreValueIter(flat_args)" and def:canon_lower.on_start) and those belong to the calling frame — reading
 		// them from another goroutine would be a race against the caller's own continuation, and the
 		// retptr is in the same argument list.
-		params := onStart()
+		//
+		// The words are then crossed as the model crosses them (#1644): see the async arms in bindCrossComponent.
+		params, nerr := norm.crossParams("an async cross-component argument", onStart())
+		if nerr != nil {
+			return nil, nerr
+		}
 
 		// **Register the child's task BEFORE returning, not on the goroutine** (grave #892). A composed
 		// parent calls its child and then promptly cancels; the parent's `subtask.cancel` reaches the
