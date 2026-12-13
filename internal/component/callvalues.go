@@ -76,6 +76,29 @@ func (in *Instantiated) CallValuesCtx(ctx context.Context, name string, args ...
 	return res, nil
 }
 
+// ExportParamTypes returns the codec types of a callable export's parameters, in order, so a caller can
+// build the arguments [Instantiated.CallValues] takes: a compound value is constructed against its type.
+// The component-model suite's lane is its caller (ADR 0172), whose arguments are written without types.
+// A parameter whose kind the codec does not model is refused, as the call itself would refuse it.
+func (in *Instantiated) ExportParamTypes(name string) ([]canon.Type, error) {
+	fn, err := in.resolveValueExport(name)
+	if err != nil {
+		return nil, err
+	}
+	if fn.sig == nil {
+		return nil, fmt.Errorf("%w: export %q has no resolved component signature", ErrUnsupportedForm, name)
+	}
+	out := make([]canon.Type, len(fn.sig.Params))
+	for i, p := range fn.sig.Params {
+		t, terr := canonTypeOf(p.Type)
+		if terr != nil {
+			return nil, fmt.Errorf("%w: export %q parameter %q: %w", ErrUnsupportedForm, name, p.Name, terr)
+		}
+		out[i] = t
+	}
+	return out, nil
+}
+
 // callValues is CallValuesCtx's body, outside the lockdown check.
 func (in *Instantiated) callValues(ctx context.Context, name string, args ...canon.Value) ([]canon.Value, error) {
 	fn, err := in.resolveValueExport(name)
