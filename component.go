@@ -162,15 +162,16 @@ func quotedFeatures() string {
 //	Stdout   nil DISCARDS here;           nil is os.Stdout for a WASIP1Config
 //	Stderr   nil DISCARDS here;           nil is os.Stderr for a WASIP1Config
 //	Args     same meaning, no default program name is substituted
+//	Env      the same KEY=VALUE entries, but each must contain "=": see below
 //	Features same meaning, same [Feature] names, same refusal of an unrecognized one
 //	Preopens the same [Preopen] values, granted through WASI 0.3's wasi:filesystem (ADR 0133); see below
 //
-// One field a [WASIP1Config] has and this does not:
-//
-//	Env       a component reads its environment through wasi:cli/environment, not modelled here
-//
-// It is an absence rather than a default: a component gets no environment through this type, and
-// nothing here grants one.
+// **Env** is the component's environment, which `wasi:cli/environment`'s `get-environment` returns at 0.2 and 0.3
+// (ADR 0170). Each entry is split at its first "=": "B=x=y" is the name B with the value "x=y", and "C=" is C with
+// an empty value. The pairs keep the slice's order, and duplicates are passed as given. The zero value grants no
+// environment. **An entry with no "=" is refused** by Run and LoadComponent, naming the entry. A [WASIP1Config]
+// hands its entries to preview 1's environ as bytes, but a component's environment is a list of (name, value)
+// pairs, and an entry with no "=" has no value to give.
 //
 // **Preopens** are the directories `wasi:filesystem/preopens@0.3`'s `get-directories` gives the component,
 // each under its Guest name, or under its Host path when Guest is empty. The zero value grants nothing: the
@@ -193,6 +194,7 @@ func quotedFeatures() string {
 // flag, which is a named divergence. It is independent of InheritNetwork and AllowNameLookup, as `-S http` is.
 type ComponentConfig struct {
 	Args   []string  // the component's argv, lowered by wasi:cli/environment.get-arguments
+	Env    []string  // "KEY=VALUE" entries, get-environment's pairs in order; defaults to none (see above)
 	Stdin  io.Reader // the component's stdin; nil means an empty stream (NOT os.Stdin — see above)
 	Stdout io.Writer // the component's stdout; nil discards (NOT os.Stdout — see above)
 	Stderr io.Writer // the component's stderr; nil discards (NOT os.Stderr — see above)
@@ -240,6 +242,30 @@ func (c ComponentConfig) checkMaxInstanceTasks() error {
 	return nil
 }
 
+// hostEnv splits the configuration's Env into the component host's pairs, each at its first "=" (ADR 0170), and
+// refuses an entry with no "=", naming it. The value is copied, so an embedder's later change to its slice does not
+// reach a running component. Both of a configuration's loads ask it, so one configuration is refused or accepted by
+// both alike.
+//
+// NEUTER, run: split with no refusal, taking an entry with no "=" as its name with an empty value, and
+// TestAComponentEnvEntryWithNoEqualsIsRefused's Run and LoadComponent rows both succeed.
+func (c ComponentConfig) hostEnv() ([]component.EnvVar, error) {
+	if len(c.Env) == 0 {
+		return nil, nil
+	}
+	out := make([]component.EnvVar, len(c.Env))
+	for i, e := range c.Env {
+		name, value, ok := strings.Cut(e, "=")
+		if !ok {
+			return nil, fmt.Errorf("burroughs: ComponentConfig.Env[%d] is %q: an entry is KEY=VALUE, and a "+
+				"component's environment is (name, value) pairs, so an entry with no \"=\" has no value to give",
+				i, e)
+		}
+		out[i] = component.EnvVar{Name: name, Value: value}
+	}
+	return out, nil
+}
+
 // hostPreopens maps the configuration's grants onto the component host's. The value is copied, so an
 // embedder's later change to its slice does not reach a running component.
 func (c ComponentConfig) hostPreopens() []component.Preopen {
@@ -274,6 +300,10 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 	if cerr := c.checkMaxInstanceTasks(); cerr != nil {
 		return 0, cerr
 	}
+	env, eerr := c.hostEnv()
+	if eerr != nil {
+		return 0, eerr
+	}
 	stdout, stderr := c.Stdout, c.Stderr
 	if stdout == nil {
 		stdout = io.Discard
@@ -283,6 +313,9 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 	}
 	h := component.NewHost(stdout, stderr, c.Stdin)
 	h.Args = c.Args
+	// NEUTER, run: drop this line, and TestComponentEnvReachesBothConfiguredPaths' Run granted row exits 1, granted
+	// nothing, where env-pairs.reading has 0.
+	h.Env = env
 	h.InheritNetwork = c.InheritNetwork
 	// NEUTER: drop this line, and TestAllowNameLookupReachesBothConfiguredPaths' Run row is denied.
 	h.AllowNameLookup = c.AllowNameLookup
@@ -418,6 +451,10 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 	if err := c.checkMaxInstanceTasks(); err != nil {
 		return nil, err
 	}
+	env, err := c.hostEnv()
+	if err != nil {
+		return nil, err
+	}
 	stdout, stderr := c.Stdout, c.Stderr
 	if stdout == nil {
 		stdout = io.Discard
@@ -434,6 +471,9 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 	host := func(stdin io.Reader) *component.Host {
 		h := component.NewHost(stdout, stderr, stdin)
 		h.Args = c.Args
+		// NEUTER, run: drop this line, and TestComponentEnvReachesBothConfiguredPaths' LoadComponent granted row reads
+		// env-check 1, granted nothing, where env-pairs.reading has 0.
+		h.Env = env
 		h.InheritNetwork = c.InheritNetwork
 		// NEUTER: drop this line, and TestAllowNameLookupReachesBothConfiguredPaths' LoadComponent row is denied.
 		h.AllowNameLookup = c.AllowNameLookup

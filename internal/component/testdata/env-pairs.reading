@@ -1,0 +1,15 @@
+# Committed wasmtime readings for env-pairs.wasm: wasi:cli/environment@0.3.2's get-environment (E1, #1621, ADR 0170).
+# Built:       wasm-tools parse env-pairs.wat -o env-pairs.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y -S p3=y [<env>] [--invoke 'env-check()'] env-pairs.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per line, each identical. Taken 2026-12-13.
+#
+# Each line is `<what> <env>: <wasmtime's reading>`, and the test reads them by that key. `granted` is
+# `--env A=1 --env B=x=y --env C=`, `none` is no --env, and `reordered` is `--env B=x=y --env A=1 --env C=`.
+# env-check's reading is its u32 result: 0 when the list is ("A","1"), ("B","x=y"), ("C",""), in that order, and
+# otherwise the first step that differed (env-pairs.wat). run's reading is the exit code.
+env-check granted: 0
+env-check none: 1
+env-check reordered: 2
+run granted: 0
+run none: 1

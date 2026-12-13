@@ -56,8 +56,10 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", serveDefaultAddr, "the address to listen on, HOST:PORT; a port of 0 listens on one the "+
 		"system chooses, and the address served is printed")
-	// The four grant flags are run's, parsed by run's own flag types, so their syntax, refusals and meaning are
-	// identical (ADR 0137).
+	// The grant flags are run's, parsed by run's own flag types, so their syntax, refusals and meaning are identical
+	// (ADR 0137). --env joined them with ADR 0170.
+	var envs envFlag
+	fs.Var(&envs, "env", "pass NAME[=VALUE] into the component's environment (repeatable), as for run")
 	var dirs preopenFlag
 	fs.Var(&dirs, "dir", "grant the component a READ-ONLY directory as HOST[:/GUEST], ONE colon (repeatable), "+
 		"as for run")
@@ -73,14 +75,14 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 	maxTasks := fs.Int("max-instance-tasks", 1, "the most requests one instance serves at once, each counted until "+
 		"its task exits; at least 1")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: burroughs serve [--addr HOST:PORT] [--dir HOST[:/GUEST]]... [--scratch HOST[:/GUEST]]... "+
-			"[--inherit-network] [--allow-ip-name-lookup] [--max-instance-tasks N] <file.wasm>")
+		fmt.Fprintln(stderr, "usage: burroughs serve [--addr HOST:PORT] [--env NAME[=VALUE]]... [--dir HOST[:/GUEST]]... "+
+			"[--scratch HOST[:/GUEST]]... [--inherit-network] [--allow-ip-name-lookup] [--max-instance-tasks N] <file.wasm>")
 		fmt.Fprintln(stderr, "\nServes a component's wasi:http/handler@0.3 export over HTTP, as wasmtime serve does: each "+
 			"request is a call of\nits handle, by default on an instance of its own. It prints \"Serving HTTP on "+
 			"http://ADDR/\" on stderr once it\nlistens, and serves until interrupted. wasi:cli/run is never called.")
 		fmt.Fprintln(stderr, "\nThe component may send outgoing HTTP (wasi:http/client), as under wasmtime serve, so serve "+
-			"takes no --allow-http.\n--dir, --scratch, --inherit-network and --allow-ip-name-lookup are run's, with the "+
-			"same syntax and meaning.")
+			"takes no --allow-http.\n--env, --dir, --scratch, --inherit-network and --allow-ip-name-lookup are run's, "+
+			"with the same syntax and meaning.")
 		fmt.Fprintln(stderr, "\nWith --max-instance-tasks above 1, a request joins an instance already serving only when "+
 			"every task in it is parked,\nand a task that fails retires its instance. Setting it asserts the component "+
 			"supports concurrent tasks:\na Rust guest on wit-bindgen 0.61.1's no-std wasip3 runtime panics on a second "+
@@ -112,7 +114,10 @@ func serve(stdout, stderr io.Writer, argv []string, stop <-chan os.Signal) error
 		return errUsage
 	}
 	c, err := serveLoad(burroughs.ComponentConfig{
-		Args:   []string{filepath.Base(file)},
+		Args: []string{filepath.Base(file)},
+		// NEUTER, run: drop this line, and TestServePassesEnvToTheComponent reads the configuration's Env as [] where
+		// --env asks [A=1 B=x=y C=].
+		Env:    envs.env(),
 		Stdout: stdout,
 		Stderr: stderr,
 		// NEUTER, run: drop this line, and TestServeAComponent's send row answers "send: err

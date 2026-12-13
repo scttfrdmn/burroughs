@@ -28,6 +28,23 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **`ComponentConfig.Env`: a component's environment, and `burroughs run --env` and `burroughs serve --env` to give
+  it** (E1, [#1621](https://github.com/scttfrdmn/burroughs/issues/1621), on Scott's *"Add Env"*;
+  [ADR 0170](docs/decisions/0170-a-components-environment-is-componentconfig-env-in-wasip1configs-key-value-shape-split-at-the-first-equals-and-burroughs-run-and-serve-reach-it-through-env.md)).
+  - **The field** is `[]string` of `KEY=VALUE` entries, `WASIP1Config.Env`'s shape. `wasi:cli/environment`'s
+    `get-environment` returns its pairs at 0.2 and 0.3, in the slice's order, each split at its first `=`. The zero
+    value gives no environment, as before.
+  - **An entry with no `=` is refused** by `Run` and `LoadComponent`, naming it. A component's environment is (name,
+    value) pairs, so such an entry has no value to give. This is where it differs from `WASIP1Config.Env`.
+  - **The oracle is wasmtime 49.0.3.** `env-pairs.wasm` checks for (`A`, `1`), (`B`, `x=y`), (`C`, `""`) in order.
+    Under `--env A=1 --env B=x=y --env C=` it reads 0 there and here, and with none it reads 1 at both. Each witness
+    has a neuter run.
+  - **The CLI.** `burroughs run --env` reaches a component, where it was refused (*"a component takes no --env"*),
+    and `burroughs serve` gains `--env`. Both use the `wasip1` grammar: `NAME=VALUE`, or a bare `NAME` taking this
+    environment's value.
+  - **The WASI 0.3 lane moves from 36 to 47 passes.** `cli-env` and 10 `http-client*` tests pass. `http-client-path-none`
+    now fails as wasmtime's own expectations say it does (WASI#949), and is remapped `upstream:`. The lane reads 47
+    pass, 8 mapped, 0 unmapped.
 - **The WASI 0.3 suite's lane: wasi-testsuite's `wasm32-wasip3` tests, run against the `burroughs` CLI and judged by
   upstream's own expectations** (W1 of the v0.21.0 plan, [#1602](https://github.com/scttfrdmn/burroughs/issues/1602);
   [ADR 0169](docs/decisions/0169-the-wasi-testsuite-wasip3-lane-drives-the-burroughs-cli-as-upstreams-adapters-drive-a-runtime-and-every-non-pass-is-a-named-refusal-or-a-filed-defect.md)).

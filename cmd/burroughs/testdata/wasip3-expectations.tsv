@@ -10,24 +10,14 @@
 # An unmapped failure fails the lane, and so does a row whose test passes: a stale map is red.
 # v3's closing condition 3 is met when only refused: and upstream: rows remain (#1617).
 
-# A component gets no environment: `run` refuses --env for one, and `serve` has no --env. The http-client tests
-# find the runner's server through HTTP_SERVER_*. ComponentConfig.Env is E1, on Scott's "Add Env".
-cli-env	fail	#1621
-http-client	fail	#1621
-http-client-chunked	fail	#1621
-http-client-headers	fail	#1621
-http-client-method	fail	#1621
-http-client-path	fail	#1621
-http-client-path-none	fail	#1621
-http-client-send-errors	fail	#1621
-http-client-sent	fail	#1621
-http-client-status	fail	#1621
-http-client-trailer-error	fail	#1621
-http-client-trailers	fail	#1621
-
 # Wasmtime is expected to fail it too (upstream's expectations/wasmtime/*.toml): an inbound request's scheme is
 # not always set. The guest panics here as there, "expected scheme to be set".
 http-service-uri	fail	upstream:https://github.com/WebAssembly/WASI/issues/788
+
+# Wasmtime is expected to fail it too: `path-with-query: none` is documented as an empty path and query, and sending
+# one answers HTTP-request-URI-invalid, here as there. It was #1621's until ADR 0170 gave serve --env, and the
+# environment was the first thing it lacked.
+http-client-path-none	fail	upstream:https://github.com/WebAssembly/WASI/issues/949
 
 # Wrong answers the pinned wasmtime 49.0.3 does not give: each is a defect, repaired in its own slice.
 filesystem-flags-and-type	fail	#1622

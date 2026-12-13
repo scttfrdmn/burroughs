@@ -41,6 +41,9 @@ func TestRunRoutesAComponentWhateverFlagsAreGiven(t *testing.T) {
 		// refused at flag parsing on Windows, before routing is reached (found on #1149's Windows run).
 		{"--dir", []string{"--dir", t.TempDir() + ":/g", p3hello}},
 		{"--scratch", []string{"--scratch", t.TempDir() + ":/g", p3hello}},
+		// `--env` is a component's environment since ADR 0170 (Scott's "Add Env" on #1621), and was refused here,
+		// "takes no --env", until E1. p3hello does not read its environment, and its run is unchanged.
+		{"--env", []string{"--env", "X=1", p3hello}},
 	} {
 		t.Run("routes_"+c.name, func(t *testing.T) {
 			code, out, errOut := run(c.argv...)
@@ -58,7 +61,6 @@ func TestRunRoutesAComponentWhateverFlagsAreGiven(t *testing.T) {
 		argv       []string
 	}{
 		{"a_function_name", "takes no function name", []string{p3hello, "run"}},
-		{"--env", "takes no --env", []string{"--env", "X=1", p3hello}},
 	} {
 		t.Run("refuses_"+c.name+"_by_name", func(t *testing.T) {
 			code, out, errOut := run(c.argv...)
