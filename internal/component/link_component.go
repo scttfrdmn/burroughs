@@ -336,7 +336,15 @@ func (f *compFunc) liftSpilledResult(flat []interp.Value, caller *interp.CanonCa
 		return canon.Value{}, fmt.Errorf("%w: a sync lift's %s result spills to memory, and the lift names no "+
 			"(memory) canonopt", ErrUnsupportedForm, valKindName(f.sig.Result.Kind))
 	}
-	v, err := canon.LoadVia(liftHeap{f, caller}, ct, int(uint32(flat[0].Bits)))
+	// **The pointer must be aligned to the result** (#1638): def:lift_flat_values traps where it is not, before
+	// it loads. LoadVia checks bounds and not alignment, so a callee returning a misaligned pointer was read.
+	// NEUTER THIS check, and the component-model lane's values/alignment.wast:27 returns, and no other row moves.
+	ptr := int(uint32(flat[0].Bits))
+	if a := canon.Alignment(ct); ptr%a != 0 {
+		return canon.Value{}, &interp.Trap{Reason: fmt.Sprintf("unaligned pointer: a sync lift's spilled %s result "+
+			"is at %d, which is not aligned to %d (def:lift_flat_values)", ct, ptr, a)}
+	}
+	v, err := canon.LoadVia(liftHeap{f, caller}, ct, ptr)
 	if err != nil {
 		return canon.Value{}, &interp.Trap{Reason: fmt.Sprintf("a sync lift's %s result: %v", ct, err)}
 	}
@@ -1005,6 +1013,9 @@ func (w *walker) funcStep(d Def) error {
 		lf := &compFunc{
 			core: w.coreSpace[SpaceCoreFunc][cn.FuncIdx], sig: w.liftSignature(cn),
 			threads: w.threads, h: w.async, res: w.hostRes, resAt: w.hostResourceAt,
+		}
+		if err := refuseStringEncoding(cn, lf.sig, fmt.Sprintf("core func %d", cn.FuncIdx)); err != nil {
+			return err
 		}
 		// The lift's memory and realloc (#902). Captured for every lift, used only by an argument that
 		// needs guest memory; a lift carrying neither canonopt leaves them zero and the lowering refuses
