@@ -1,3 +1,11 @@
+// The component-model lane links internal/component into this package's test binary, and a fuzz
+// build instruments every package it links: with the lane in, FuzzParseNodeProgress ran 300k
+// executions in 2.73 s against 1.52 s without, and CI's fuzz-smoke overran its 15 minutes (#1641).
+// The fuzz invocations build with burroughs_nocmlane, so a fuzz binary links only what its targets
+// reach. Every other build runs the lane.
+
+//go:build !burroughs_nocmlane
+
 package spec
 
 import (
