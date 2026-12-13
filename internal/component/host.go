@@ -486,7 +486,7 @@ type inputStream struct{ in *wasi.ReadStream }
 // Four types are WASI 0.2's, two are 0.3's terminals, and one is 0.3's TCP socket (ADR 0123). `descriptor` is
 // minted by 0.3's `get-directories` and `open-at` (ADR 0133). For 0.2 it is declared although nothing mints one:
 // 0.2's `get-directories` grants an empty list, and a guest's `[resource-drop]descriptor` must still name a host
-// type rather than fall back to dropNoop.
+// type rather than fall back to the unnamed-type drop (dropUnnamedFunc; a no-op before #1639).
 func (h *Host) resourceSource() hostResourceSource {
 	types := map[string]*hostResource{}
 	serve(types, wasiP2, "wasi:io/streams::output-stream", outputStreamResource)
@@ -497,14 +497,15 @@ func (h *Host) resourceSource() hostResourceSource {
 	// WASI 0.3's terminal types (ADR 0119), declared because the `get-terminal-*` getters in wasi() are
 	// served: each returns `option<own<…>>`, and checkHostResources refuses a served import whose own names no
 	// host resource (ADR 0118). So without these, every std guest that lowers the getters, p3async-hello
-	// first, is refused at instantiate. It also gives a guest's drop of one a host type rather than dropNoop.
+	// first, is refused at instantiate. It also gives a guest's drop of one a host type rather than the
+	// unnamed-type drop.
 	//
 	// NEUTER THIS (delete both lines), and TestGateAsyncGuestRunsToTheCommittedReading and
 	// TestP3SysMatchesWasmtime are refused at instantiate, naming get-terminal-stdin's terminal-input.
 	serve(types, wasiP3, "wasi:cli/terminal-input::terminal-input", terminalInputResource)
 	serve(types, wasiP3, "wasi:cli/terminal-output::terminal-output", terminalOutputResource)
 	// wasi:sockets' TCP socket (ADR 0123, hostsock.go) and UDP socket (ADR 0140, hostudp.go). UDP's was not declared
-	// until ADR 0140, and a guest's drop of one met dropNoop.
+	// until ADR 0140, and a guest's drop of one met the no-op drop then bound for unnamed types.
 	serve(types, wasiP3, "wasi:sockets/types::tcp-socket", tcpSocketResource)
 	serve(types, wasiP3, "wasi:sockets/types::udp-socket", udpSocketResource)
 

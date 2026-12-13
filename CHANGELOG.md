@@ -132,6 +132,20 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **`resource.drop` of a type the host does not implement traps on a handle index the instance's table does not
+  hold** ([#1639](https://github.com/scttfrdmn/burroughs/issues/1639), found by the component-model suite's lane, C2).
+  - **What went wrong.** A drop whose type operand names no host type was a no-op, which returned for every index.
+    That operand is a resource type the guest defines, or one the walk cannot resolve. `resources/handle-table.wast`
+    drops index 5, 0 and 0xffffffff of a guest-defined type, and a parent drops an index only its child's table holds.
+    The model traps on all four (def:canon_resource_drop), and they returned here.
+  - **The fix.** The drop traps, *"unknown handle index"*, on an index the table does not hold, which is the model's
+    answer whatever the operand names. A live index is left alone, as before. The table holds only host types'
+    handles, because `resource.new` and `resource.rep` still refuse by name. So a live index under an operand naming
+    no host type may be a host handle whose type the walk could not name, and trapping on it would break a guest that
+    runs today.
+  - **The lane moves to 742 pass, 280 fail, 439 unsupported, 386 blocked** (macOS arm64, the flaky row failing). All
+    four rows pass. With the trap removed, all four return again.
+
 - **A sync call from one component to another crosses its values as the Canonical ABI does: its words normalized,
   its pointers aligned, and a string encoding other than utf8 declined by name**
   ([#1638](https://github.com/scttfrdmn/burroughs/issues/1638), found by the component-model suite's lane, C2).
