@@ -477,6 +477,12 @@ func endState(m waitable) string {
 //
 // It is installed through builtinWrap around one InstantiateWithHost, so the walk wraps that instance's built-ins and
 // no other test's.
+//
+// **Run (2026-12-13, janus.local build task 374, go1.26.11):** eight `-race` copies on cores 0–3, 18 of 1600 hung.
+// All 18 traces end in p3poll's phase 5: stream.new for r3 and w3, then stdout's "read timed out: true" with no
+// stream.read before it, then w3's 4-byte write BLOCKED and a wait with no timer. The 5 ms deadline had elapsed before
+// the read was issued, and main's write to the unbuffered pipe has no other reader. That is #1486's cause, recorded
+// there, and the witness's repair is #1655.
 type builtinTrace struct {
 	mu   sync.Mutex
 	ring [forkP3TraceLen]string

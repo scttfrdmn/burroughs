@@ -142,7 +142,8 @@ cut only on Scott's separate word.
   - Milestone 4 is closed. Its open issues (#1559, #1563, #1592) stay open, off the milestone, with their triggers.
   - No gate flips. `v1.0.0` still waits for Scott's separate word (ADR 0004).
 
-- **The fork's poll witness, when its hang guard fires, now prints the instance's waitable sets and wakers**
+- **The fork's poll witness, when its hang guard fires, now prints the instance's waitable sets and wakers, and the
+  guest's last async built-in calls; with them #1486's cause is read, and it is the witness program's**
   ([#1486](https://github.com/scttfrdmn/burroughs/issues/1486), F1 of the v0.21.0 plan). Five CI runs reported
   `TestForkWasip3PollMatchesWasmtime` parked in `waitable-set.wait` *"with 0 wait-for/wait-until timer(s)
   pending"*, which could not tell a lost wake from an event never made.
@@ -150,13 +151,21 @@ cut only on Scott's separate word.
     - each set's waiters, its ready queue, and each member's state, with whether it holds an event and is queued;
     - a waitable that holds an event and is joined to no set;
     - every waker the park bound counts, including a fired timer still resolving, and the run slot's queued result
-      stores.
+      stores;
+    - the guest's last 48 async built-in calls, with their results and the events its waits and polls returned,
+      through `builtinWrap`, a walk-time seam that is nil on every production path.
   - **Neuter, run, once per reading:** each run reproduced #1486's old line exactly, and the new lines told the three
     apart:
     - the set's wake dropped reads `event true, queued true`;
     - the ready-queue append dropped reads `event true, queued false`;
     - the timer's resolution dropped reads `event false`, with no waker pending.
-  - The cause is not yet read. That needs an occurrence, and #1486 stays open for it.
+  - **Reproduced on janus `build`** under eight `-race` copies on four cores: 14 of 1600 hung, then 18 of 1600 with
+    the trace.
+  - **All 18 hangs end the same way, in p3poll's phase 5.**
+    - Its 5 ms read deadline had elapsed before `Read` was called, so Go returned the timeout without issuing a read.
+    - Main's next write to the unbuffered `GOOS=wasip3` pipe then waited for a reader that only main could be.
+    - The engine's BLOCKED is the reference's answer.
+  - The repair is the witness's, and it is [#1655](https://github.com/scttfrdmn/burroughs/issues/1655).
 
 ### Fixed
 
