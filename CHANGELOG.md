@@ -73,6 +73,20 @@ cut only on Scott's separate word.
       beside an `@0.3.2` run that returns ok) 64 times. The pinned wasmtime exits 0 on it.
     - With the map-order choice restored, it fails on its first run.
     - `TestRunVersionLessIsATotalOrder` pins the order.
+- **A UDP socket's buffer sizes read back as set on Linux, not doubled**
+  ([grave #1628](https://github.com/scttfrdmn/burroughs/issues/1628), found by the wasi-testsuite wasip3 lane's first
+  reading on CI's linux runners, W1 of the v0.21.0 plan, #1602).
+  - **What went wrong.** Linux doubles the value given to `setsockopt(SO_RCVBUF/SO_SNDBUF)` for its bookkeeping, and
+    `getsockopt` reports the doubled value. `get-receive-buffer-size` and `get-send-buffer-size` answered what
+    `getsockopt` reported, so a guest that set 65536 read back 131072. `sockets-udp-properties` asserts equality and
+    failed on linux amd64 and arm64. It passes on macOS, which does not double.
+  - **Why the tree's witness passed.** `TestUDPMatchesWasmtime`'s `rbuf` and `sbuf` rows assert a read-back of *at
+    least* the size set, which a doubled value satisfies.
+  - **The fix is the oracle's rule.** Wasmtime 49.0.3's `normalize_get_buffer_size` halves the value on Linux and
+    leaves it unchanged elsewhere. Both getters now do the same.
+    - `TestAUDPBufferSizeReadsBackAsSet` sets each buffer to 65536 before and after the bind, and asserts each
+      read-back is 65536.
+    - With the halving removed, all four reads are 131072 on linux/amd64.
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*
