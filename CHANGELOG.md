@@ -28,6 +28,16 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §6 R-2, pull never push, witnessed on the public path**
+  ([#1612](https://github.com/scttfrdmn/burroughs/issues/1612), X1b of the v0.21.0 plan). R-2 has held by
+  construction, with no witness.
+  - **`TestComponentEveryEntryIsACallOrACallbackAfterWaitOrYield`**: an async (callback) lift whose guest records
+    every entry into its code, and counts any callback it did not ask for. A flag set just before each WAIT or
+    YIELD return, and cleared by the next entry, is what marks an entry as asked for.
+  - Read through the guest's own exports, the run has three entries: the call, the callback with STREAM_READ after
+    WAIT, and the callback with NONE after YIELD. No violation is counted.
+  - **Neuter, run:** with one forged callback entry in the loop's EXIT arm, the guest counted one violation.
+
 - **Contract §6 R-4's per-instance isolation of handle tables, witnessed on the public path**
   ([#1613](https://github.com/scttfrdmn/burroughs/issues/1613), X1c of the v0.21.0 plan).
   - **`TestComponentAHandleMintedInOneInstanceTrapsInAnother`** loads, through `ComponentConfig.LoadComponent`, one
