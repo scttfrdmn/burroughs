@@ -28,6 +28,18 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §6 R-4's per-instance isolation of handle tables, witnessed on the public path**
+  ([#1613](https://github.com/scttfrdmn/burroughs/issues/1613), X1c of the v0.21.0 plan).
+  - **`TestComponentAHandleMintedInOneInstanceTrapsInAnother`** loads, through `ComponentConfig.LoadComponent`, one
+    component instantiated twice. Instance A mints a handle, and the test drops it in A to show the index is live.
+    Then it presents the same index to instance B, and B's drop traps, naming the index.
+  - **It covers one handle of each kind a guest holds:** a waitable set (R-5's per-instance object), a stream's
+    readable end, and a host resource. The resource is a preopen's descriptor, because a guest cannot yet mint a
+    resource of its own type (#1251).
+  - The component is written in component text and encoded by `text.EncodeComponent` (C1).
+  - **Neuter, run:** with a nested instance given its parent's tables, all three rows drop A's index in B instead
+    of trapping.
+
 - **The component-model suite's lane: every command of WebAssembly/component-model `test/` judged against the engine,
   with every fail mapped to a filed defect** (C2, [#1604](https://github.com/scttfrdmn/burroughs/issues/1604);
   [ADR 0172](docs/decisions/0172-the-component-model-suites-lane-runs-each-command-against-internal-component-at-the-default-gates-judges-answers-not-messages-and-maps-every-fail-to-a-filed-defect.md)).
