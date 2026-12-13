@@ -101,7 +101,8 @@ func (r *reader) name() (string, error) {
 	case 0x00, 0x01:
 		// plain name
 	case 0x02:
-		return "", fmt.Errorf("nameattributes 0x02 (with attributes) not handled this slice")
+		// A known form this reader does not model, so a decline by name rather than a malformedness (#1636).
+		return "", fmt.Errorf("%w: nameattributes 0x02 (with attributes) not handled this slice", ErrUnsupportedForm)
 	default:
 		return "", fmt.Errorf("nameattributes discriminant %#x is not 0x00/0x01/0x02", disc)
 	}
@@ -193,7 +194,7 @@ func (r *reader) valueBound() error {
 		_, err = r.u32()
 		return err
 	case 0x01:
-		return fmt.Errorf("valuebound 0x01 (inline valtype) not handled this slice")
+		return fmt.Errorf("%w: valuebound 0x01 (inline valtype) not handled this slice", ErrUnsupportedForm) // #1636
 	default:
 		return fmt.Errorf("valuebound discriminant %#x is not 0x00/0x01", disc)
 	}

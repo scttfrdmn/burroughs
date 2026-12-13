@@ -25,7 +25,11 @@ import (
 // # Stages that raise it
 //
 //   - Decode: the 🧵 shared-everything-threads built-ins (#957), through a threadBuiltinError whose
-//     Unwrap returns this sentinel.
+//     Unwrap returns this sentinel. And the type and name forms the reader does not model (#1636):
+//     reader.name, reader.valueBound, reader.typeDef, reader.instanceType, reader.instanceAlias and
+//     valTypeFromOpcode — a name with attributes, an inline value bound, a nested component type, an
+//     instance type's core type or non-type alias, and the fixed-length list, map and union valtypes.
+//     A byte that is none of Binary.md's forms stays a plain malformedness at each of those sites.
 //   - The instantiation walk: walker.step, coreInstanceStep, aliasExport, compExportRef, canonTypeOf —
 //     a core instance naming a module that is not there, an alias kind the component space does not
 //     carry, an unresolved value kind.
@@ -36,8 +40,9 @@ import (
 //     kind the codec does not carry, a string past a lowering limit.
 //
 // The list was derived by parsing this package's non-test files for every ErrUnsupportedForm identifier
-// and grouping by enclosing declaration: 49 sites in 23 declarations. It is not machine-checked, so a
-// fifth stage needs this comment amended.
+// and grouping by enclosing declaration. It is not machine-checked, so a new stage needs this comment
+// amended. It names stages and not sites: the site count it carried until #1636 (49 in 23 declarations)
+// had gone stale as sites were added within the stages, so it is no longer kept here.
 //
 // The Error() text says "unsupported instantiation form", which is narrower than the stages above. It is
 // kept because a caller may match on it.

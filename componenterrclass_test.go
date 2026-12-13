@@ -20,6 +20,14 @@ var gatedCoreModuleComponent = []byte{
 	0x01, 0x03, 0x01, 0x5f, 0x00, // type section: one struct type, no fields
 }
 
+// nestedComponentTypeComponent is a component whose only section is a type section declaring one empty
+// component type, `(type (component))` (#1636).
+var nestedComponentTypeComponent = []byte{
+	0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
+	0x07, 0x03, // type section, 3 bytes
+	0x01, 0x41, 0x00, // one type: a componenttype with no declarations
+}
+
 // TestEveryEntryPointClassifiesARefusalTheSameWay is the boundary's own witness: one refusal must
 // cross as one sentinel whichever door it came through.
 //
@@ -41,7 +49,8 @@ var gatedCoreModuleComponent = []byte{
 //
 // # Why a grid and not three cells
 //
-// It was nine cells, three refusals by three doors, until #1596 added a fourth refusal that no door classified.
+// It was nine cells, three refusals by three doors, until #1596 added a fourth refusal that no door classified,
+// and #1636 a fifth.
 // Three methods that agree today agree by coincidence unless the agreement is asserted per refusal.
 // The grid is every refusal against every entry point, so adding a fourth entry point or a fourth
 // refusal shows up as a missing row rather than as silence.
@@ -155,6 +164,20 @@ func TestEveryEntryPointClassifiesARefusalTheSameWay(t *testing.T) {
 			async:   "0",
 			want:    burroughs.ErrGated,
 			because: "gc: feature gate disabled",
+		},
+		// #1636: a type form in Binary.md that the reader does not model. It was refused with no sentinel, so
+		// every door let it cross unclassified and a valid component read as a malformed one. The component
+		// model suite's lane found 31 such rows. The row's form is the nested component type, the most common
+		// of them there. **When the reader models it, this row fails as "accepted the fixture"**, and its
+		// subject moves to a form still unmodeled (the map valtype, 0x63, say). **Neuter, run:** with the
+		// sentinel's `%w` made `%v` at the 0x41 arm (internal/component/types.go), all three doors fail
+		// `errors.Is(err, ErrUnsupported)`.
+		{
+			refusal: "a type form the reader does not model",
+			wasm:    nestedComponentTypeComponent,
+			async:   "0",
+			want:    burroughs.ErrUnsupported,
+			because: "nested component type (0x41) not modeled",
 		},
 	} {
 		t.Run(r.refusal, func(t *testing.T) {
