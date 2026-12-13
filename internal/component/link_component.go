@@ -1739,7 +1739,53 @@ func (w *walker) liftSignature(cn Canon) *FuncType {
 	if td.Func == nil {
 		return nil
 	}
-	return resolveFunc(td.Func, w.c.sectionTypeAt())
+	// Through the walker's lookup, not the component's alone (#1643): see typeAt.
+	return resolveFunc(td.Func, w.typeAt())
+}
+
+// typeAt is the walker's type-index-space lookup: the component's own (Component.typeOrdinal), and past it an
+// **outer type alias**, resolved in the enclosing walker's scope (#1643).
+//
+// The component alone cannot resolve an outer alias, because its parent's types are not in its stream. It is
+// decoded on its own (loadNested), so a type it names through one stayed a `VRef`. values/numerics.wast's `$C`
+// exports six flags types it reaches by implicit outer alias and lifts a func over each. Each parameter stayed a
+// reference, so a sync cross-component call could not plan its crossing (flatNorm) and passed the callee
+// undefined bits where the model drops them. The walker has the scope, `parent`, as coreModuleStep and the nested
+// step already use it for an outer alias of a module or a component.
+//
+// **The outer type is resolved in its own scope before it is returned**, because its references are ordinals
+// into the parent's space, and resolving them in this one would name whatever sits at the same ordinal here.
+// Only a value type is answered. Any other kind keeps the unresolved answer it had.
+//
+// NEUTER THIS by returning the component's lookup alone, and the component-model lane's
+// values/numerics.wast:302 fails again.
+func (w *walker) typeAt() typeAt {
+	own := w.c.sectionTypeAt()
+	return func(i uint32) (TypeDef, bool) {
+		if td, ok := own(i); ok {
+			return td, true
+		}
+		d, _, ok := w.c.spaceDef(SpaceType, i)
+		if !ok || d.Section != SectionAlias || d.Item >= len(w.c.Aliases) {
+			return TypeDef{}, false
+		}
+		a := w.c.Aliases[d.Item]
+		if a.Kind != AliasOuter || a.Sort != SortType {
+			return TypeDef{}, false
+		}
+		scope := w
+		for range a.Count {
+			if scope = scope.parent; scope == nil {
+				return TypeDef{}, false
+			}
+		}
+		at := scope.typeAt()
+		td, ok := at(a.Index)
+		if !ok || td.Kind != TDVal {
+			return TypeDef{}, false
+		}
+		return TypeDef{Kind: TDVal, Val: resolveVal(td.Val, at, nil)}, true
+	}
 }
 
 // CallRun invokes the component's `wasi:cli/run` export, whatever version it names

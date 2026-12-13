@@ -285,4 +285,3 @@ validation/resources:796	assert_invalid	fail	#1634
 validation/resources:803	assert_invalid	fail	#1634
 validation/version-suffix:61	assert_invalid	fail	#1634
 validation/version-suffix:64	assert_invalid	fail	#1634
-values/numerics:302	assert_return	fail	#1643

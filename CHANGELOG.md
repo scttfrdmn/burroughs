@@ -144,6 +144,33 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A sync cross-component call crosses a type its callee names through an outer type alias, as it crosses any
+  other** ([#1643](https://github.com/scttfrdmn/burroughs/issues/1643), found by the component-model suite's lane,
+  C2).
+  - **What went wrong.** `values/numerics.wast`'s `$C` exports six flags types it reaches by outer alias, and lifts a
+    func over each. The reader follows a type export to its definition, and that definition was the alias. A
+    component's own type lookup cannot resolve an outer alias, because its parent's types are not in its stream. So
+    each parameter stayed an unresolved reference, #1638's crossing could not plan it, and the callee received the
+    flags' undefined bits, which the model drops.
+  - **The fix.** A walker resolves its signatures through its own lookup, which answers an outer type alias from the
+    enclosing walker's scope. The outer type is resolved in that scope before it is returned. Only a value type is
+    answered.
+  - **The lane moves to 743 pass, 279 fail, 439 unsupported, 386 blocked** (macOS arm64, the flaky row failing).
+    `values/numerics.wast:302` passes, and nothing else moves. With the component's lookup alone, it fails again.
+
+- **An async call from one component to another crosses its arguments as the sync call does since #1638**
+  ([#1644](https://github.com/scttfrdmn/burroughs/issues/1644), found by reading while repairing #1638).
+  - **What went wrong.** Both async arms handed the callee the caller's words exactly as they arrived. This covered
+    an async lower of a sync lift and an async lower of an async (callback) lift. So a `u8` argument of `0xff00`
+    reached the callee as `0xff00`, where the model delivers `0`. A bool reached it as the caller's nonzero word.
+  - **The fix.** Both arms cross their arguments through the plan the sync arm makes (`flatNorm`). A result needed
+    nothing: a sync callee's crosses through a typed conversion, and an async callee's is lifted by its own
+    `task.return`.
+  - **Witness.** `TestAnAsyncCrossComponentLowerCrossesItsArgumentsAsTheModelDoes` runs an async twin of
+    `values/numerics.wast`'s first component, written in component text through `text.EncodeComponent`, once per
+    arm. With either arm's crossing removed, that arm's row traps at the callee's `unreachable`. No row of the
+    component-model lane reaches either arm, so the lane's board does not move.
+
 - **`resource.drop` of a type the host does not implement traps on a handle index the instance's table does not
   hold** ([#1639](https://github.com/scttfrdmn/burroughs/issues/1639), found by the component-model suite's lane, C2).
   - **What went wrong.** A drop whose type operand names no host type was a no-op, which returned for every index.
