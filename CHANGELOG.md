@@ -127,6 +127,19 @@ cut only on Scott's separate word.
   - **The first reading on Windows** (`windows.yml`, not a gate) found `filesystem-rename` answering `other` where
     wasmtime passes. That is #1631, mapped by a Windows-scoped row.
 
+- **Contract §6 R-1's shutdown clause, witnessed on the default path, and its cross-agent wake recorded vacuous
+  there** ([#1611](https://github.com/scttfrdmn/burroughs/issues/1611), X1a of the v0.21.0 plan).
+  - **`TestComponentCloseEndsACallBlockedInAWaitableSetWait`**: a call parked in `waitable-set.wait` on an empty set
+    is ended by `Component.Close`, within Close's bound, and no engine goroutine survives.
+    - The wait is not cancellable (`def:canon_waitable_set_wait`), so Close's cancellation request cannot end it.
+      Close reaches its bound with `ErrCloseIncomplete`, and its teardown ends the call.
+    - **Neuter, run:** with the wait's context and abort arms dropped, Close took 10.2 s, and the call had not
+      returned 10 s after it.
+  - **The cross-agent wake is vacuous on the default path.** Its subject is another §2 T-1 agent of the same
+    instance. With `gate:cm-shared-memory` off, the spawn door is refused at its lower, so no component starts one,
+    and a cm-threads Thread is not one. The reason is recorded at the witness. With the gate on, the wake and the
+    cross-agent shutdown already have public witnesses.
+
 ### Changed
 
 - **The phase line moves from v2 to v3, component model and WASI 0.3**
