@@ -66,7 +66,7 @@ An in-process runner would have to simulate each of those, and every simulation 
 
 2. **The runner.** It lives in `cmd/burroughs`, beside the CLI it drives.
    - **Self-exec.** `TestMain` re-executes the test binary as `burroughs` when an environment marker is set, so each test's subprocess is this build.
-   - **Operations.** Each upstream operation has one Go function, and its comment names the Python function by symbol, never by line (`TestCaseRunner.do_run`, `do_read`, `do_write`, `do_wait`, `do_connect`, `do_send`, `do_recv`, `do_request`, `do_kill`, `do_cleanup`).
+   - **Operations.** Each upstream operation has one Go function, and its comment names the Python function by symbol, never by line (the runner class's `do_run`, `do_read`, `do_write`, `do_wait`, `do_connect`, `do_send`, `do_recv`, `do_request`, `do_kill`, `do_cleanup`).
    - **Endpoint servers.** `_EndpointServer` and `_EndpointRequestHandler`'s echo and chunked replies are reproduced on `net/http`.
    - **Legacy keys.** They are desugared exactly as `Config.from_file` does.
    - **The adapter.** `compute_argv` is reproduced from `adapters/wasmtime.py`, flag for flag:
@@ -83,7 +83,7 @@ An in-process runner would have to simulate each of those, and every simulation 
    - **Not passed.** No other flag is passed. A guest that needs a grant upstream's adapter does not give it fails here as it would there.
 
 3. **The verdict is upstream's.**
-   - **Pass.** A test passes when every operation's expectation holds, judged as `TestCaseRunner` judges it. Our own expectation of what the guest should do plays no part.
+   - **Pass.** A test passes when every operation's expectation holds, judged as upstream's runner judges it. Our own expectation of what the guest should do plays no part.
    - **The map.** `cmd/burroughs/testdata/wasip3-expectations.tsv` lists each test expected to fail, one per line: the test name, `fail`, and a reason. The reason is exactly one of:
      - `refused:<name>`: a refusal the CLI states by name. Examples: an interface Burroughs does not serve, such as timezone, or a feature refused under #1370 ruling 2.
      - `#NNNN`: a filed defect.

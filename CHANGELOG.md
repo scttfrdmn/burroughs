@@ -26,6 +26,32 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+
+- **The WASI 0.3 suite's lane: wasi-testsuite's `wasm32-wasip3` tests, run against the `burroughs` CLI and judged by
+  upstream's own expectations** (W1 of the v0.21.0 plan, [#1602](https://github.com/scttfrdmn/burroughs/issues/1602);
+  [ADR 0169](docs/decisions/0169-the-wasi-testsuite-wasip3-lane-drives-the-burroughs-cli-as-upstreams-adapters-drive-a-runtime-and-every-non-pass-is-a-named-refusal-or-a-filed-defect.md)).
+  - **The corpus.** `make wasi-tests` fetches WebAssembly/wasi-testsuite's `prod/testsuite-base` at de056c60 (55 tests,
+    prebuilt) into a gitignored path. It uses a sparse partial checkout of the one directory, and asserts the rev and
+    the exact count. Every unit-test job in CI fetches it.
+  - **The runner** (`cmd/burroughs/wasip3*_test.go`) is a transcription of upstream's Python runner, operation for
+    operation:
+    - run, read, write, wait, connect, send, recv, request and kill, plus its endpoint servers;
+    - a Go `compute_argv` mapping wasmtime's adapter flags onto `burroughs run` and `burroughs serve`;
+    - the test binary re-executes itself as the CLI, so `-race` reaches the engine under test.
+  - **The map.** `cmd/burroughs/testdata/wasip3-expectations.tsv` gives each expected failure exactly one reason: a
+    refusal named by the CLI, a filed defect, or an upstream issue. An unmapped failure fails the lane, and so does a
+    mapped test that passes.
+  - **The board: 36 pass and 19 mapped failures, with 0 unmapped, read on macOS arm64, with and without `-race`.** The
+    19 are:
+    - 12 that need a component's environment: `cli-env` and the 11 `http-client*` tests. These are #1621, on Scott's
+      *"Add Env"*;
+    - `http-service-uri`, which wasmtime fails too (WASI#788);
+    - 6 wrong answers the pinned wasmtime 49.0.3 does not give, across five defects, #1622 to #1626. Each is repaired
+      in its own slice.
+  - **The first reading was 5 pass, and the difference was one engine defect,** grave #1618, repaired in #1619 ahead
+    of the lane.
+
 ### Changed
 
 - **The phase line moves from v2 to v3, component model and WASI 0.3**

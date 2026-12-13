@@ -107,7 +107,9 @@ it does not show.
 *Written against `v0.20.0`.*
 
 - **The component-model phase**, v3, since 2026-12-11 (decision 0168). Its artifacts were built ahead of the phase
-  line, and they are the WASI 0.3 bullets below. Its closing conditions are not yet set.
+  line, and they are the WASI 0.3 bullets below. Its closing conditions are proposed on the v0.21.0 plan (#1617): the
+  upstream component-model and WASI 0.3 suites read with every non-pass mapped, and contract §6 witnessed publicly.
+  The WASI 0.3 suite's lane runs the `burroughs` CLI against wasi-testsuite's wasip3 tests (decision 0169).
 - **v2, stack switching, closed with `v0.20.0`.** Its engine half is built, behind
   `gate:stack-switching`, which is off by default. Behind it, the stack-switching proposal decodes, validates and runs,
   and its own suite is green on its lane. Since v0.20.0, a `wasip1` guest reaches it by naming one capability,

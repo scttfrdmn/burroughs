@@ -38,8 +38,14 @@ condition of v2's plan ([#1570](https://github.com/scttfrdmn/burroughs/issues/15
 [#1598](https://github.com/scttfrdmn/burroughs/issues/1598) counts §7 S-3 as held by the engine-maintained map
 ([0168](docs/decisions/0168-the-project-is-in-the-component-model-phase-on-scotts-word-after-v0-20-0-discharged-v2s-closing-conditions-and-adr-0161-is-superseded.md),
 superseding 0161). **v3's artifacts already exist**, built ahead of the phase line by decision doc (below).
-**What v3 lacks is its closing conditions.** They need a plan on milestone 5 (`v3 component model + WASI 0.3`) that
-reads contract §6 against main, and no such plan exists yet. v2's carried limits are filed issues with their triggers:
+**v3's closing conditions are proposed on the v0.21.0 plan** ([#1617](https://github.com/scttfrdmn/burroughs/issues/1617),
+milestone 20, approved by Scott in plan mode on 2026-12-12). His answer on its end point was *"Read and mapped"*: each §6
+clause is witnessed on a public path or recorded vacuous with its reason. The upstream component-model suite and
+wasi-testsuite's wasip3 tests run on lanes, with every non-pass mapped to a named refusal or a filed defect and zero
+wrong answers in the default-on gates. §10.2 is resolved. Its work rows are on milestone 5 (`v3 component model + WASI
+0.3`). The first lane is wasi-testsuite's (W1, [#1602](https://github.com/scttfrdmn/burroughs/issues/1602),
+[0169](docs/decisions/0169-the-wasi-testsuite-wasip3-lane-drives-the-burroughs-cli-as-upstreams-adapters-drive-a-runtime-and-every-non-pass-is-a-named-refusal-or-a-filed-defect.md)).
+This sentence said *no such plan exists yet* until #1617. v2's carried limits are filed issues with their triggers:
 #1559 and #1563 for the walk, and #1592 for the component path's refusal of `FeatureStackSwitching`. Milestone 4 is
 closed. No gate flipped with the move.
 Do not reach ahead of the phase without a decision doc approving

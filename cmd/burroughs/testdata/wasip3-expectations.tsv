@@ -1,0 +1,36 @@
+# The wasi-testsuite wasip3 lane's map (ADR 0169): each test expected to fail, and why.
+#
+# One row per test: <test>, a tab, `fail`, a tab, and exactly one reason:
+#   refused:<name>   a refusal the CLI states by name (an interface not served, a feature refused)
+#   #<issue>         a filed defect, repaired in its own slice
+#   upstream:<url>   a failure upstream's own expectations record for wasmtime, citing that issue
+#
+# An unmapped failure fails the lane, and so does a row whose test passes: a stale map is red.
+# v3's closing condition 3 is met when only refused: and upstream: rows remain (#1617).
+
+# A component gets no environment: `run` refuses --env for one, and `serve` has no --env. The http-client tests
+# find the runner's server through HTTP_SERVER_*. ComponentConfig.Env is E1, on Scott's "Add Env".
+cli-env	fail	#1621
+http-client	fail	#1621
+http-client-chunked	fail	#1621
+http-client-headers	fail	#1621
+http-client-method	fail	#1621
+http-client-path	fail	#1621
+http-client-path-none	fail	#1621
+http-client-send-errors	fail	#1621
+http-client-sent	fail	#1621
+http-client-status	fail	#1621
+http-client-trailer-error	fail	#1621
+http-client-trailers	fail	#1621
+
+# Wasmtime is expected to fail it too (upstream's expectations/wasmtime/*.toml): an inbound request's scheme is
+# not always set. The guest panics here as there, "expected scheme to be set".
+http-service-uri	fail	upstream:https://github.com/WebAssembly/WASI/issues/788
+
+# Wrong answers the pinned wasmtime 49.0.3 does not give: each is a defect, repaired in its own slice.
+filesystem-flags-and-type	fail	#1622
+http-request	fail	#1623
+sockets-tcp-connect	fail	#1624
+sockets-tcp-listen	fail	#1625
+sockets-tcp-properties	fail	#1625
+sockets-tcp-receive	fail	#1626

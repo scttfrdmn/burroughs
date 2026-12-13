@@ -61,7 +61,7 @@ SHELL := /bin/bash -o pipefail
 # anything globally.
 TOOL = $(GO) tool -modfile=tools/go.mod
 
-.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test ratio cite close spec-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
+.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test ratio cite close spec-tests wasi-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
 
 # The default gate. `check` is what must be green before a report — it is the
 # local mirror of CI, so a surprise in CI means a bug in this line, not a bug in
@@ -270,7 +270,7 @@ ci:
 	exit $$rc
 
 ci-gates:
-	@$(MAKE) --no-print-directory spec-tests spec-ref threads-ref stack-switching-ref
+	@$(MAKE) --no-print-directory spec-tests spec-ref threads-ref stack-switching-ref wasi-tests
 	@failed=""; \
 	for g in $(CI_GATES); do \
 		[ -n "$$failed" ] && continue; \
@@ -1128,6 +1128,12 @@ tidy:
 
 spec-tests:
 	./scripts/fetch-spec-tests.sh
+
+# The upstream WASI 0.3 suite: wasi-testsuite's wasm32-wasip3 tests at a pinned commit, the oracle
+# cmd/burroughs's wasip3 lane drives the CLI against (ADR 0169). Its own target and its own `rev=`
+# for threads-ref's reason: the pins are independently dated.
+wasi-tests:
+	./scripts/fetch-wasi-tests.sh
 
 # The reference interpreter — the authority for accept-direction facts the suite
 # cannot falsify (decision 0007). Not needed to build or to run the board; needed to
