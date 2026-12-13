@@ -380,7 +380,86 @@ func forkP3Place(stacks string, w *walker) string {
 		}
 	}
 	b.WriteString("\n" + agentsPlace(stacks))
+	b.WriteString("\nthe instance's waitable sets and wakers:")
+	describeWaitState(&b, w, "")
 	return b.String()
+}
+
+// describeWaitState writes, for w's table and every nested one's, what #1486's two readings turn on: whether the
+// event the parked wait needs exists, and if it does, where it is. Per instance it writes the wakers
+// hostWaitPendingLocked counts, the run slot and its in-host window, and per waitable set its waiters, its ready
+// queue and each member's state. A waitable that has an event and is joined to no set is listed too.
+//
+// Read in one critical section, so the line is one state of the table. The readings it tells apart:
+//   - **No member has an event, and no waker is pending:** the event was never made. Nothing the host holds can
+//     wake the wait, so a producer or a resolution did not happen.
+//   - **No member has an event, and a result store is queued** (`queued stores` above zero, or a timer `resolving`):
+//     the event is made but not yet applied. The store waits for a window that may not close.
+//   - **A member has an event and is not in the ready queue:** it became ready by a path that did not signal its set.
+//   - **A member has an event and is queued:** the set holds the event, and the waiter did not wake to take it.
+//
+// #1486: TestForkWasip3PollMatchesWasmtime parked in waitable-set.wait with no wait-for timer pending, five times on
+// CI, and its report could not tell these apart. pendingHostWaits counts only timers not yet fired, so a timer that
+// fired and whose store was queued read as "0 pending". This is the instrument #1486 asks for, added before any
+// repair.
+//
+// NEUTER, run (2026-12-13, darwin/arm64, the guard at 2 s), once per reading. Each run's first line was #1486's own:
+// *"1 goroutine(s) parked in waitable-set.wait's select … with 0 wait-for/wait-until timer(s) pending"*. The
+// lines this adds told the three apart, each naming the wait-for timer's subtask in set 3:
+//   - with signalLocked's close dropped, the subtask reads `event true, queued true`;
+//   - with its append dropped, `event true, queued false`;
+//   - with hostWait.fire's resolve dropped, `event false`, with no waker pending.
+//
+// With the guard at 40 ms and no neuter, the run read parked with `timers 1`, a wait for its timer.
+func describeWaitState(b *strings.Builder, w *walker, path string) {
+	if h := w.async; h != nil {
+		h.mu.Lock()
+		fmt.Fprintf(b, "\n  instance %q: waker pending %t (timers %d, resolving %d, producer reads %d, socket %d, file %d, "+
+			"http %d, sync lowers %d); run slot held %t (depth %d, scheduler %t), in-host depth %d, queued stores %d",
+			path, h.hostWaitPendingLocked(), len(h.hostWaits), h.hostWaitsResolving, h.producerReads, h.sockPending,
+			h.filePending, h.httpPending, len(h.syncLowerCalls), h.runChain != nil, h.runDepth, h.schedHolds,
+			h.window.inHost, len(h.window.hostStores))
+		index := make(map[waitable]int)
+		for i := range h.entries {
+			if m, ok := handleWaitable(h, uint32(i)); ok {
+				index[m] = i
+			}
+		}
+		for i, e := range h.entries {
+			s, ok := e.(*waitableSet)
+			if !ok {
+				continue
+			}
+			fmt.Fprintf(b, "\n    set %d: %d waiting, %d ready-queue entr(ies), %d member(s)", i, s.waiting, len(s.ready),
+				len(s.members))
+			for _, m := range s.members {
+				at, held := index[m]
+				if !held {
+					at = -1 // a member the table no longer holds
+				}
+				fmt.Fprintf(b, "\n      %T %d%s: event %t, queued %t", m, at, endState(m), m.hasPendingEventLocked(),
+					slices.Contains(s.ready, m))
+			}
+		}
+		for i := range h.entries {
+			if m, ok := handleWaitable(h, uint32(i)); ok && m.currentSet() == nil && m.hasPendingEventLocked() {
+				fmt.Fprintf(b, "\n    %T %d%s: event true, joined to no set", m, i, endState(m))
+			}
+		}
+		h.mu.Unlock()
+	}
+	for i, c := range w.children {
+		describeWaitState(b, c, fmt.Sprintf("%s/%d", path, i))
+	}
+}
+
+// endState is a stream end's lifecycle state in parentheses, or nothing for a waitable that has none. The caller
+// holds asyncHandles.mu.
+func endState(m waitable) string {
+	if e, ok := m.(interface{ endStateName() string }); ok {
+		return " (" + e.endStateName() + ")"
+	}
+	return ""
 }
 
 // pendingHostWaits counts the wait-for and wait-until timers started and not yet fired, cancelled or stopped, in w's
