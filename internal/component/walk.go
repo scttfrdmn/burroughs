@@ -377,7 +377,7 @@ func (w *walker) step(d Def) error {
 					// would marshal one. An *unimplemented* lower is untouched: it refuses at call through
 					// the stub (`filesystem-error-code`, result `option`, stays exactly as it is, so the
 					// guests keep instantiating). `tuple`/`f32`/`f64` are modeled and refuse at marshal, not
-					// here (so `get-environment`'s empty `list<tuple>` is not refused).
+					// here (so `get-environment`'s `list<tuple>` is not refused).
 					// Through lookupHost, so a cross-track import (ADR 0115) counts as unimplemented here: it
 					// binds a refusal at call, and would never marshal the signature this checks.
 					_, implemented, _ := lookupHost(w.wasiHost, cf.stubName)

@@ -20,7 +20,7 @@ import (
 // **call** through the stub (TestStubHostRefusesByName, unchanged); an *exported* function refuses at
 // **Call**. `tuple`, `record`, `result`, `variant`, `option`, `flags`, `enum`, and every
 // scalar/string/handle are modeled and pass — a modeled container is scanned into, so
-// `list<tuple<string,string>>` (get-environment's empty result) is clean while `tuple<error-context>` is
+// `list<tuple<string,string>>` (get-environment's result) is clean while `tuple<error-context>` is
 // not.
 //
 // **The specimens moved from `record` and `option` to `error-context` with ADR 0116**, which made those

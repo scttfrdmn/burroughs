@@ -88,10 +88,13 @@ func (g guestHeap) CheckRange(ptr, n int) error {
 // instances without one's handle meaning anything in another's. Exited/ExitCode record a guest `exit` or
 // `exit-with-code` call.
 type Host struct {
-	Stdout   io.Writer
-	Stderr   io.Writer
-	Stdin    io.Reader
-	Args     []string // the guest's argv, lowered by get-arguments
+	Stdout io.Writer
+	Stderr io.Writer
+	Stdin  io.Reader
+	Args   []string // the guest's argv, lowered by get-arguments
+	// Env is the guest's environment, lowered by get-environment as its (name, value) pairs in order (ADR 0170). Nil,
+	// the zero value, is an empty environment. Each is one name and its value, split by the caller.
+	Env      []EnvVar
 	Exited   bool
 	ExitCode int32
 	// InheritNetwork grants wasi:sockets TCP and UDP any address (ADR 0123; ADR 0140, by Scott's ruling on #1376),
@@ -595,12 +598,12 @@ func (h *Host) wasi() map[string]interp.CanonFunc {
 	// 0.3 fixtures (p3async-hello, p3async-cancel) were relying on when the version was stripped.
 	serve(m, wasiP2P3, "wasi:cli/exit::exit", h.exit)
 
-	// get-arguments lowers the host's argv as a non-empty list<string>; get-environment/get-directories
-	// grant nothing, so each lowers an empty list of its element type — through the codec, so the
-	// backing realloc's alignment is the element's, not a hand-hardcoded 4.
+	// get-arguments lowers the host's argv as a non-empty list<string>, and get-environment the host's Env as a
+	// list<tuple<string, string>> (ADR 0170), which is empty when none is granted. 0.2's get-directories grants
+	// nothing, so it lowers an empty list of its element type — through the codec, so the backing realloc's
+	// alignment is the element's, not a hand-hardcoded 4.
 	serve(m, wasiP2P3, "wasi:cli/environment::get-arguments", h.getArguments)
-	serve(m, wasiP2P3, "wasi:cli/environment::get-environment", h.emptyListOf(
-		canon.TupleType(canon.Type{Kind: canon.KindString}, canon.Type{Kind: canon.KindString})))
+	serve(m, wasiP2P3, "wasi:cli/environment::get-environment", h.getEnvironment)
 	// The element names the host's descriptor type; it named RT 0, which was `errorRT` too (ADR 0117).
 	//
 	// **0.2 only since ADR 0133.** It was served for 0.3 here as well (ADR 0123), as an empty list, because
@@ -859,6 +862,36 @@ func (h *Host) getArguments(c *interp.CanonCaller, args []interp.Value) ([]inter
 	return nil, canon.StoreVia(guestHeap{c}, v, int(uint32(args[0].Bits)))
 }
 
+// EnvVar is one entry of a component's environment: a name and its value (ADR 0170).
+type EnvVar struct{ Name, Value string }
+
+// getEnvironment marshals get-environment: `func() -> list<tuple<string, string>>`, flattened to (ret). It lowers the
+// host's Env in its order through the codec's list and string framing, as get-arguments does. With no Env the list is
+// empty, which is what 0119 served before ADR 0170, and the model's realloc for a zero-length list is still made.
+//
+// NEUTER, run: lower an empty list whatever Env holds, and TestComponentEnvReachesBothConfiguredPaths' granted rows read
+// env-check 1 (no pairs) where env-pairs.reading has 0, and Run exits 1.
+func (h *Host) getEnvironment(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("component: get-environment: got %d core args, want 1 (ret)", len(args))
+	}
+	str := canon.Type{Kind: canon.KindString}
+	pairType := canon.TupleType(str, str) // a tuple is a record whose fields are "0" and "1"
+	elems := make([]canon.Value, len(h.Env))
+	for i, e := range h.Env {
+		pair, err := canon.Record(pairType, map[string]canon.Value{"0": canon.Str(e.Name), "1": canon.Str(e.Value)})
+		if err != nil {
+			return nil, fmt.Errorf("component: get-environment: %w", err)
+		}
+		elems[i] = pair
+	}
+	v, err := canon.List(pairType, elems...)
+	if err != nil {
+		return nil, fmt.Errorf("component: get-environment: %w", err)
+	}
+	return nil, canon.StoreVia(guestHeap{c}, v, int(uint32(args[0].Bits)))
+}
+
 // blockingRead marshals input-stream.blocking-read: (self: borrow<input-stream>, len: u64) ->
 // result<list<u8>, stream-error>, flattened to (self, len, ret). It reads up to `len` bytes from the
 // stream `self` names, the host stdin, **through the blocking excursion** (§5 H-1/H-3,
@@ -945,8 +978,8 @@ func (h *Host) errorToDebugString(_ *hostResources, c *interp.CanonCaller, self 
 	return nil, canon.StoreString(guestHeap{c}, self.Error(), int(uint32(args[0].Bits)))
 }
 
-// emptyListOf marshals a `() -> list<elem>` import this host grants nothing (get-environment,
-// get-directories): its sole core argument is the return pointer, and it lowers an *empty* list of the
+// emptyListOf marshals a `() -> list<elem>` import this host grants nothing (0.2's get-directories; it was
+// get-environment's too until ADR 0170): its sole core argument is the return pointer, and it lowers an *empty* list of the
 // given element type through the codec (`canon.StoreVia`/`StoreList`). The model allocates even for a
 // zero-length list — `store_list` calls `realloc(0, 0, elem_align, 0)` and stores the returned pointer
 // (definitions.py) — so the header is (realloc(...), 0), not (0, 0), and the realloc's alignment is the

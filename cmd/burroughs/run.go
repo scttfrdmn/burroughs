@@ -790,8 +790,12 @@ func exitCode(err error) int {
 // `wasi:cli/environment.get-arguments`. **`--features` reaches this path too, and before #813 it reached NEITHER.**
 // ADR 0088 added `ComponentConfig.Features` on 2026-09-18, and the CLI never passed it.
 //
-// **A flag that does not apply to a component is refused by name, not ignored** (#1128). A function name and `--env`
-// (its environment is empty) are; both used to be dropped silently or mis-routed.
+// **A flag that does not apply to a component is refused by name, not ignored** (#1128). A function name is. It used
+// to be dropped silently or mis-routed, and so did `--env`, which was refused here too until ADR 0170.
+//
+// **`--env` reaches `ComponentConfig.Env`** (ADR 0170, Scott's "Add Env" on #1621), with wasip1's grammar: NAME=VALUE,
+// or a bare NAME taking this environment's value, and refused when it is unset (#830). Each entry the flag makes has
+// an "=", so the configuration's refusal of one without cannot be reached from here.
 //
 // **`--dir` and `--scratch` reach `ComponentConfig.Preopens`** (ADR 0133, Scott's ruling 2 on #1374), with wasip1's
 // one-colon `HOST[:/GUEST]` grammar and its refusals: `--dir` a read-only grant, `--scratch` a writable one, both
@@ -805,18 +809,16 @@ func exitCode(err error) int {
 func runComponent(stdout, stderr io.Writer, file string, wasm []byte, invokeArgs, guestArgs []string,
 	dirs preopenFlag, envs envFlag, scratch scratchFlag, feats featureFlag, grant networkGrant,
 ) error {
-	switch {
-	case len(invokeArgs) > 0:
+	if len(invokeArgs) > 0 {
 		fmt.Fprintf(stderr, "%sa component runs its wasi:cli/run world; it takes no function name (its arguments "+
 			"go after --)\n", prefix)
 		return errUsage
-	case len(envs) > 0:
-		fmt.Fprintf(stderr, "%sa component takes no --env: this build's component host serves an empty environment\n",
-			prefix)
-		return errUsage
 	}
 	code, rerr := burroughs.ComponentConfig{
-		Args:     append([]string{filepath.Base(file)}, guestArgs...),
+		Args: append([]string{filepath.Base(file)}, guestArgs...),
+		// NEUTER, run: drop this line, and TestRunAComponentWithEnvGivesItsEnvironment's granted row exits 1, granted
+		// nothing, where env-pairs.reading's run granted has 0.
+		Env:      envs.env(),
 		Stdin:    os.Stdin,
 		Stdout:   stdout,
 		Stderr:   stderr,
