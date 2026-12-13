@@ -250,7 +250,7 @@ func readOp(dir string, op map[string]json.RawMessage) (wOp, error) {
 		}
 		resp := map[string]json.RawMessage{}
 		if raw, ok := op["response"]; ok {
-			if err := json.Unmarshal(raw, &resp); err != nil {
+			if err = json.Unmarshal(raw, &resp); err != nil {
 				return wOp{}, fmt.Errorf("response: %w", err)
 			}
 		}
@@ -321,8 +321,11 @@ func readResponse(cfg map[string]json.RawMessage) (wResponse, error) {
 // `EndpointResponse.from_config`.
 func readServer(cfg map[string]json.RawMessage) (wServer, error) {
 	var s wServer
-	if err := json.Unmarshal(cfg["name"], &s.name); err != nil || s.name == "" {
-		return s, fmt.Errorf("server name: %v", err)
+	if err := json.Unmarshal(cfg["name"], &s.name); err != nil {
+		return s, fmt.Errorf("server name: %w", err)
+	}
+	if s.name == "" {
+		return s, errors.New("server name: empty")
 	}
 	kind := "listening"
 	if raw, ok := cfg["kind"]; ok {
@@ -374,7 +377,7 @@ func readServer(cfg map[string]json.RawMessage) (wServer, error) {
 				}
 				e.status, e.headers, e.body = base.status, base.headers, base.body
 				if raw, ok := rc["chunks"]; ok && string(raw) != "null" {
-					if err := json.Unmarshal(raw, &e.chunks); err != nil {
+					if err = json.Unmarshal(raw, &e.chunks); err != nil {
 						return s, fmt.Errorf("endpoint chunks: %w", err)
 					}
 					if e.chunks == nil {
