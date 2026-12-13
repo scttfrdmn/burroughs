@@ -336,6 +336,9 @@ func (w *walker) step(d Def) error {
 					if err := refuseAsyncLowerOfSyncType(cn, cf.sig, fmt.Sprintf("func %d", cn.FuncIdx)); err != nil {
 						return err
 					}
+					if err := refuseStringEncoding(cn, cf.sig, fmt.Sprintf("func %d", cn.FuncIdx)); err != nil {
+						return err
+					}
 					realloc, err := w.lowerRealloc(cn)
 					if err != nil {
 						return err
@@ -360,6 +363,9 @@ func (w *walker) step(d Def) error {
 					// than the host's, instantiates.
 					sig := w.lowerSignatureOf(cn.FuncIdx, cf.stubName)
 					if err := refuseAsyncLowerOfSyncType(cn, sig, cf.stubName); err != nil {
+						return err
+					}
+					if err := refuseStringEncoding(cn, sig, cf.stubName); err != nil {
 						return err
 					}
 					// The component spawn door is the engine's, bound to the importer's `mstart` (#1337, ADR 0131),
@@ -939,6 +945,79 @@ func (w *walker) refuseSharedCanonMemory(cn Canon) error {
 		"the Canonical ABI requires an unshared canonical memory (canonopt validation: memory is a subtype of "+
 		"(memory 0); #1141). Set %s=1 to admit it as a Burroughs-only extension that no other engine or validator "+
 		"accepts (gate:cm-shared-memory, ADR 0129)", ErrUnsupportedForm, *cn.Opts.Memory, cmSharedMemoryGateEnv)
+}
+
+// refuseStringEncoding refuses, by name, a canon lift or lower whose `string-encoding` is not utf8 when a string
+// crosses its signature (#1638). The option was decoded and read by nothing, so every string was read and
+// written as UTF-8 whatever the encoding said: a utf16 caller's string reached its callee as invalid UTF-8, or
+// as the wrong characters. The codec has no utf16 or latin1+utf16 load or store (def:load_string_from_range,
+// def:store_string), so the canon is declined rather than mis-encoded. A signature with no string in it reads
+// no encoding, and keeps binding.
+//
+// `sig` nil, or a signature whose strings cannot be seen behind an unresolved reference, is not refused: that
+// is the binding it had.
+//
+// NEUTER THIS refusal, and the component-model lane's values/transcode.wast rows give wrong answers again, and
+// values/alignment.wast:139 and :171 return where the model traps on the utf16 pointer's alignment.
+func refuseStringEncoding(cn Canon, sig *FuncType, what string) error {
+	enc := cn.Opts.StringEncoding
+	if enc == "" || enc == "utf8" || sig == nil {
+		return nil
+	}
+	in := func(vt ValType) bool { return stringIn(vt, 0) }
+	crosses := false
+	for _, p := range sig.Params {
+		crosses = crosses || in(p.Type)
+	}
+	if sig.Result != nil {
+		crosses = crosses || in(*sig.Result)
+	}
+	if !crosses {
+		return nil
+	}
+	kind := "lower"
+	if cn.Kind == CanonLift {
+		kind = "lift"
+	}
+	return fmt.Errorf("%w: canon %s of %s is string-encoding=%s, and a string crosses it: this engine encodes "+
+		"strings as utf8 only, so the canon is declined rather than its strings mis-encoded (#1638)",
+		ErrUnsupportedForm, kind, what, enc)
+}
+
+// stringIn reports whether a string is anywhere inside a value of this type, element types included.
+func stringIn(vt ValType, depth int) bool {
+	if depth > 32 {
+		return false // unmodeledValKind's bound, for a hand-built cyclic type
+	}
+	sub := func(p *ValType) bool { return p != nil && stringIn(*p, depth+1) }
+	switch vt.Kind {
+	case VString:
+		return true
+	case VList, VOption, VStream, VFuture:
+		return sub(vt.Elem)
+	case VResult:
+		return sub(vt.Ok) || sub(vt.Err)
+	case VVariant:
+		for _, c := range vt.Cases {
+			if sub(c.Type) {
+				return true
+			}
+		}
+	case VRecord:
+		for _, f := range vt.Fields {
+			if stringIn(f.Type, depth+1) {
+				return true
+			}
+		}
+	case VTuple:
+		for _, e := range vt.Elems {
+			if stringIn(e, depth+1) {
+				return true
+			}
+		}
+	default:
+	}
+	return false
 }
 
 // lowerRealloc resolves a canon lower's `(realloc $f)` option to the core `cabi_realloc` func extern it

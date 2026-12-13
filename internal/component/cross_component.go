@@ -130,6 +130,9 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 		if syncNeedsAdapter(callee.sig) {
 			return w.lowerExtern(ft, mayLeaveGuard("cross-component lower (adapter)", w.syncAdapter(callee)), opts), true
 		}
+		// **The words are crossed as the model crosses them, which is not always unchanged** (#1638): see
+		// flatNorm. Planned here, once, so a signature of u32s and floats pays nothing per call.
+		norm := flatNormOf(callee.sig)
 		return w.lowerExtern(ft, mayLeaveGuard("cross-component lower", func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 			// A sync callee: `invokeWith` reaches `inst.Invoke` directly, with no loop and no park. This
 			// is guest-calling-guest on one goroutine, which is what a sync call means, so there is
@@ -165,6 +168,14 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 			// handle leaves its table and is minted into the callee's before the callee runs, and an own result
 			// takes the reverse trip. NEUTER THIS by passing `args` and `res.flat` through, and
 			// TestACrossComponentOwnMovesBetweenTables reads the child writing to its own stderr.
+			//
+			// **The arguments are lifted from the caller and lowered for the callee before it runs, and its
+			// result the other way** (#1638). NEUTER THIS by passing `args` and `res.flat` through unnormalized,
+			// and the component-model lane's values/numerics.wast:65 and values/variants.wast:73 fail.
+			args, nerr := norm.crossParams("a sync cross-component argument", args)
+			if nerr != nil {
+				return nil, nerr
+			}
 			args, merr := handles.moveParams(w.hostRes, callee.res, args)
 			if merr != nil {
 				return nil, merr
@@ -173,7 +184,11 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 			if cerr != nil {
 				return nil, cerr
 			}
-			return handles.moveResult(callee.res, w.hostRes, res.flat)
+			flat, nerr := norm.crossResult("a sync cross-component result", res.flat)
+			if nerr != nil {
+				return nil, nerr
+			}
+			return handles.moveResult(callee.res, w.hostRes, flat)
 		}), opts), true
 	}
 
@@ -331,6 +346,7 @@ func paramSpill(sig *FuncType) (string, bool) {
 // Each fails its own fixture only.
 func (w *walker) syncAdapter(callee *compFunc) interp.CanonFunc {
 	sig := callee.sig
+	norm := flatNormOf(sig)
 	resultSpills := false
 	if sig.Result != nil {
 		if n, ok := flatWords(*sig.Result); ok && n > maxFlatResults {
@@ -375,10 +391,19 @@ func (w *walker) syncAdapter(callee *compFunc) interp.CanonFunc {
 			return nil, err
 		}
 		if !resultSpills {
-			return res.flat, nil // one word or none, which means the same in both memories
+			// One word or none, which means the same in both memories, but not always the same word (#1638):
+			// the callee's result is lifted and lowered again, as the arguments were above.
+			return norm.crossResult("a sync cross-component result", res.flat)
 		}
 		if res.lifted == nil {
 			return nil, &interp.Trap{Reason: "a sync callee's spilled result was not lifted"}
+		}
+		// **The caller's out-pointer must be aligned to the result** (#1638): def:lower_flat_values traps where
+		// it is not, before it stores. StoreVia checks bounds and not alignment. NEUTER THIS check with the
+		// callee's (liftSpilledResult), and values/alignment.wast:52 returns too.
+		if a := canon.Alignment(res.lifted.Type); retptr%a != 0 {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("unaligned pointer: a sync cross-component result's "+
+				"out-pointer %d is not aligned to %d (def:lower_flat_values)", retptr, a)}
 		}
 		if err := canon.StoreVia(adapterHeap{c}, *res.lifted, retptr); err != nil {
 			return nil, &interp.Trap{Reason: fmt.Sprintf("lowering a sync cross-component result into the "+
@@ -496,6 +521,143 @@ func flatWords(vt ValType) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// liftNormalizes reports whether a value of this type has a flat lift that is not the identity on its words, so
+// that passing the words through hands the other side words the model never would (#1638). The model lifts a
+// sync cross-component call's arguments from the caller and lowers them into the callee (def:canon_lower,
+// def:canon_lift), and its result the other way:
+//   - a bool lifts any nonzero word to true and lowers it as 1 (def:convert_int_to_bool);
+//   - the four narrow integers are truncated to their width, and sign-extended when signed
+//     (def:lift_flat_unsigned, def:lift_flat_signed);
+//   - a char outside the Unicode scalar values traps (def:convert_i32_to_char);
+//   - flags drop the bits past their labels (def:lift_flat_flags);
+//   - a variant, and so an enum, an option and a result, traps on a discriminant past its cases, coerces its
+//     payload from the joined slot, and drops the slots its case does not fill (def:lift_flat_variant).
+//
+// The 32- and 64-bit integers and the floats cross unchanged. A float's NaN is scrambled by the lower
+// (def:maybe_scramble_nan32), so passing its payload through is one of the answers the model allows.
+func liftNormalizes(vt ValType) bool {
+	switch vt.Kind {
+	case VBool, VS8, VU8, VS16, VU16, VChar, VFlags, VEnum, VVariant, VOption, VResult:
+		return true
+	case VRecord:
+		for _, f := range vt.Fields {
+			if liftNormalizes(f.Type) {
+				return true
+			}
+		}
+	case VTuple:
+		for _, e := range vt.Elems {
+			if liftNormalizes(e) {
+				return true
+			}
+		}
+	default:
+		// The identity crossings above, and the kinds that are not words to normalize: a string or list
+		// crosses through the adapter, and a handle moves or is refused (crossHandlesOf).
+	}
+	return false
+}
+
+// flatNorm is a sync cross-component call's plan for crossing its flat words as the model does (#1638): the
+// span of each parameter whose lift is not the identity (liftNormalizes), and the result's type if its lift is
+// not. A signature with nothing to normalize has an empty plan, and crosses unchanged at no cost.
+//
+// **A parameter it cannot plan crosses unchanged, as every parameter did before**: one whose type does not
+// convert (canonTypeOf), and every parameter after one whose words cannot be counted (flatWords), since its
+// span cannot be found. That keeps what worked working rather than refusing it.
+type flatNorm struct {
+	params []normSpan
+	result *canon.Type
+}
+
+// normSpan is one parameter's words in the flat argument list.
+type normSpan struct {
+	word, n int
+	ct      canon.Type
+}
+
+func flatNormOf(sig *FuncType) flatNorm {
+	var plan flatNorm
+	if sig == nil {
+		return plan
+	}
+	word := 0
+	for _, p := range sig.Params {
+		n, ok := flatWords(p.Type)
+		if !ok {
+			break
+		}
+		if liftNormalizes(p.Type) {
+			if ct, err := canonTypeOf(p.Type); err == nil {
+				plan.params = append(plan.params, normSpan{word: word, n: n, ct: ct})
+			}
+		}
+		word += n
+	}
+	if sig.Result != nil && liftNormalizes(*sig.Result) {
+		if ct, err := canonTypeOf(*sig.Result); err == nil {
+			plan.result = &ct
+		}
+	}
+	return plan
+}
+
+// crossParams returns the arguments as the callee receives them. It copies only when the plan has a span.
+func (p flatNorm) crossParams(label string, args []interp.Value) ([]interp.Value, error) {
+	if len(p.params) == 0 {
+		return args, nil
+	}
+	out := append([]interp.Value(nil), args...)
+	for _, s := range p.params {
+		if s.word+s.n > len(out) {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("%s: %d flat value(s), and a parameter needs words %d to %d",
+				label, len(out), s.word, s.word+s.n)}
+		}
+		w, err := crossFlat(label, s.ct, out[s.word:s.word+s.n])
+		if err != nil {
+			return nil, err
+		}
+		copy(out[s.word:], w)
+	}
+	return out, nil
+}
+
+// crossResult returns the callee's one-word result as the caller receives it.
+func (p flatNorm) crossResult(label string, res []interp.Value) ([]interp.Value, error) {
+	if p.result == nil {
+		return res, nil
+	}
+	return crossFlat(label, *p.result, res)
+}
+
+// crossFlat lifts one value from its flat words and lowers it again: the codec's verified flat lift
+// (liftFlatValue, so a bad char or discriminant traps as the model's does), then its store-then-load
+// flattening, the pair lowerSyncResult uses for a one-word result. Only a type that carries no pointer and no
+// handle reaches it, so no memory is read and no table is touched: the scratch heap stands in for both.
+func crossFlat(label string, ct canon.Type, words []interp.Value) ([]interp.Value, error) {
+	v, used, err := liftFlatValue(&flatScratch{}, label, ct, words, nil)
+	if err != nil {
+		return nil, err
+	}
+	if used != len(words) {
+		return nil, &interp.Trap{Reason: fmt.Sprintf("%s: a %s value used %d of its %d flat value(s)",
+			label, ct, used, len(words))}
+	}
+	var s flatScratch
+	if serr := canon.StoreVia(&s, v, 0); serr != nil {
+		return nil, fmt.Errorf("component: %s: lowering a %s value: %w", label, ct, serr)
+	}
+	bits, types, err := canon.LoadFlat(&s, ct, 0)
+	if err != nil {
+		return nil, fmt.Errorf("component: %s: lowering a %s value: %w", label, ct, err)
+	}
+	if len(bits) != len(words) {
+		return nil, fmt.Errorf("component: %s: a %s value lowered to %d flat value(s) from %d",
+			label, ct, len(bits), len(words))
+	}
+	return flatValues(bits, types), nil
 }
 
 // answerInsideHandBack is a test seam, false outside tests. It makes liftAsAsyncImpl's on-return hook answer inside

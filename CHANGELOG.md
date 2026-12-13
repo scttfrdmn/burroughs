@@ -132,6 +132,35 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A sync call from one component to another crosses its values as the Canonical ABI does: its words normalized,
+  its pointers aligned, and a string encoding other than utf8 declined by name**
+  ([#1638](https://github.com/scttfrdmn/burroughs/issues/1638), found by the component-model suite's lane, C2).
+  - **What went wrong.** Three faults, all where a sync cross-component call passes its flat words straight across:
+    - **The words were not converted.** The model lifts the caller's words to values and lowers them for the callee,
+      and the result the other way. The passthrough skipped both. So a bool arrived as the caller's nonzero word, not
+      1, and a `u8` or `s16` arrived untruncated. A char or a variant discriminant out of range crossed where the model
+      traps, and so did flags with undefined bits set.
+    - **A spilled result's pointers were not checked for alignment,** at the callee's return pointer or at the
+      caller's out-pointer.
+    - **`string-encoding` was decoded and read by nothing,** so a utf16 or latin1+utf16 string was read as UTF-8.
+  - **The fix.**
+    - Each parameter, and the one-word result, whose flat lift is not the identity is lifted and lowered again
+      through the codec's verified flat lift and flattening. The plan is made once at bind, so a signature of 32- and
+      64-bit integers and floats crosses unchanged at no cost.
+    - Both pointers trap when misaligned, as `def:lift_flat_values` and `def:lower_flat_values` do.
+    - A canon lift or lower whose encoding is not utf8 is declined as `ErrUnsupportedForm` when a string crosses it.
+      The codec encodes utf8 only.
+  - **The lane moves to 738 pass, 284 fail, 439 unsupported, 386 blocked** (macOS arm64, the flaky row failing).
+    - 11 of the issue's 19 rows pass, and 7 are declined by name. Each fix was neutered and the lane run, and each
+      one's rows failed again.
+    - The encoding decline costs 9 passes. They are the declined components' own definitions and instances, and one
+      `assert_trap` that had trapped while misreading a utf16 string as UTF-8.
+    - The last row, `values/numerics.wast:302`, is re-mapped to
+      [#1643](https://github.com/scttfrdmn/burroughs/issues/1643): its flags type is named through a type export's
+      index, which stays an unresolved reference.
+    - The two async arms still pass their words unconverted,
+      [#1644](https://github.com/scttfrdmn/burroughs/issues/1644).
+
 - **A component using a type or name form the reader does not model is declined as `ErrUnsupported`, and `burroughs
   run` exits 5 on it, not 1** ([#1636](https://github.com/scttfrdmn/burroughs/issues/1636), found by the
   component-model suite's lane, C2).
