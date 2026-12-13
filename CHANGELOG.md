@@ -42,8 +42,8 @@ cut only on Scott's separate word.
   - **The map.** `cmd/burroughs/testdata/wasip3-expectations.tsv` gives each expected failure exactly one reason: a
     refusal named by the CLI, a filed defect, or an upstream issue. An unmapped failure fails the lane, and so does a
     mapped test that passes.
-  - **The board: 36 pass and 19 mapped failures, with 0 unmapped, read on macOS arm64, with and without `-race`.** The
-    19 are:
+  - **The board: 36 pass and 19 mapped failures, with 0 unmapped, read on macOS arm64 (with and without `-race`) and
+    on linux/amd64.** The 19 are:
     - 12 that need a component's environment: `cli-env` and the 11 `http-client*` tests. These are #1621, on Scott's
       *"Add Env"*;
     - `http-service-uri`, which wasmtime fails too (WASI#788);
@@ -51,6 +51,8 @@ cut only on Scott's separate word.
       in its own slice.
   - **The first reading was 5 pass, and the difference was one engine defect,** grave #1618, repaired in #1619 ahead
     of the lane.
+  - **The first reading on Linux found a second one,** grave #1628: a UDP buffer size read back doubled. It was
+    repaired in #1629 ahead of the lane, so the map stays the same on every OS.
 
 ### Changed
 
