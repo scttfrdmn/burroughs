@@ -4,6 +4,8 @@
 #   refused:<name>   a refusal the CLI states by name (an interface not served, a feature refused)
 #   #<issue>         a filed defect, repaired in its own slice
 #   upstream:<url>   a failure upstream's own expectations record for wasmtime, citing that issue
+# and, optionally, a tab and `os:<goos>[,<goos>]`: the row maps the failure on those systems only, and the test is
+# expected to pass everywhere else. That is how this map names a difference between platforms.
 #
 # An unmapped failure fails the lane, and so does a row whose test passes: a stale map is red.
 # v3's closing condition 3 is met when only refused: and upstream: rows remain (#1617).
@@ -34,3 +36,6 @@ sockets-tcp-connect	fail	#1624
 sockets-tcp-listen	fail	#1625
 sockets-tcp-properties	fail	#1625
 sockets-tcp-receive	fail	#1626
+
+# Wrong answers on one platform only, where the pinned wasmtime's own expectations for that platform list no failure.
+filesystem-rename	fail	#1631	os:windows

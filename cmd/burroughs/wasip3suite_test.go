@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -524,14 +525,25 @@ func copyTree(src, dst string) error {
 	})
 }
 
-// expectation is one row of testdata/wasip3-expectations.tsv.
+// expectation is one row of testdata/wasip3-expectations.tsv. goos, when set, is the operating systems the row maps
+// a failure on. Elsewhere the test is expected to pass, so a failure there is unmapped. This is how the map names a
+// difference between platforms (ADR 0169).
 type expectation struct {
 	reason string
 	line   int
+	goos   []string
+}
+
+// applies reports whether the row maps a failure on this operating system.
+func (e expectation) applies() bool {
+	return len(e.goos) == 0 || slices.Contains(e.goos, runtime.GOOS)
 }
 
 // reReason is the three reasons a row may give, and no other (ADR 0169, decision 3).
 var reReason = regexp.MustCompile(`^(refused:\S.*|#[0-9]+|upstream:https://\S+)$`)
+
+// reGOOS is a row's optional fourth field: the operating systems it is scoped to, each one this lane runs on.
+var reGOOS = regexp.MustCompile(`^os:((darwin|linux|windows)(,(darwin|linux|windows))*)$`)
 
 const expectationsFile = "testdata/wasip3-expectations.tsv"
 
@@ -547,14 +559,19 @@ func readExpectations(t *testing.T) map[string]expectation {
 			continue
 		}
 		f := strings.Split(line, "\t")
-		if len(f) != 3 || f[1] != "fail" || !reReason.MatchString(f[2]) {
-			t.Fatalf("%s:%d: want <test>\\tfail\\t<refused:NAME | #ISSUE | upstream:URL>, got %q",
+		if (len(f) != 3 && len(f) != 4) || f[1] != "fail" || !reReason.MatchString(f[2]) ||
+			(len(f) == 4 && !reGOOS.MatchString(f[3])) {
+			t.Fatalf("%s:%d: want <test>\\tfail\\t<refused:NAME | #ISSUE | upstream:URL>[\\tos:GOOS[,GOOS]], got %q",
 				expectationsFile, i+1, line)
 		}
 		if _, dup := out[f[0]]; dup {
 			t.Fatalf("%s:%d: %s is listed twice", expectationsFile, i+1, f[0])
 		}
-		out[f[0]] = expectation{f[2], i + 1}
+		e := expectation{reason: f[2], line: i + 1}
+		if len(f) == 4 {
+			e.goos = strings.Split(reGOOS.FindStringSubmatch(f[3])[1], ",")
+		}
+		out[f[0]] = e
 	}
 	return out
 }
@@ -620,7 +637,10 @@ func TestWASIP3SuiteMatchesUpstreamExpectations(t *testing.T) {
 					fails = r.run()
 					t.Logf("argv: burroughs %s", strings.Join(r.argv, " "))
 				}
+				// NEUTER, run: the applies() test dropped, so filesystem-rename's Windows-scoped row maps it on every
+				// OS, and on darwin it fails the lane as a stale map (it passes there).
 				e, mapped := expect[name]
+				mapped = mapped && e.applies()
 				mu.Lock()
 				if board[area] == nil {
 					board[area] = &tally{}

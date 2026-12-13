@@ -97,7 +97,9 @@ An in-process runner would have to simulate each of those, and every simulation 
 
 6. **Platforms.** The lane runs where CI's gating matrix runs `cmd/burroughs`'s tests: `ubuntu-24.04` (amd64, TSO), `ubuntu-24.04-arm` (arm64, weakly ordered) and `macos-15`. That is G-1's two orderings.
    - **Windows** is `windows.yml`, a measured workflow and not a gate. There the runner takes `do_kill`'s own branch: `terminate`, and the `_windows_terminated_by_runner` exit-code allowance.
-   - **A Windows-only failure** is mapped through `.github/windows-triage.tsv`, as any Windows failure is. So the lane's own map is the same on every OS, unless a difference is named in it.
+   - **A failure on one platform only is a row of the lane's own map, scoped to that platform.** The row's optional fourth field is `os:<goos>[,<goos>]`. On those systems the row maps the failure, and everywhere else the test is expected to pass. That is how the map names a difference between platforms, and otherwise it is the same on every OS.
+   - **A whole-lane row in `.github/windows-triage.tsv` is not used.** That map keys on the top-level test name, so one row for `TestWASIP3SuiteMatchesUpstreamExpectations` would hide every later Windows failure of the lane.
+   - This record said the Windows triage map was the place until the lane's first Windows reading. That reading was `filesystem-rename`, #1631, and it showed the cost of that granularity.
 
 ## Consequences
 
