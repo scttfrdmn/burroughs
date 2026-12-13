@@ -225,7 +225,7 @@ func (r *reader) typeDef() (TypeDef, error) {
 		}
 		return TypeDef{Kind: TDResource}, nil
 	case 0x41: // componenttype (nested) — not reached by the ten import signatures
-		return TypeDef{}, fmt.Errorf("component: nested component type (0x41) not modeled this slice")
+		return TypeDef{}, fmt.Errorf("%w: nested component type (0x41) not modeled this slice", ErrUnsupportedForm) // #1636
 	case 0x43: // async functype — recognized (gate:async, ADR 0086): decoded like a functype, marked async
 		ft, err := r.funcType()
 		if err != nil {
@@ -314,7 +314,7 @@ func (r *reader) instanceType() (*InstanceType, error) {
 		}
 		switch disc {
 		case 0x00: // core:type — one core type opcode; skip its body to canon's depth is not needed here
-			return nil, fmt.Errorf("instancedecl core:type (0x00) not modeled this slice")
+			return nil, fmt.Errorf("%w: instancedecl core:type (0x00) not modeled this slice", ErrUnsupportedForm) // #1636
 		case 0x01: // type
 			// A type declared inside this instance type sees this instance's local space as its `outer 1`.
 			r.outer = append(r.outer, sliceTypeAt(local))
@@ -344,7 +344,8 @@ func (r *reader) instanceType() (*InstanceType, error) {
 			}
 			inst.Exports = append(inst.Exports, ie)
 		default:
-			return nil, fmt.Errorf("instancedecl discriminant %#x not modeled this slice", disc)
+			// Binary.md's instancedecl has these four forms and no other, so any other byte is malformed.
+			return nil, fmt.Errorf("instancedecl discriminant %#x is not 0x00/0x01/0x02/0x04", disc)
 		}
 	}
 	// Resolve each exported function's parameter and result types against the instance's local type
@@ -805,8 +806,11 @@ func (r *reader) instanceAlias(local *[]TypeDef) error {
 	if err != nil {
 		return err
 	}
+	if disc > 0x02 { // Binary.md's alias has three targets: export, core export, outer
+		return fmt.Errorf("instance-type alias target %#x is not 0x00/0x01/0x02", disc)
+	}
 	if sort != SortType || disc != 0x02 { // outer type alias
-		return fmt.Errorf("instance-type alias (sort %s, form %#x) not modeled this slice", sort, disc)
+		return fmt.Errorf("%w: instance-type alias (sort %s, form %#x) not modeled this slice", ErrUnsupportedForm, sort, disc) // #1636
 	}
 	ct, err := r.u32()
 	if err != nil {
@@ -1211,8 +1215,14 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 	case 0x6d: // enum
 		labels, err := r.labelVec()
 		return ValType{Kind: VEnum, Labels: labels}, err
+	case 0x67, 0x63, 0x62: // 🔧 fixed-length list, 🗺️ map, 💍 union: in Binary.md, not modeled here (#1636)
+		return ValType{}, fmt.Errorf("%w: valtype opcode %#x not modeled this slice", ErrUnsupportedForm, op)
 	default:
-		return ValType{}, fmt.Errorf("valtype opcode %#x not modeled this slice", op)
+		// Not an opcode Binary.md defines, so a malformedness and not a decline: a decline here would turn the
+		// suite's assert_malformed rows into unsupported ones. **Neuter, run (#1636):** wrapping this arm with
+		// the sentinel moved two of the component-model lane's assert_malformed passes to unsupported, and its
+		// pass floor and unsupported ceiling both fired.
+		return ValType{}, fmt.Errorf("valtype opcode %#x is not a valtype", op)
 	}
 }
 

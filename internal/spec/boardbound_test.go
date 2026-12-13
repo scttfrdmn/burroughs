@@ -108,8 +108,8 @@ import (
 //	componentEncoderIdenticalFloor 680 exact re-base 0      component text equal to wasm-tools' (#1603)
 //	componentEncoderElemClassCeiling 14 exact re-base 0     encode.ml's elem flag, named (ADR 0171)
 //	componentEncoderDeclinedCeiling 0 at terminal   —       every text component in the corpus is read
-//	componentLanePassFloor   828      exact re-base  1      the component-model lane; slack = flaky rows (ADR 0172)
-//	componentLaneUnsupportedCeiling 303 exact re-base 0     its named declines, the C3–C8 work plan
+//	componentLanePassFloor   736      exact re-base  1      the component-model lane; slack = flaky rows (ADR 0172)
+//	componentLaneUnsupportedCeiling 429 exact re-base 0     its named declines, the C3–C8 work plan
 //	componentLaneBlockedCeiling 378   exact re-base  0      commands whose instance an earlier one did not bring up
 //
 // `kindGateNumericFloor`'s violation means the *census* stopped, not that the gate went quiet:

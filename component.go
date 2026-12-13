@@ -375,7 +375,8 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 		// presented as covered. `ErrUnsupportedForm` is raised while binding a component, and no
 		// committed fixture reaches it through a public entry point: the test that exercises it
 		// calls `walkComponent` directly with a stub host. The table in `componenterrclass_test.go` reaches the
-		// sentinel by another route, #957's by-name decode refusal, and says why that does not cover this
+		// sentinel by two other routes, both at decode, #957's by-name refusal and #1636's unmodeled type
+		// form, and says why that does not cover this
 		// binding-stage producer. Until #1596 this sentence said the table marked the row unreachable, which
 		// stopped being true when #957 made it live.
 		//

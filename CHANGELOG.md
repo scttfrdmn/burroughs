@@ -132,6 +132,24 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A component using a type or name form the reader does not model is declined as `ErrUnsupported`, and `burroughs
+  run` exits 5 on it, not 1** ([#1636](https://github.com/scttfrdmn/burroughs/issues/1636), found by the
+  component-model suite's lane, C2).
+  - **What went wrong.** Seven of the component reader's *"not modeled this slice"* errors carried no sentinel. So a
+    valid component using one of those forms was rejected as if it were malformed, at every public door. The forms
+    are all in the binary format: a name with attributes, an inline value bound, a nested component type, an
+    instance type's core type or non-type alias, and the fixed-length list, map and union valtypes.
+  - **The fix.** Each of those forms is declined with `ErrUnsupportedForm`, which every component door crosses as
+    `ErrUnsupported`. A byte that is none of the format's forms is still refused as malformed.
+  - **The lane's board moves to 736 pass, 302 fail, 429 unsupported, 378 blocked** (macOS arm64, the flaky row
+    failing). The 31 rows mapped to #1636 are declined by name now, and their map rows are deleted.
+    - **92 passes moved to unsupported**, all `assert_invalid` or `assert_malformed`. The engine had rejected them by
+      way of the same unnamed decline, so they were not rejections for the reason asserted (ADR 0172).
+    - Declining a byte the format does not define as well would have moved two `assert_malformed` passes the same
+      way. With that neuter run, the lane's pass floor and unsupported ceiling both fired.
+  - **`TestEveryEntryPointClassifiesARefusalTheSameWay` gains the row,** an empty nested component type, so its grid
+    is five refusals by three doors. With the sentinel's wrap removed, all three doors fail on `errors.Is`.
+
 - **A component whose core module uses a proposal whose gate is off is refused as `ErrGated`, and `burroughs run`
   exits 6 on it, not 1** ([grave #1596](https://github.com/scttfrdmn/burroughs/issues/1596), found by v0.20.0's site
   fact pass, #1597).

@@ -51,28 +51,15 @@ binary/binary:673	assert_invalid	fail	#1635
 binary/binary:724	assert_invalid	fail	#1635
 binary/binary:733	assert_invalid	fail	#1635
 binary/binary:743	assert_invalid	fail	#1635
-binary/binary:827	component	fail	#1636
-binary/binary:841	component	fail	#1636
 binary/binary:915	assert_malformed	fail	#1635
 binary/binary:925	assert_malformed	fail	#1635
 binary/binary:935	assert_malformed	fail	#1635
 binary/binary:956	assert_malformed	fail	#1635
 binary/binary:966	assert_malformed	fail	#1635
-binary/binary:978	component	fail	#1636
-binary/binary:985	component	fail	#1636
-binary/binary:1298	component definition	fail	#1636
-binary/binary:1317	component definition	fail	#1636
-binary/binary:1373	component	fail	#1636
 binary/binary:1456	assert_malformed	fail	#1635
 binary/binary:1468	assert_invalid	fail	#1635
 binary/binary:1482	assert_invalid	fail	#1635
 linking/tags:137	assert_invalid	fail	#1634
-linking/unit:588	component	fail	#1636
-linking/unit:1192	component	fail	#1636
-linking/unit:1267	component	fail	#1636
-linking/unit:1362	component	fail	#1636
-linking/unit:1595	component	fail	#1636
-linking/unit:2076	component	fail	#1636
 resources/handle-table:201	assert_trap	fail	#1639
 resources/handle-table:207	assert_trap	fail	#1639
 resources/handle-table:209	assert_trap	fail	#1639
@@ -115,13 +102,8 @@ validation/annotated-names:124	assert_invalid	fail	#1634
 validation/annotated-names:128	assert_invalid	fail	#1634
 validation/annotated-names:143	assert_invalid	fail	#1634
 validation/annotated-names:153	assert_invalid	fail	#1634
-validation/annotated-names:164	component	fail	#1636
 validation/annotated-names:193	assert_invalid	fail	#1634
 validation/annotated-names:198	assert_invalid	fail	#1634
-validation/attributes:2	component definition	fail	#1636
-validation/attributes:30	component definition	fail	#1636
-validation/attributes:202	component definition	fail	#1636
-validation/attributes:213	component definition	fail	#1636
 validation/core-modules:36	assert_invalid	fail	#1634
 validation/core-modules:43	assert_invalid	fail	#1634
 validation/core-modules:51	assert_invalid	fail	#1634
@@ -210,10 +192,6 @@ validation/external-visibility:489	assert_invalid	fail	#1634
 validation/external-visibility:497	assert_invalid	fail	#1634
 validation/external-visibility:587	assert_invalid	fail	#1634
 validation/external-visibility:595	assert_invalid	fail	#1634
-validation/indicies:5	component	fail	#1636
-validation/indicies:73	component	fail	#1636
-validation/indicies:280	component	fail	#1636
-validation/indicies:328	component	fail	#1636
 validation/instantiation:14	assert_invalid	fail	#1634
 validation/instantiation:23	assert_invalid	fail	#1634
 validation/instantiation:32	assert_invalid	fail	#1634
@@ -250,16 +228,12 @@ validation/instantiation:509	assert_invalid	fail	#1634
 validation/instantiation:529	assert_invalid	fail	#1634
 validation/instantiation:653	assert_invalid	fail	#1634
 validation/instantiation:659	assert_invalid	fail	#1634
-validation/map:3	component definition	fail	#1636
-validation/max-value-size:6	component	fail	#1636
 validation/outer-alias:39	assert_invalid	fail	#1634
 validation/outer-alias:46	assert_invalid	fail	#1634
 validation/outer-alias:54	assert_invalid	fail	#1634
 validation/outer-alias:62	assert_invalid	fail	#1634
 validation/outer-alias:82	assert_invalid	fail	#1634
 validation/outer-alias:90	assert_invalid	fail	#1634
-validation/outer-alias:130	component definition	fail	#1636
-validation/outer-alias:154	component definition	fail	#1636
 validation/outer-alias:203	assert_invalid	fail	#1634
 validation/outer-alias:210	assert_invalid	fail	#1634
 validation/outer-alias:217	assert_invalid	fail	#1634
@@ -287,16 +261,13 @@ validation/resources:280	assert_invalid	fail	#1634
 validation/resources:301	assert_invalid	fail	#1634
 validation/resources:371	assert_invalid	fail	#1634
 validation/resources:387	assert_invalid	fail	#1634
-validation/resources:404	component	fail	#1636
 validation/resources:417	assert_invalid	fail	#1634
 validation/resources:434	assert_invalid	fail	#1634
-validation/resources:446	component	fail	#1636
 validation/resources:479	assert_invalid	fail	#1634
 validation/resources:494	assert_invalid	fail	#1634
 validation/resources:508	assert_invalid	fail	#1634
 validation/resources:545	assert_invalid	fail	#1634
 validation/resources:577	assert_invalid	fail	#1634
-validation/resources:594	component	fail	#1636
 validation/resources:651	assert_invalid	fail	#1634
 validation/resources:659	assert_invalid	fail	#1634
 validation/resources:668	assert_invalid	fail	#1634
@@ -316,14 +287,12 @@ validation/resources:783	assert_invalid	fail	#1634
 validation/resources:790	assert_invalid	fail	#1634
 validation/resources:796	assert_invalid	fail	#1634
 validation/resources:803	assert_invalid	fail	#1634
-validation/resources:836	component	fail	#1636
 validation/version-suffix:61	assert_invalid	fail	#1634
 validation/version-suffix:64	assert_invalid	fail	#1634
 values/alignment:27	assert_trap	fail	#1638
 values/alignment:52	assert_trap	fail	#1638
 values/alignment:139	assert_trap	fail	#1638
 values/alignment:171	assert_trap	fail	#1638
-values/concat:463	component	fail	#1636
 values/numerics:65	assert_return	fail	#1638
 values/numerics:128	assert_return	fail	#1638
 values/numerics:194	assert_trap	fail	#1638
