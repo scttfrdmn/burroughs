@@ -74,6 +74,8 @@ jobs:
         run: make threads-ref
       - name: vendor the stack-switching reference
         run: make stack-switching-ref
+      - name: vendor the WASI 0.3 suite
+        run: make wasi-tests
 
       - name: build the test binary (${{ inputs.target }}, ${{ matrix.arm }})
         run: |

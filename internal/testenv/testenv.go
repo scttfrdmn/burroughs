@@ -303,6 +303,61 @@ func RequireFetchedProposal(tb testing.TB, suiteDir, proposal, authority string,
 	return paths
 }
 
+// WASITestsuiteDir is where `make wasi-tests` vendors the upstream WASI 0.3 suite's wasm32-wasip3
+// tests, relative to the repo root (ADR 0169). The fetch script's `dest` joined with its `sub`.
+const WASITestsuiteDir = "testdata/wasi-testsuite/tests/rust/testsuite/wasm32-wasip3"
+
+// WASITestsuitePinScript is where the WASI 0.3 suite's revision is declared, relative to the repo
+// root. Spelled `rev="<40 hex>"` and `files="<n>"`, so gen.PinnedRev reads it with no second parser.
+const WASITestsuitePinScript = "scripts/fetch-wasi-tests.sh"
+
+// RequireWASITestsuite is the door the wasip3 lane calls. It returns the suite's tests, one per
+// `.wasm` (upstream's `run_tests_from_test_suite` globs `*.wasm`, and a test with no `.json` spec
+// beside it runs on the default config), sorted, from dir, and it reconciles their **exact**
+// count against want, the `files=` of the pin.
+//
+// An empty directory is the one skip, under the local-dev license, revoked by
+// BURROUGHS_NO_SKIP=1. A directory holding some other number of tests is a fetch that ran and
+// disagrees, and is a hard error in both modes, for RequireProposal's reason: a partial checkout
+// must not excuse itself from a lane whose point is that the population is no longer excused.
+func RequireWASITestsuite(tb testing.TB, dir string, want int) []string {
+	tb.Helper()
+
+	all, err := filepath.Glob(filepath.Join(dir, "*.wasm"))
+	if err != nil {
+		tb.Fatalf("selecting the wasip3 tests in %s: %v", dir, err)
+		return nil
+	}
+	var paths []string
+	for _, p := range all {
+		// AppleDouble sidecars, for SuitePaths' reason (#340).
+		if !strings.HasPrefix(filepath.Base(p), "._") {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		reason := fmt.Sprintf("wasi-testsuite not vendored: %s holds no .wasm tests, want %d (run: make wasi-tests)",
+			dir, want)
+		// if/else for grave #32's reason; see RequireSuite.
+		if NoSkip() {
+			tb.Fatalf("%s\n\t%s=1 revokes skip licenses: a lane that skips reports a board over "+
+				"a corpus it never read", reason, NoSkipEnv)
+		} else {
+			tb.Skip(reason)
+		}
+		return nil
+	}
+	if len(paths) != want {
+		tb.Fatalf("%s holds %d tests (.wasm), but the pin records %d.\n\t"+
+			"The directory is not empty, so `make wasi-tests` has run: either the pin moved the "+
+			"suite's population without files= moving with it, or a file arrived from somewhere "+
+			"else. A board over it would name a corpus it did not measure.", dir, len(paths), want)
+		return nil
+	}
+	sort.Strings(paths)
+	return paths
+}
+
 // SuiteFiles returns the vendored .wast paths, or nil when the corpus is absent.
 //
 // For seeders rather than tests: a fuzz target with no corpus is weaker, not

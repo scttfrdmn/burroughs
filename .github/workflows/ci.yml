@@ -265,6 +265,11 @@ jobs:
         # pin's four vectors are copied into the suite's checkout for the stack-switching lane.
         run: make stack-switching-ref
 
+      - name: vendor the WASI 0.3 suite
+        # wasi-testsuite's wasm32-wasip3 tests at their pin, which cmd/burroughs's wasip3 lane drives the CLI
+        # against (ADR 0169). The script asserts the rev and the exact test count itself.
+        run: make wasi-tests
+
       - name: every corpus is vendored
         # Guard the guard, for all three — the suite and both authority pins. A skip is
         # impossible under NO_SKIP, but a
@@ -730,6 +735,10 @@ jobs:
         # grammar files on every run, its clauses are composed into the committed tables
         # since D1 (#1525) released them, and the stack-switching lane reads its four vectors.
         run: make stack-switching-ref
+
+      - name: vendor the WASI 0.3 suite
+        # The wasip3 lane's corpus (ADR 0169), for TestEveryPinnedCorpusIsFetchedByEveryUnitTestJob's reason.
+        run: make wasi-tests
 
       - name: every reference is vendored
         # Guard the guard, same as the suite step above and for the same reason: the
