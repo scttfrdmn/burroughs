@@ -422,6 +422,44 @@ func TestEveryUDPSocketHasNoBroadcast(t *testing.T) {
 	}
 }
 
+// TestAUDPBufferSizeReadsBackAsSet is wasi-testsuite's sockets-udp-properties at the host function (grave #1628): a
+// receive or send buffer set to 65536 reads back as 65536, on a socket before its bind (the probe's read) and after it
+// (the OS socket's). udp.wat's rows 27 and 28 ask only for a read-back of at least the size set, which a Linux kernel's
+// doubled value satisfies. This witness asks for equality, as upstream's test and wasmtime 49.0.3's normalization do.
+// The value is one every platform the lane runs on stores as given, so the equality is the kernel's and not a rounding.
+//
+// NEUTER, run on linux/amd64 (a cross-compiled test binary, janus's pueue build group): bufferSizeRead returning v
+// unchanged, and all four reads are 131072. On darwin this witness cannot discriminate, since darwin does not double.
+func TestAUDPBufferSizeReadsBackAsSet(t *testing.T) {
+	const size = 0x10000
+	u := newUDPHarness(t)
+	unbound := u.create(t, familyIPv4)
+	bound, _ := u.bound(t)
+	for _, s := range []struct {
+		name string
+		h    int32
+	}{{"unbound", unbound}, {"bound", bound}} {
+		for _, o := range []struct {
+			name     string
+			set, get resourceMethod
+		}{
+			{"receive", method(udpSocketResource, u.host.udpSetBufferSize(udpOptRecvBuffer)), method(udpSocketResource, u.host.udpGetBufferSize(udpOptRecvBuffer))},
+			{"send", method(udpSocketResource, u.host.udpSetBufferSize(udpOptSendBuffer)), method(udpSocketResource, u.host.udpGetBufferSize(udpOptSendBuffer))},
+		} {
+			if isErr, code := u.call(t, o.set, s.h, interp.I64(size)); isErr {
+				t.Fatalf("%s socket: set-%s-buffer-size(%d): case %d", s.name, o.name, size, code)
+			}
+			if isErr, code := u.call(t, o.get, s.h); isErr {
+				t.Fatalf("%s socket: get-%s-buffer-size: case %d", s.name, o.name, code)
+			}
+			if got := uint64(u.word(t, 520)) | uint64(u.word(t, 524))<<32; got != size {
+				t.Errorf("%s socket: get-%s-buffer-size after setting %d = %d, want %d (upstream's sockets-udp-properties asserts equality)",
+					s.name, o.name, size, got, size)
+			}
+		}
+	}
+}
+
 // TestAHeldDatagramFromAnotherIsDroppedAtConnect is connect's half of the WIT's receive promise (ADR 0140): a datagram
 // the reader read with no receive waiting, from C, is held; B then connects to A, and the held datagram is dropped,
 // so B's receive is A's datagram. The fixture cannot reach this: wasmtime's guest-visible API holds no datagram.

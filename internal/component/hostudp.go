@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"runtime"
 	"strconv"
 	"sync"
 	"syscall"
@@ -379,6 +380,21 @@ func (s *udpSocket) applyOptions(rc syscall.RawConn) error {
 func isNoBufs(err error) bool {
 	var errno syscall.Errno
 	return errors.As(err, &errno) && (errno == syscall.ENOBUFS || errno == wsaENOBUFS)
+}
+
+// bufferSizeRead is a buffer size as the guest reads it back. **Linux doubles the value given to setsockopt** for its
+// bookkeeping, and getsockopt reports the doubled value, so it is halved there. Elsewhere it is unchanged. This is
+// wasmtime 49.0.3's rule, normalize_get_buffer_size in crates/wasi/src/sockets/mod.rs. The tree's udp.wat rows 27 and
+// 28 assert a read-back of at least the size set, which a doubled value satisfies. wasi-testsuite's
+// sockets-udp-properties asserts equality, and found the doubling on Linux (grave #1628).
+//
+// NEUTER, run on linux/amd64 (a cross-compiled test binary, janus's pueue build group): return v unchanged, and
+// TestAUDPBufferSizeReadsBackAsSet reads 131072 for each of its four sets of 65536.
+func bufferSizeRead(v int) int {
+	if runtime.GOOS == "linux" {
+		return v / 2
+	}
+	return v
 }
 
 // boundLocked binds the socket implicitly if it is not bound: its family's unspecified address, port 0, the WIT's
@@ -997,7 +1013,7 @@ func (h *Host) udpSetHopLimit(_ *hostResources, c *interp.CanonCaller, self *udp
 }
 
 // udpGetBufferSize is get-receive-buffer-size's and get-send-buffer-size's: `func() -> result<u64, error-code>`,
-// flattened to (self, ret), SO_RCVBUF or SO_SNDBUF as the kernel reports it.
+// flattened to (self, ret), SO_RCVBUF or SO_SNDBUF as the kernel reports it, normalized by bufferSizeRead.
 func (h *Host) udpGetBufferSize(o udpOpt) func(*hostResources, *interp.CanonCaller, *udpSocket, []interp.Value) ([]interp.Value, error) {
 	return func(_ *hostResources, c *interp.CanonCaller, self *udpSocket, args []interp.Value) ([]interp.Value, error) {
 		if len(args) != 1 {
@@ -1011,7 +1027,7 @@ func (h *Host) udpGetBufferSize(o udpOpt) func(*hostResources, *interp.CanonCall
 		if err != nil {
 			return nil, lowerResult(c, ret, sockErr(&u, udpErrorLabel(udpOpOption, err)), nil)
 		}
-		val := canon.U64(uint64(max(v, 0)))
+		val := canon.U64(uint64(max(bufferSizeRead(v), 0)))
 		r, verr := canon.Variant(sockResultType(&u), "ok", &val)
 		return nil, lowerResult(c, ret, r, verr)
 	}
