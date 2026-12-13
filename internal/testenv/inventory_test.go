@@ -96,7 +96,8 @@ var licensed = map[string]string{
 	// remedy, so its own line.
 	"internal/testenv/testenv.go:RequireFetchedProposal": "local dev on a clone without the owning pin's fetch (`make stack-switching-ref`), revoked by BURROUGHS_NO_SKIP=1",
 	// The WASI 0.3 suite's door (ADR 0169): a second corpus kind, a second door, one question.
-	"internal/testenv/testenv.go:RequireWASITestsuite": "local dev on a clone without `make wasi-tests`, revoked by BURROUGHS_NO_SKIP=1",
+	"internal/testenv/testenv.go:RequireWASITestsuite":       "local dev on a clone without `make wasi-tests`, revoked by BURROUGHS_NO_SKIP=1",
+	"internal/testenv/testenv.go:RequireComponentModelSuite": "local dev on a clone without `make cm-tests`, revoked by BURROUGHS_NO_SKIP=1",
 	// The fifth door (see the header): the first entry that is not an absent-corpus
 	// precondition, and the first that does not route through testenv. Two conditions under one
 	// key, because the inventory is keyed by *function* and both guards live in

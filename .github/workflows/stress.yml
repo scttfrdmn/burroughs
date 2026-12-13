@@ -76,6 +76,8 @@ jobs:
         run: make stack-switching-ref
       - name: vendor the WASI 0.3 suite
         run: make wasi-tests
+      - name: vendor the component-model suite
+        run: make cm-tests
 
       - name: build the test binary (${{ inputs.target }}, ${{ matrix.arm }})
         run: |

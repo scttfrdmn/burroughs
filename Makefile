@@ -61,7 +61,7 @@ SHELL := /bin/bash -o pipefail
 # anything globally.
 TOOL = $(GO) tool -modfile=tools/go.mod
 
-.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test ratio cite close spec-tests wasi-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
+.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test ratio cite close spec-tests wasi-tests cm-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus cmcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
 
 # The default gate. `check` is what must be green before a report — it is the
 # local mirror of CI, so a surprise in CI means a bug in this line, not a bug in
@@ -270,7 +270,7 @@ ci:
 	exit $$rc
 
 ci-gates:
-	@$(MAKE) --no-print-directory spec-tests spec-ref threads-ref stack-switching-ref wasi-tests
+	@$(MAKE) --no-print-directory spec-tests spec-ref threads-ref stack-switching-ref wasi-tests cm-tests
 	@failed=""; \
 	for g in $(CI_GATES); do \
 		[ -n "$$failed" ] && continue; \
@@ -1135,6 +1135,12 @@ spec-tests:
 wasi-tests:
 	./scripts/fetch-wasi-tests.sh
 
+# The upstream component-model suite: WebAssembly/component-model's `test/` at a pinned commit, read
+# by the component text reader's cross-check and by the component-model lane (ADR 0171). Its own
+# target and its own `rev=` for threads-ref's reason.
+cm-tests:
+	./scripts/fetch-cm-tests.sh
+
 # The reference interpreter — the authority for accept-direction facts the suite
 # cannot falsify (decision 0007). Not needed to build or to run the board; needed to
 # generate and drift-check the opcode table.
@@ -1425,3 +1431,14 @@ xcorpus: spec-tests
 		echo "wast2json not found; install wabt (brew install wabt)"; exit 1; }
 	$(GO) run ./internal/gen/xcorpus/cmd/xcorpus
 	@echo "regenerated testdata/xcorpus/ (manifest.json, images.bin)"
+
+# The component text reader's cross-check corpus (ADR 0171), in xcorpus's form and for its reason:
+# wasm-tools states what a component's text denotes without coming from Burroughs, so it runs here,
+# once, and the images and their manifest are committed. No test invokes it and CI never sees it.
+# The generator refuses any wasm-tools but the pinned one (`cmcorpus.PinnedTool`), because a newer
+# tool can encode the same text differently. No `-drift` sibling, for xcorpus's reason.
+cmcorpus: cm-tests
+	@command -v wasm-tools >/dev/null 2>&1 || { \
+		echo "wasm-tools not found; install it (cargo install wasm-tools --version 1.258.0)"; exit 1; }
+	$(GO) run ./internal/gen/cmcorpus/cmd/cmcorpus
+	@echo "regenerated testdata/cmcorpus/ (manifest.json, images.bin)"
