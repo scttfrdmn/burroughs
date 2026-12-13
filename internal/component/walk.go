@@ -111,7 +111,7 @@ type coreDef struct {
 	lowerRealloc *interp.Extern
 	// resourceDrop marks a canon resource.drop intrinsic. dropType is the host resource type its type
 	// operand names (ADR 0117), whose drop is real; nil for a type the host does not implement, whose drop
-	// stays dropNoop until guest-defined resources are built.
+	// traps on an index the table does not hold (hostResources.dropUnnamedFunc, #1639).
 	resourceDrop bool
 	dropType     *hostResource
 	// async marks a canon lower carrying the `async` canonopt (gate:async 2a-i-A). Its flat ABI is the
@@ -647,15 +647,15 @@ func (w *walker) resolverFor(m *bin.Module, args []CoreInstantiateArg) interp.Im
 		// instance's table, traps on an outstanding lend, and runs the type's destructor for an own. It was
 		// `dropNoop` for every type, so a dropped handle stayed in the host's maps for the life of the Host.
 		//
-		// **A type the host does not implement keeps dropNoop**, which is a guest-defined resource or an
-		// unresolved type operand: no guest can mint one while `resource.new` binds the refusing stub, so
-		// there is no handle a real drop could act on. That changes when resource.new/rep are built.
+		// **A type the host does not implement traps on an index the table does not hold** (#1639), as the
+		// model's drop does, and leaves a live one alone: see dropUnnamedFunc. It was a no-op, which returned
+		// for every index. That changes again when resource.new/rep are built.
 		//
 		// Every arm below that binds a canon built-in or a lowered import wraps it in `mayLeaveGuard`
 		// (#990), the reference's `trap_if(not may_leave)`, except the two unchecked built-ins bound here.
 		if d.resourceDrop {
-			drop := dropNoop
-			// NEUTER THIS arm (bind dropNoop for every type), and TestHostResourceDropRunsTheDestructorOnce
+			drop := w.hostRes.dropUnnamedFunc()
+			// NEUTER THIS arm (bind dropUnnamedFunc for every type), and TestHostResourceDropRunsTheDestructorOnce
 			// counts no destructor run.
 			if d.dropType != nil {
 				drop = w.hostRes.dropFunc(d.dropType)
@@ -1112,11 +1112,6 @@ func funcImportType(m *bin.Module, mod, name string) (bin.FuncType, bool) {
 	}
 	return bin.FuncType{}, false
 }
-
-// dropNoop is a canon resource.drop for a type the host does not implement: it takes the handle and
-// returns, freeing nothing. A host resource type's drop is hostResources.dropFunc (ADR 0117); this stays
-// for the types no guest can yet mint, until resource.new/rep are built.
-func dropNoop(_ *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) { return nil, nil }
 
 // refuse is the stub host function: called, it refuses by name — the "imports reach a stub host that
 // refuses" boundary (PR B). The real host is PR C.

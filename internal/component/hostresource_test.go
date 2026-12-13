@@ -156,7 +156,8 @@ func TestHostResourceHandleIsRefusedInAnotherInstance(t *testing.T) {
 // next one minted (def:Table.add), the dropped index no longer resolves, and a second drop of it is refused
 // rather than running the destructor again.
 //
-// NEUTER, run: resolverFor binding dropNoop for every type, and the destructor count after the drop is 0.
+// NEUTER, run: resolverFor binding a no-op drop for every type (dropNoop, before #1639), and the destructor count
+// after the drop is 0.
 func TestHostResourceDropRunsTheDestructorOnce(t *testing.T) {
 	th := newThingHost()
 	in := instantiateThings(t, th)

@@ -47,8 +47,9 @@ const (
 	// which overstated all three: until ADR 0117 every drop was a no-op and new/rep refused when called.
 	//
 	// statusResourceDropHostTypes is resource.drop: real for a resource type the host implements (it removes
-	// the handle, traps on an outstanding lend and runs the destructor, ADR 0117), and still `dropNoop` for
-	// any other type, which no guest can mint while resource.new refuses.
+	// the handle, traps on an outstanding lend and runs the destructor, ADR 0117). For any other type, which no
+	// guest can mint while resource.new refuses, it traps on an index the table does not hold and otherwise
+	// returns (#1639; it was a no-op for every index).
 	statusResourceDropHostTypes canonBuiltinStatus = "resource-drop-host-types"
 	// statusResourceRefusedAtCall is resource.new and resource.rep: decoded and bound to the refusing stub,
 	// so a guest instantiates and refuses by name if it calls one. Guest-defined resources are out of ADR

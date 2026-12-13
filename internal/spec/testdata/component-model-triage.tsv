@@ -60,10 +60,6 @@ binary/binary:1456	assert_malformed	fail	#1635
 binary/binary:1468	assert_invalid	fail	#1635
 binary/binary:1482	assert_invalid	fail	#1635
 linking/tags:137	assert_invalid	fail	#1634
-resources/handle-table:201	assert_trap	fail	#1639
-resources/handle-table:207	assert_trap	fail	#1639
-resources/handle-table:209	assert_trap	fail	#1639
-resources/handle-table:293	assert_trap	fail	#1639
 validation/abi:4	assert_invalid	fail	#1634
 validation/abi:38	assert_invalid	fail	#1634
 validation/abi:48	assert_invalid	fail	#1634

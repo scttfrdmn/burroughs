@@ -32,8 +32,9 @@ import (
 //
 // # What this does not do (ADR 0117's out-of-scope list)
 //
-//   - Guest-defined resources: `resource.new` and `resource.rep` still bind the refusing stub, and a drop of a
-//     type the host does not implement keeps `dropNoop`.
+//   - Guest-defined resources: `resource.new` and `resource.rep` still bind the refusing stub. A drop of a
+//     type the host does not implement traps on an index the table does not hold, and otherwise returns
+//     (dropUnnamedFunc, #1639).
 //   - One table for everything: the reference keeps resources and waitables in one per-instance table
 //     (def:ComponentInstance), and this engine keeps `asyncHandles` separate, so a guest's resource handle
 //     numbers come from their own index space. A guest cannot observe the split unless it relies on a
@@ -254,6 +255,43 @@ func (r *hostResources) dropFunc(t *hostResource) interp.CanonFunc {
 			return nil, fmt.Errorf("component: resource.drop of %s: got %d core args, want 1 (handle)", t.name, len(args))
 		}
 		return nil, r.drop(t, args[0].Int32())
+	}
+}
+
+// dropUnnamedFunc is the `canon resource.drop` built-in for a type operand that names no host type: a resource
+// type a guest defines, or one the walk cannot resolve to a host type (#1639).
+//
+// **An index this instance's table does not hold traps**, as def:canon_resource_drop's `remove` does. That is the
+// model's answer whatever the operand names, so it needs no type. It was a no-op, which returned: the
+// component-model suite's resources/handle-table.wast drops index 5, 0 and 0xffffffff of a guest-defined type,
+// and a parent drops an index only its child's table holds, and each of the four returned where the model traps.
+//
+// **A live index is left alone, as the no-op that preceded this left every index.** The table holds only host types' handles, because nothing here
+// mints a guest-defined one (resource.new and resource.rep bind the refusing stub). So a live index under an
+// operand naming no host type is either a guest's mistake, which the model traps on as a type mismatch, or a
+// host handle whose type the walk failed to name. This cannot tell those apart, and trapping on the second
+// would break a guest that runs today.
+//
+// NEUTER THIS by returning nil for every index, and the lane's resources/handle-table.wast:201, 207, 209 and
+// 293 return.
+func (r *hostResources) dropUnnamedFunc() interp.CanonFunc {
+	return func(_ *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
+		if len(args) != 1 {
+			return nil, fmt.Errorf("component: resource.drop: got %d core args, want 1 (handle)", len(args))
+		}
+		idx := uint32(args[0].Int32())
+		live := false
+		if r != nil {
+			r.mu.Lock()
+			_, err := r.table.Get(int(idx))
+			r.mu.Unlock()
+			live = err == nil
+		}
+		if !live {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("resource.drop: unknown handle index %d: this instance's "+
+				"table holds no handle there (def:canon_resource_drop)", idx)}
+		}
+		return nil, nil
 	}
 }
 
