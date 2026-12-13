@@ -59,6 +59,20 @@ cut only on Scott's separate word.
     - With the three predicates falsified, the row fails at every door on `errors.Is`, and the CLI exits 1.
   - **No capability is hinted for a component.** None opens a core proposal on the component path, since ADR 0166
     refuses `FeatureStackSwitching` there. So the CLI's gated hint stays a `wasip1` command's.
+- **A component exporting more than one `wasi:cli/run` runs the highest version, every time**
+  ([grave #1618](https://github.com/scttfrdmn/burroughs/issues/1618), found by the wasi-testsuite wasip3 lane's first
+  reading, W1 of the v0.21.0 plan, #1602).
+  - **What went wrong.** `CallRun` called the first `wasi:cli/run*` export in Go's map order, which is random, on the
+    premise that a component has one. Every Rust `wasm32-wasip3` test in wasi-testsuite exports `@0.2.0` (Rust std's
+    `main`, written there as `unreachable!()`) beside `@0.3.2` (the test). So `ComponentConfig.Run`'s result and
+    `burroughs run`'s exit code depended on the draw: six identical runs of `wall-clock.wasm` exited 0, 0, 0, 0, 4,
+    4.
+  - **The fix is the oracle's rule.** Wasmtime 49.0.3's run command calls the p3 `@0.3` export when the component has
+    one and falls back to `@0.2`. `CallRun` now chooses the highest version, by a total order over the names.
+    - `TestCallRunChoosesTheHighestRunExportEveryTime` runs `cli-run-two-versions` (an `@0.2.0` run that traps
+      beside an `@0.3.2` run that returns ok) 64 times. The pinned wasmtime exits 0 on it.
+    - With the map-order choice restored, it fails on its first run.
+    - `TestRunVersionLessIsATotalOrder` pins the order.
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*
