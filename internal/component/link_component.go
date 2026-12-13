@@ -956,6 +956,10 @@ func (c *Component) walkComponentIn(parent *walker, h host, wasiHost map[string]
 	// walks through this function too, so it gets a table of its own rather than its parent's. NEUTER THIS by
 	// sharing one table across walkers, and TestHostResourceHandleIsRefusedInAnotherInstance resolves
 	// instance a's index in instance b (#1137's R-4).
+	//
+	// **Its public twin, for both tables** (X1c, #1613): NEUTER THIS by giving a nested walker its parent's
+	// `hostRes` and `async`, and every row of the root package's TestComponentAHandleMintedInOneInstanceTrapsInAnother
+	// (a waitable set, a stream end, a host resource) drops instance a's index in instance b instead of trapping.
 	w := &walker{c: c, parent: parent, coreSpace: map[Space][]coreDef{}, host: h, wasiHost: wasiHost, asyncWasiHost: asyncWasiHost, streamConsumers: streamConsumers, resourceSrc: resourceSrc, hostRes: newHostResources(), async: newAsyncHandles(), threads: newThreadTable()}
 	w.async.threads = w.threads // a suspension point finds its caller's chain through the table (runslot.go)
 	w.threads.h = w.async       // the append assertion reads the slot's holder (ADR 0101, Option A, point 5)
