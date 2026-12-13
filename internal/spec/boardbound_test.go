@@ -108,6 +108,9 @@ import (
 //	componentEncoderIdenticalFloor 680 exact re-base 0      component text equal to wasm-tools' (#1603)
 //	componentEncoderElemClassCeiling 14 exact re-base 0     encode.ml's elem flag, named (ADR 0171)
 //	componentEncoderDeclinedCeiling 0 at terminal   —       every text component in the corpus is read
+//	componentLanePassFloor   828      exact re-base  1      the component-model lane; slack = flaky rows (ADR 0172)
+//	componentLaneUnsupportedCeiling 303 exact re-base 0     its named declines, the C3–C8 work plan
+//	componentLaneBlockedCeiling 378   exact re-base  0      commands whose instance an earlier one did not bring up
 //
 // `kindGateNumericFloor`'s violation means the *census* stopped, not that the gate went quiet:
 // every numeric `assert_return` in the corpus reaches the gate it counts, so a low figure leaves
@@ -462,7 +465,9 @@ func TestEveryBoardBoundIsChecked(t *testing.T) {
 	// steered by, previously unasserted, and the PR that moved the steering is the PR that bounds it.
 	// 24 → 27 with the component encoder comparator's three (#1603, ADR 0171): its identical
 	// population, its one named divergence class, and its declines, which open at zero.
-	const boundPopulation = 27 // 23 until #467's encoderComparableFloor
+	// 27 → 30 with the component-model lane's three (#1604, ADR 0172). Its fail column has none,
+	// because its triage map pins every fail row by row.
+	const boundPopulation = 30 // 23 until #467's encoderComparableFloor
 	if len(bounds) != boundPopulation {
 		t.Errorf("found %d board bounds, want exactly %d. A new bound is welcome — add its row to "+
 			"this file's table with its kind and its reason, and re-base this constant in the same "+

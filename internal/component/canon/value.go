@@ -417,6 +417,22 @@ func (v Value) U32() (uint32, bool) {
 	return uint32(v.u), true
 }
 
+// Scalar returns the bits a scalar value carries, and whether it is one: bool as 0 or 1, an integer as
+// its bits (a signed one sign-extended to 64), a float as its IEEE 754 bits, a char as its scalar value,
+// flags as their packed bits, and an enum as its label's index.
+//
+// It is the reader for the kinds with no accessor of their own, which the component-model suite's lane
+// renders (ADR 0172). Kind-checked for [Value.U32]'s reason: a compound value has no bits to give.
+func (v Value) Scalar() (uint64, bool) {
+	switch v.Type.Kind {
+	case KindBool, KindU8, KindU16, KindU32, KindU64, KindS8, KindS16, KindS32, KindS64, KindF32, KindF64,
+		KindChar, KindFlags, KindEnum:
+		return v.u, true
+	default:
+		return 0, false
+	}
+}
+
 // Str returns the value a KindString carries, and whether it is one.
 //
 // Kind-checked for [Value.U32]'s reason: the payload field is unexported, so an outside reader needs an

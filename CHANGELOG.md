@@ -28,6 +28,27 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **The component-model suite's lane: every command of WebAssembly/component-model `test/` judged against the engine,
+  with every fail mapped to a filed defect** (C2, [#1604](https://github.com/scttfrdmn/burroughs/issues/1604);
+  [ADR 0172](docs/decisions/0172-the-component-model-suites-lane-runs-each-command-against-internal-component-at-the-default-gates-judges-answers-not-messages-and-maps-every-fail-to-a-filed-defect.md)).
+  - **`TestComponentModelSuite`** runs the 1881 commands of the 81 files at `fcdecfa3`, in order, against
+    `internal/component` at the default gates. Each gets pass, fail, unsupported (declined by name) or blocked (its
+    instance never came up).
+    - `assert_return` compares results in one rendering, with arguments built against the export's own types.
+    - Expected messages are wasmtime's, so they are counted, not judged.
+    - A call that does not answer in 2 s is a fail.
+  - **The first board** (macOS arm64): 828 pass, 372 fail, 303 unsupported, 378 blocked.
+    - 39 of the fails are in upstream's `nyi.txt` files, counted as its exclusion.
+    - **The other 333 are wrong answers in default-on gates.** `internal/spec/testdata/component-model-triage.tsv`
+      maps each to one of seven filed defects:
+      - the validator accepting invalid components, [#1634](https://github.com/scttfrdmn/burroughs/issues/1634);
+      - the binary decoder, [#1635](https://github.com/scttfrdmn/burroughs/issues/1635);
+      - declines with no sentinel, [#1636](https://github.com/scttfrdmn/burroughs/issues/1636);
+      - the async, values and resources runtimes, [#1637](https://github.com/scttfrdmn/burroughs/issues/1637)–[#1639](https://github.com/scttfrdmn/burroughs/issues/1639);
+      - one nondeterministic `cm-threads` row, [#1640](https://github.com/scttfrdmn/burroughs/issues/1640).
+    - An unmapped fail fails the lane, and so does a mapped row that no longer fails.
+  - **Two internal accessors serve it:** `canon.Value.Scalar` and `Instantiated.ExportParamTypes`.
+
 - **A reader of component text, cross-checked byte for byte against a committed wasm-tools corpus** (C1,
   [#1603](https://github.com/scttfrdmn/burroughs/issues/1603);
   [ADR 0171](docs/decisions/0171-the-component-suites-front-end-is-a-go-reader-of-component-text-in-internal-text-and-wasm-tools-1-258-0-is-a-committed-witness-its-bytes-must-equal-with-custom-sections-stripped.md)).

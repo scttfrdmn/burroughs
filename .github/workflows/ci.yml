@@ -892,8 +892,10 @@ jobs:
 
       - name: fuzz wast lexer
         run: |
-          go test ./internal/spec/ -run XXX -fuzz FuzzWastLexer -fuzztime 3000000x
-          go test ./internal/spec/ -run XXX -fuzz FuzzParseNodeProgress -fuzztime 1500000x
+          # burroughs_nocmlane leaves the component-model lane, and the internal/component it links,
+          # out of the fuzz binary; with it in, each execution is ~1.8x slower (#1641).
+          go test -tags burroughs_nocmlane ./internal/spec/ -run XXX -fuzz FuzzWastLexer -fuzztime 3000000x
+          go test -tags burroughs_nocmlane ./internal/spec/ -run XXX -fuzz FuzzParseNodeProgress -fuzztime 1500000x
 
       - name: fuzz wat lexer
         # 350k, and deliberately not the 2:1-to-3M ratio the targets above use: that
