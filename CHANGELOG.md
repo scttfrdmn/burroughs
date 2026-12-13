@@ -50,6 +50,21 @@ cut only on Scott's separate word.
   - **Neuter, run:** with a nested instance given its parent's tables, all three rows drop A's index in B instead
     of trapping.
 
+- **Contract §6 R-3 witnessed on the default path, and R-4's #1334 append recorded vacuous there**
+  ([#1614](https://github.com/scttfrdmn/burroughs/issues/1614), X1d of the v0.21.0 plan).
+  - **`TestComponentAReadyPayloadIsVisibleToTheGuestThatTakesItsEvent`**: a callback lift reads 64 bytes of stdin
+    through `wasi:cli/stdin@0.3`'s `read-via-stream` into a heap-backed `(memory 1 1)`, and waits. The host's
+    producer copies the bytes in on its own goroutine, and the guest checks every byte in the callback that takes
+    the read's event. All 64 are current over 20 runs, and `-race` reports nothing.
+  - **The copy's goroutine was read, not assumed:** a stack printed at the copy showed the producer's goroutine,
+    not the guest's.
+  - **Neuter, run:** with the copy reported done at once and its bytes written late from another goroutine, the
+    guest read 64 bytes, none of them the payload's.
+  - **R-4's append is vacuous on the default path.** Its subject is an instance whose agents run in parallel, and
+    with `gate:cm-shared-memory` off no component starts a second agent, because the spawn door is refused at its
+    lower (ADR 0129). The reason is recorded at the witness. With the gate on, the append is witnessed by
+    `TestComponentAnEventOnOneAgentCarriesThePayloadAnotherAgentWrote`.
+
 - **The component-model suite's lane: every command of WebAssembly/component-model `test/` judged against the engine,
   with every fail mapped to a filed defect** (C2, [#1604](https://github.com/scttfrdmn/burroughs/issues/1604);
   [ADR 0172](docs/decisions/0172-the-component-model-suites-lane-runs-each-command-against-internal-component-at-the-default-gates-judges-answers-not-messages-and-maps-every-fail-to-a-filed-defect.md)).
