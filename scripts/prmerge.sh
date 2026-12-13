@@ -144,7 +144,8 @@ echo "prmerge: the local gate is green on this exact commit" >&2
 #                     says "still running" rather than "failing"**, which is the entire point of giving the
 #                     expiry its own outcome: a reader re-runs the watch, they do not go hunting a breakage.
 #   stale body      — the body class was resolved from a run older than the last body edit, so the green is
-#                     about a body that no longer exists.
+#                     about a body that no longer exists. Since #1650 ciwatch says so in its own verdict,
+#                     `stale`, and `body_stale: true` beside a green is refused too, for an older verdict file.
 #
 # `PRMERGE_CIWATCH` points at the verdict prefix; by default it is the one `scripts/detach.sh` writes.
 ciw=${PRMERGE_CIWATCH:-/tmp/ci$pr}.verdict
@@ -170,6 +171,15 @@ unfinished)
 	echo "prmerge: FAIL CI is STILL RUNNING for this commit — the watch's bound expired before the run" >&2
 	echo "         finished. This is NOT a failing tree: no required job's conclusion has been read." >&2
 	echo "         Re-run scripts/ciwatch.sh once the run completes; do not go looking for a breakage." >&2
+	exit 1
+	;;
+stale)
+	# ciwatch's own word for the body_stale case below, since #1650. That case stays, for a verdict file
+	# written before it, which says green beside body_stale true. NEUTER, run: drop this case, and the arm
+	# a_stale_verdict_is_refused_as_not_failing is refused by the catch-all, as "not green", not as STALE.
+	echo "prmerge: FAIL CI's verdict is STALE: every job passed, but the body check was read from a run older" >&2
+	echo "         than the last body edit. This is NOT a failing tree. Re-run, once the edit's run exists:" >&2
+	echo "         CIWATCH_PR=$pr scripts/ciwatch.sh $remote_head $(dirname "$ciw")/ci$pr" >&2
 	exit 1
 	;;
 *)
