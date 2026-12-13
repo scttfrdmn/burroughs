@@ -28,6 +28,26 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **A reader of component text, cross-checked byte for byte against a committed wasm-tools corpus** (C1,
+  [#1603](https://github.com/scttfrdmn/burroughs/issues/1603);
+  [ADR 0171](docs/decisions/0171-the-component-suites-front-end-is-a-go-reader-of-component-text-in-internal-text-and-wasm-tools-1-258-0-is-a-committed-witness-its-bytes-must-equal-with-custom-sections-stripped.md)).
+  - **`internal/text`'s `EncodeComponent`** reads one `(component …)` form and emits the component binary it denotes.
+    A nested core module goes through `EncodeModule`, so core text keeps one reader. It is internal, with no public
+    surface.
+  - **`make cm-tests`** fetches WebAssembly/component-model's `test/` at `fcdecfa3` (81 `.wast` files) into a
+    gitignored `testdata/component-model`. CI's unit-test jobs fetch it, and a tree without it skips under a
+    license that `make strict` revokes.
+  - **`make cmcorpus`** runs wasm-tools 1.258.0 `json-from-wast` once over the suite and commits
+    `testdata/cmcorpus`: 831 rows, with a manifest recording the tool's version and the suite's rev. No test invokes
+    the tool. It converts 77 files. The 4 it refuses are named in the manifest: three `nyi.txt` files and
+    `validation/version-suffix`.
+  - **The comparator** checks the 694 images made from component text, with custom sections stripped on both sides:
+    680 identical, 14 in one named class, 0 failed, 0 declined. The class is an element segment on table 0 written
+    `(table $t)`: the core encoder writes flag 0 there, as the reference interpreter's `encode.ml` does, and
+    wasm-tools writes flag 2. Its rows must decode to equal segments. All three counts are exact bounds.
+  - **Neuter runs.** Writing a tail export's ascribed-type byte twice drops identical to 496 and fails the floor.
+    Forcing the class predicate off fails its 14 rows.
+
 - **`ComponentConfig.Env`: a component's environment, and `burroughs run --env` and `burroughs serve --env` to give
   it** (E1, [#1621](https://github.com/scttfrdmn/burroughs/issues/1621), on Scott's *"Add Env"*;
   [ADR 0170](docs/decisions/0170-a-components-environment-is-componentconfig-env-in-wasip1configs-key-value-shape-split-at-the-first-equals-and-burroughs-run-and-serve-reach-it-through-env.md)).

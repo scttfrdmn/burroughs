@@ -1,0 +1,7506 @@
+{
+ "note": "Generated cross-check corpus for the component text reader (ADR 0171): the binary images wasm-tools made of each component-carrying command in the component-model suite. Produced once by wasm-tools json-from-wast (version below) over the suite revision below; the tool is not invoked by any test and is not in the verdict path. Regenerate with `make cmcorpus`. The join key is (file, ordinal); `line` is the tool's and is a corroborating signal only. A `text` row is a quote form and carries no image. `skipped_files` is the corpus's stated gap.",
+ "wasm_tools_version": "1.258.0",
+ "suite_rev": "fcdecfa312c904f46546ab9bc68a686a5c4157f9",
+ "row_count": 831,
+ "blob_bytes": 300283,
+ "rows": [
+  {
+   "file": "async/async-calls-sync",
+   "ordinal": 0,
+   "line": 12,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 0,
+   "length": 3374
+  },
+  {
+   "file": "async/builtin-trap-poisons-instance",
+   "ordinal": 0,
+   "line": 3,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 3374,
+   "length": 139
+  },
+  {
+   "file": "async/builtin-trap-poisons-instance",
+   "ordinal": 1,
+   "line": 12,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 3513,
+   "length": 531
+  },
+  {
+   "file": "async/cancel-and-exclusive-lock",
+   "ordinal": 0,
+   "line": 10,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 4044,
+   "length": 2307
+  },
+  {
+   "file": "async/cancel-delivery",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 6351,
+   "length": 3969
+  },
+  {
+   "file": "async/cancel-delivery",
+   "ordinal": 1,
+   "line": 382,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 10320,
+   "length": 2043
+  },
+  {
+   "file": "async/cancel-not-delivered",
+   "ordinal": 0,
+   "line": 3,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 12363,
+   "length": 1437
+  },
+  {
+   "file": "async/cancel-resumed-callback-switch",
+   "ordinal": 0,
+   "line": 10,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 13800,
+   "length": 2287
+  },
+  {
+   "file": "async/cancel-resumed-callback-switch",
+   "ordinal": 1,
+   "line": 155,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 16087,
+   "length": 2662
+  },
+  {
+   "file": "async/cancel-stream",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 18749,
+   "length": 2831
+  },
+  {
+   "file": "async/cancel-stream",
+   "ordinal": 1,
+   "line": 227,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 21580,
+   "length": 2021
+  },
+  {
+   "file": "async/cancel-subtask",
+   "ordinal": 0,
+   "line": 8,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 23601,
+   "length": 2244
+  },
+  {
+   "file": "async/cancel-subtask",
+   "ordinal": 1,
+   "line": 210,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 25845,
+   "length": 829
+  },
+  {
+   "file": "async/cancel-targeted-resume",
+   "ordinal": 0,
+   "line": 11,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 26674,
+   "length": 1480
+  },
+  {
+   "file": "async/cancel-targeted-resume",
+   "ordinal": 1,
+   "line": 106,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 28154,
+   "length": 2564
+  },
+  {
+   "file": "async/cancel-targeted-resume",
+   "ordinal": 2,
+   "line": 285,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 30718,
+   "length": 2363
+  },
+  {
+   "file": "async/cancel-targeted-resume",
+   "ordinal": 3,
+   "line": 465,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 33081,
+   "length": 2110
+  },
+  {
+   "file": "async/cancel-targeted-resume",
+   "ordinal": 4,
+   "line": 613,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 35191,
+   "length": 1372
+  },
+  {
+   "file": "async/closed-stream",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 36563,
+   "length": 1757
+  },
+  {
+   "file": "async/cross-abi-calls",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 38320,
+   "length": 8175
+  },
+  {
+   "file": "async/cross-task-future",
+   "ordinal": 0,
+   "line": 2,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 46495,
+   "length": 1310
+  },
+  {
+   "file": "async/deadlock",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 47805,
+   "length": 1103
+  },
+  {
+   "file": "async/dont-block-start",
+   "ordinal": 0,
+   "line": 4,
+   "type": "assert_uninstantiable",
+   "module_type": "binary",
+   "offset": 48908,
+   "length": 365
+  },
+  {
+   "file": "async/dont-block-start",
+   "ordinal": 1,
+   "line": 25,
+   "type": "assert_uninstantiable",
+   "module_type": "binary",
+   "offset": 49273,
+   "length": 664
+  },
+  {
+   "file": "async/drop-cross-task-borrow",
+   "ordinal": 0,
+   "line": 9,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 49937,
+   "length": 3999
+  },
+  {
+   "file": "async/drop-stream",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 53936,
+   "length": 2541
+  },
+  {
+   "file": "async/drop-subtask",
+   "ordinal": 0,
+   "line": 5,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 56477,
+   "length": 1859
+  },
+  {
+   "file": "async/drop-waitable-set",
+   "ordinal": 0,
+   "line": 5,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 58336,
+   "length": 1254
+  },
+  {
+   "file": "async/dtor-context-is-zero",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 59590,
+   "length": 756
+  },
+  {
+   "file": "async/dtor-context-is-zero",
+   "ordinal": 1,
+   "line": 57,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 60346,
+   "length": 1728
+  },
+  {
+   "file": "async/during-sync-call-blocking-ops",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 62074,
+   "length": 3805
+  },
+  {
+   "file": "async/during-sync-call-exclusive-resume",
+   "ordinal": 0,
+   "line": 9,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 65879,
+   "length": 631
+  },
+  {
+   "file": "async/during-sync-call-exclusive-resume",
+   "ordinal": 1,
+   "line": 65,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 66510,
+   "length": 446
+  },
+  {
+   "file": "async/during-sync-call-exclusive-resume",
+   "ordinal": 2,
+   "line": 109,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 66956,
+   "length": 814
+  },
+  {
+   "file": "async/during-sync-call-may-block-if-other-ready-threads",
+   "ordinal": 0,
+   "line": 12,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 67770,
+   "length": 1836
+  },
+  {
+   "file": "async/during-sync-call-may-block-if-other-ready-threads",
+   "ordinal": 1,
+   "line": 136,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 69606,
+   "length": 1070
+  },
+  {
+   "file": "async/during-sync-call-no-sibling-resume",
+   "ordinal": 0,
+   "line": 16,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 70676,
+   "length": 2537
+  },
+  {
+   "file": "async/during-sync-call-no-sibling-resume",
+   "ordinal": 1,
+   "line": 162,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 73213,
+   "length": 1136
+  },
+  {
+   "file": "async/during-sync-scheduling-candidates",
+   "ordinal": 0,
+   "line": 19,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 74349,
+   "length": 986
+  },
+  {
+   "file": "async/during-sync-scheduling-candidates",
+   "ordinal": 1,
+   "line": 78,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 75335,
+   "length": 729
+  },
+  {
+   "file": "async/during-sync-scheduling-candidates",
+   "ordinal": 2,
+   "line": 144,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 76064,
+   "length": 1272
+  },
+  {
+   "file": "async/during-sync-scheduling-candidates",
+   "ordinal": 3,
+   "line": 245,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 77336,
+   "length": 905
+  },
+  {
+   "file": "async/during-sync-scheduling-candidates",
+   "ordinal": 4,
+   "line": 315,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 78241,
+   "length": 1300
+  },
+  {
+   "file": "async/during-sync-scheduling-candidates",
+   "ordinal": 5,
+   "line": 414,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 79541,
+   "length": 1196
+  },
+  {
+   "file": "async/empty-wait",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 80737,
+   "length": 2376
+  },
+  {
+   "file": "async/exit-without-resolving",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 83113,
+   "length": 1156
+  },
+  {
+   "file": "async/future-completion-order",
+   "ordinal": 0,
+   "line": 2,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 84269,
+   "length": 1448
+  },
+  {
+   "file": "async/futures-must-write",
+   "ordinal": 0,
+   "line": 5,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 85717,
+   "length": 2116
+  },
+  {
+   "file": "async/futures-must-write",
+   "ordinal": 1,
+   "line": 121,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 87833,
+   "length": 1779
+  },
+  {
+   "file": "async/idle-drop",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 89612,
+   "length": 3622
+  },
+  {
+   "file": "async/idle-drop",
+   "ordinal": 1,
+   "line": 294,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 93234,
+   "length": 4247
+  },
+  {
+   "file": "async/partial-stream-copies",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 97481,
+   "length": 2944
+  },
+  {
+   "file": "async/partial-stream-copies",
+   "ordinal": 1,
+   "line": 242,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 100425,
+   "length": 1532
+  },
+  {
+   "file": "async/passing-resources",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 101957,
+   "length": 2392
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 104349,
+   "length": 657
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 1,
+   "line": 45,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 105006,
+   "length": 393
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 2,
+   "line": 63,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 105399,
+   "length": 540
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 3,
+   "line": 103,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 105939,
+   "length": 853
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 4,
+   "line": 154,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 106792,
+   "length": 810
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 5,
+   "line": 202,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 107602,
+   "length": 618
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 6,
+   "line": 242,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 108220,
+   "length": 1644
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 7,
+   "line": 352,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 109864,
+   "length": 1342
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 8,
+   "line": 441,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 111206,
+   "length": 1436
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 9,
+   "line": 530,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 112642,
+   "length": 2166
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 10,
+   "line": 674,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 114808,
+   "length": 1727
+  },
+  {
+   "file": "async/reentrance",
+   "ordinal": 11,
+   "line": 790,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 116535,
+   "length": 1110
+  },
+  {
+   "file": "async/same-component-stream-future",
+   "ordinal": 0,
+   "line": 5,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 117645,
+   "length": 3324
+  },
+  {
+   "file": "async/self-switch-traps",
+   "ordinal": 0,
+   "line": 3,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 120969,
+   "length": 1201
+  },
+  {
+   "file": "async/switch-to-ready-callback",
+   "ordinal": 0,
+   "line": 16,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 122170,
+   "length": 6649
+  },
+  {
+   "file": "async/sync-barges-in",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 128819,
+   "length": 4012
+  },
+  {
+   "file": "async/sync-streams",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 132831,
+   "length": 2606
+  },
+  {
+   "file": "async/trap-if-block-and-sync",
+   "ordinal": 0,
+   "line": 5,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 135437,
+   "length": 7694
+  },
+  {
+   "file": "async/trap-if-done",
+   "ordinal": 0,
+   "line": 15,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 143131,
+   "length": 7542
+  },
+  {
+   "file": "async/trap-if-sync-and-waitable-set",
+   "ordinal": 0,
+   "line": 8,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 150673,
+   "length": 6372
+  },
+  {
+   "file": "async/trap-if-transfer-in-waitable-set",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 157045,
+   "length": 777
+  },
+  {
+   "file": "async/validate-no-async-abi-for-sync-type",
+   "ordinal": 0,
+   "line": 2,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 157822,
+   "length": 125
+  },
+  {
+   "file": "async/validate-no-async-abi-for-sync-type",
+   "ordinal": 1,
+   "line": 12,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 157947,
+   "length": 158
+  },
+  {
+   "file": "async/validate-no-async-abi-for-sync-type",
+   "ordinal": 2,
+   "line": 23,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 158105,
+   "length": 64
+  },
+  {
+   "file": "async/validate-no-stream-char",
+   "ordinal": 0,
+   "line": 4,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 158169,
+   "length": 14
+  },
+  {
+   "file": "async/validate-task-return",
+   "ordinal": 0,
+   "line": 4,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 158183,
+   "length": 47
+  },
+  {
+   "file": "async/validate-task-return",
+   "ordinal": 1,
+   "line": 9,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 158230,
+   "length": 54
+  },
+  {
+   "file": "async/validate-task-return",
+   "ordinal": 2,
+   "line": 14,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 158284,
+   "length": 47
+  },
+  {
+   "file": "async/wait-during-callback",
+   "ordinal": 0,
+   "line": 2,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 158331,
+   "length": 950
+  },
+  {
+   "file": "async/zero-length",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 159281,
+   "length": 2654
+  },
+  {
+   "file": "async/zero-length",
+   "ordinal": 1,
+   "line": 227,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 161935,
+   "length": 3026
+  },
+  {
+   "file": "async/zero-length",
+   "ordinal": 2,
+   "line": 538,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 164961,
+   "length": 1146
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166107,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 1,
+   "line": 8,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166115,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 2,
+   "line": 9,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166123,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 3,
+   "line": 10,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166131,
+   "length": 0
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 4,
+   "line": 11,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166131,
+   "length": 1
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 5,
+   "line": 12,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166132,
+   "length": 3
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 6,
+   "line": 13,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166135,
+   "length": 4
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 7,
+   "line": 14,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166139,
+   "length": 5
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 8,
+   "line": 15,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166144,
+   "length": 6
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 9,
+   "line": 16,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166150,
+   "length": 7
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 10,
+   "line": 17,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166157,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 11,
+   "line": 18,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166165,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 12,
+   "line": 19,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166173,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 13,
+   "line": 20,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166181,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 14,
+   "line": 21,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166189,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 15,
+   "line": 22,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166197,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 16,
+   "line": 23,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166205,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 17,
+   "line": 24,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166213,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 18,
+   "line": 25,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166221,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 19,
+   "line": 26,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166229,
+   "length": 8
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 20,
+   "line": 30,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166237,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 21,
+   "line": 35,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166250,
+   "length": 46
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 22,
+   "line": 45,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166296,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 23,
+   "line": 53,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166309,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 24,
+   "line": 64,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166322,
+   "length": 10
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 25,
+   "line": 71,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166332,
+   "length": 10
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 26,
+   "line": 78,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166342,
+   "length": 9
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 27,
+   "line": 86,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166351,
+   "length": 11
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 28,
+   "line": 93,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166362,
+   "length": 12
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 29,
+   "line": 100,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166374,
+   "length": 11
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 30,
+   "line": 107,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166385,
+   "length": 9
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 31,
+   "line": 114,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166394,
+   "length": 11
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 32,
+   "line": 119,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166405,
+   "length": 14
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 33,
+   "line": 127,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166419,
+   "length": 34
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 34,
+   "line": 145,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166453,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 35,
+   "line": 151,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166468,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 36,
+   "line": 159,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166483,
+   "length": 14
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 37,
+   "line": 168,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166497,
+   "length": 12
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 38,
+   "line": 179,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166509,
+   "length": 18
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 39,
+   "line": 184,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166527,
+   "length": 47
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 40,
+   "line": 200,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166574,
+   "length": 27
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 41,
+   "line": 212,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166601,
+   "length": 18
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 42,
+   "line": 222,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166619,
+   "length": 68
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 43,
+   "line": 246,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166687,
+   "length": 67
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 44,
+   "line": 270,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166754,
+   "length": 24
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 45,
+   "line": 281,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166778,
+   "length": 44
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 46,
+   "line": 301,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 166822,
+   "length": 75
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 47,
+   "line": 337,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 166897,
+   "length": 14
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 48,
+   "line": 348,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 166911,
+   "length": 131
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 49,
+   "line": 384,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 167042,
+   "length": 59
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 50,
+   "line": 404,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 167101,
+   "length": 30
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 51,
+   "line": 422,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167131,
+   "length": 19
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 52,
+   "line": 434,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167150,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 53,
+   "line": 443,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167165,
+   "length": 16
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 54,
+   "line": 452,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167181,
+   "length": 16
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 55,
+   "line": 462,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167197,
+   "length": 20
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 56,
+   "line": 474,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167217,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 57,
+   "line": 484,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167232,
+   "length": 19
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 58,
+   "line": 496,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167251,
+   "length": 19
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 59,
+   "line": 508,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167270,
+   "length": 21
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 60,
+   "line": 521,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167291,
+   "length": 33
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 61,
+   "line": 538,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 167324,
+   "length": 24
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 62,
+   "line": 557,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 167348,
+   "length": 89
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 63,
+   "line": 597,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167437,
+   "length": 12
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 64,
+   "line": 606,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167449,
+   "length": 12
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 65,
+   "line": 615,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167461,
+   "length": 12
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 66,
+   "line": 625,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167473,
+   "length": 17
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 67,
+   "line": 638,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167490,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 68,
+   "line": 647,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167503,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 69,
+   "line": 656,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167516,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 70,
+   "line": 665,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167529,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 71,
+   "line": 674,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167542,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 72,
+   "line": 683,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167555,
+   "length": 146
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 73,
+   "line": 725,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167701,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 74,
+   "line": 734,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167714,
+   "length": 14
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 75,
+   "line": 744,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 167728,
+   "length": 14
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 76,
+   "line": 755,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 167742,
+   "length": 26
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 77,
+   "line": 767,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167768,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 78,
+   "line": 777,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167783,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 79,
+   "line": 789,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 167798,
+   "length": 122
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 80,
+   "line": 827,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 167920,
+   "length": 33
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 81,
+   "line": 841,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 167953,
+   "length": 33
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 82,
+   "line": 856,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 167986,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 83,
+   "line": 866,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168001,
+   "length": 19
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 84,
+   "line": 878,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 168020,
+   "length": 17
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 85,
+   "line": 892,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 168037,
+   "length": 49
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 86,
+   "line": 916,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168086,
+   "length": 17
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 87,
+   "line": 926,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168103,
+   "length": 18
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 88,
+   "line": 936,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168121,
+   "length": 18
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 89,
+   "line": 949,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 168139,
+   "length": 19
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 90,
+   "line": 957,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168158,
+   "length": 20
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 91,
+   "line": 967,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168178,
+   "length": 20
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 92,
+   "line": 978,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 168198,
+   "length": 14
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 93,
+   "line": 985,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 168212,
+   "length": 14
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 94,
+   "line": 994,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 168226,
+   "length": 423
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 95,
+   "line": 1122,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168649,
+   "length": 12
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 96,
+   "line": 1131,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168661,
+   "length": 12
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 97,
+   "line": 1141,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168673,
+   "length": 16
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 98,
+   "line": 1150,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168689,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 99,
+   "line": 1160,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168704,
+   "length": 31
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 100,
+   "line": 1178,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168735,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 101,
+   "line": 1187,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168748,
+   "length": 14
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 102,
+   "line": 1198,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168762,
+   "length": 55
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 103,
+   "line": 1220,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168817,
+   "length": 55
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 104,
+   "line": 1242,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168872,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 105,
+   "line": 1251,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168885,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 106,
+   "line": 1260,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168898,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 107,
+   "line": 1269,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168911,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 108,
+   "line": 1278,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168924,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 109,
+   "line": 1287,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 168937,
+   "length": 13
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 110,
+   "line": 1298,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 168950,
+   "length": 34
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 111,
+   "line": 1317,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 168984,
+   "length": 80
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 112,
+   "line": 1344,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 169064,
+   "length": 55
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 113,
+   "line": 1373,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 169119,
+   "length": 31
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 114,
+   "line": 1388,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169150,
+   "length": 16
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 115,
+   "line": 1399,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169166,
+   "length": 20
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 116,
+   "line": 1413,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169186,
+   "length": 16
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 117,
+   "line": 1424,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169202,
+   "length": 16
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 118,
+   "line": 1435,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169218,
+   "length": 16
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 119,
+   "line": 1447,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169234,
+   "length": 15
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 120,
+   "line": 1457,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169249,
+   "length": 17
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 121,
+   "line": 1469,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 169266,
+   "length": 25
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 122,
+   "line": 1483,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 169291,
+   "length": 22
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 123,
+   "line": 1497,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169313,
+   "length": 36
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 124,
+   "line": 1516,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 169349,
+   "length": 90
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 125,
+   "line": 1550,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 169439,
+   "length": 28
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 126,
+   "line": 1562,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169467,
+   "length": 80
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 127,
+   "line": 1595,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169547,
+   "length": 80
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 128,
+   "line": 1630,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 169627,
+   "length": 18
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 129,
+   "line": 1635,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 169645,
+   "length": 32
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 130,
+   "line": 1646,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169677,
+   "length": 18
+  },
+  {
+   "file": "binary/binary",
+   "ordinal": 131,
+   "line": 1654,
+   "type": "assert_malformed",
+   "module_type": "binary",
+   "offset": 169695,
+   "length": 18
+  },
+  {
+   "file": "linking/link-time-virtualization",
+   "ordinal": 0,
+   "line": 2,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 169713,
+   "length": 1594
+  },
+  {
+   "file": "linking/shared-everything-dynamic-linking",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 171307,
+   "length": 2260
+  },
+  {
+   "file": "linking/shared-everything-dynamic-linking",
+   "ordinal": 1,
+   "line": 152,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 173567,
+   "length": 603
+  },
+  {
+   "file": "linking/tags",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 174170,
+   "length": 417
+  },
+  {
+   "file": "linking/tags",
+   "ordinal": 1,
+   "line": 36,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 174587,
+   "length": 447
+  },
+  {
+   "file": "linking/tags",
+   "ordinal": 2,
+   "line": 64,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 175034,
+   "length": 433
+  },
+  {
+   "file": "linking/tags",
+   "ordinal": 3,
+   "line": 93,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 175467,
+   "length": 540
+  },
+  {
+   "file": "linking/tags",
+   "ordinal": 4,
+   "line": 138,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 176007,
+   "length": 108
+  },
+  {
+   "file": "linking/tags",
+   "ordinal": 5,
+   "line": 146,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 176115,
+   "length": 97
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 176212,
+   "length": 203
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 1,
+   "line": 26,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 176415,
+   "length": 275
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 2,
+   "line": 50,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 176690,
+   "length": 315
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 3,
+   "line": 78,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 177005,
+   "length": 317
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 4,
+   "line": 101,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 177322,
+   "length": 345
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 5,
+   "line": 124,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 177667,
+   "length": 271
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 6,
+   "line": 142,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 177938,
+   "length": 240
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 7,
+   "line": 159,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 178178,
+   "length": 321
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 8,
+   "line": 179,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 178499,
+   "length": 517
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 9,
+   "line": 220,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 179016,
+   "length": 628
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 10,
+   "line": 261,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 179644,
+   "length": 723
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 11,
+   "line": 308,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 180367,
+   "length": 602
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 12,
+   "line": 355,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 180969,
+   "length": 315
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 13,
+   "line": 379,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 181284,
+   "length": 290
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 14,
+   "line": 403,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 181574,
+   "length": 323
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 15,
+   "line": 427,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 181897,
+   "length": 244
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 16,
+   "line": 447,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 182141,
+   "length": 259
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 17,
+   "line": 469,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 182400,
+   "length": 528
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 18,
+   "line": 501,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 182928,
+   "length": 538
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 19,
+   "line": 529,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 183466,
+   "length": 386
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 20,
+   "line": 556,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 183852,
+   "length": 585
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 21,
+   "line": 588,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 184437,
+   "length": 406
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 22,
+   "line": 616,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 184843,
+   "length": 626
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 23,
+   "line": 655,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 185469,
+   "length": 1328
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 24,
+   "line": 736,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 186797,
+   "length": 948
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 25,
+   "line": 800,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 187745,
+   "length": 1256
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 26,
+   "line": 873,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 189001,
+   "length": 1035
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 27,
+   "line": 940,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 190036,
+   "length": 1035
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 28,
+   "line": 1003,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 191071,
+   "length": 314
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 29,
+   "line": 1030,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 191385,
+   "length": 1212
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 30,
+   "line": 1103,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 192597,
+   "length": 1079
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 31,
+   "line": 1173,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 193676,
+   "length": 334
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 32,
+   "line": 1192,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 194010,
+   "length": 772
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 33,
+   "line": 1230,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 194782,
+   "length": 575
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 34,
+   "line": 1267,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 195357,
+   "length": 928
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 35,
+   "line": 1318,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 196285,
+   "length": 620
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 36,
+   "line": 1362,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 196905,
+   "length": 879
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 37,
+   "line": 1418,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 197784,
+   "length": 618
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 38,
+   "line": 1468,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 198402,
+   "length": 930
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 39,
+   "line": 1535,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 199332,
+   "length": 427
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 40,
+   "line": 1569,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 199759,
+   "length": 406
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 41,
+   "line": 1595,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 200165,
+   "length": 303
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 42,
+   "line": 1613,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 200468,
+   "length": 513
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 43,
+   "line": 1639,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 200981,
+   "length": 380
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 44,
+   "line": 1661,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 201361,
+   "length": 547
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 45,
+   "line": 1693,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 201908,
+   "length": 742
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 46,
+   "line": 1733,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 202650,
+   "length": 1042
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 47,
+   "line": 1787,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 203692,
+   "length": 766
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 48,
+   "line": 1830,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 204458,
+   "length": 228
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 49,
+   "line": 1846,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 204686,
+   "length": 291
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 50,
+   "line": 1869,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 204977,
+   "length": 197
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 51,
+   "line": 1887,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 205174,
+   "length": 537
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 52,
+   "line": 1920,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 205711,
+   "length": 542
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 53,
+   "line": 1953,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 206253,
+   "length": 520
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 54,
+   "line": 1990,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 206773,
+   "length": 377
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 55,
+   "line": 2018,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 207150,
+   "length": 368
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 56,
+   "line": 2050,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 207518,
+   "length": 456
+  },
+  {
+   "file": "linking/unit",
+   "ordinal": 57,
+   "line": 2076,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 207974,
+   "length": 740
+  },
+  {
+   "file": "resources/borrows",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 208714,
+   "length": 2097
+  },
+  {
+   "file": "resources/handle-table",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 210811,
+   "length": 473
+  },
+  {
+   "file": "resources/handle-table",
+   "ordinal": 1,
+   "line": 53,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 211284,
+   "length": 862
+  },
+  {
+   "file": "resources/handle-table",
+   "ordinal": 2,
+   "line": 110,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 212146,
+   "length": 1810
+  },
+  {
+   "file": "resources/handle-table",
+   "ordinal": 3,
+   "line": 217,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 213956,
+   "length": 758
+  },
+  {
+   "file": "resources/handle-table",
+   "ordinal": 4,
+   "line": 265,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 214714,
+   "length": 477
+  },
+  {
+   "file": "resources/handle-table",
+   "ordinal": 5,
+   "line": 297,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 215191,
+   "length": 440
+  },
+  {
+   "file": "resources/multiple-resources",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 215631,
+   "length": 2252
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 0,
+   "line": 5,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 217883,
+   "length": 79
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 1,
+   "line": 12,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 217962,
+   "length": 174
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 2,
+   "line": 22,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 218136,
+   "length": 232
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 3,
+   "line": 39,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 218368,
+   "length": 65
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 4,
+   "line": 49,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 218433,
+   "length": 129
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 5,
+   "line": 56,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 218562,
+   "length": 128
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 6,
+   "line": 63,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 218690,
+   "length": 68
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 7,
+   "line": 73,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 218758,
+   "length": 150
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 8,
+   "line": 84,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 218908,
+   "length": 235
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 9,
+   "line": 99,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 219143,
+   "length": 133
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 10,
+   "line": 109,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 219276,
+   "length": 450
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 11,
+   "line": 134,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 219726,
+   "length": 65
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 12,
+   "line": 140,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 219791,
+   "length": 65
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 13,
+   "line": 146,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 219856,
+   "length": 65
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 14,
+   "line": 155,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 219921,
+   "length": 143
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 15,
+   "line": 165,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 220064,
+   "length": 201
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 16,
+   "line": 180,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 220265,
+   "length": 219
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 17,
+   "line": 201,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 220484,
+   "length": 181
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 18,
+   "line": 215,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 220665,
+   "length": 207
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 19,
+   "line": 232,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 220872,
+   "length": 208
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 20,
+   "line": 251,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221080,
+   "length": 123
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 21,
+   "line": 258,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221203,
+   "length": 124
+  },
+  {
+   "file": "validation/abi",
+   "ordinal": 22,
+   "line": 268,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221327,
+   "length": 126
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 0,
+   "line": 8,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 221453,
+   "length": 196
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 1,
+   "line": 18,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221649,
+   "length": 35
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 2,
+   "line": 22,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221684,
+   "length": 36
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 3,
+   "line": 26,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221720,
+   "length": 36
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 4,
+   "line": 30,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221756,
+   "length": 70
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 5,
+   "line": 35,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221826,
+   "length": 68
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 6,
+   "line": 40,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221894,
+   "length": 72
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 7,
+   "line": 45,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 221966,
+   "length": 78
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 8,
+   "line": 53,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 222044,
+   "length": 73
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 9,
+   "line": 57,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222117,
+   "length": 30
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 10,
+   "line": 61,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222147,
+   "length": 31
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 11,
+   "line": 65,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222178,
+   "length": 32
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 12,
+   "line": 69,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222210,
+   "length": 32
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 13,
+   "line": 73,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222242,
+   "length": 35
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 14,
+   "line": 77,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222277,
+   "length": 31
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 15,
+   "line": 81,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222308,
+   "length": 33
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 16,
+   "line": 85,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222341,
+   "length": 36
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 17,
+   "line": 89,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222377,
+   "length": 39
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 18,
+   "line": 93,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222416,
+   "length": 73
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 19,
+   "line": 101,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 222489,
+   "length": 44
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 20,
+   "line": 105,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222533,
+   "length": 30
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 21,
+   "line": 109,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222563,
+   "length": 31
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 22,
+   "line": 113,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222594,
+   "length": 32
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 23,
+   "line": 117,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222626,
+   "length": 32
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 24,
+   "line": 121,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222658,
+   "length": 35
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 25,
+   "line": 125,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222693,
+   "length": 31
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 26,
+   "line": 129,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222724,
+   "length": 33
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 27,
+   "line": 137,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 222757,
+   "length": 130
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 28,
+   "line": 144,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222887,
+   "length": 91
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 29,
+   "line": 154,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 222978,
+   "length": 101
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 30,
+   "line": 164,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 223079,
+   "length": 53
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 31,
+   "line": 171,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 223132,
+   "length": 46
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 32,
+   "line": 177,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 223178,
+   "length": 167
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 33,
+   "line": 190,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 223345,
+   "length": 70
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 34,
+   "line": 194,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 223415,
+   "length": 73
+  },
+  {
+   "file": "validation/annotated-names",
+   "ordinal": 35,
+   "line": 199,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 223488,
+   "length": 65
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 0,
+   "line": 2,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 223553,
+   "length": 296
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 1,
+   "line": 30,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 223849,
+   "length": 486
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 2,
+   "line": 78,
+   "type": "assert_malformed",
+   "module_type": "text",
+   "offset": 224335,
+   "length": 0
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 3,
+   "line": 82,
+   "type": "assert_malformed",
+   "module_type": "text",
+   "offset": 224335,
+   "length": 0
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 4,
+   "line": 88,
+   "type": "assert_malformed",
+   "module_type": "text",
+   "offset": 224335,
+   "length": 0
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 5,
+   "line": 92,
+   "type": "assert_malformed",
+   "module_type": "text",
+   "offset": 224335,
+   "length": 0
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 6,
+   "line": 99,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224335,
+   "length": 33
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 7,
+   "line": 102,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224368,
+   "length": 24
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 8,
+   "line": 107,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224392,
+   "length": 50
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 9,
+   "line": 113,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224442,
+   "length": 52
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 10,
+   "line": 119,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224494,
+   "length": 42
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 11,
+   "line": 125,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224536,
+   "length": 52
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 12,
+   "line": 131,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224588,
+   "length": 46
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 13,
+   "line": 137,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224634,
+   "length": 43
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 14,
+   "line": 145,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224677,
+   "length": 31
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 15,
+   "line": 150,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224708,
+   "length": 35
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 16,
+   "line": 158,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224743,
+   "length": 34
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 17,
+   "line": 161,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224777,
+   "length": 25
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 18,
+   "line": 164,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224802,
+   "length": 32
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 19,
+   "line": 167,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224834,
+   "length": 24
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 20,
+   "line": 175,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224858,
+   "length": 35
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 21,
+   "line": 180,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224893,
+   "length": 39
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 22,
+   "line": 185,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224932,
+   "length": 36
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 23,
+   "line": 189,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 224968,
+   "length": 36
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 24,
+   "line": 193,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225004,
+   "length": 28
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 25,
+   "line": 202,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 225032,
+   "length": 148
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 26,
+   "line": 213,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 225180,
+   "length": 160
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 27,
+   "line": 227,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225340,
+   "length": 126
+  },
+  {
+   "file": "validation/attributes",
+   "ordinal": 28,
+   "line": 236,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225466,
+   "length": 126
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 225592,
+   "length": 119
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 1,
+   "line": 25,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225711,
+   "length": 35
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 2,
+   "line": 37,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225746,
+   "length": 18
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 3,
+   "line": 44,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225764,
+   "length": 31
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 4,
+   "line": 52,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225795,
+   "length": 21
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 5,
+   "line": 63,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225816,
+   "length": 32
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 6,
+   "line": 73,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225848,
+   "length": 32
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 7,
+   "line": 87,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225880,
+   "length": 35
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 8,
+   "line": 95,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225915,
+   "length": 37
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 9,
+   "line": 103,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225952,
+   "length": 31
+  },
+  {
+   "file": "validation/core-modules",
+   "ordinal": 10,
+   "line": 111,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 225983,
+   "length": 33
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 0,
+   "line": 8,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 226016,
+   "length": 155
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 1,
+   "line": 32,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226171,
+   "length": 15
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 2,
+   "line": 35,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226186,
+   "length": 17
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 3,
+   "line": 38,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226203,
+   "length": 14
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 4,
+   "line": 41,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226217,
+   "length": 14
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 5,
+   "line": 44,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226231,
+   "length": 17
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 6,
+   "line": 50,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226248,
+   "length": 31
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 7,
+   "line": 53,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226279,
+   "length": 23
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 8,
+   "line": 56,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226302,
+   "length": 23
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 9,
+   "line": 59,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226325,
+   "length": 19
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 10,
+   "line": 62,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226344,
+   "length": 19
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 11,
+   "line": 65,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226363,
+   "length": 25
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 12,
+   "line": 71,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226388,
+   "length": 19
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 13,
+   "line": 74,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226407,
+   "length": 20
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 14,
+   "line": 77,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226427,
+   "length": 21
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 15,
+   "line": 80,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226448,
+   "length": 20
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 16,
+   "line": 86,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226468,
+   "length": 13
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 17,
+   "line": 89,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226481,
+   "length": 13
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 18,
+   "line": 92,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226494,
+   "length": 13
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 19,
+   "line": 95,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226507,
+   "length": 13
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 20,
+   "line": 98,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226520,
+   "length": 13
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 21,
+   "line": 103,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 226533,
+   "length": 132
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 22,
+   "line": 111,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226665,
+   "length": 136
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 23,
+   "line": 122,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226801,
+   "length": 46
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 24,
+   "line": 127,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226847,
+   "length": 41
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 25,
+   "line": 132,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226888,
+   "length": 39
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 26,
+   "line": 140,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226927,
+   "length": 13
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 27,
+   "line": 143,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226940,
+   "length": 13
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 28,
+   "line": 146,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226953,
+   "length": 16
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 29,
+   "line": 149,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226969,
+   "length": 18
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 30,
+   "line": 152,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 226987,
+   "length": 16
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 31,
+   "line": 155,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227003,
+   "length": 14
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 32,
+   "line": 162,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227017,
+   "length": 16
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 33,
+   "line": 165,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227033,
+   "length": 108
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 34,
+   "line": 171,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227141,
+   "length": 18
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 35,
+   "line": 174,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227159,
+   "length": 17
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 36,
+   "line": 180,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227176,
+   "length": 45
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 37,
+   "line": 185,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227221,
+   "length": 145
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 38,
+   "line": 193,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227366,
+   "length": 50
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 39,
+   "line": 199,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227416,
+   "length": 53
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 40,
+   "line": 205,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227469,
+   "length": 59
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 41,
+   "line": 215,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227528,
+   "length": 47
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 42,
+   "line": 220,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227575,
+   "length": 52
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 43,
+   "line": 226,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227627,
+   "length": 52
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 44,
+   "line": 235,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227679,
+   "length": 48
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 45,
+   "line": 240,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227727,
+   "length": 57
+  },
+  {
+   "file": "validation/defined-types",
+   "ordinal": 46,
+   "line": 246,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 227784,
+   "length": 57
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 0,
+   "line": 8,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 227841,
+   "length": 291
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 1,
+   "line": 19,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228132,
+   "length": 78
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 2,
+   "line": 27,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228210,
+   "length": 28
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 3,
+   "line": 30,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228238,
+   "length": 29
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 4,
+   "line": 33,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228267,
+   "length": 30
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 5,
+   "line": 36,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228297,
+   "length": 31
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 6,
+   "line": 39,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228328,
+   "length": 31
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 7,
+   "line": 42,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228359,
+   "length": 33
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 8,
+   "line": 45,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228392,
+   "length": 34
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 9,
+   "line": 48,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228426,
+   "length": 34
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 10,
+   "line": 54,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228460,
+   "length": 37
+  },
+  {
+   "file": "validation/extern-names",
+   "ordinal": 11,
+   "line": 57,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228497,
+   "length": 37
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 0,
+   "line": 5,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 228534,
+   "length": 284
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 1,
+   "line": 20,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228818,
+   "length": 145
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 2,
+   "line": 29,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 228963,
+   "length": 155
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 3,
+   "line": 39,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 229118,
+   "length": 68
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 4,
+   "line": 46,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 229186,
+   "length": 52
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 5,
+   "line": 53,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 229238,
+   "length": 173
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 6,
+   "line": 62,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 229411,
+   "length": 147
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 7,
+   "line": 71,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 229558,
+   "length": 161
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 8,
+   "line": 80,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 229719,
+   "length": 191
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 9,
+   "line": 91,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 229910,
+   "length": 175
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 10,
+   "line": 103,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 230085,
+   "length": 168
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 11,
+   "line": 112,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 230253,
+   "length": 146
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 12,
+   "line": 122,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 230399,
+   "length": 171
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 13,
+   "line": 131,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 230570,
+   "length": 147
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 14,
+   "line": 141,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 230717,
+   "length": 172
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 15,
+   "line": 150,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 230889,
+   "length": 150
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 16,
+   "line": 160,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 231039,
+   "length": 147
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 17,
+   "line": 168,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 231186,
+   "length": 148
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 18,
+   "line": 176,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 231334,
+   "length": 164
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 19,
+   "line": 185,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 231498,
+   "length": 168
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 20,
+   "line": 196,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 231666,
+   "length": 172
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 21,
+   "line": 209,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 231838,
+   "length": 166
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 22,
+   "line": 220,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 232004,
+   "length": 104
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 23,
+   "line": 232,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232108,
+   "length": 62
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 24,
+   "line": 239,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232170,
+   "length": 56
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 25,
+   "line": 246,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232226,
+   "length": 57
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 26,
+   "line": 253,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232283,
+   "length": 61
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 27,
+   "line": 260,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232344,
+   "length": 56
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 28,
+   "line": 267,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232400,
+   "length": 60
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 29,
+   "line": 276,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232460,
+   "length": 53
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 30,
+   "line": 283,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232513,
+   "length": 54
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 31,
+   "line": 290,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232567,
+   "length": 55
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 32,
+   "line": 297,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232622,
+   "length": 54
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 33,
+   "line": 306,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 232676,
+   "length": 82
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 34,
+   "line": 313,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232758,
+   "length": 62
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 35,
+   "line": 322,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 232820,
+   "length": 32
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 36,
+   "line": 329,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232852,
+   "length": 65
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 37,
+   "line": 338,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232917,
+   "length": 65
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 38,
+   "line": 347,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 232982,
+   "length": 58
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 39,
+   "line": 354,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 233040,
+   "length": 58
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 40,
+   "line": 363,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 233098,
+   "length": 33
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 41,
+   "line": 369,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 233131,
+   "length": 64
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 42,
+   "line": 378,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 233195,
+   "length": 33
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 43,
+   "line": 385,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 233228,
+   "length": 32
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 44,
+   "line": 395,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 233260,
+   "length": 33
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 45,
+   "line": 402,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 233293,
+   "length": 63
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 46,
+   "line": 410,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 233356,
+   "length": 200
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 47,
+   "line": 420,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 233556,
+   "length": 242
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 48,
+   "line": 433,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 233798,
+   "length": 185
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 49,
+   "line": 444,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 233983,
+   "length": 229
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 50,
+   "line": 459,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 234212,
+   "length": 254
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 51,
+   "line": 475,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 234466,
+   "length": 187
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 52,
+   "line": 490,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 234653,
+   "length": 116
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 53,
+   "line": 498,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 234769,
+   "length": 210
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 54,
+   "line": 511,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 234979,
+   "length": 136
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 55,
+   "line": 520,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 235115,
+   "length": 159
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 56,
+   "line": 531,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 235274,
+   "length": 194
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 57,
+   "line": 543,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 235468,
+   "length": 355
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 58,
+   "line": 563,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 235823,
+   "length": 220
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 59,
+   "line": 580,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 236043,
+   "length": 159
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 60,
+   "line": 588,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 236202,
+   "length": 73
+  },
+  {
+   "file": "validation/external-visibility",
+   "ordinal": 61,
+   "line": 596,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 236275,
+   "length": 250
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 0,
+   "line": 5,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 236525,
+   "length": 935
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 1,
+   "line": 60,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 237460,
+   "length": 172
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 2,
+   "line": 73,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 237632,
+   "length": 150
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 3,
+   "line": 85,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 237782,
+   "length": 573
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 4,
+   "line": 152,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 238355,
+   "length": 706
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 5,
+   "line": 210,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 239061,
+   "length": 183
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 6,
+   "line": 223,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 239244,
+   "length": 63
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 7,
+   "line": 236,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 239307,
+   "length": 163
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 8,
+   "line": 251,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 239470,
+   "length": 166
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 9,
+   "line": 267,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 239636,
+   "length": 101
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 10,
+   "line": 280,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 239737,
+   "length": 112
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 11,
+   "line": 291,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 239849,
+   "length": 50
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 12,
+   "line": 299,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 239899,
+   "length": 131
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 13,
+   "line": 311,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 240030,
+   "length": 72
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 14,
+   "line": 328,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 240102,
+   "length": 131
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 15,
+   "line": 341,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 240233,
+   "length": 195
+  },
+  {
+   "file": "validation/indicies",
+   "ordinal": 16,
+   "line": 371,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 240428,
+   "length": 228
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 240656,
+   "length": 110
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 1,
+   "line": 15,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 240766,
+   "length": 110
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 2,
+   "line": 24,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 240876,
+   "length": 108
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 3,
+   "line": 33,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 240984,
+   "length": 108
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 4,
+   "line": 42,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 241092,
+   "length": 118
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 5,
+   "line": 52,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 241210,
+   "length": 117
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 6,
+   "line": 62,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 241327,
+   "length": 115
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 7,
+   "line": 71,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 241442,
+   "length": 112
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 8,
+   "line": 80,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 241554,
+   "length": 121
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 9,
+   "line": 89,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 241675,
+   "length": 116
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 10,
+   "line": 98,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 241791,
+   "length": 115
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 11,
+   "line": 107,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 241906,
+   "length": 115
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 12,
+   "line": 116,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242021,
+   "length": 116
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 13,
+   "line": 125,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242137,
+   "length": 109
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 14,
+   "line": 134,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242246,
+   "length": 108
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 15,
+   "line": 143,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242354,
+   "length": 110
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 16,
+   "line": 152,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242464,
+   "length": 110
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 17,
+   "line": 161,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242574,
+   "length": 110
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 18,
+   "line": 170,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242684,
+   "length": 110
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 19,
+   "line": 179,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242794,
+   "length": 109
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 20,
+   "line": 188,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 242903,
+   "length": 109
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 21,
+   "line": 197,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 243012,
+   "length": 109
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 22,
+   "line": 206,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 243121,
+   "length": 109
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 23,
+   "line": 218,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 243230,
+   "length": 116
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 24,
+   "line": 224,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 243346,
+   "length": 110
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 25,
+   "line": 231,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 243456,
+   "length": 113
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 26,
+   "line": 238,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 243569,
+   "length": 116
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 27,
+   "line": 245,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 243685,
+   "length": 116
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 28,
+   "line": 252,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 243801,
+   "length": 110
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 29,
+   "line": 262,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 243911,
+   "length": 139
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 30,
+   "line": 270,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 244050,
+   "length": 126
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 31,
+   "line": 281,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 244176,
+   "length": 143
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 32,
+   "line": 289,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 244319,
+   "length": 161
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 33,
+   "line": 298,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 244480,
+   "length": 136
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 34,
+   "line": 306,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 244616,
+   "length": 130
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 35,
+   "line": 314,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 244746,
+   "length": 126
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 36,
+   "line": 322,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 244872,
+   "length": 146
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 37,
+   "line": 332,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 245018,
+   "length": 155
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 38,
+   "line": 342,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 245173,
+   "length": 151
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 39,
+   "line": 357,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 245324,
+   "length": 140
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 40,
+   "line": 365,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 245464,
+   "length": 142
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 41,
+   "line": 373,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 245606,
+   "length": 158
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 42,
+   "line": 382,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 245764,
+   "length": 126
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 43,
+   "line": 390,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 245890,
+   "length": 125
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 44,
+   "line": 398,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 246015,
+   "length": 126
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 45,
+   "line": 406,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 246141,
+   "length": 126
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 46,
+   "line": 414,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 246267,
+   "length": 127
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 47,
+   "line": 422,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 246394,
+   "length": 124
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 48,
+   "line": 430,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 246518,
+   "length": 123
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 49,
+   "line": 438,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 246641,
+   "length": 136
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 50,
+   "line": 449,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 246777,
+   "length": 74
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 51,
+   "line": 455,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 246851,
+   "length": 199
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 52,
+   "line": 471,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 247050,
+   "length": 87
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 53,
+   "line": 476,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 247137,
+   "length": 95
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 54,
+   "line": 484,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247232,
+   "length": 122
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 55,
+   "line": 491,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247354,
+   "length": 133
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 56,
+   "line": 501,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247487,
+   "length": 79
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 57,
+   "line": 510,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247566,
+   "length": 87
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 58,
+   "line": 522,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247653,
+   "length": 78
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 59,
+   "line": 530,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247731,
+   "length": 119
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 60,
+   "line": 542,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247850,
+   "length": 14
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 61,
+   "line": 547,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247864,
+   "length": 14
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 62,
+   "line": 552,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247878,
+   "length": 28
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 63,
+   "line": 560,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247906,
+   "length": 18
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 64,
+   "line": 564,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247924,
+   "length": 18
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 65,
+   "line": 568,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247942,
+   "length": 18
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 66,
+   "line": 572,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247960,
+   "length": 19
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 67,
+   "line": 576,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247979,
+   "length": 17
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 68,
+   "line": 580,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 247996,
+   "length": 17
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 69,
+   "line": 584,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248013,
+   "length": 17
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 70,
+   "line": 588,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248030,
+   "length": 17
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 71,
+   "line": 594,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248047,
+   "length": 74
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 72,
+   "line": 600,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248121,
+   "length": 73
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 73,
+   "line": 606,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248194,
+   "length": 73
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 74,
+   "line": 612,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248267,
+   "length": 73
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 75,
+   "line": 620,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248340,
+   "length": 93
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 76,
+   "line": 627,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248433,
+   "length": 25
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 77,
+   "line": 632,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248458,
+   "length": 23
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 78,
+   "line": 638,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248481,
+   "length": 77
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 79,
+   "line": 645,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248558,
+   "length": 66
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 80,
+   "line": 654,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248624,
+   "length": 51
+  },
+  {
+   "file": "validation/instantiation",
+   "ordinal": 81,
+   "line": 660,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 248675,
+   "length": 150
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 0,
+   "line": 4,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 248825,
+   "length": 194
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 1,
+   "line": 15,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249019,
+   "length": 23
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 2,
+   "line": 19,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249042,
+   "length": 25
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 3,
+   "line": 23,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249067,
+   "length": 22
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 4,
+   "line": 27,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249089,
+   "length": 24
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 5,
+   "line": 31,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249113,
+   "length": 25
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 6,
+   "line": 35,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249138,
+   "length": 25
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 7,
+   "line": 39,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249163,
+   "length": 27
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 8,
+   "line": 43,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249190,
+   "length": 37
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 9,
+   "line": 47,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249227,
+   "length": 37
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 10,
+   "line": 51,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249264,
+   "length": 37
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 11,
+   "line": 55,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249301,
+   "length": 31
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 12,
+   "line": 59,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249332,
+   "length": 27
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 13,
+   "line": 63,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249359,
+   "length": 28
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 14,
+   "line": 67,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249387,
+   "length": 24
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 15,
+   "line": 71,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249411,
+   "length": 27
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 16,
+   "line": 75,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249438,
+   "length": 27
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 17,
+   "line": 79,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249465,
+   "length": 30
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 18,
+   "line": 83,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249495,
+   "length": 28
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 19,
+   "line": 87,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249523,
+   "length": 28
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 20,
+   "line": 91,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249551,
+   "length": 32
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 21,
+   "line": 97,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249583,
+   "length": 57
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 22,
+   "line": 102,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249640,
+   "length": 28
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 23,
+   "line": 106,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249668,
+   "length": 28
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 24,
+   "line": 110,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249696,
+   "length": 26
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 25,
+   "line": 114,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249722,
+   "length": 24
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 26,
+   "line": 120,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249746,
+   "length": 62
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 27,
+   "line": 126,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249808,
+   "length": 62
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 28,
+   "line": 132,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249870,
+   "length": 35
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 29,
+   "line": 138,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249905,
+   "length": 35
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 30,
+   "line": 144,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249940,
+   "length": 55
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 31,
+   "line": 150,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 249995,
+   "length": 49
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 32,
+   "line": 155,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250044,
+   "length": 49
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 33,
+   "line": 160,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250093,
+   "length": 50
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 34,
+   "line": 165,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250143,
+   "length": 60
+  },
+  {
+   "file": "validation/kebab",
+   "ordinal": 35,
+   "line": 170,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250203,
+   "length": 90
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 0,
+   "line": 3,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 250293,
+   "length": 162
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 1,
+   "line": 34,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250455,
+   "length": 14
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 2,
+   "line": 37,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250469,
+   "length": 16
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 3,
+   "line": 40,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250485,
+   "length": 18
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 4,
+   "line": 43,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250503,
+   "length": 43
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 5,
+   "line": 48,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250546,
+   "length": 43
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 6,
+   "line": 53,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250589,
+   "length": 45
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 7,
+   "line": 58,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250634,
+   "length": 22
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 8,
+   "line": 62,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250656,
+   "length": 19
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 9,
+   "line": 66,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250675,
+   "length": 52
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 10,
+   "line": 71,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250727,
+   "length": 53
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 11,
+   "line": 77,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250780,
+   "length": 50
+  },
+  {
+   "file": "validation/map",
+   "ordinal": 12,
+   "line": 82,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 250830,
+   "length": 63
+  },
+  {
+   "file": "validation/max-value-size",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 250893,
+   "length": 129
+  },
+  {
+   "file": "validation/max-value-size",
+   "ordinal": 1,
+   "line": 26,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251022,
+   "length": 18
+  },
+  {
+   "file": "validation/max-value-size",
+   "ordinal": 2,
+   "line": 32,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251040,
+   "length": 17
+  },
+  {
+   "file": "validation/max-value-size",
+   "ordinal": 3,
+   "line": 38,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251057,
+   "length": 18
+  },
+  {
+   "file": "validation/max-value-size",
+   "ordinal": 4,
+   "line": 44,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251075,
+   "length": 24
+  },
+  {
+   "file": "validation/max-value-size",
+   "ordinal": 5,
+   "line": 49,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251099,
+   "length": 31
+  },
+  {
+   "file": "validation/max-value-size",
+   "ordinal": 6,
+   "line": 58,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251130,
+   "length": 20
+  },
+  {
+   "file": "validation/max-value-size",
+   "ordinal": 7,
+   "line": 64,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251150,
+   "length": 17
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 251167,
+   "length": 227
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 1,
+   "line": 26,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 251394,
+   "length": 245
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 2,
+   "line": 40,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251639,
+   "length": 83
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 3,
+   "line": 47,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251722,
+   "length": 88
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 4,
+   "line": 55,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251810,
+   "length": 95
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 5,
+   "line": 63,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251905,
+   "length": 93
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 6,
+   "line": 70,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 251998,
+   "length": 62
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 7,
+   "line": 83,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 252060,
+   "length": 100
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 8,
+   "line": 91,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 252160,
+   "length": 95
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 9,
+   "line": 99,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 252255,
+   "length": 64
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 10,
+   "line": 107,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 252319,
+   "length": 71
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 11,
+   "line": 119,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 252390,
+   "length": 115
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 12,
+   "line": 130,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 252505,
+   "length": 212
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 13,
+   "line": 154,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 252717,
+   "length": 115
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 14,
+   "line": 172,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 252832,
+   "length": 39
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 15,
+   "line": 181,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 252871,
+   "length": 77
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 16,
+   "line": 188,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 252948,
+   "length": 69
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 17,
+   "line": 195,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253017,
+   "length": 77
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 18,
+   "line": 204,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253094,
+   "length": 54
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 19,
+   "line": 211,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253148,
+   "length": 85
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 20,
+   "line": 218,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253233,
+   "length": 85
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 21,
+   "line": 225,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253318,
+   "length": 39
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 22,
+   "line": 229,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253357,
+   "length": 85
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 23,
+   "line": 238,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253442,
+   "length": 41
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 24,
+   "line": 242,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253483,
+   "length": 41
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 25,
+   "line": 246,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253524,
+   "length": 41
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 26,
+   "line": 250,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253565,
+   "length": 41
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 27,
+   "line": 254,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253606,
+   "length": 39
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 28,
+   "line": 258,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 253645,
+   "length": 39
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 29,
+   "line": 263,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 253684,
+   "length": 86
+  },
+  {
+   "file": "validation/outer-alias",
+   "ordinal": 30,
+   "line": 280,
+   "type": "assert_malformed",
+   "module_type": "text",
+   "offset": 253770,
+   "length": 0
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 0,
+   "line": 9,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 253770,
+   "length": 162
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 1,
+   "line": 31,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 253932,
+   "length": 128
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 2,
+   "line": 53,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 254060,
+   "length": 171
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 3,
+   "line": 78,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 254231,
+   "length": 74
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 4,
+   "line": 93,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254305,
+   "length": 49
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 5,
+   "line": 100,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254354,
+   "length": 54
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 6,
+   "line": 107,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254408,
+   "length": 65
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 7,
+   "line": 115,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254473,
+   "length": 21
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 8,
+   "line": 124,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254494,
+   "length": 54
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 9,
+   "line": 132,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254548,
+   "length": 56
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 10,
+   "line": 140,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254604,
+   "length": 61
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 11,
+   "line": 148,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254665,
+   "length": 66
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 12,
+   "line": 159,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254731,
+   "length": 52
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 13,
+   "line": 166,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254783,
+   "length": 52
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 14,
+   "line": 173,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254835,
+   "length": 73
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 15,
+   "line": 185,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254908,
+   "length": 69
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 16,
+   "line": 198,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 254977,
+   "length": 52
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 17,
+   "line": 207,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 255029,
+   "length": 66
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 18,
+   "line": 218,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 255095,
+   "length": 52
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 19,
+   "line": 227,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 255147,
+   "length": 74
+  },
+  {
+   "file": "validation/outer-alias-component-type",
+   "ordinal": 20,
+   "line": 238,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 255221,
+   "length": 52
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 0,
+   "line": 7,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 255273,
+   "length": 127
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 1,
+   "line": 19,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 255400,
+   "length": 138
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 2,
+   "line": 29,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 255538,
+   "length": 138
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 3,
+   "line": 39,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 255676,
+   "length": 139
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 4,
+   "line": 48,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 255815,
+   "length": 194
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 5,
+   "line": 64,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 256009,
+   "length": 154
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 6,
+   "line": 73,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 256163,
+   "length": 162
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 7,
+   "line": 83,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 256325,
+   "length": 154
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 8,
+   "line": 92,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 256479,
+   "length": 162
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 9,
+   "line": 103,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 256641,
+   "length": 154
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 10,
+   "line": 112,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 256795,
+   "length": 435
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 11,
+   "line": 157,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 257230,
+   "length": 168
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 12,
+   "line": 168,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 257398,
+   "length": 176
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 13,
+   "line": 181,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 257574,
+   "length": 166
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 14,
+   "line": 192,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 257740,
+   "length": 162
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 15,
+   "line": 201,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 257902,
+   "length": 170
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 16,
+   "line": 212,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 258072,
+   "length": 166
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 17,
+   "line": 223,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 258238,
+   "length": 170
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 18,
+   "line": 233,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 258408,
+   "length": 162
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 19,
+   "line": 242,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 258570,
+   "length": 170
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 20,
+   "line": 252,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 258740,
+   "length": 194
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 21,
+   "line": 261,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 258934,
+   "length": 202
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 22,
+   "line": 271,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 259136,
+   "length": 146
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 23,
+   "line": 281,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 259282,
+   "length": 155
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 24,
+   "line": 292,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 259437,
+   "length": 150
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 25,
+   "line": 302,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 259587,
+   "length": 159
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 26,
+   "line": 313,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 259746,
+   "length": 361
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 27,
+   "line": 355,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 260107,
+   "length": 208
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 28,
+   "line": 372,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 260315,
+   "length": 181
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 29,
+   "line": 388,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 260496,
+   "length": 164
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 30,
+   "line": 404,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 260660,
+   "length": 87
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 31,
+   "line": 418,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 260747,
+   "length": 121
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 32,
+   "line": 427,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 260868,
+   "length": 113
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 33,
+   "line": 435,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 260981,
+   "length": 124
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 34,
+   "line": 446,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 261105,
+   "length": 235
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 35,
+   "line": 462,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 261340,
+   "length": 225
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 36,
+   "line": 480,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 261565,
+   "length": 224
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 37,
+   "line": 495,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 261789,
+   "length": 217
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 38,
+   "line": 509,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 262006,
+   "length": 267
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 39,
+   "line": 531,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 262273,
+   "length": 244
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 40,
+   "line": 546,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 262517,
+   "length": 251
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 41,
+   "line": 564,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 262768,
+   "length": 204
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 42,
+   "line": 578,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 262972,
+   "length": 206
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 43,
+   "line": 594,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 263178,
+   "length": 224
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 44,
+   "line": 607,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 263402,
+   "length": 229
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 45,
+   "line": 623,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 263631,
+   "length": 426
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 46,
+   "line": 652,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264057,
+   "length": 92
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 47,
+   "line": 660,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264149,
+   "length": 106
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 48,
+   "line": 669,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264255,
+   "length": 77
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 49,
+   "line": 678,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264332,
+   "length": 37
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 50,
+   "line": 683,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264369,
+   "length": 37
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 51,
+   "line": 688,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264406,
+   "length": 41
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 52,
+   "line": 694,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264447,
+   "length": 41
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 53,
+   "line": 702,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264488,
+   "length": 47
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 54,
+   "line": 708,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264535,
+   "length": 49
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 55,
+   "line": 714,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264584,
+   "length": 49
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 56,
+   "line": 720,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264633,
+   "length": 61
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 57,
+   "line": 730,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264694,
+   "length": 41
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 58,
+   "line": 736,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264735,
+   "length": 41
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 59,
+   "line": 743,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 264776,
+   "length": 126
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 60,
+   "line": 751,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 264902,
+   "length": 120
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 61,
+   "line": 759,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 265022,
+   "length": 39
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 62,
+   "line": 766,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 265061,
+   "length": 43
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 63,
+   "line": 772,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 265104,
+   "length": 42
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 64,
+   "line": 778,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 265146,
+   "length": 42
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 65,
+   "line": 784,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 265188,
+   "length": 13
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 66,
+   "line": 791,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 265201,
+   "length": 45
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 67,
+   "line": 797,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 265246,
+   "length": 45
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 68,
+   "line": 804,
+   "type": "assert_invalid",
+   "module_type": "binary",
+   "offset": 265291,
+   "length": 118
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 69,
+   "line": 814,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 265409,
+   "length": 118
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 70,
+   "line": 824,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 265527,
+   "length": 134
+  },
+  {
+   "file": "validation/resources",
+   "ordinal": 71,
+   "line": 836,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 265661,
+   "length": 215
+  },
+  {
+   "file": "values/alignment",
+   "ordinal": 0,
+   "line": 5,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 265876,
+   "length": 552
+  },
+  {
+   "file": "values/alignment",
+   "ordinal": 1,
+   "line": 30,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 266428,
+   "length": 552
+  },
+  {
+   "file": "values/alignment",
+   "ordinal": 2,
+   "line": 56,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 266980,
+   "length": 645
+  },
+  {
+   "file": "values/alignment",
+   "ordinal": 3,
+   "line": 85,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 267625,
+   "length": 645
+  },
+  {
+   "file": "values/alignment",
+   "ordinal": 4,
+   "line": 114,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 268270,
+   "length": 588
+  },
+  {
+   "file": "values/alignment",
+   "ordinal": 5,
+   "line": 143,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 268858,
+   "length": 728
+  },
+  {
+   "file": "values/alignment",
+   "ordinal": 6,
+   "line": 177,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 269586,
+   "length": 740
+  },
+  {
+   "file": "values/concat",
+   "ordinal": 0,
+   "line": 3,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 270326,
+   "length": 4331
+  },
+  {
+   "file": "values/concat",
+   "ordinal": 1,
+   "line": 463,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 274657,
+   "length": 3969
+  },
+  {
+   "file": "values/numerics",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 278626,
+   "length": 876
+  },
+  {
+   "file": "values/numerics",
+   "ordinal": 1,
+   "line": 69,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 279502,
+   "length": 300
+  },
+  {
+   "file": "values/numerics",
+   "ordinal": 2,
+   "line": 87,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 279802,
+   "length": 786
+  },
+  {
+   "file": "values/numerics",
+   "ordinal": 3,
+   "line": 132,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 280588,
+   "length": 517
+  },
+  {
+   "file": "values/numerics",
+   "ordinal": 4,
+   "line": 167,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 281105,
+   "length": 702
+  },
+  {
+   "file": "values/numerics",
+   "ordinal": 5,
+   "line": 202,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 281807,
+   "length": 1618
+  },
+  {
+   "file": "values/numerics",
+   "ordinal": 6,
+   "line": 306,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 283425,
+   "length": 198
+  },
+  {
+   "file": "values/realloc",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 283623,
+   "length": 699
+  },
+  {
+   "file": "values/realloc",
+   "ordinal": 1,
+   "line": 43,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 284322,
+   "length": 596
+  },
+  {
+   "file": "values/realloc",
+   "ordinal": 2,
+   "line": 70,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 284918,
+   "length": 603
+  },
+  {
+   "file": "values/realloc",
+   "ordinal": 3,
+   "line": 98,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 285521,
+   "length": 207
+  },
+  {
+   "file": "values/realloc",
+   "ordinal": 4,
+   "line": 114,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 285728,
+   "length": 214
+  },
+  {
+   "file": "values/strings",
+   "ordinal": 0,
+   "line": 1,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 285942,
+   "length": 277
+  },
+  {
+   "file": "values/strings",
+   "ordinal": 1,
+   "line": 27,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 286219,
+   "length": 162
+  },
+  {
+   "file": "values/strings",
+   "ordinal": 2,
+   "line": 42,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 286381,
+   "length": 163
+  },
+  {
+   "file": "values/strings",
+   "ordinal": 3,
+   "line": 57,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 286544,
+   "length": 166
+  },
+  {
+   "file": "values/strings",
+   "ordinal": 4,
+   "line": 72,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 286710,
+   "length": 170
+  },
+  {
+   "file": "values/strings",
+   "ordinal": 5,
+   "line": 88,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 286880,
+   "length": 170
+  },
+  {
+   "file": "values/strings",
+   "ordinal": 6,
+   "line": 104,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 287050,
+   "length": 184
+  },
+  {
+   "file": "values/strings",
+   "ordinal": 7,
+   "line": 122,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 287234,
+   "length": 174
+  },
+  {
+   "file": "values/transcode",
+   "ordinal": 0,
+   "line": 7,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 287408,
+   "length": 1333
+  },
+  {
+   "file": "values/transcode",
+   "ordinal": 1,
+   "line": 117,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 288741,
+   "length": 1092
+  },
+  {
+   "file": "values/transcode",
+   "ordinal": 2,
+   "line": 205,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 289833,
+   "length": 1464
+  },
+  {
+   "file": "values/transcode",
+   "ordinal": 3,
+   "line": 323,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 291297,
+   "length": 1437
+  },
+  {
+   "file": "values/transcode",
+   "ordinal": 4,
+   "line": 437,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 292734,
+   "length": 1199
+  },
+  {
+   "file": "values/transcode-memory64",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 293933,
+   "length": 1452
+  },
+  {
+   "file": "values/transcode-memory64",
+   "ordinal": 1,
+   "line": 121,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 295385,
+   "length": 1447
+  },
+  {
+   "file": "values/variants",
+   "ordinal": 0,
+   "line": 6,
+   "type": "module_definition",
+   "module_type": "binary",
+   "offset": 296832,
+   "length": 1667
+  },
+  {
+   "file": "values/variants",
+   "ordinal": 1,
+   "line": 83,
+   "type": "module",
+   "module_type": "binary",
+   "offset": 298499,
+   "length": 1784
+  }
+ ],
+ "skipped_files": [
+  {
+   "file": "async/big-interleaving-test",
+   "reason": "error: unexpected token, expected one of: `lift`, `lower`, `resource.new`, `resource.drop`, `resource.rep`, `thread.spawn-ref`, `thread.spawn-indirect`, `thread.available_parallelism`, `backpressure.inc`, `backpressure.dec`, `task.return`, `task.cancel`, `context.get`, `context.set`, `subtask.drop`, `subtask.cancel`, `stream.new`, `stream.read`, `stream.write`, `stream.cancel-read`, `stream.cancel-write`, `stream.drop-readable`, `stream.drop-writable`, `future.new`, `future.read`, `future.write`, `future.cancel-read`, `future.cancel-write`, `future.drop-readable`, `future.drop-writable`, `error-context.new`, `error-context.debug-message`, `error-context.drop`, `waitable-set.new`, `waitable-set.wait`, `waitable-set.poll`, `waitable-set.drop`, `waitable.join`, `thread.index`, `thread.new-indirect`, `thread.resume-later`, `thread.suspend`, `thread.yield`, `thread.suspend-then-resume`, `thread.yield-then-resume`, `thread.suspend-then-promote`, `thread.yield-then-promote`"
+  },
+  {
+   "file": "async/forward",
+   "reason": "error: unexpected token, expected one of: `lift`, `lower`, `resource.new`, `resource.drop`, `resource.rep`, `thread.spawn-ref`, `thread.spawn-indirect`, `thread.available_parallelism`, `backpressure.inc`, `backpressure.dec`, `task.return`, `task.cancel`, `context.get`, `context.set`, `subtask.drop`, `subtask.cancel`, `stream.new`, `stream.read`, `stream.write`, `stream.cancel-read`, `stream.cancel-write`, `stream.drop-readable`, `stream.drop-writable`, `future.new`, `future.read`, `future.write`, `future.cancel-read`, `future.cancel-write`, `future.drop-readable`, `future.drop-writable`, `error-context.new`, `error-context.debug-message`, `error-context.drop`, `waitable-set.new`, `waitable-set.wait`, `waitable-set.poll`, `waitable-set.drop`, `waitable.join`, `thread.index`, `thread.new-indirect`, `thread.resume-later`, `thread.suspend`, `thread.yield`, `thread.suspend-then-resume`, `thread.yield-then-resume`, `thread.suspend-then-promote`, `thread.yield-then-promote`"
+  },
+  {
+   "file": "validation/version-suffix",
+   "reason": "error: unexpected token, expected one of: `core`, `func`, `component`, `instance`, `value`, `type`"
+  },
+  {
+   "file": "values/post-return",
+   "reason": "error: unexpected token, expected one of: `lift`, `lower`, `resource.new`, `resource.drop`, `resource.rep`, `thread.spawn-ref`, `thread.spawn-indirect`, `thread.available_parallelism`, `backpressure.inc`, `backpressure.dec`, `task.return`, `task.cancel`, `context.get`, `context.set`, `subtask.drop`, `subtask.cancel`, `stream.new`, `stream.read`, `stream.write`, `stream.cancel-read`, `stream.cancel-write`, `stream.drop-readable`, `stream.drop-writable`, `future.new`, `future.read`, `future.write`, `future.cancel-read`, `future.cancel-write`, `future.drop-readable`, `future.drop-writable`, `error-context.new`, `error-context.debug-message`, `error-context.drop`, `waitable-set.new`, `waitable-set.wait`, `waitable-set.poll`, `waitable-set.drop`, `waitable.join`, `thread.index`, `thread.new-indirect`, `thread.resume-later`, `thread.suspend`, `thread.yield`, `thread.suspend-then-resume`, `thread.yield-then-resume`, `thread.suspend-then-promote`, `thread.yield-then-promote`"
+  }
+ ]
+}

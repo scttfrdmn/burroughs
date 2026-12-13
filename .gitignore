@@ -1,6 +1,7 @@
 /bin/
 /testdata/spec/
 /testdata/wasi-testsuite/
+/testdata/component-model/
 /third_party/
 *.out
 

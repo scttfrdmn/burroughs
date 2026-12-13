@@ -270,6 +270,11 @@ jobs:
         # against (ADR 0169). The script asserts the rev and the exact test count itself.
         run: make wasi-tests
 
+      - name: vendor the component-model suite
+        # WebAssembly/component-model's test/ at its pin, which the component text reader's cross-check
+        # reads (ADR 0171). The script asserts the rev and the exact file count itself.
+        run: make cm-tests
+
       - name: every corpus is vendored
         # Guard the guard, for all three — the suite and both authority pins. A skip is
         # impossible under NO_SKIP, but a
@@ -739,6 +744,10 @@ jobs:
       - name: vendor the WASI 0.3 suite
         # The wasip3 lane's corpus (ADR 0169), for TestEveryPinnedCorpusIsFetchedByEveryUnitTestJob's reason.
         run: make wasi-tests
+
+      - name: vendor the component-model suite
+        # The component text reader's cross-check corpus (ADR 0171), for the same control's reason.
+        run: make cm-tests
 
       - name: every reference is vendored
         # Guard the guard, same as the suite step above and for the same reason: the

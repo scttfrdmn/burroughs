@@ -311,6 +311,78 @@ const WASITestsuiteDir = "testdata/wasi-testsuite/tests/rust/testsuite/wasm32-wa
 // root. Spelled `rev="<40 hex>"` and `files="<n>"`, so gen.PinnedRev reads it with no second parser.
 const WASITestsuitePinScript = "scripts/fetch-wasi-tests.sh"
 
+// ComponentModelSuiteDir is where `make cm-tests` vendors the upstream component-model suite's
+// `test/`, relative to the repo root (ADR 0171). The fetch script's `dest` joined with its `sub`.
+const ComponentModelSuiteDir = "testdata/component-model/test"
+
+// ComponentModelPinScript is where the component-model suite's revision is declared, relative to
+// the repo root, spelled as WASITestsuitePinScript is.
+const ComponentModelPinScript = "scripts/fetch-cm-tests.sh"
+
+// ComponentModelSuiteFiles returns the component-model suite's `.wast` files under dir, as
+// slash-separated paths relative to dir (`values/numerics.wast`), sorted, and none when dir does
+// not exist. It is the one definition of the population: the door below and `make cmcorpus`'s
+// generator both read it, so the corpus and the board cannot be cut from two sets (#340).
+func ComponentModelSuiteFiles(dir string) ([]string, error) {
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return nil, nil
+	}
+	var paths []string
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		// AppleDouble sidecars, for SuitePaths' reason (#340).
+		if d.IsDir() || !strings.HasSuffix(p, ".wast") || strings.HasPrefix(d.Name(), "._") {
+			return nil
+		}
+		rel, rerr := filepath.Rel(dir, p)
+		if rerr != nil {
+			return rerr
+		}
+		paths = append(paths, filepath.ToSlash(rel))
+		return nil
+	})
+	sort.Strings(paths)
+	return paths, err
+}
+
+// RequireComponentModelSuite is the door the component suite's readers call. It returns
+// ComponentModelSuiteFiles(dir), and it reconciles their **exact** count against want, the
+// `files=` of the pin.
+//
+// The one skip, and the hard error for a directory holding some other number of files, are
+// RequireWASITestsuite's, for its reason.
+func RequireComponentModelSuite(tb testing.TB, dir string, want int) []string {
+	tb.Helper()
+
+	paths, err := ComponentModelSuiteFiles(dir)
+	if err != nil {
+		tb.Fatalf("selecting the component-model suite's files in %s: %v", dir, err)
+		return nil
+	}
+	if len(paths) == 0 {
+		reason := fmt.Sprintf("component-model suite not vendored: %s holds no .wast files, want %d "+
+			"(run: make cm-tests)", dir, want)
+		// if/else for grave #32's reason; see RequireSuite.
+		if NoSkip() {
+			tb.Fatalf("%s\n\t%s=1 revokes skip licenses: a lane that skips reports a board over "+
+				"a corpus it never read", reason, NoSkipEnv)
+		} else {
+			tb.Skip(reason)
+		}
+		return nil
+	}
+	if len(paths) != want {
+		tb.Fatalf("%s holds %d .wast files, but the pin records %d.\n\t"+
+			"The directory is not empty, so `make cm-tests` has run: either the pin moved the "+
+			"suite's population without files= moving with it, or a file arrived from somewhere "+
+			"else. A board over it would name a corpus it did not measure.", dir, len(paths), want)
+		return nil
+	}
+	return paths
+}
+
 // RequireWASITestsuite is the door the wasip3 lane calls. It returns the suite's tests, one per
 // `.wasm` (upstream's `run_tests_from_test_suite` globs `*.wasm`, and a test with no `.json` spec
 // beside it runs on the default config), sorted, from dir, and it reconciles their **exact**
