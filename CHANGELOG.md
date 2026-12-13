@@ -182,6 +182,22 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **The fork's poll witness no longer hangs under load: p3poll is rebuilt, its phase 5 unable to wait on its own
+  write** ([#1655](https://github.com/scttfrdmn/burroughs/issues/1655), the repair of
+  [#1486](https://github.com/scttfrdmn/burroughs/issues/1486)'s cause).
+  - **What hung.** `TestForkWasip3PollMatchesWasmtime` hung five times on CI, and 14 and 18 of 1600 times on janus
+    under load. Every hang was in p3poll's phase 5:
+    - a 5 ms read deadline passed before the read was issued, so no read was in flight;
+    - main's write to the unbuffered `GOOS=wasip3` pipe then waited for a reader only main could be.
+  - **The change.** The late bytes are written from a goroutine of their own, and phases 5 and 6 take a 50 ms deadline.
+  - **The bytes.** p3poll is rebuilt on `wasip3/e3fx` with p3hold's toolchain: three builds from two directories, with
+    identical bytes.
+  - **The reading** is unchanged: wasmtime 49.0.3 exits 0 in all 10 runs, with the committed stdout and stderr.
+  - **PROVENANCE** records the build, and marks F5's p3poll entry superseded.
+  - **What was not re-run:** F5's four neuters edit the fork's runtime, and they are not re-run on the new bytes.
+    That is recorded at the witness.
+  - The engine is unchanged. Its BLOCKED was the reference's answer.
+
 - **A sync cross-component call crosses a type its callee names through an outer type alias, as it crosses any
   other** ([#1643](https://github.com/scttfrdmn/burroughs/issues/1643), found by the component-model suite's lane,
   C2).

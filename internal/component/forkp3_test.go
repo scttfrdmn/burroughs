@@ -444,6 +444,12 @@ const p3pollProperties = 10
 // timer pending or finds its event already ready; TestForkWasip3StdinMatchesWasmtime witnesses the unbounded wait.
 // NEUTER: Close drops a read end without cancelling its read (fork syscall; p3poll rebuilt): the run traps at the drop,
 // "stream.drop-readable: end 17 is mid-copy"; wasmtime refuses it too, "cannot remove busy stream".
+//
+// **The four neuters were read on F5's bytes, and not re-run on #1655's.** #1655 rebuilt p3poll after #1486's hang was
+// read to its own phase 5 (PROVENANCE). A 5 ms read deadline that passed before the read was issued left main waiting
+// on a write no other goroutine could complete. Its late bytes are now written from a goroutine, and phases 5 and 6
+// take a 50 ms deadline. Every printed line, and so the reading, is unchanged. Each neuter edits the fork's runtime or
+// syscall package, which the rebuild did not touch.
 func TestForkWasip3PollMatchesWasmtime(t *testing.T) {
 	code, stdout, stderr := runForkP3(t, "p3poll", strings.NewReader(""))
 	matchForkP3Reading(t, "wasmtime 49.0.3 on p3poll", code, stdout, stderr)
