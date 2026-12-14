@@ -550,6 +550,21 @@ func (d *fsDescriptor) openAt(c *interp.CanonCaller, pathFlags uint32, p string,
 			return nil, "loop"
 		}
 	}
+	// **The flags the new descriptor holds are wasmtime 49.0.3's** (#1622, wasi-testsuite's filesystem-flags-and-type,
+	// which it passes): one opened with neither `read` nor `write` reads, and `create` implies `write`, in that order,
+	// so a create with no flags is read and write, and a create with `write` alone is write only. `write` does not imply
+	// `read`. The open's mode follows the flags, so a create the guest may now write through is opened for writing.
+	// The read-only rule above judged the flags as the guest gave them.
+	//
+	// NEUTER, run: drop both lines, and wasi-testsuite's filesystem-flags-and-type fails again at its line 49, the
+	// directory opened with no flags reading `DescriptorFlags(0x0)`, and TestOpenAtGivesTheFlagsWasmtimeGives fails on
+	// every row whose flags the rule changes.
+	if flags&(fsFlagRead|fsFlagWrite) == 0 {
+		flags |= fsFlagRead
+	}
+	if oflags&openCreate != 0 {
+		flags |= fsFlagWrite
+	}
 	mode := os.O_RDONLY
 	switch {
 	case flags&fsFlagRead != 0 && flags&fsFlagWrite != 0:

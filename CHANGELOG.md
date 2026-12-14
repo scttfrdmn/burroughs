@@ -26,6 +26,22 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
+  implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
+  - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
+    none answered `get-flags` with no flags, where wasmtime answers `read`. A create given no flags, or `read` alone,
+    answered without `write`, and its file was opened read-only, so a write through it failed. wasi-testsuite's
+    `filesystem-flags-and-type` failed at its line 49.
+  - **The fix is the oracle's rule,** in the order the test's rows require: no `read` or `write` gives `read`, and then
+    `create` adds `write`. So a create with `write` alone stays write only, and `write` never implies `read`. The open's
+    mode follows the flags. The read-only rule still judges the flags as given.
+  - **The board.** The WASI 0.3 lane moves to 48 pass and 7 mapped failures, and the test's row leaves the map.
+    wasmtime 49.0.3 exits 0 on it locally.
+  - **Witness.** `TestOpenAtGivesTheFlagsWasmtimeGives` runs the test's nine rows through `openAt`, and writes through
+    each create. With the two lines dropped, five rows fail, two of them on the write, and the lane fails at line 49.
+
 ## [0.21.0] - 2026-12-14
 *Implements contract v0.1.*
 
