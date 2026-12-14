@@ -60,10 +60,12 @@ func TestAllowHTTPReachesBothConfiguredPaths(t *testing.T) {
 			}
 			defer comp.Close()
 			_, err = comp.Call(context.Background(), "wasi:cli/run@0.3.0#run")
-			// **Call cannot lift run's `result` yet**, and refuses it by name once the guest has returned: a limit of
-			// Call's sync-lift path that predates this slice. The guest has run to its end by then, so its stdout is the
-			// reading; any other error fails the row.
-			if err != nil && errors.Is(err, burroughs.ErrUnsupported) && strings.Contains(err.Error(), "one-word result") {
+			// **Call cannot carry run's `result` across the public boundary**, and refuses it by name once the guest has
+			// returned. The public kinds are u32, string and list (ADR 0097). Until ADR 0174 the internal sync-lift path
+			// refused the one-word result first; since then it lifts it, and the boundary refuses the variant. The guest
+			// has run to its end either way, so its stdout is the reading; any other error fails the row.
+			if err != nil && errors.Is(err, burroughs.ErrUnsupported) &&
+				strings.Contains(err.Error(), "cannot carry across the public boundary") {
 				return nil
 			}
 			return err

@@ -205,6 +205,26 @@ cut only on Scott's separate word.
     - The engine's BLOCKED is the reference's answer.
   - The repair is the witness's, and it is [#1655](https://github.com/scttfrdmn/burroughs/issues/1655).
 
+- **A host call of a component export lowers every scalar, `char`, `flags`, `enum`, `option`, `result` and
+  `variant` argument, and lifts every one-word sync result**
+  ([ADR 0174](docs/decisions/0174-a-host-call-of-an-export-lowers-every-scalar-flags-and-variant-argument-by-the-references-lower-flat-and-lifts-every-one-word-sync-result-through-the-task-return-lift.md),
+  the first slice of C3, [#1605](https://github.com/scttfrdmn/burroughs/issues/1605)).
+  - **Before**, the internal path the component-model lane drives lowered only `u32`, `string`, `list` and `record`
+    arguments, and lifted a one-word result only when it was `u32`.
+  - **How.** The codec exports `LowerFlatScalar` and `LowerFlatVariant`, the mirrors of `LiftFlatScalar` and
+    `LiftFlatVariant`. Its model heap lowers through them, so the differential against `definitions.py` verifies
+    the code the engine runs. A variant payload's string or list is still lowered inside the callee's task (ADR
+    0098), and its pointer is written in its slot's own core type, an `i64` where the variant's joined slot is one.
+    A one-word result goes through `task.return`'s lift.
+  - **The lane moves to 784 pass, 278 fail, 399 unsupported, 386 blocked** (macOS arm64, the flaky row passing).
+    `test/values/` moves from 89 pass and 55 unsupported to 121 and 23, and `test/async/` gains 9 passes. No fail
+    is new.
+  - **The public kinds do not change** (ADR 0097). `Component.Call` of an export with a one-word result of another
+    kind still returns `ErrUnsupported` after the guest has run, now from the public boundary rather than the lift.
+  - **Witnesses.** `TestAHostCallLowersAVariantsStringPayloadIntoAnI64Slot`, whose case `s` fails with every
+    deferred word patched as an `i32`. And `TestCodecMatchesReferenceModel`, where nine variant and result cases fail
+    with the framing's padding dropped.
+
 ### Fixed
 
 - **The fork's poll witness no longer hangs under load: p3poll is rebuilt, its phase 5 unable to wait on its own
