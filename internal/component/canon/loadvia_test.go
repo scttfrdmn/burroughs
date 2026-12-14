@@ -73,6 +73,10 @@ func TestLoadViaIsStoreViasMirrorOverTheSameKinds(t *testing.T) {
 		case KindChar:
 			c, err := Char('x')
 			return c, t, err == nil
+		case KindF32:
+			return Value{Type: t, u: 0x40200000}, t, true // 2.5
+		case KindF64:
+			return Value{Type: t, u: 0x4004000000000000}, t, true // 2.5
 		case KindString:
 			return Str("hi"), t, true
 		case KindList:
@@ -127,8 +131,8 @@ func TestLoadViaIsStoreViasMirrorOverTheSameKinds(t *testing.T) {
 			// switches, so excluding them here is the documented contract and not a convenience.
 			return Value{}, t, false
 		default:
-			// f32/f64, own/borrow, tuple: either not composable in both directions or needing a type this
-			// helper cannot build generically. Handled by the asymmetry check below, which asks both
+			// own/borrow, tuple: either not composable in both directions or needing a type this helper
+			// cannot build generically. (f32 and f64 were here until #1676 made them composable.) Handled by the asymmetry check below, which asks both
 			// functions rather than needing a value.
 			return Value{}, t, false
 		}
@@ -270,6 +274,11 @@ func TestLoadViaRoundTripsEveryCompositeItAccepts(t *testing.T) {
 		{"flags 9 labels", mustFlags(t, 9, 0, 8)},
 		{"enum last label", mustEnum(t, 3, 2)},
 		{"option<string> some", mustSome(t, Str("burroughs"))},
+		// The floats, composable since #1676: a non-NaN round-trips bit for bit, negative zero included,
+		// and a record puts an f64 at its 8-byte alignment after a u32.
+		{"f32", Value{Type: Type{Kind: KindF32}, u: 0x40200000}},
+		{"f64 negative zero", Value{Type: Type{Kind: KindF64}, u: 0x8000000000000000}},
+		{"record u32 then f64", mustRecord(t, "n", U32(7), "x", Value{Type: Type{Kind: KindF64}, u: 0x4004000000000000})},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHeap(1 << 14)

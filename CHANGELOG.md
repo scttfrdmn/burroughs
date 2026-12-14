@@ -319,7 +319,7 @@ cut only on Scott's separate word.
     at 49.0.3.
 - **`test/async/` is read and mapped, and with it every directory of the suite** (C8,
   [#1610](https://github.com/scttfrdmn/burroughs/issues/1610), under ADR 0175).
-  - **89 of its 122 declines outside `nyi.txt`'s files are `declined`, 82 of them to five defects this slice filed:**
+  - **118 of its 122 declines outside `nyi.txt`'s files are `declined`, 82 of them to five defects this slice filed:**
     - 35 to `thread.yield` (0x0c), refused by name under `gate:async` where the reference yields
       ([#1672](https://github.com/scttfrdmn/burroughs/issues/1672));
     - 23 to a stream or future end crossing between components
@@ -331,10 +331,12 @@ cut only on Scott's separate word.
     - 1 to an `f64` cross-component result declined as a non-scalar
       ([#1676](https://github.com/scttfrdmn/burroughs/issues/1676)).
 
-    The other 7 go to guest-defined resources (#1251, 6) and spilled parameters (#1664, 1).
-  - **33 are `refused`:**
-    - 29 are the synchronous `stream.read`, built in its async form only (ADR 0122);
-    - 4 are the stackful async lift (ADR 0086).
+    The other 36 go to the synchronous `stream.read`, built in its async form only
+    ([#1272](https://github.com/scttfrdmn/burroughs/issues/1272), deferred by ADR 0122, 29), guest-defined resources
+    (#1251, 6) and spilled parameters (#1664, 1).
+  - **4 are `refused`,** to the stackful async lift (ADR 0086), which has no open repair.
+  - **The 29 synchronous reads were mapped `refused` to ADR 0122 when this entry landed** (#1678). #1272 is the open
+    issue whose repair would answer them, and the map's header calls that a decline, so #1676's PR remapped them.
   - Its 91 blocked commands outside `nyi.txt`'s files end at mapped ones. Its 31 fails stay mapped to #1634 and
     #1637, and its flaky row to #1640.
   - **A hung call now blocks what follows it in its own name.** The lane abandons an instance whose call hangs, and
@@ -537,6 +539,41 @@ cut only on Scott's separate word.
   - **Filed beside it:** the caller's side, `guestHeap.Realloc`, checks neither condition
     ([#1662](https://github.com/scttfrdmn/burroughs/issues/1662)). `guestAlloc` still declines a 0 for a non-empty
     request, which the reference admits ([#1661](https://github.com/scttfrdmn/burroughs/issues/1661)).
+- **A cross-component call carries an `f32`, `f64`, `char` or `flags` result, and an `f32` or `f64` crosses guest
+  memory, where they were declined or failed** ([#1676](https://github.com/scttfrdmn/burroughs/issues/1676), found by
+  C8's reading of `async/`, #1610).
+  - **What went wrong, in two layers.**
+    - A sync-lifted callee's result was lifted by a switch over the integers and `bool`. An `f64` fell into the arm
+      for strings and aggregates, whose message called it *"a pointer into the CHILD's memory"*.
+    - Behind it, `canon.StoreVia` and `LoadVia` composed no float. So an `f64` result stored into a caller's retptr,
+      alone or in a tuple, failed with *"kind f64 is not heap-composable"*. That was six of #1637's wrong answers.
+  - **The fix.**
+    - The sync arm lifts every one-word kind through `canon.LiftFlatScalar`, the `def:lift_flat` arm the async path's
+      eager lift already uses. A NaN is canonicalized, and a `char` outside the Unicode scalar values traps, as the
+      model does.
+    - `StoreVia` and `LoadVia` gain `f32` and `f64` together, each as its bits with a NaN canonicalized.
+  - **The board.** Seven rows of `async/cross-abi-calls` move to `pass`: line 501, declined, and lines 503, 505, 509,
+    511, 513 and 517, mapped fails of #1637. The lane's floor moves to 795 and its unsupported ceiling to 393.
+  - **Neuter runs:**
+    - drop `f64` from the sync arm's kinds, and line 501 is declined again and the unit row fails;
+    - drop `StoreVia`'s `f64` arm, and the symmetry control finds `f64` one-directional, both `f64` round trips fail,
+      and the seven rows fail at the store.
+  - `TestStoreViaRefusesUncomposableKinds` asserted the float refusal. It now asserts the tuple's alone, and says
+    why the floats left it.
+- **B-MM-1's message-passing case starts its publisher before its consumer's call, which removes the late start
+  behind a Windows `-race` report the case counted conclusive** ([#1677](https://github.com/scttfrdmn/burroughs/issues/1677)).
+  - **What went wrong.** The case counts a round as conclusive when B reads A's word. That orders A's fill before B's
+    load, not A's crossing before B's. On main at 1fa9177f, the Windows race job reported the located pair in a run
+    counted 40 of 40 conclusive. A had reached its fill after B's post-sleep crossing and before B's load, so the
+    two accesses were concurrent and `-race` was right to report them.
+  - **The fix.** A sends on a channel before its `Invoke`, and B's call waits for it. The send precedes A's fill in
+    A's own order, so it is no edge from the fill to B's load. What it removes is a late start.
+  - **Runs on darwin/arm64 under `-race`:**
+    - live, 3 of 3 silent, with 40 of 40 conclusive;
+    - neutered, with the boundary edge removed, the located pair is reported;
+    - with the delay at 0, three runs had 13, 1 and 9 inconclusive rounds, and `-race` reported the pair in each.
+      The run with 1 is the Windows shape: the bound passed it, and `-race` failed it.
+  - #1677 and its triage row stay until the Windows runs after this show no recurrence.
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*

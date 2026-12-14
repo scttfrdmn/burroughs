@@ -58,8 +58,18 @@ const bmm1MPMaxInconclusive = bmm1MPRounds / 10
 // (janus task 89). Re-run on the committed form, with the same located pair: on darwin/arm64, and on
 // linux/amd64 (janus task 102, neutered; task 101, live, 3 of 3 runs with 40 of 40 rounds conclusive).
 //
+// Re-run with A's start signal (#1677), on darwin/arm64: neutered, `-race` reported the located pair; live, 3 of 3
+// runs were silent, with 40 of 40 rounds conclusive.
+//
 // THE BOUND, run: with the delay set to 0, every round read before A's fill, giving 40 of 40 inconclusive and a
 // failure naming the ruled bound, in 3 of 3 runs. So the count can see the assumption fail.
+//
+// **With the start signal, the same run reproduces #1677's shape.** A has started when B's call begins, so at a
+// delay of 0 A's fill often lands between B's crossing and its load. Over 3 runs on darwin/arm64, 13, 1 and 9
+// rounds were inconclusive, and `-race` reported the located pair in all three. All three failed, but in the
+// run with 1 inconclusive round it was `-race` that failed it, not the bound. A round B reads A's word in is
+// not proof that A's crossing came first. The delay is what makes it so, and the count cannot see a round in
+// which it did not.
 func TestBMM1AMessagePassesAcrossAHostCallReturnBetweenTwoGuests(t *testing.T) {
 	nop := HostExtern(ft(nil, nil), func(*Caller, []Value) ([]Value, error) { return nil, nil })
 	sleep := HostExtern(ft(nil, nil), func(*Caller, []Value) ([]Value, error) {
@@ -102,7 +112,19 @@ func TestBMM1AMessagePassesAcrossAHostCallReturnBetweenTwoGuests(t *testing.T) {
 	for i := range bmm1MPRounds {
 		// A fresh 16-byte-aligned word per round, so round i's write cannot race round i-1's read.
 		a := int32(64 + 16*i)
-		go func() { _, err := pub.Invoke("publish", I32(a)); done <- err }()
+		// A signals before its Invoke, and B's call waits for the signal (#1677). That orders A's start
+		// before B's sleep, and nothing after it: the send happens before A's fill in A's own program
+		// order, so it is no edge from the fill to B's load. What it removes is a late start. On a loaded
+		// Windows `-race` runner A once reached its fill after B's post-sleep crossing and before B's load,
+		// so B read A's word with no edge between them, and the round counted conclusive while `-race`
+		// rightly reported the pair.
+		started := make(chan struct{})
+		go func() {
+			started <- struct{}{}
+			_, err := pub.Invoke("publish", I32(a))
+			done <- err
+		}()
+		<-started
 		v, err := con.Invoke("consume", I32(a))
 		if err != nil {
 			t.Fatalf("round %d: consume: %v", i, err)

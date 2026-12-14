@@ -894,15 +894,26 @@ func LoadListAt(h ReadHeap, t Type, ptr int, loadElem func(int) (Value, error)) 
 // `variant` was the second exception, declined on spec until it had a consumer. Enum and option are that
 // consumer (ADR 0116), so [LoadVariant] landed with them and the allowance went.
 //
-// `f32` and `f64` are composable in **neither** direction (`intBytes` returns 0 for both and neither has
-// a switch arm on either side), which is a gap and not an asymmetry.
+// `f32` and `f64` were composable in **neither** direction, a gap and not an asymmetry, until #1676 gave
+// them an arm on both sides at once: the upstream suite's `async/cross-abi-calls` carries an f64 result
+// across two components into a retptr.
 //
 // The pair still matters, and the control enforces the part that is enforceable: the asymmetric set must
 // be **exactly** `own`, so a new one-directional kind fails, and so does an allowance that has become
 // stale. The reason to care is that a kind this engine can hand a guest and cannot read back
 // makes a round trip untestable — and untestability is the property nobody notices.
 func LoadVia(h ReadHeap, t Type, ptr int) (Value, error) {
-	if n := intBytes(t.Kind); n > 0 {
+	n := intBytes(t.Kind)
+	// A float is read as its bits (def:decode_i32_as_float), and `LiftFlatScalar` canonicalizes a NaN, as
+	// the model's load does. Composable since #1676, in both directions at once: StoreVia writes it.
+	switch t.Kind {
+	case KindF32:
+		n = 4
+	case KindF64:
+		n = 8
+	default:
+	}
+	if n > 0 {
 		b, err := h.ReadBytes(ptr, n)
 		if err != nil {
 			return Value{}, fmt.Errorf("canon: reading a %s at %d: %w", t.Kind, ptr, err)
@@ -1331,11 +1342,11 @@ func StoreList(h Heap, v Value, ptr int, storeElem func(Value, int) error) error
 	return h.StoreInt(uint64(v.listLen()), ptr+ptrSize, ptrSize)
 }
 
-// StoreVia lowers a value through a [Heap] for the kinds a guest lowering composes — integers, `string`,
-// and `list` of those (recursively). It is the host's element store: `get-arguments`'s `list<string>`
-// lowers through it against guest memory, the same [StoreList]/[StoreString] the model heap runs. A kind
-// that needs the concrete heap (own/variant/float NaN-canonicalization) is not composable here and
-// refuses by name — guest-driven, a later guest that lowers one extends this rather than replaces it.
+// StoreVia lowers a value through a [Heap] for the kinds a guest lowering composes — integers, floats,
+// `char`, `flags`, `string`, and `list`, `record` and `variant` of those (recursively). It is the host's
+// element store: `get-arguments`'s `list<string>` lowers through it against guest memory, the same
+// [StoreList]/[StoreString] the model heap runs. A kind it does not compose refuses by name — guest-driven,
+// a later guest that lowers one extends this rather than replaces it, as #1676's f64 did.
 func StoreVia(h Heap, v Value, ptr int) error {
 	if n := intBytes(v.Type.Kind); n > 0 {
 		return h.StoreInt(v.u, ptr, n)
@@ -1348,6 +1359,14 @@ func StoreVia(h Heap, v Value, ptr int) error {
 			return err
 		}
 		return h.StoreInt(v.u, ptr, n)
+	case KindF32:
+		// def:encode_float_as_i32, with a NaN canonicalized (the deterministic profile), as the model heap's
+		// own store arm writes it. Composable since #1676, in both directions at once: LoadVia reads it back.
+		return h.StoreInt(uint64(canonicalizeNaN32(uint32(v.u))), ptr, 4)
+	case KindF64:
+		// NEUTER, run: drop this arm, and the symmetry control finds f64 one-directional, both f64 round
+		// trips fail, and `async/cross-abi-calls`' seven f64-carrying rows fail at the retptr store.
+		return h.StoreInt(canonicalizeNaN64(v.u), ptr, 8)
 	case KindString:
 		return StoreString(h, v.s, ptr)
 	case KindList:

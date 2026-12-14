@@ -1004,31 +1004,33 @@ func crossComponentValue(sig *FuncType, res liftResult) (canon.Value, error) {
 		return canon.Value{}, fmt.Errorf("%w: child returned %d flat values for a %s result, want 1",
 			ErrCrossComponentResult, len(res.flat), valKindName(sig.Result.Kind))
 	}
-	bits := res.flat[0].Bits
+	// **Every one-word kind lifts through the codec's `def:lift_flat` arm**, the one the async path's eager lift
+	// uses: the integers, `bool`, `f32` and `f64` (a NaN canonicalized), `char` (which traps outside the Unicode
+	// scalar values) and `flags`. This switch named the integers and `bool` alone until #1676, so an `f64`
+	// result fell into the arm below, whose message called it a pointer into the child's memory.
+	//
+	// NEUTER, run: drop `VF64` from the case list, and `async/cross-abi-calls:501` is declined by name again,
+	// and TestACrossComponentResultShapeRefusesByName's f64 row fails.
 	switch sig.Result.Kind {
-	case VBool:
-		return canon.Bool(uint32(bits) != 0), nil
-	case VU8:
-		return canon.U8(uint8(bits)), nil
-	case VU16:
-		return canon.U16(uint16(bits)), nil
-	case VU32:
-		return canon.U32(uint32(bits)), nil
-	case VU64:
-		return canon.U64(bits), nil
-	case VS8:
-		return canon.S8(int8(bits)), nil
-	case VS16:
-		return canon.S16(int16(bits)), nil
-	case VS32:
-		return canon.S32(int32(uint32(bits))), nil
-	case VS64:
-		return canon.S64(int64(bits)), nil
+	case VBool, VU8, VU16, VU32, VU64, VS8, VS16, VS32, VS64, VF32, VF64, VChar, VFlags:
+		ct, err := canonTypeOf(*sig.Result)
+		if err != nil {
+			return canon.Value{}, fmt.Errorf("%w: the callee's declared result cannot be carried: %w",
+				ErrCrossComponentResult, err)
+		}
+		v, err := canon.LiftFlatScalar(ct, res.flat[0].Bits)
+		if err != nil {
+			// A `char` outside the Unicode scalar values is the reachable case, and the model traps there
+			// (def:convert_i32_to_char), as the async path's eager lift does.
+			return canon.Value{}, &interp.Trap{Reason: fmt.Sprintf("the callee's %s result: %v", ct.Kind, err)}
+		}
+		return v, nil
 	default:
-		// Every aggregate, plus char/string/f32/f64, lands here. The refusal names the kind so a reader
-		// meeting it knows which shape to build next rather than that "something" was unsupported.
-		return canon.Value{}, fmt.Errorf("%w: %s — a non-scalar result is a pointer into the CHILD's "+
-			"memory, so carrying it means copying through the parent's realloc (#888 scoped this out)",
+		// A string or an aggregate lands here. Its flat value is a pointer into the CHILD's memory, so carrying
+		// it means copying through the parent's realloc. The refusal names the kind, so a reader meeting it
+		// knows which shape to build next.
+		return canon.Value{}, fmt.Errorf("%w: %s — a string or an aggregate result is a pointer into the "+
+			"CHILD's memory, so carrying it means copying through the parent's realloc (#888 scoped this out)",
 			ErrCrossComponentResult, valKindName(sig.Result.Kind))
 	}
 }
