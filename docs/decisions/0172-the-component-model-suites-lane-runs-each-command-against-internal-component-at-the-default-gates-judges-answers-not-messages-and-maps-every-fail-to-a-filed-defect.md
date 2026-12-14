@@ -2,6 +2,8 @@
 
 Date: 2026-12-13 · Status: **accepted**, as C2 of the v0.21.0 plan ([#1617](https://github.com/scttfrdmn/burroughs/issues/1617)), which Scott approved in plan mode on 2026-12-12. The plan named the lane; this record decides how its commands are judged and how its non-passes are mapped. The approval was given in session and recorded by the actor it was given to, so it has no independent provenance (*a `Status:` field is a citation to an approval*, [the law](../laws/decisions-and-thesis.md#a-status-field-is-a-citation-to-an-approval-and-approvals-are-artifacts-with-provenance)). Its issue is [#1604](https://github.com/scttfrdmn/burroughs/issues/1604).
 
+**Amended 2026-12-14 by [ADR 0175](0175-a-read-directory-of-the-component-model-lane-maps-every-declined-command-to-a-filed-defect-or-to-the-ruling-that-keeps-it-refused-and-a-blocked-command-through-the-command-that-blocks-it.md)** (C3, [#1605](https://github.com/scttfrdmn/burroughs/issues/1605)). Decision 6's map gains two classes for `unsupported` commands, `declined` and `refused`. In a directory the lane has read, every decline has a row, and every blocked command ends at one that has. The body below is kept as written.
+
 ## Context
 
 v3's second closing condition is *the component-model suite read and mapped*, on terms the plan states:

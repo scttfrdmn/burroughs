@@ -225,6 +225,30 @@ cut only on Scott's separate word.
     deferred word patched as an `i32`. And `TestCodecMatchesReferenceModel`, where nine variant and result cases fail
     with the framing's padding dropped.
 
+- **The component-model lane maps every decline in the directories it has read, and `test/values/` is read and
+  mapped** ([ADR 0175](docs/decisions/0175-a-read-directory-of-the-component-model-lane-maps-every-declined-command-to-a-filed-defect-or-to-the-ruling-that-keeps-it-refused-and-a-blocked-command-through-the-command-that-blocks-it.md),
+  C3's mapping slice, [#1605](https://github.com/scttfrdmn/burroughs/issues/1605)). Until now the triage map held
+  fails only, and `unsupported` and `blocked` were held by their counts.
+  - **The map gains two classes.**
+    - `declined` cites the filed defect whose repair would answer the command.
+    - `refused` cites the ruling that keeps it refused, an issue or an ADR.
+  - **The rules in a read directory (`cmReadDirs`, now `values`):**
+    - every decline outside `nyi.txt`'s files has a row, and a row whose command no longer declines is stale;
+    - a blocked command's chain of blockers must end at a command with a row;
+    - a reader decline may be `refused` only, and never one that is *"not read yet"*;
+    - outside a read directory, such a row fails the lane.
+  - **values/'s 12 declines are mapped:**
+    - 8 to string transcoding ([#1663](https://github.com/scttfrdmn/burroughs/issues/1663)) and 2 to the spilled
+      parameter list ([#1664](https://github.com/scttfrdmn/burroughs/issues/1664)), both filed by this slice;
+    - 1 to CM 0.3.1's `map` (#1370's ruling 2), and 1 to the stackful async lift (ADR 0086).
+
+    Its 21 blocked commands end at them, and its other non-passes are in the two files `nyi.txt` names. No count
+    moves. ADR 0172 gains a note.
+  - **Neuter runs:**
+    - drop a row, and the lane fails on that decline and on what it blocks;
+    - map a passing command, and it fails as stale;
+    - add `linking` to the read directories, and it fails on each of that directory's 61 declines.
+
 ### Fixed
 
 - **The fork's poll witness no longer hangs under load: p3poll is rebuilt, its phase 5 unable to wait on its own

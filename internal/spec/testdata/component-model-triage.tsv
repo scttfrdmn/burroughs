@@ -1,11 +1,17 @@
-# The component-model suite's triage map (ADR 0172), read by TestComponentModelSuite.
+# The component-model suite's triage map (ADRs 0172 and 0175), read by TestComponentModelSuite.
 #
 # One row per command of component-model test/ (at scripts/fetch-cm-tests.sh's pin) that does not
 # pass, outside nyi.txt's files, whose non-passes the board counts as upstream's own exclusion.
-# Columns, tab-separated: file:line, the command's head, the class, the defect it is mapped to.
-#   fail   the command fails on every run; a row whose command does not fail is stale, and fails the lane
-#   flaky  the command may pass; its defect is the nondeterminism
-# A fail with no row fails the lane. A repair deletes its rows in the PR that makes them pass.
+# Columns, tab-separated: file:line, the command's head, the class, and the citation it is mapped to.
+#   fail      the command fails on every run; a row whose command does not fail is stale, and fails the lane
+#   flaky     the command may pass; its defect is the nondeterminism
+#   declined  an unsupported command of a read directory (cmReadDirs); the citation is the filed defect
+#             whose repair would answer it
+#   refused   an unsupported command of a read directory; the citation is the ruling that keeps it refused,
+#             an issue or `ADR NNNN`. A reader decline is mapped refused or not at all
+# A fail with no row fails the lane, and so does an unsupported command of a read directory with no row.
+# A blocked command of a read directory needs no row: its chain of blockers must end at one that has.
+# A repair deletes its rows in the PR that makes them pass.
 async/cancel-subtask:205	assert_return	fail	#1637
 async/cancel-targeted-resume:97	assert_return	fail	#1637
 async/cross-abi-calls:485	assert_return	fail	#1637
@@ -285,3 +291,15 @@ validation/resources:796	assert_invalid	fail	#1634
 validation/resources:803	assert_invalid	fail	#1634
 validation/version-suffix:61	assert_invalid	fail	#1634
 validation/version-suffix:64	assert_invalid	fail	#1634
+values/alignment:82	assert_trap	declined	#1664
+values/alignment:111	assert_trap	declined	#1664
+values/alignment:138	component instance	declined	#1663
+values/alignment:170	component instance	declined	#1663
+values/alignment:172	component instance	declined	#1663
+values/concat:463	component	refused	#1370
+values/transcode:7	component	declined	#1663
+values/transcode:117	component	declined	#1663
+values/transcode:205	component	declined	#1663
+values/transcode:323	component	declined	#1663
+values/transcode:437	component	declined	#1663
+values/variants:83	component	refused	ADR 0086
