@@ -80,11 +80,28 @@ func applyTCPOptions(rc syscall.RawConn, fam int, opts *tcpOptions) error {
 	return nil
 }
 
-// tcpListenNoKeepAlive is bind's listen: a ListenConfig whose KeepAlive is negative, so an accepted connection's
-// keep-alive options are the kernel's, as wasmtime's are, where net.Listen turns Go's own on (idle time 15 s, interval
-// 15 s, count 9, measured on darwin; ADR 0176).
-func tcpListenNoKeepAlive(network, address string) (net.Listener, error) {
+// tcpListenPlain is bind's listen and the probe's: a plain TCP socket with Go's keep-alive off, as wasmtime 49.0.3's
+// listener is (ADR 0176).
+//
+// Its KeepAlive is negative, so an accepted connection's keep-alive options are the kernel's, where net.Listen turns
+// Go's own on (idle time 15 s, interval 15 s, count 9, measured on darwin).
+//
+// MPTCP is off. Go's listeners default to MPTCP on Linux wherever the kernel has it enabled (net/dial.go's
+// defaultMPTCPEnabledListen, go1.26.12). An MPTCP socket that has not fallen back to TCP sets five IP-level options
+// and reads three, refusing the rest with EOPNOTSUPP, IP_TTL among them, and reads no IPV6 option at all (Linux v6.8,
+// net/mptcp/sockopt.c: mptcp_setsockopt_v4, mptcp_getsockopt_v4, mptcp_getsockopt). So the hop limit was
+// not-supported on a listener and on the probe. A bind or a probe with the hop limit recorded failed outright, and an
+// accept from a plain TCP client, which is a fallback, read 64.
+//
+// NEUTER, run: this tree without SetMultipathTCP(false), on CI's ubuntu-24.04 and ubuntu-24.04-arm runners (run
+// 49378680390), and TestTCPOptionSettersRefuseZeroAndClampAsWasmtime reads get-hop-limit err(not-supported) on the
+// probe; the W1 lane fails sockets-tcp-listen at line 48 (a listener's hop limit) and sockets-tcp-properties at line
+// 69 (keep-alive's get, its probe applying the recorded hop limit). darwin has no MPTCP, and janus (net.mptcp.enabled
+// 0) and OrbStack's kernel (no MPTCP) pass it either way, so this witness is Linux with MPTCP enabled, which CI's
+// runners are.
+func tcpListenPlain(network, address string) (net.Listener, error) {
 	lc := net.ListenConfig{KeepAlive: -1}
+	lc.SetMultipathTCP(false)
 	return lc.Listen(context.Background(), network, address)
 }
 
@@ -134,7 +151,7 @@ func (s *tcpSocket) probeLocked(level, name int) (int, error) {
 	if s.family == familyIPv6 {
 		network, addr = "tcp6", netip.AddrPortFrom(netip.IPv6Loopback(), 0)
 	}
-	l, err := tcpListenNoKeepAlive(network, addr.String())
+	l, err := tcpListenPlain(network, addr.String())
 	if err != nil {
 		return 0, err
 	}

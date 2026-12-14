@@ -34,6 +34,10 @@ cut only on Scott's separate word.
   see that or turn it off, and Go set it after the dial, over an idle time the guest had set: 42 s set before connect
   read 15 s once connected. The dialer and the listener now leave keep-alive to the kernel and the guest, as wasmtime
   49.0.3 does.
+- **A component's TCP listener is plain TCP on Linux, never MPTCP** (same ADR). Go's listeners default to MPTCP
+  wherever the kernel has it enabled, which the Ubuntu CI runners have, and an MPTCP socket refuses `IP_TTL` and every
+  IPV6 option read. So a guest's listener answered `not-supported` for its hop limit, and a bind failed once the guest
+  had set one. wasmtime's listener is TCP.
 
 ### Fixed
 

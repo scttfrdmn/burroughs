@@ -975,7 +975,7 @@ func (h *Host) bindLocked(s *tcpSocket, addr netip.AddrPort) (label string) {
 	}
 	listen := h.listen
 	if listen == nil {
-		listen = tcpListenNoKeepAlive
+		listen = tcpListenPlain
 	}
 	l, err := listen(network, addr.String())
 	if err != nil {
