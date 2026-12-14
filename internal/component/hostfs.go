@@ -460,6 +460,9 @@ func fsErrorLabel(err error) string {
 		if l, ok := fsErrnoLabels[errno]; ok {
 			return l
 		}
+		if l, ok := fsPlatformLabels[errno]; ok {
+			return l // Windows' own codes, wasmtime 49.0.3's table (#1631)
+		}
 	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -478,7 +481,8 @@ func fsErrorLabel(err error) string {
 }
 
 // fsErrnoLabels is the POSIX errnos' mapping onto error-code. Windows reports most of these through its own codes,
-// which the os sentinels in fsErrorLabel catch.
+// which fsPlatformLabels maps as wasmtime 49.0.3 does (hostfs_errno_windows.go, #1631), and the os sentinels in
+// fsErrorLabel catch the rest.
 var fsErrnoLabels = map[syscall.Errno]string{
 	syscall.EACCES: "access", syscall.EALREADY: "already", syscall.EBADF: "bad-descriptor", syscall.EBUSY: "busy",
 	syscall.EDEADLK: "deadlock", syscall.EDQUOT: "quota", syscall.EEXIST: "exist", syscall.EFBIG: "file-too-large",

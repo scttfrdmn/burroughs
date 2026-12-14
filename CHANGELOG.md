@@ -102,6 +102,19 @@ cut only on Scott's separate word.
     and the order of checks, an option set before connect carried through the dial, one set before the bind carried
     to the listener, and a listener's options carried to an accepted socket. Each of the eight neuter runs fails its
     witness. With the bind's listener back on `net.Listen`, the lane fails `sockets-tcp-listen` at its line 38.
+- **On Windows, a filesystem error Go returns as a Win32 code is mapped as wasmtime 49.0.3 maps it**
+  ([#1631](https://github.com/scttfrdmn/burroughs/issues/1631), found by the WASI 0.3 lane's first Windows reading).
+  - **What went wrong.** wasi-testsuite's `filesystem-rename` does `mv . q.txt` and accepts `busy`, `invalid` or
+    `access`. On Windows it read `other`. `os.Root` returns Windows' own error codes as `syscall.Errno`, and the error
+    table names POSIX numbers, so a code the `os` sentinels do not cover answered `other`.
+  - **The fix is wasmtime's Windows table,** row for row (`from_raw_os_error`, cfg(windows), in
+    `crates/wasi/src/filesystem.rs`): `ERROR_SHARING_VIOLATION` is `access`, `ERROR_INVALID_NAME` is `no-entry`,
+    `ERROR_DIR_NOT_EMPTY` is `not-empty`, and so on, with `ERROR_INVALID_PARAMETER` as `invalid`, its fallback's reading.
+    The POSIX table still decides first. Where the two disagree, on `ERROR_PATH_NOT_FOUND`, that is filed as
+    [#1685](https://github.com/scttfrdmn/burroughs/issues/1685).
+  - **The board.** The lane's Windows-only row leaves the map. On macOS and Linux nothing moves.
+  - **Witness.** `TestRenameOfTheRootAnswersBusyInvalidOrAccess` renames an `os.Root`'s `.` and logs the raw error.
+    darwin answers `EINVAL`. The Windows code is read from CI's Windows run, since there is no Windows host here.
 
 ## [0.21.0] - 2026-12-14
 *Implements contract v0.1.*
