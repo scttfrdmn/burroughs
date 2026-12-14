@@ -36,15 +36,8 @@ async/cross-abi-calls:491	assert_return	declined	#1675
 async/cross-abi-calls:493	assert_return	fail	#1637
 async/cross-abi-calls:495	assert_return	fail	#1637
 async/cross-abi-calls:499	assert_return	declined	#1675
-async/cross-abi-calls:501	assert_return	declined	#1676
-async/cross-abi-calls:503	assert_return	fail	#1637
-async/cross-abi-calls:505	assert_return	fail	#1637
 async/cross-abi-calls:507	assert_return	declined	#1675
-async/cross-abi-calls:509	assert_return	fail	#1637
-async/cross-abi-calls:511	assert_return	fail	#1637
-async/cross-abi-calls:513	assert_return	fail	#1637
 async/cross-abi-calls:515	assert_return	declined	#1675
-async/cross-abi-calls:517	assert_return	fail	#1637
 async/cross-abi-calls:519	assert_return	fail	#1637
 async/cross-task-future:103	assert_return	declined	#1675
 async/deadlock:73	assert_trap	fail	#1637

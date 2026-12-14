@@ -348,6 +348,40 @@ func TestACrossComponentResultShapeRefusesByName(t *testing.T) {
 		}
 	})
 
+	// The other one-word kinds lift through the codec's `def:lift_flat` arm (#1676). Each row's expected bits are
+	// the model's: an f64 as its IEEE bits, an f32 NaN as the canonical NaN, a char as its scalar value.
+	for _, c := range []struct {
+		name string
+		kind ValKind
+		word uint64
+		want uint64
+	}{
+		{"f64_is_carried", VF64, 0x4004000000000000, 0x4004000000000000}, // 2.5
+		{"f32_nan_is_canonicalized", VF32, 0x7fa00001, 0x7fc00000},
+		{"char_is_carried", VChar, 0x1F600, 0x1F600},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			v, err := crossComponentValue(&FuncType{Result: &ValType{Kind: c.kind}},
+				liftResult{flat: []interp.Value{{Bits: c.word}}})
+			if err != nil {
+				t.Fatalf("a %s result: %v, want carried", valKindName(c.kind), err)
+			}
+			if got, ok := v.Scalar(); !ok || got != c.want {
+				t.Errorf("lifted %v, want bits %#x", v, c.want)
+			}
+		})
+	}
+
+	t.Run("a_char_past_the_last_code_point_traps", func(t *testing.T) {
+		// The model traps (def:convert_i32_to_char), so this is a trap and not a decline by name.
+		_, err := crossComponentValue(&FuncType{Result: &ValType{Kind: VChar}},
+			liftResult{flat: []interp.Value{{Bits: 0x110000}}})
+		var tr *interp.Trap
+		if !errors.As(err, &tr) || errors.Is(err, ErrUnsupportedForm) {
+			t.Fatalf("a char 0x110000 result: %v, want a trap", err)
+		}
+	})
+
 	t.Run("no_result_is_carried", func(t *testing.T) {
 		// "Returns nothing" is a shape this carries perfectly, and it is grave #885's guest exactly — so
 		// it must not land in the refusal arm with the aggregates.

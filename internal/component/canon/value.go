@@ -488,8 +488,9 @@ const (
 const listSegment = 4096
 
 // packable reports whether a list of kind k may be held packed: the scalar kinds whose canonical memory form
-// is `intBytes` wide, and which the heaps carry (`LoadVia`/`StoreVia`). f32 and f64 are scalars too, but no
-// heap path carries them today, so packing them would widen what crosses rather than speed it.
+// is `intBytes` wide, and which the heaps carry (`LoadVia`/`StoreVia`). f32 and f64 are scalars too, and the
+// heaps carry them since #1676. They are still not packed: a packed list lifts as its bytes
+// (loadPackedList), which would skip the NaN canonicalization a float's load applies.
 func packable(k Kind) bool { return intBytes(k) > 0 }
 
 // listLen is a KindList value's element count in any form.

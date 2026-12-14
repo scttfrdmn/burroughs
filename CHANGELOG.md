@@ -537,6 +537,27 @@ cut only on Scott's separate word.
   - **Filed beside it:** the caller's side, `guestHeap.Realloc`, checks neither condition
     ([#1662](https://github.com/scttfrdmn/burroughs/issues/1662)). `guestAlloc` still declines a 0 for a non-empty
     request, which the reference admits ([#1661](https://github.com/scttfrdmn/burroughs/issues/1661)).
+- **A cross-component call carries an `f32`, `f64`, `char` or `flags` result, and an `f32` or `f64` crosses guest
+  memory, where they were declined or failed** ([#1676](https://github.com/scttfrdmn/burroughs/issues/1676), found by
+  C8's reading of `async/`, #1610).
+  - **What went wrong, in two layers.**
+    - A sync-lifted callee's result was lifted by a switch over the integers and `bool`. An `f64` fell into the arm
+      for strings and aggregates, whose message called it *"a pointer into the CHILD's memory"*.
+    - Behind it, `canon.StoreVia` and `LoadVia` composed no float. So an `f64` result stored into a caller's retptr,
+      alone or in a tuple, failed with *"kind f64 is not heap-composable"*. That was six of #1637's wrong answers.
+  - **The fix.**
+    - The sync arm lifts every one-word kind through `canon.LiftFlatScalar`, the `def:lift_flat` arm the async path's
+      eager lift already uses. A NaN is canonicalized, and a `char` outside the Unicode scalar values traps, as the
+      model does.
+    - `StoreVia` and `LoadVia` gain `f32` and `f64` together, each as its bits with a NaN canonicalized.
+  - **The board.** Seven rows of `async/cross-abi-calls` move to `pass`: line 501, declined, and lines 503, 505, 509,
+    511, 513 and 517, mapped fails of #1637. The lane's floor moves to 795 and its unsupported ceiling to 393.
+  - **Neuter runs:**
+    - drop `f64` from the sync arm's kinds, and line 501 is declined again and the unit row fails;
+    - drop `StoreVia`'s `f64` arm, and the symmetry control finds `f64` one-directional, both `f64` round trips fail,
+      and the seven rows fail at the store.
+  - `TestStoreViaRefusesUncomposableKinds` asserted the float refusal. It now asserts the tuple's alone, and says
+    why the floats left it.
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*
