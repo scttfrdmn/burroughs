@@ -631,7 +631,8 @@ var cmTriageClasses = map[string]bool{"fail": true, "flaky": true, "declined": t
 // cmReadDirs are the suite directories the lane has read (ADR 0175): in each, every `unsupported` command is
 // mapped, and every `blocked` one ends at a command that is. One C slice of the v0.21.0 plan adds one.
 //
-// NEUTER, run: add "linking", and the lane fails on each of that directory's unmapped declines.
+// NEUTER, run: add "validation", not yet read, and the lane fails on each of that directory's 127 declines
+// outside nyi.txt's files. (At ADR 0175 the neuter added "linking", which failed on 61.)
 var cmReadDirs = map[string]bool{"values": true, "resources": true, "linking": true, "binary": true}
 
 // loadCMTriage reads the triage map, keyed by `file:line`.

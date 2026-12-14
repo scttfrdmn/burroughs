@@ -8,7 +8,7 @@ Date: 2026-12-14 · Status: **accepted**, as C3's mapping slice of the v0.21.0 p
 
 ADR 0172's lane gives each command one of four verdicts, and its triage map pins one of them. A `fail` with no row fails the lane, and so does a `fail` row whose command passed. `unsupported` and `blocked` are held only by exact ceilings on their counts. So the lane can say how many commands it declines, and not whether each decline is a refusal the project keeps or work it owes.
 
-At C3's first slice and #1660's repair (54f9a08a and 440eafae on c3-values), `test/values/` reads:
+At C3's first slice (#1659, c1cc19a8 on main) and #1660's repair, which lands in this record's PR, `test/values/` reads:
 - 126 pass and 0 fail;
 - 18 `unsupported`;
 - 84 `blocked`;
