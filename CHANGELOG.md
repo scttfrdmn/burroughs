@@ -390,6 +390,27 @@ cut only on Scott's separate word.
   - **Witnesses.** `TestCIWatchTakesEachJobClassFromItsOwnRun` gains `a_stale_body_check_is_not_green` and
     `the_watch_waits_for_the_edits_run`, and `TestPrmergeRefusesUnlessCIItselfIsGreen` gains
     `a_stale_verdict_is_refused_as_not_failing`. Each fails under its neuter.
+- **A lowered argument's realloc result traps where the reference traps, rather than being declined by name**
+  ([#1660](https://github.com/scttfrdmn/burroughs/issues/1660), found by C3's reading of `values/`, #1605).
+  - **What went wrong.** `def:LiftLowerContext.reallocate` traps on a misaligned pointer, then on one past the end
+    of memory, and it reads the pointer as unsigned. `compFunc.guestAlloc` answered a misaligned or negative pointer
+    with `ErrUnsupportedForm`, made no bounds check at all, and wrapped a realloc's own trap in `ErrUnsupportedForm`.
+    `lowerPending` wrapped every codec error the same way. So a call the reference traps read as a feature the engine
+    lacks. That was the direct host call and the callee's side of a sync cross-component call.
+  - **The fix.** `guestAlloc` traps on both conditions, in the reference's order, for a zero-byte request too. A
+    realloc's trap and a codec's trap pass through as themselves.
+  - **The board.** `values/realloc.wast`'s five `assert_trap` rows move from `unsupported` to `pass`. The lane's floor
+    moves to 788 and its unsupported ceiling to 394.
+  - **Neuter runs:**
+    - wrap a trap as before, and all five read `unsupported`;
+    - drop the alignment check, and `values/realloc:94` fails;
+    - drop the bounds check, and `:67` and `:111` fail, each an empty list.
+  - `TestAMisalignedReallocResultTraps` and `TestAListArgumentThroughAMisalignedReallocTraps` were
+    `…IsRefused` and asserted the decline. The second now calls its control arm first, because a trap ends the
+    instance.
+  - **Filed beside it:** the caller's side, `guestHeap.Realloc`, checks neither condition
+    ([#1662](https://github.com/scttfrdmn/burroughs/issues/1662)). `guestAlloc` still declines a 0 for a non-empty
+    request, which the reference admits ([#1661](https://github.com/scttfrdmn/burroughs/issues/1661)).
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*

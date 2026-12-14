@@ -3,6 +3,7 @@
 package component
 
 import (
+	"errors"
 	"fmt"
 
 	bin "github.com/scttfrdmn/burroughs/internal/binary"
@@ -282,6 +283,17 @@ func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller
 				"have been deferred to the entry", ErrUnsupportedForm, p.param, p.val.Type.Kind)
 		}
 		if err != nil {
+			// **A trap is the answer, and passes through as itself** (#1660): the realloc's own, the
+			// def:LiftLowerContext.reallocate checks `guestAlloc` makes, and a write past the end of memory.
+			// Wrapped in `ErrUnsupportedForm`, as every error here was, the engine declined by name a call the
+			// reference traps.
+			//
+			// NEUTER THIS (wrap a trap like any other error), and values/realloc.wast's five rows read
+			// `unsupported` on the component-model lane again.
+			var tr *interp.Trap
+			if errors.As(err, &tr) {
+				return fmt.Errorf("lowering argument %q: %w", p.param, err)
+			}
 			return fmt.Errorf("%w: lowering argument %q: %w", ErrUnsupportedForm, p.param, err)
 		}
 
@@ -394,38 +406,52 @@ func (f *compFunc) guestAlloc(p allocRequest) (int, error) {
 	res, err := f.reallocCore.inst.InvokeMayNotLeave(f.reallocCore.name,
 		interp.I32(0), interp.I32(0), interp.I32(int32(p.align)), interp.I32(int32(p.byteLen)))
 	if err != nil {
-		// A realloc that traps is the guest refusing the allocation, and it is reported as the guest's
-		// failure rather than translated: the error carries the trap, so an embedder sees what the guest
-		// did and not a paraphrase of it.
-		return 0, fmt.Errorf("%w: argument %q: the guest's realloc failed for %d byte(s): %w",
-			ErrUnsupportedForm, p.param, p.byteLen, err)
+		// A realloc that traps is the guest refusing the allocation, and the reference's answer is that trap
+		// (#1660): it passes through as itself, with no `ErrUnsupportedForm` beside it, so the call traps
+		// where the reference's does rather than reading as the engine's decline.
+		return 0, fmt.Errorf("argument %q: the guest's realloc failed for %d byte(s): %w", p.param, p.byteLen, err)
 	}
 	if len(res) != 1 {
 		return 0, fmt.Errorf("%w: argument %q: the guest's realloc returned %d value(s), want 1",
 			ErrUnsupportedForm, p.param, len(res))
 	}
-	ptr := res[0].Int32()
+	// **Unsigned**, as the reference reads it: its `ptrt` is `U32Type()` for a 32-bit memory, so -4 is
+	// 0xfffffffc, aligned to 4 and past the end, and not "a negative address".
+	ptr := uint32(res[0].Int32())
+	// **The two traps, in the reference's order** (#1660): alignment, then bounds, so -1 for a `list<u32>`
+	// is the misalignment trap and not the bounds one (values/realloc.wast:124). Both were refused by name
+	// before #1660, and the bounds check was not made at all: a write past the end failed later, and a
+	// zero-byte request asked nothing, so an empty list lowered at any pointer.
+	//
+	// **The misalignment trap** (definitions.py:LiftLowerContext.reallocate:"trap_if(ptr != align_to(ptr, alignment))";
+	// at the previous pin, 2bed77e, the same check sat at each call site as `align_to(ptr, dst_alignment)`).
+	// **Vacuous for a `string`**, whose alignment is 1, and stated unconditionally because the model states it so.
+	//
+	// NEUTER THIS check, and values/realloc.wast:94's cross-component call returns on the component-model lane.
+	if p.align > 0 && ptr%uint32(p.align) != 0 {
+		return 0, &interp.Trap{Reason: fmt.Sprintf("unaligned pointer: argument %q: the guest's realloc returned "+
+			"%#x, which is not aligned to %d (def:LiftLowerContext.reallocate)", p.param, ptr, p.align)}
+	}
+	// **The bounds trap** (definitions.py:LiftLowerContext.reallocate:"trap_if(ptr + new_byte_length > len(self.opts.memory))"),
+	// made for a zero-byte request too, as the model makes it.
+	//
+	// NEUTER THIS check, and values/realloc.wast:67 and :111, each an empty list, return on the lane.
+	if err := interp.CheckBoundaryRange(f.mem, uint64(ptr), uint64(p.byteLen)); err != nil {
+		var tr *interp.Trap
+		if !errors.As(err, &tr) {
+			return 0, err
+		}
+		return 0, &interp.Trap{Reason: fmt.Sprintf("out of bounds memory access: argument %q: the guest's "+
+			"realloc returned %#x for %d byte(s), past the end of memory (def:LiftLowerContext.reallocate)",
+			p.param, ptr, p.byteLen)}
+	}
 	// A realloc that answers 0 for a non-empty request has not allocated anything, and writing at 0
 	// would corrupt whatever the guest keeps at the bottom of its memory. An empty request legitimately
-	// gets any pointer, including 0, and writes nothing.
+	// gets any pointer, including 0, and writes nothing. **The reference admits it**, so this is the
+	// engine's own stricter decline, after the reference's traps (#1661).
 	if ptr == 0 && p.byteLen > 0 {
 		return 0, fmt.Errorf("%w: argument %q: the guest's realloc returned a null pointer for %d byte(s)",
 			ErrUnsupportedForm, p.param, p.byteLen)
-	}
-	if ptr < 0 {
-		return 0, fmt.Errorf("%w: argument %q: the guest's realloc returned %d, which is not an address",
-			ErrUnsupportedForm, p.param, ptr)
-	}
-	// **The misalignment trap** (definitions.py:LiftLowerContext.reallocate:"trap_if(ptr != align_to(ptr, alignment))", `reallocate`'s `trap_if(ptr != align_to(ptr, alignment))`;
-	// at the previous pin, 2bed77e, the same check sat at each call site as `align_to(ptr, dst_alignment)`).
-	//
-	// **Vacuous for a `string`**, whose alignment is 1 — every pointer satisfies it. Implemented anyway,
-	// and said to be vacuous, because the first kind whose alignment is not 1 is a `list<u32>` at
-	// alignment 4, and a check added at that point would be a check nothing had ever run. The model
-	// states it unconditionally and so does this.
-	if p.align > 0 && int(ptr)%p.align != 0 {
-		return 0, fmt.Errorf("%w: argument %q: the guest's realloc returned %d, which is not aligned to "+
-			"%d", ErrUnsupportedForm, p.param, ptr, p.align)
 	}
 	// Returned as an `int` because that is the codec's offset type, converted here at the one edge where
 	// the guest's i32 becomes a host offset.
