@@ -182,17 +182,8 @@ func TestCIWatchTakesEachJobClassFromItsOwnRun(t *testing.T) {
 	// mode would fetch, so the arm drives the script's field choice.
 	//
 	// Neuter, run: reading `updatedAt` fails the first and third arms.
-	bodyArm := func(t *testing.T, pr string) map[string]any {
+	readVerdict := func(t *testing.T, dir string) map[string]any {
 		t.Helper()
-		dir := t.TempDir()
-		write(dir, "runs.json", runsJSON)
-		write(dir, "1.json", pushRun)
-		write(dir, "2.json", editRun)
-		write(dir, "2.created_at", "2026-10-17T16:47:27Z")
-		write(dir, "pr.json", pr)
-		if code, out := run(t, dir, "CIWATCH_PR=1"); code != 0 {
-			t.Fatalf("exit %d, want 0 (both classes green):\n%s", code, out)
-		}
 		raw, err := os.ReadFile(filepath.Join(dir, "out.verdict"))
 		if err != nil {
 			t.Fatalf("no verdict file was written: %v", err)
@@ -203,24 +194,81 @@ func TestCIWatchTakesEachJobClassFromItsOwnRun(t *testing.T) {
 		}
 		return v
 	}
+	bodyArm := func(t *testing.T, pr string, wantCode int) (map[string]any, string) {
+		t.Helper()
+		dir := t.TempDir()
+		write(dir, "runs.json", runsJSON)
+		write(dir, "1.json", pushRun)
+		write(dir, "2.json", editRun)
+		write(dir, "1.created_at", "2026-10-17T16:47:25Z")
+		write(dir, "2.created_at", "2026-10-17T16:47:27Z")
+		write(dir, "pr.json", pr)
+		code, out := run(t, dir, "CIWATCH_PR=1", "CIWATCH_EDIT_WAIT=2")
+		if code != wantCode {
+			t.Fatalf("exit %d, want %d:\n%s", code, wantCode, out)
+		}
+		return readVerdict(t, dir), out
+	}
 	t.Run("a_comment_after_the_run_does_not_make_an_unedited_body_stale", func(t *testing.T) {
-		v := bodyArm(t, `{"lastEditedAt":null,"createdAt":"2026-10-17T16:47:24Z","updatedAt":"2026-10-17T17:15:13Z"}`)
+		v, _ := bodyArm(t, `{"lastEditedAt":null,"createdAt":"2026-10-17T16:47:24Z","updatedAt":"2026-10-17T17:15:13Z"}`, 0)
 		if v["body_stale"] != false {
 			t.Errorf("body_stale = %v, want false: the body was never edited, and only a comment moved "+
 				"updatedAt (%v)", v["body_stale"], v["body_stale_note"])
 		}
 	})
-	t.Run("an_edit_after_the_run_is_stale", func(t *testing.T) {
-		v := bodyArm(t, `{"lastEditedAt":"2026-10-17T17:00:00Z","createdAt":"2026-10-17T16:47:24Z","updatedAt":"2026-10-17T17:00:00Z"}`)
+	// #1650: on #1648 the verdict file said body_stale true beside "ciwatch_verdict": "green", and the script
+	// exited 0 with GREEN as its last line. prmerge refused it; a reader of the line or the status would not.
+	// No run is created after the edit here, so the bounded wait for one expires and the check reads run 2.
+	t.Run("a_stale_body_check_is_not_green", func(t *testing.T) {
+		v, out := bodyArm(t, `{"lastEditedAt":"2026-10-17T17:00:00Z","createdAt":"2026-10-17T16:47:24Z","updatedAt":"2026-10-17T17:00:00Z"}`, 5)
 		if v["body_stale"] != true {
 			t.Errorf("body_stale = %v, want true: the body was edited after the run that answered for it "+
 				"(%v)", v["body_stale"], v["body_stale_note"])
 		}
+		if v["ciwatch_verdict"] != "stale" {
+			t.Errorf("ciwatch_verdict = %v, want stale: a body check read before the edit is not a green", v["ciwatch_verdict"])
+		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if last := lines[len(lines)-1]; strings.Contains(last, "GREEN") {
+			t.Errorf("the last line reads GREEN about a stale body check: %q", last)
+		}
+		if !strings.Contains(out, "ciwatch: STALE") || !strings.Contains(out, "waiting for") {
+			t.Errorf("the log does not show the wait for the edit's run and the STALE verdict:\n%s", out)
+		}
 	})
 	t.Run("an_edit_before_the_run_is_current", func(t *testing.T) {
-		v := bodyArm(t, `{"lastEditedAt":"2026-10-17T16:47:26Z","createdAt":"2026-10-17T16:47:24Z","updatedAt":"2026-10-17T17:15:13Z"}`)
+		v, out := bodyArm(t, `{"lastEditedAt":"2026-10-17T16:47:26Z","createdAt":"2026-10-17T16:47:24Z","updatedAt":"2026-10-17T17:15:13Z"}`, 0)
 		if v["body_stale"] != false {
 			t.Errorf("body_stale = %v, want false (%v)", v["body_stale"], v["body_stale_note"])
+		}
+		if strings.Contains(out, "waiting for") {
+			t.Errorf("run 2 was created after the edit, so there is no edit run to wait for:\n%s", out)
+		}
+	})
+	// #1650's second half: the re-watch on #1648 listed the head's runs before the edit's run existed. Here the
+	// edit's run, 3, is listed only from the fourth listing on: after the completion wait has re-listed once and
+	// found nothing new. The watch must wait past runs 2 and 1, both older than the edit, and read the body from 3.
+	t.Run("the_watch_waits_for_the_edits_run", func(t *testing.T) {
+		dir := t.TempDir()
+		write(dir, "runs.json", runsJSON)
+		write(dir, "runs.after.json", `[{"databaseId": 3}, {"databaseId": 2}, {"databaseId": 1}]`)
+		write(dir, "runs.after.delay", "2")
+		write(dir, "1.json", pushRun)
+		write(dir, "2.json", editRun) // passed, against a body the edit replaced: #1648's stale green
+		write(dir, "3.json", editRun)
+		write(dir, "1.created_at", "2026-10-17T16:47:25Z")
+		write(dir, "2.created_at", "2026-10-17T16:50:00Z")
+		write(dir, "3.created_at", "2026-10-17T17:00:04Z")
+		write(dir, "pr.json", `{"lastEditedAt":"2026-10-17T17:00:00Z","createdAt":"2026-10-17T16:47:24Z","updatedAt":"2026-10-17T17:00:00Z"}`)
+		code, out := run(t, dir, "CIWATCH_PR=1", "CIWATCH_EDIT_WAIT=5")
+		if code != 0 {
+			t.Fatalf("exit %d, want 0: run 3 is the edit's run and passed citations:\n%s", code, out)
+		}
+		if !strings.Contains(out, "waiting for") || !strings.Contains(out, "body-subject from run 3") {
+			t.Errorf("the watch did not wait for the edit's run and read the body class from it:\n%s", out)
+		}
+		if v := readVerdict(t, dir); v["body_stale"] != false || v["ciwatch_verdict"] != "green" {
+			t.Errorf("verdict %v, body_stale %v; want green and false (%v)", v["ciwatch_verdict"], v["body_stale"], v["body_stale_note"])
 		}
 	})
 

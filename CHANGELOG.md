@@ -355,6 +355,19 @@ cut only on Scott's separate word.
     - `TestAUDPBufferSizeReadsBackAsSet` sets each buffer to 65536 before and after the bind, and asserts each
       read-back is 65536.
     - With the halving removed, all four reads are 131072 on linux/amd64.
+- **`ciwatch.sh` no longer says GREEN about a body check that read a body since edited, and it waits for the
+  edit's run** ([#1650](https://github.com/scttfrdmn/burroughs/issues/1650), found on #1648).
+  - **What went wrong.** A re-watch launched four seconds after a body edit listed the head's runs before the edit's
+    `ci` run existed. It read the body check from a run an hour older. The verdict file said `body_stale: true`, so
+    `prmerge.sh` refused the merge, but the same file said `green`, the exit status was 0 and the last line read
+    GREEN. A reader takes the last line, and a caller keys on the status.
+  - **The fix, in two halves.**
+    - A stale body check is its own verdict, `stale`. It exits 5 and ends on a STALE line. A failure outranks it.
+    - Under `CIWATCH_PR`, a watch whose `ci` runs all predate the body's last edit waits for the edit's run,
+      within `CIWATCH_EDIT_WAIT`. `prmerge.sh` refuses `stale` by name, as not a failing tree.
+  - **Witnesses.** `TestCIWatchTakesEachJobClassFromItsOwnRun` gains `a_stale_body_check_is_not_green` and
+    `the_watch_waits_for_the_edits_run`, and `TestPrmergeRefusesUnlessCIItselfIsGreen` gains
+    `a_stale_verdict_is_refused_as_not_failing`. Each fails under its neuter.
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*
