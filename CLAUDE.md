@@ -43,9 +43,13 @@ milestone 20, approved by Scott in plan mode on 2026-12-12). His answer on its e
 clause is witnessed on a public path or recorded vacuous with its reason. The upstream component-model suite and
 wasi-testsuite's wasip3 tests run on lanes, with every non-pass mapped to a named refusal or a filed defect and zero
 wrong answers in the default-on gates. §10.2 is resolved. Its work rows are on milestone 5 (`v3 component model + WASI
-0.3`). The first lane is wasi-testsuite's (W1, [#1602](https://github.com/scttfrdmn/burroughs/issues/1602),
+0.3`). Both lanes are on main, read and mapped. The first was wasi-testsuite's (W1, [#1602](https://github.com/scttfrdmn/burroughs/issues/1602),
 [0169](docs/decisions/0169-the-wasi-testsuite-wasip3-lane-drives-the-burroughs-cli-as-upstreams-adapters-drive-a-runtime-and-every-non-pass-is-a-named-refusal-or-a-filed-defect.md)).
-This sentence said *no such plan exists yet* until #1617. v2's carried limits are filed issues with their triggers:
+The component-model suite's was read by directory, C2 to C8 (ADRs 0172 and 0175). **`v0.21.0` is the release that
+carries that plan's every row.** Its lanes' mapped fails are wrong answers in default-on gates, so the zero-wrong-answers
+condition is open, and their repairs are filed. No gate flips in it.
+This sentence said *no such plan exists yet* until #1617, and *the first lane is wasi-testsuite's* until the release
+that read both. v2's carried limits are filed issues with their triggers:
 #1559 and #1563 for the walk, and #1592 for the component path's refusal of `FeatureStackSwitching`. Milestone 4 is
 closed. No gate flipped with the move.
 Do not reach ahead of the phase without a decision doc approving
