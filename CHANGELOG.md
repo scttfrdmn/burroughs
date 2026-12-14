@@ -558,6 +558,20 @@ cut only on Scott's separate word.
       and the seven rows fail at the store.
   - `TestStoreViaRefusesUncomposableKinds` asserted the float refusal. It now asserts the tuple's alone, and says
     why the floats left it.
+- **B-MM-1's message-passing case starts its publisher before its consumer's call, which removes the late start
+  behind a Windows `-race` report the case counted conclusive** ([#1677](https://github.com/scttfrdmn/burroughs/issues/1677)).
+  - **What went wrong.** The case counts a round as conclusive when B reads A's word. That orders A's fill before B's
+    load, not A's crossing before B's. On main at 1fa9177f, the Windows race job reported the located pair in a run
+    counted 40 of 40 conclusive. A had reached its fill after B's post-sleep crossing and before B's load, so the
+    two accesses were concurrent and `-race` was right to report them.
+  - **The fix.** A sends on a channel before its `Invoke`, and B's call waits for it. The send precedes A's fill in
+    A's own order, so it is no edge from the fill to B's load. What it removes is a late start.
+  - **Runs on darwin/arm64 under `-race`:**
+    - live, 3 of 3 silent, with 40 of 40 conclusive;
+    - neutered, with the boundary edge removed, the located pair is reported;
+    - with the delay at 0, three runs had 13, 1 and 9 inconclusive rounds, and `-race` reported the pair in each.
+      The run with 1 is the Windows shape: the bound passed it, and `-race` failed it.
+  - #1677 and its triage row stay until the Windows runs after this show no recurrence.
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*
