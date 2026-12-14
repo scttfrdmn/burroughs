@@ -592,9 +592,12 @@ commits to that reading.*
 1. **Value representation & dispatch** in a Go-hosted interpreter without
    guaranteed TCO: switch dispatch vs closure-compilation vs generated
    code; in-place interpretation (Wizard-style) vs internal rewrite.
-2. **Component model scope**: own canonical-ABI implementation vs
-   interoperating through wasm-tools/jco for lifting/lowering while owning
-   the async/task machinery.
+2. Component model scope — **resolved** by Scott's stamp on #11 (ADR
+   0173): the engine owns the canonical ABI's lifting and lowering and the
+   async/task machinery, in pure Go, judged by the pinned reference model
+   and the upstream component-model suite. wasm-tools is a toolchain and a
+   committed cross-check, never a runtime dependency. Kept in place for
+   item 3's reason.
 3. Thread exit/join/detach semantics (T-5) — **resolved** by Scott's stamp
    on #12 (ADR 0071); the answer is T-5.1–T-5.5. Kept in place rather than
    struck, because deleting an item renumbers every item below it and every
@@ -610,8 +613,10 @@ commits to that reading.*
 6. **GOOS=wasip3 ABI negotiation**: which of §§2–8 become the reference
    host requirements in an eventual Go port proposal, and which stay
    Burroughs extensions.
-7. Contract versioning: does the contract track WASI point releases or
-   version independently?
+7. Contract versioning — **resolved** by decision 0004 (Scott, 2026-07-30):
+   the contract versions independently of the engine, and every release
+   states which contract version it implements. Kept in place for item 3's
+   reason.
 
 ---
 
