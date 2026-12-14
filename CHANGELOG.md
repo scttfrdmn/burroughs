@@ -26,6 +26,15 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Changed
+
+- **A component's TCP connections no longer have Go's keep-alive on by default**
+  ([ADR 0176](docs/decisions/0176-a-tcp-sockets-options-are-recorded-until-it-has-an-os-socket-set-and-read-on-the-kernels-socket-after-carried-to-its-dial-and-its-accepts-and-gos-default-keep-alive-is-off.md)).
+  `net.Dialer` and `net.Listen` turn on keep-alive probes every 15 s for each connection they make. A guest could not
+  see that or turn it off, and Go set it after the dial, over an idle time the guest had set: 42 s set before connect
+  read 15 s once connected. The dialer and the listener now leave keep-alive to the kernel and the guest, as wasmtime
+  49.0.3 does.
+
 ### Fixed
 
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
@@ -76,6 +85,23 @@ cut only on Scott's separate word.
     wasmtime 49.0.3 exits 0 on it locally.
   - **Witness.** `TestConnectRefusesANonUnicastRemoteAddress` connects to two multicast addresses and the broadcast.
     With the compare dropped, the broadcast row starts a dial and reads `other`, and the lane fails at line 52.
+- **`tcp-socket`'s keep-alive, hop-limit and buffer-size options are served**: the fourteen getters and setters a
+  component was refused at link ([#1625](https://github.com/scttfrdmn/burroughs/issues/1625), found by the WASI 0.3
+  lane, W1; [ADR 0176](docs/decisions/0176-a-tcp-sockets-options-are-recorded-until-it-has-an-os-socket-set-and-read-on-the-kernels-socket-after-carried-to-its-dial-and-its-accepts-and-gos-default-keep-alive-is-off.md)).
+  - **What went wrong.** wasi-testsuite's `sockets-tcp-properties` and `sockets-tcp-listen` import
+    `get-keep-alive-enabled` and its siblings, which this host did not serve, so each was refused at link and never
+    ran. ADR 0123 had recorded the options as out of scope.
+  - **The design is ADR 0140's for UDP.** An option set before the socket has an OS socket is recorded, and the record
+    is applied at the bind's listen, before the connect's SYN, and to each accepted socket. A get reads the kernel, or a
+    probe socket on loopback before there is an OS socket. wasmtime 49.0.3's rules are kept: 0 is `invalid-argument`,
+    idle time and interval are clamped to [1 s, 32767 s] and the count to [1, 127], a buffer's `ENOBUFS` is accepted, and
+    every call while connecting is `invalid-state`.
+  - **The board.** The WASI 0.3 lane moves to 53 pass and 2 mapped failures on macOS, both wasmtime's own
+    (`upstream:`), and both rows leave the map. What is left on Windows is #1631.
+  - **Witnesses.** Five unit tests in the sock harness: the zero refusals and clamps, `invalid-state` while connecting
+    and the order of checks, an option set before connect carried through the dial, one set before the bind carried
+    to the listener, and a listener's options carried to an accepted socket. Each of the eight neuter runs fails its
+    witness. With the bind's listener back on `net.Listen`, the lane fails `sockets-tcp-listen` at its line 38.
 
 ## [0.21.0] - 2026-12-14
 *Implements contract v0.1.*

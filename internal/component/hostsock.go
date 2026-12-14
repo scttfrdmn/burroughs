@@ -98,6 +98,9 @@ type tcpSocket struct {
 	received, sent bool
 	// backlog is set-listen-backlog-size's last value: recorded, and not applied (ADR 0125), which the WIT permits.
 	backlog uint64
+	// opts are the options the guest has set, recorded whatever the state and applied where Go's net makes an OS
+	// socket: the bind's listen, the connect's dial, and each accept from this socket's listener (ADR 0176).
+	opts tcpOptions
 }
 
 // sockListener is one OS listener and its reference count, guarded by the registry's lock: sockConn's shape for
@@ -721,7 +724,7 @@ func (h *Host) tcpConnect(async *asyncHandles, res *hostResources) asyncLowerImp
 		// once the arguments are accepted, and the dial is made from its address, which keeps the bound port as
 		// wasmtime 49.0.3 does (tcp-bind-listen.reading's connect-bound).
 		sock.mu.Lock()
-		state, sfam, local := sock.state, sock.family, sock.local
+		state, sfam, local, opts := sock.state, sock.family, sock.local, sock.opts
 		if state == tcpUnbound || state == tcpBound {
 			sock.state = tcpConnecting
 		}
@@ -772,7 +775,16 @@ func (h *Host) tcpConnect(async *asyncHandles, res *hostResources) asyncLowerImp
 		async.mu.Unlock()
 		dial := h.dial
 		if dial == nil {
-			dialer := net.Dialer{}
+			// **The record is applied before the SYN** (ADR 0176), in Control, so the buffer sizes shape the window; and
+			// KeepAlive is negative, so the connection's keep-alive is the kernel's and the guest's, not Go's 15 s.
+			//
+			// NEUTER, run on darwin: drop Control, and TestATCPOptionSetBeforeConnectIsTheConnections reads keep-alive 0
+			// and an idle time of 60 s, the kernel's, once connected. Restore Go's default KeepAlive instead, and its unset
+			// row reads keep-alive 1, and its set row an idle time of 15 s: Go's keep-alive overwrites the guest's after the
+			// dial.
+			dialer := net.Dialer{KeepAlive: -1, Control: func(_, _ string, rc syscall.RawConn) error {
+				return applyTCPOptions(rc, sfam, &opts)
+			}}
 			if from != nil {
 				dialer.LocalAddr = from
 			}
@@ -963,11 +975,26 @@ func (h *Host) bindLocked(s *tcpSocket, addr netip.AddrPort) (label string) {
 	}
 	listen := h.listen
 	if listen == nil {
-		listen = net.Listen
+		listen = tcpListenNoKeepAlive
 	}
 	l, err := listen(network, addr.String())
 	if err != nil {
 		return bindErrorLabel(err)
+	}
+	// The record is applied once the listener exists (ADR 0176): its buffer sizes are what its accepts start from. A
+	// test's listener with no OS socket takes none.
+	//
+	// NEUTER, run on darwin: skip the apply, and TestATCPOptionSetBeforeTheBindIsTheListeners reads the listener's
+	// keep-alive 0 and its idle time 60 s, the kernel's default.
+	if sc, ok := l.(syscall.Conn); ok {
+		rc, rerr := sc.SyscallConn()
+		if rerr == nil {
+			rerr = applyTCPOptions(rc, s.family, &s.opts)
+		}
+		if rerr != nil {
+			_ = l.Close() // the bind failed; nobody holds the listener
+			return tcpOptionLabel(rerr)
+		}
 	}
 	local, perr := netip.ParseAddrPort(l.Addr().String())
 	if perr != nil {
@@ -1074,7 +1101,7 @@ func (h *Host) tcpListen(async *asyncHandles, res *hostResources) interp.CanonFu
 			return nil, lowerResult(c, ret, sockErr(&u, label), nil)
 		}
 		n := res.net
-		p := &streamProducer{h: async, accept: &sockAccept{ln: sl, net: n, res: res, family: sock.family}, track: n.track}
+		p := &streamProducer{h: async, accept: &sockAccept{ln: sl, net: n, res: res, family: sock.family, owner: sock}, track: n.track}
 		p.onDone = func(bool) { n.releaseListener(sl) }
 		async.mu.Lock()
 		ri := p.mintAcceptLocked()
@@ -1086,12 +1113,14 @@ func (h *Host) tcpListen(async *asyncHandles, res *hostResources) interp.CanonFu
 }
 
 // sockAccept is a listen stream's source (ADR 0125): the stream's reference to the listener, the registry its
-// accepted connections are adopted into, the table they are minted in, and the family they inherit.
+// accepted connections are adopted into, the table they are minted in, and the family they inherit. owner is the
+// listening socket, whose recorded options each accepted socket is given (ADR 0176).
 type sockAccept struct {
 	ln     *sockListener
 	net    *hostNet
 	res    *hostResources
 	family int
+	owner  *tcpSocket
 }
 
 // accept is one Accept, on the producer's goroutine with no lock held. A connection is adopted into the registry
@@ -1113,6 +1142,20 @@ func (a *sockAccept) accept() (*tcpSocket, error) {
 	sc, ok := a.net.adopt(tc)
 	if !ok {
 		return nil, net.ErrClosed // Close has stopped the instance's sockets, and adopt closed it
+	}
+	// **An accepted socket is given the listener's recorded options** (ADR 0176), on every platform: darwin's kernel
+	// does not copy the buffer sizes, the IPv6 hop limit or the idle time, which wasmtime 49.0.3 sets there itself, and
+	// where a kernel copies one the set writes what the socket already has. An error is ignored, as wasmtime ignores it.
+	//
+	// NEUTER, run on darwin: skip the apply, and TestAnAcceptedTCPSocketHasItsListenersOptions reads the accepted
+	// socket's idle time as 60 s, the kernel's default, not its listener's 42 s. Its keep-alive still reads 1, which
+	// darwin's kernel copies. Where a kernel copies the idle time too, as wasmtime 49.0.3 assumes Linux's does, the
+	// neuter is vacuous.
+	a.owner.mu.Lock()
+	opts := a.owner.opts
+	a.owner.mu.Unlock()
+	if rc, rerr := tc.SyscallConn(); rerr == nil {
+		_ = applyTCPOptions(rc, a.family, &opts) //nolint:errcheck // wasmtime 49.0.3 ignores it too
 	}
 	s := &tcpSocket{net: a.net, family: a.family, state: tcpConnected, conn: sc}
 	s.local, _ = netip.ParseAddrPort(tc.LocalAddr().String())   //nolint:errcheck // a TCP address parses

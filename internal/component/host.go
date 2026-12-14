@@ -527,8 +527,15 @@ func (h *Host) resourceSource() hostResourceSource {
 
 	// tcp-socket's sync methods (ADR 0123): its constructor and the getters Rust std reaches, and bind and the
 	// backlog setter (ADR 0125). connect is async (asyncSource), and send, receive and listen take or return
-	// streams (streamConsumers). The rest reach the stub at their call.
+	// streams (streamConsumers). The seven options' getters and setters are ADR 0176's (hosttcpopts.go), so every
+	// tcp-socket function is served.
 	serve(m, wasiP3, "wasi:sockets/types::[static]tcp-socket.create", h.tcpCreate)
+	for name, fn := range h.tcpOptionGetters() {
+		serve(m, wasiP3, "wasi:sockets/types::[method]tcp-socket."+name, method(tcpSocketResource, fn))
+	}
+	for name, fn := range h.tcpOptionSetters() {
+		serve(m, wasiP3, "wasi:sockets/types::[method]tcp-socket."+name, method(tcpSocketResource, fn))
+	}
 	serve(m, wasiP3, "wasi:sockets/types::[method]tcp-socket.bind", method(tcpSocketResource, h.tcpBind))
 	serve(m, wasiP3, "wasi:sockets/types::[method]tcp-socket.set-listen-backlog-size", method(tcpSocketResource, h.tcpSetListenBacklogSize))
 	serve(m, wasiP3, "wasi:sockets/types::[method]tcp-socket.get-local-address", method(tcpSocketResource, h.tcpGetLocalAddress))

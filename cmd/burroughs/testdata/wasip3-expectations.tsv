@@ -19,9 +19,5 @@ http-service-uri	fail	upstream:https://github.com/WebAssembly/WASI/issues/788
 # environment was the first thing it lacked.
 http-client-path-none	fail	upstream:https://github.com/WebAssembly/WASI/issues/949
 
-# Wrong answers the pinned wasmtime 49.0.3 does not give: each is a defect, repaired in its own slice.
-sockets-tcp-listen	fail	#1625
-sockets-tcp-properties	fail	#1625
-
 # Wrong answers on one platform only, where the pinned wasmtime's own expectations for that platform list no failure.
 filesystem-rename	fail	#1631	os:windows
