@@ -301,6 +301,55 @@ cut only on Scott's separate word.
     read.
   - wasmtime 49.0.3 passes the file through line 1178 with every component-model feature on, and fails only on a
     message at 1178. At its defaults, it stops at the fixed-length list.
+- **`test/validation/` is read and mapped** (C6, [#1608](https://github.com/scttfrdmn/burroughs/issues/1608), under
+  ADR 0175).
+  - **44 of its 127 declines outside `nyi.txt`'s files are `declined`:**
+    - 37 to nested component types and an instance type's `core:type` and alias declarations (#1667);
+    - 4 to components the suite asserts invalid, where the engine declines at link (#1670);
+    - 3 to an inline export of a type or a component (#1669).
+  - **83 are `refused`:**
+    - 38 are CM 0.3.1's 🏷️ attributes and 🗺️ `map` (#1370's ruling 2);
+    - 37 are `version-suffix`, which the reader declines because wasm-tools 1.258.0 has no witness for it (ADR 0171);
+    - 8 are 🔧 fixed-length lists in `max-value-size`, which the pinned reference does not define (ADR 0102).
+  - It has no blocked command. Its 225 fails stay mapped to #1634.
+  - **wasmtime 49.0.3 passes 9 of its 16 files at its defaults.** It stops early in five on forms behind its own
+    features (`attributes`, `indicies`, `map`, `max-value-size`), or on a form it cannot parse (`version-suffix`).
+    The other two are `nyi.txt`'s. With every component-model feature on it passes `indicies`. It still fails
+    `attributes` at :88, `map` at :34 and `max-value-size` at :26, so its own support for those three is incomplete
+    at 49.0.3.
+- **`test/async/` is read and mapped, and with it every directory of the suite** (C8,
+  [#1610](https://github.com/scttfrdmn/burroughs/issues/1610), under ADR 0175).
+  - **89 of its 122 declines outside `nyi.txt`'s files are `declined`, 82 of them to five defects this slice filed:**
+    - 35 to `thread.yield` (0x0c), refused by name under `gate:async` where the reference yields
+      ([#1672](https://github.com/scttfrdmn/burroughs/issues/1672));
+    - 23 to a stream or future end crossing between components
+      ([#1674](https://github.com/scttfrdmn/burroughs/issues/1674));
+    - 12 to a host call of an export whose type carries a stream or a future
+      ([#1673](https://github.com/scttfrdmn/burroughs/issues/1673));
+    - 11 to a sync lower of a cross-component async lift, which the reference runs and the engine declines under
+      §5 H-1 ([#1675](https://github.com/scttfrdmn/burroughs/issues/1675));
+    - 1 to an `f64` cross-component result declined as a non-scalar
+      ([#1676](https://github.com/scttfrdmn/burroughs/issues/1676)).
+
+    The other 7 go to guest-defined resources (#1251, 6) and spilled parameters (#1664, 1).
+  - **33 are `refused`:**
+    - 29 are the synchronous `stream.read`, built in its async form only (ADR 0122);
+    - 4 are the stackful async lift (ADR 0086).
+  - Its 91 blocked commands outside `nyi.txt`'s files end at mapped ones. Its 31 fails stay mapped to #1634 and
+    #1637, and its flaky row to #1640.
+  - **A hung call now blocks what follows it in its own name.** The lane abandons an instance whose call hangs, and
+    it used to record the definition's line as the blocker, which passes and has no row. Three blocked commands of
+    `during-sync-call-exclusive-resume` and `during-sync-call-may-block-if-other-ready-threads` named it, so the
+    read directory's chain rule failed on them. The neuter, which keeps the definition's line, fails on those three.
+  - **wasmtime 49.0.3 passes 20 of the 48 files at its defaults.** The rest it stops on forms behind its
+    more-async-builtins, threading and stackful features. With every component-model feature on it passes 38.
+    - It fails `cancel-delivery` at :375, `cancel-targeted-resume` at :460, `idle-drop` at :562 and `zero-length`
+      at :533, each on an `unreachable` trap.
+    - It fails `cancel-not-delivered` at :101 on a message, panics in `during-sync-call-blocking-ops`, and builds
+      the module `validate-task-return:4` asserts invalid.
+    - The other three failures are `nyi.txt`'s files.
+
+    Of the rows mapped here, only `cancel-targeted-resume:460` is one wasmtime does not answer.
 
 ### Fixed
 
