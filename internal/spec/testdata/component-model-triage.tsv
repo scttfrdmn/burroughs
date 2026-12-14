@@ -51,7 +51,7 @@ async/drop-stream:160	assert_trap	declined	#1674
 async/drop-waitable-set:84	assert_trap	declined	#1675
 async/dtor-context-is-zero:53	assert_return	declined	#1251
 async/dtor-context-is-zero:158	assert_return	declined	#1251
-async/during-sync-call-blocking-ops:6	component	refused	ADR 0122
+async/during-sync-call-blocking-ops:6	component	declined	#1272
 async/during-sync-call-exclusive-resume:59	assert_return	fail	#1637
 async/during-sync-call-exclusive-resume:102	assert_return	fail	#1637
 async/during-sync-call-may-block-if-other-ready-threads:206	assert_return	fail	#1637
@@ -66,24 +66,24 @@ async/during-sync-scheduling-candidates:407	component instance	declined	#1672
 async/during-sync-scheduling-candidates:414	component	declined	#1672
 async/futures-must-write:117	assert_return	declined	#1674
 async/futures-must-write:118	assert_trap	declined	#1674
-async/idle-drop:535	component instance	refused	ADR 0122
-async/idle-drop:537	component instance	refused	ADR 0122
-async/idle-drop:539	component instance	refused	ADR 0122
-async/idle-drop:541	component instance	refused	ADR 0122
-async/idle-drop:543	component instance	refused	ADR 0122
-async/idle-drop:545	component instance	refused	ADR 0122
-async/idle-drop:547	component instance	refused	ADR 0122
+async/idle-drop:535	component instance	declined	#1272
+async/idle-drop:537	component instance	declined	#1272
+async/idle-drop:539	component instance	declined	#1272
+async/idle-drop:541	component instance	declined	#1272
+async/idle-drop:543	component instance	declined	#1272
+async/idle-drop:545	component instance	declined	#1272
+async/idle-drop:547	component instance	declined	#1272
 async/idle-drop:550	assert_return	declined	#1674
 async/idle-drop:552	assert_return	declined	#1674
 async/idle-drop:554	assert_return	declined	#1674
 async/idle-drop:556	assert_return	declined	#1674
 async/idle-drop:558	assert_return	declined	#1674
-async/idle-drop:561	component instance	refused	ADR 0122
-async/idle-drop:563	component instance	refused	ADR 0122
-async/idle-drop:565	component instance	refused	ADR 0122
-async/idle-drop:567	component instance	refused	ADR 0122
-async/idle-drop:569	component instance	refused	ADR 0122
-async/idle-drop:571	component instance	refused	ADR 0122
+async/idle-drop:561	component instance	declined	#1272
+async/idle-drop:563	component instance	declined	#1272
+async/idle-drop:565	component instance	declined	#1272
+async/idle-drop:567	component instance	declined	#1272
+async/idle-drop:569	component instance	declined	#1272
+async/idle-drop:571	component instance	declined	#1272
 async/partial-stream-copies:238	assert_return	declined	#1674
 async/partial-stream-copies:366	assert_return	fail	#1637
 async/passing-resources:175	assert_return	declined	#1674
@@ -95,7 +95,7 @@ async/reentrance:658	assert_return	fail	#1637
 async/switch-to-ready-callback:359	assert_trap	fail	#1637
 async/switch-to-ready-callback:367	assert_trap	fail	#1637
 async/sync-barges-in:322	component instance	declined	#1672
-async/sync-streams:7	component	refused	ADR 0122
+async/sync-streams:7	component	declined	#1272
 async/trap-if-block-and-sync:315	component instance	declined	#1672
 async/trap-if-block-and-sync:317	component instance	declined	#1672
 async/trap-if-block-and-sync:319	component instance	declined	#1672
@@ -135,20 +135,20 @@ async/trap-if-done:517	assert_trap	declined	#1673
 async/trap-if-done:519	assert_trap	declined	#1673
 async/trap-if-done:521	assert_trap	declined	#1673
 async/trap-if-done:523	assert_trap	declined	#1673
-async/trap-if-sync-and-waitable-set:300	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:302	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:304	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:306	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:308	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:310	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:312	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:314	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:316	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:318	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:320	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:322	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:324	component instance	refused	ADR 0122
-async/trap-if-sync-and-waitable-set:326	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:300	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:302	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:304	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:306	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:308	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:310	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:312	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:314	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:316	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:318	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:320	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:322	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:324	component instance	declined	#1272
+async/trap-if-sync-and-waitable-set:326	component instance	declined	#1272
 async/trap-if-transfer-in-waitable-set:49	assert_trap	declined	#1673
 async/trap-if-transfer-in-waitable-set:51	assert_trap	declined	#1673
 async/validate-no-stream-char:3	assert_invalid	fail	#1634

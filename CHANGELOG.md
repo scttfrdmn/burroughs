@@ -319,7 +319,7 @@ cut only on Scott's separate word.
     at 49.0.3.
 - **`test/async/` is read and mapped, and with it every directory of the suite** (C8,
   [#1610](https://github.com/scttfrdmn/burroughs/issues/1610), under ADR 0175).
-  - **89 of its 122 declines outside `nyi.txt`'s files are `declined`, 82 of them to five defects this slice filed:**
+  - **118 of its 122 declines outside `nyi.txt`'s files are `declined`, 82 of them to five defects this slice filed:**
     - 35 to `thread.yield` (0x0c), refused by name under `gate:async` where the reference yields
       ([#1672](https://github.com/scttfrdmn/burroughs/issues/1672));
     - 23 to a stream or future end crossing between components
@@ -331,10 +331,12 @@ cut only on Scott's separate word.
     - 1 to an `f64` cross-component result declined as a non-scalar
       ([#1676](https://github.com/scttfrdmn/burroughs/issues/1676)).
 
-    The other 7 go to guest-defined resources (#1251, 6) and spilled parameters (#1664, 1).
-  - **33 are `refused`:**
-    - 29 are the synchronous `stream.read`, built in its async form only (ADR 0122);
-    - 4 are the stackful async lift (ADR 0086).
+    The other 36 go to the synchronous `stream.read`, built in its async form only
+    ([#1272](https://github.com/scttfrdmn/burroughs/issues/1272), deferred by ADR 0122, 29), guest-defined resources
+    (#1251, 6) and spilled parameters (#1664, 1).
+  - **4 are `refused`,** to the stackful async lift (ADR 0086), which has no open repair.
+  - **The 29 synchronous reads were mapped `refused` to ADR 0122 when this entry landed** (#1678). #1272 is the open
+    issue whose repair would answer them, and the map's header calls that a decline, so #1676's PR remapped them.
   - Its 91 blocked commands outside `nyi.txt`'s files end at mapped ones. Its 31 fails stay mapped to #1634 and
     #1637, and its flaky row to #1640.
   - **A hung call now blocks what follows it in its own name.** The lane abandons an instance whose call hangs, and
