@@ -95,21 +95,33 @@ func main() {
 
 	// Phase 5: a read abandoned at its deadline stays in flight, and the next read collects what it
 	// read later, as net/http's abortPendingRead needs.
+	//
+	// The late bytes are written from a goroutine of their own (Burroughs #1655). A deadline that
+	// passes before the read is even issued leaves no read in flight, and a pipe here is a stream<u8>
+	// with no buffer, so a write from main would wait for a reader only main could be. On a loaded
+	// host the 5 ms deadline did pass first, and the run hung (#1486). The deadline is 50 ms, so the
+	// read is in flight at it on all but the slowest hosts. Where it is not, the next read collects the
+	// bytes from the parked writer, and the property's in-flight half is vacuous for that run.
 	r3, w3, _ := os.Pipe()
-	r3.SetReadDeadline(time.Now().Add(5 * time.Millisecond))
+	r3.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 	n, err = r3.Read(buf)
 	fmt.Println("read timed out:", n == 0 && os.IsTimeout(err))
-	w3.Write([]byte("late"))
+	wrote := make(chan error)
+	go func() {
+		_, err := w3.Write([]byte("late"))
+		wrote <- err
+	}()
 	r3.SetReadDeadline(time.Time{})
 	n, err = r3.Read(buf)
-	fmt.Println("next read got the late bytes:", string(buf[:n]) == "late" && err == nil)
+	fmt.Println("next read got the late bytes:", string(buf[:n]) == "late" && err == nil && <-wrote == nil)
 	r3.Close()
 	w3.Close()
 
 	// Phase 6: closing a read end with its read still in flight cancels the read before dropping
-	// the end, and the writer then sees a broken pipe.
+	// the end, and the writer then sees a broken pipe. The deadline is 50 ms for phase 5's reason:
+	// one that passes before the read is issued cannot hang here, but leaves no read to cancel.
 	r4, w4, _ := os.Pipe()
-	r4.SetReadDeadline(time.Now().Add(time.Millisecond))
+	r4.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 	r4.Read(buf)
 	fmt.Println("closed a read end mid-read:", r4.Close() == nil)
 	_, err = w4.Write([]byte("x"))

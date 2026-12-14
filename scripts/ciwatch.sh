@@ -33,6 +33,10 @@
 # since the two-class split no single run's conclusion is the verdict: the tree run may conclude failure on a
 # body job that read a superseded body, and a run may conclude success over skipped jobs.
 #
+# The other exits: 1 fail, 2 a usage or workflow-reading error, 3 no run appeared, 4 a run still unfinished at
+# the bound, and 5 stale, when every job passed but, with `CIWATCH_PR` set, the body check was read from a run
+# created before the body's last edit (#1650).
+#
 # Writes its own verdict to <stamp-prefix>.verdict -- `ciwatch_verdict`, the run chosen for each class, and a
 # pointer to each run's JSON. Not a copy of a run, which is what it used to be and which made the file say
 # `failure` beside a GREEN.
@@ -126,10 +130,20 @@ fetch_runs() {
 			fi
 		fi
 		# `runs.after.json`, if present, is the list every call after the first non-empty one returns: a run
-		# that GitHub creates after the first listing, which is the shape #1306 is about.
+		# that GitHub creates after the first listing, which is the shape #1306 is about. `runs.after.delay`
+		# holds it back for that many further listings, so a run that appears only after the completion wait
+		# has re-listed (#1650's edit run) has an arm too.
 		if [ -f "$CIWATCH_FIXTURE/runs.after.json" ] && [ -f "$prefix.listed" ]; then
-			python3 -c "$keep_watched" "$CIWATCH_FIXTURE/runs.after.json"
-			return
+			adelay=0
+			[ -f "$CIWATCH_FIXTURE/runs.after.delay" ] && adelay=$(tr -dc '0-9' <"$CIWATCH_FIXTURE/runs.after.delay")
+			aseen=0
+			[ -f "$prefix.aftercount" ] && aseen=$(tr -dc '0-9' <"$prefix.aftercount")
+			aseen=$((aseen + 1))
+			echo "$aseen" >"$prefix.aftercount"
+			if [ "$aseen" -gt "${adelay:-0}" ]; then
+				python3 -c "$keep_watched" "$CIWATCH_FIXTURE/runs.after.json"
+				return
+			fi
 		fi
 		: >"$prefix.listed"
 		python3 -c "$keep_watched" "$CIWATCH_FIXTURE/runs.json"
@@ -168,6 +182,38 @@ fetch_run() {
 		return
 	fi
 	gh run view "$1" --repo "$repo" --json status,conclusion,headSha,jobs,workflowName
+}
+
+# fetch_run_created prints run $1's createdAt: from <dir>/<id>.created_at under a fixture (empty when the fixture
+# has none), else from the run.
+fetch_run_created() {
+	if [ -n "${CIWATCH_FIXTURE:-}" ]; then
+		cat "$CIWATCH_FIXTURE/$1.created_at" 2>/dev/null || true
+		return
+	fi
+	gh run view "$1" --repo "$repo" --json createdAt --jq .createdAt 2>/dev/null
+}
+
+# fetch_body_edit prints the PR body's last change: `lastEditedAt`, or `createdAt` for a body never edited, and
+# NOT `updatedAt`, which moves on any change to the PR, a comment included. On #1030 a comment explaining a CI
+# failure made a never-edited body read as stale, and prmerge refused a green. Both modes parse the same PR
+# record, so the fixture drives the field choice rather than a precomputed answer. Empty when no PR is named or
+# the record cannot be read.
+fetch_body_edit() {
+	[ -n "${CIWATCH_PR:-}" ] || return 0
+	if [ -n "${CIWATCH_FIXTURE:-}" ]; then
+		pr_json=$(cat "$CIWATCH_FIXTURE/pr.json" 2>/dev/null || echo "")
+	else
+		pr_json=$(gh api graphql -F n="$CIWATCH_PR" -f o="${repo%%/*}" -f r="${repo#*/}" \
+			-f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){lastEditedAt createdAt updatedAt}}}' \
+			--jq .data.repository.pullRequest 2>/dev/null)
+	fi
+	printf '%s' "$pr_json" | python3 -c 'import json,sys
+try:
+    p = json.load(sys.stdin)
+except ValueError:
+    raise SystemExit
+print(p.get("lastEditedAt") or p.get("createdAt") or "")' 2>/dev/null
 }
 
 # fetch_failed_log prints the failed jobs' log of run $1: from <dir>/<id>.log under a fixture (empty when the
@@ -299,13 +345,61 @@ fi
 #
 # NEUTER: drop the re-list (leave `runs` as first listed), and TestCIWatchTakesEachJobClassFromItsOwnRun's
 # late_run arm reports `FAIL body-subject … citations` from the push run alone, where its verdict is GREEN.
+#
+# **And a listing that names no new run is not the end while the body's last edit postdates every `ci` run
+# (#1650).** A body PATCH always fires a `ci` run, so a run list older than the edit is one the watch waits past,
+# for at most `CIWATCH_EDIT_WAIT` seconds. On #1648 a re-watch launched four seconds after the PATCH listed the
+# head's runs before the edit's run existed, judged the body on a run from an hour earlier, and printed GREEN.
+# Only a `ci` run counts, because the `windows` run an edit fires carries no body job. The wait asks nothing when
+# no PR is named, when the edit time cannot be read, or when a `ci` run's creation time cannot, so it can hold a
+# watch only for a run that is known to be missing. The bound's expiry is not a verdict: the staleness check
+# below reads the same times and reports the body stale.
+#
+# NEUTER, run: make `edit_run_listed` return 0 unconditionally, and two arms fail. The arm
+# the_watch_waits_for_the_edits_run reads the body class from run 2, created before the edit, and exits 5,
+# STALE, where its verdict is GREEN from run 3; a_stale_body_check_is_not_green logs no wait.
+if [ -n "${CIWATCH_FIXTURE:-}" ]; then
+	edit_wait=${CIWATCH_EDIT_WAIT:-3}
+	edit_poll=${CIWATCH_EDIT_POLL:-1}
+else
+	edit_wait=${CIWATCH_EDIT_WAIT:-$run_wait}
+	edit_poll=${CIWATCH_EDIT_POLL:-$run_poll}
+fi
+body_edit=$(fetch_body_edit)
+edit_run_listed() {
+	[ -n "$body_edit" ] || return 0
+	for eid in $runs; do
+		ecreated=$(fetch_run_created "$eid")
+		[ -n "$ecreated" ] || return 0
+		# Lexicographic comparison is correct for ISO-8601 UTC timestamps, which both of these are.
+		[ "$ecreated" \< "$body_edit" ] && continue
+		ewf=$(fetch_run "$eid" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("workflowName") or "ci")' 2>/dev/null)
+		[ "$ewf" = "ci" ] && return 0
+	done
+	return 1
+}
+ewaited=0
 waited_ids=" "
 while :; do
 	pending=""
 	for id in $runs; do
 		case "$waited_ids" in *" $id "*) ;; *) pending="$pending $id" ;; esac
 	done
-	[ -z "${pending// /}" ] && break
+	if [ -z "${pending// /}" ]; then
+		edit_run_listed && break
+		if [ "$ewaited" -ge "$edit_wait" ]; then
+			echo "ciwatch: no ci run created after the body edit at $body_edit appeared within ${edit_wait}s;" >&2
+			echo "         the body check below is read from an older run" >&2
+			break
+		fi
+		echo "ciwatch: the body was edited at $body_edit, after every listed ci run was created; waiting for" >&2
+		echo "         the edit's run — waited ${ewaited}s of ${edit_wait}s, polling again in ${edit_poll}s" >&2
+		sleep "$edit_poll"
+		ewaited=$((ewaited + edit_poll))
+		relisted=$(fetch_runs)
+		[ -n "${relisted// /}" ] && runs=$relisted
+		continue
+	fi
 for id in $pending; do
 	waited_ids="$waited_ids$id "
 	jwaited=0
@@ -451,25 +545,10 @@ PYCLS
 body_stale=null
 body_stale_note="unchecked: no PR number given (set CIWATCH_PR), so body currency was not measured"
 if [ -n "${CIWATCH_PR:-}" ]; then
-	# **The body's last change is `lastEditedAt`, or `createdAt` for a body never edited, and NOT `updatedAt`.**
-	# `updatedAt` moves on any change to the PR, a comment included. On #1030 a comment explaining a CI failure
-	# made a never-edited body read as stale, and prmerge refused a green. Both modes parse the same PR record,
-	# so the fixture drives the field choice rather than a precomputed answer.
-	if [ -n "${CIWATCH_FIXTURE:-}" ]; then
-		pr_json=$(cat "$CIWATCH_FIXTURE/pr.json" 2>/dev/null || echo "")
-		run_created=$(cat "$CIWATCH_FIXTURE/$bodyrun.created_at" 2>/dev/null || echo "")
-	else
-		pr_json=$(gh api graphql -F n="$CIWATCH_PR" -f o="${repo%%/*}" -f r="${repo#*/}" \
-			-f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){lastEditedAt createdAt updatedAt}}}' \
-			--jq .data.repository.pullRequest 2>/dev/null)
-		run_created=$(gh run view "$bodyrun" --repo "$repo" --json createdAt --jq .createdAt 2>/dev/null)
-	fi
-	body_updated=$(printf '%s' "$pr_json" | python3 -c 'import json,sys
-try:
-    p = json.load(sys.stdin)
-except ValueError:
-    raise SystemExit
-print(p.get("lastEditedAt") or p.get("createdAt") or "")' 2>/dev/null)
+	# The edit time is read again rather than reused from the wait above, because a body edited during the
+	# watch is a body the verdict must be current against. `fetch_body_edit` says which field and why.
+	body_updated=$(fetch_body_edit)
+	run_created=$(fetch_run_created "$bodyrun")
 	if [ -z "$body_updated" ] || [ -z "$run_created" ]; then
 		body_stale_note="unchecked: could not read the body's last edit (lastEditedAt or createdAt) or the run's createdAt"
 	elif [ "$body_updated" \> "$run_created" ]; then
@@ -617,9 +696,25 @@ fi
 # So the file states what the script decided, names which run answered for each class, and keeps a pointer to
 # the per-run JSON rather than impersonating it. `conclusion` is deliberately absent: the honest reason a
 # reader cannot have that key is that no single run holds it.
+#
+# **A stale body check is its own verdict, `stale`, and never `green`** (#1650). It was recorded only as
+# `body_stale: true` beside `"ciwatch_verdict": "green"`, an exit status of 0 and a last line reading GREEN, on
+# #1648. prmerge refused it, but a reader takes the last line, and a caller keys on the exit status. So the word,
+# the status and the line all say it now. It is not `fail` either, because no job failed: the body check read a
+# body that has since moved, and the repair is a re-watch once the edit's run exists. A failure outranks it.
+#
+# NEUTER, run: leave `verdict` as green when `body_stale` is true, and the arm a_stale_body_check_is_not_green
+# exits 0 where it wants 5.
+if [ "$fail" -ne 0 ]; then
+	verdict=fail
+elif [ "$body_stale" = true ]; then
+	verdict=stale
+else
+	verdict=green
+fi
 cat > "$prefix.verdict" <<VERDICT
 {
-  "ciwatch_verdict": "$([ "$fail" -eq 0 ] && echo green || echo fail)",
+  "ciwatch_verdict": "$verdict",
   "sha": "$sha",
   "tree_subject": { "run": "$treerun", "ok": $treeok, "keys": "$(printf '%s ' $treekeys)", "json": "$prefix.$treerun.json" },
   "body_subject": { "run": "$bodyrun", "ok": $bodyok, "keys": "$(printf '%s ' $bodykeys)", "json": "$prefix.$bodyrun.json" },
@@ -650,12 +745,17 @@ fi
 # such red.
 if [ -n "$verdict_dir" ]; then
 	mkdir -p "$verdict_dir"
-	printf 'ciwatch=%s\nsha=%s\nrun=%s\nwinrun=%s\nwhen=%s\n' "$([ "$fail" -eq 0 ] && echo green || echo fail)" "$sha" \
+	printf 'ciwatch=%s\nsha=%s\nrun=%s\nwinrun=%s\nwhen=%s\n' "$verdict" "$sha" \
 		"$treerun" "$winrun" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$verdict_dir/ci-$sha"
 fi
 
-if [ "$fail" -ne 0 ]; then
+if [ "$verdict" = fail ]; then
 	echo "ciwatch: FAIL not green" >&2
 	exit 1
+fi
+if [ "$verdict" = stale ]; then
+	echo "ciwatch: STALE, not green: every required job ran and passed, but the body check was read from run" >&2
+	echo "         $bodyrun, created before the body's last edit. Re-run this watch once the edit's run exists." >&2
+	exit 5
 fi
 echo "ciwatch: GREEN, and every required job ran" >&2

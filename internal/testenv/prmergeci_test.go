@@ -154,6 +154,12 @@ func TestPrmergeRefusesUnlessCIItselfIsGreen(t *testing.T) {
 			want:    "body check was resolved from a run older than",
 		},
 		{
+			// ciwatch's own word for the case above since #1650, refused as not a failing tree.
+			name:    "a_stale_verdict_is_refused_as_not_failing",
+			verdict: `{"ciwatch_verdict": "stale", "sha": "HEADSHA", "body_stale": true}`,
+			want:    "CI's verdict is STALE",
+		},
+		{
 			name:    "an_unchecked_body_is_refused_too",
 			verdict: `{"ciwatch_verdict": "green", "sha": "HEADSHA", "body_stale": null}`,
 			want:    "body currency was NEVER CHECKED",
@@ -187,14 +193,14 @@ func TestPrmergeRefusesUnlessCIItselfIsGreen(t *testing.T) {
 		})
 	}
 
-	// The permit path, which is what keeps the six above from being satisfied by a script that refuses
+	// The permit path, which is what keeps the refusals above from being satisfied by a script that refuses
 	// everything. It must reach the merge — proved by the stub's exit 97, since the stub is the only thing
 	// standing between this test and an irreversible step.
 	t.Run("green_with_a_measured_current_body_reaches_the_merge", func(t *testing.T) {
 		code, out := run(t, greenBody)
 		if code != 97 {
 			t.Fatalf("exit %d, want 97 (the stub refusing the merge) — a green CI verdict with a measured "+
-				"current body must reach the merge, or the six refusals above prove nothing:\n%s", code, out)
+				"current body must reach the merge, or the refusals above prove nothing:\n%s", code, out)
 		}
 		if !strings.Contains(out, "body check measured and current") {
 			t.Errorf("the green path did not report the body check as measured:\n%s", out)

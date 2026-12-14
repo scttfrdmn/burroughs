@@ -50,6 +50,21 @@ cut only on Scott's separate word.
   - **Neuter, run:** with a nested instance given its parent's tables, all three rows drop A's index in B instead
     of trapping.
 
+- **Contract §6 R-3 witnessed on the default path, and R-4's #1334 append recorded vacuous there**
+  ([#1614](https://github.com/scttfrdmn/burroughs/issues/1614), X1d of the v0.21.0 plan).
+  - **`TestComponentAReadyPayloadIsVisibleToTheGuestThatTakesItsEvent`**: a callback lift reads 64 bytes of stdin
+    through `wasi:cli/stdin@0.3`'s `read-via-stream` into a heap-backed `(memory 1 1)`, and waits. The host's
+    producer copies the bytes in on its own goroutine, and the guest checks every byte in the callback that takes
+    the read's event. All 64 are current over 20 runs, and `-race` reports nothing.
+  - **The copy's goroutine was read, not assumed:** a stack printed at the copy showed the producer's goroutine,
+    not the guest's.
+  - **Neuter, run:** with the copy reported done at once and its bytes written late from another goroutine, the
+    guest read 64 bytes, none of them the payload's.
+  - **R-4's append is vacuous on the default path.** Its subject is an instance whose agents run in parallel, and
+    with `gate:cm-shared-memory` off no component starts a second agent, because the spawn door is refused at its
+    lower (ADR 0129). The reason is recorded at the witness. With the gate on, the append is witnessed by
+    `TestComponentAnEventOnOneAgentCarriesThePayloadAnotherAgentWrote`.
+
 - **The component-model suite's lane: every command of WebAssembly/component-model `test/` judged against the engine,
   with every fail mapped to a filed defect** (C2, [#1604](https://github.com/scttfrdmn/burroughs/issues/1604);
   [ADR 0172](docs/decisions/0172-the-component-model-suites-lane-runs-each-command-against-internal-component-at-the-default-gates-judges-answers-not-messages-and-maps-every-fail-to-a-filed-defect.md)).
@@ -165,7 +180,50 @@ cut only on Scott's separate word.
   - Milestone 4 is closed. Its open issues (#1559, #1563, #1592) stay open, off the milestone, with their triggers.
   - No gate flips. `v1.0.0` still waits for Scott's separate word (ADR 0004).
 
+- **The fork's poll witness, when its hang guard fires, now prints the instance's waitable sets and wakers, and the
+  guest's last async built-in calls; with them #1486's cause is read, and it is the witness program's**
+  ([#1486](https://github.com/scttfrdmn/burroughs/issues/1486), F1 of the v0.21.0 plan). Five CI runs reported
+  `TestForkWasip3PollMatchesWasmtime` parked in `waitable-set.wait` *"with 0 wait-for/wait-until timer(s)
+  pending"*, which could not tell a lost wake from an event never made.
+  - **What it prints:**
+    - each set's waiters, its ready queue, and each member's state, with whether it holds an event and is queued;
+    - a waitable that holds an event and is joined to no set;
+    - every waker the park bound counts, including a fired timer still resolving, and the run slot's queued result
+      stores;
+    - the guest's last 48 async built-in calls, with their results and the events its waits and polls returned,
+      through `builtinWrap`, a walk-time seam that is nil on every production path.
+  - **Neuter, run, once per reading:** each run reproduced #1486's old line exactly, and the new lines told the three
+    apart:
+    - the set's wake dropped reads `event true, queued true`;
+    - the ready-queue append dropped reads `event true, queued false`;
+    - the timer's resolution dropped reads `event false`, with no waker pending.
+  - **Reproduced on janus `build`** under eight `-race` copies on four cores: 14 of 1600 hung, then 18 of 1600 with
+    the trace.
+  - **All 18 hangs end the same way, in p3poll's phase 5.**
+    - Its 5 ms read deadline had elapsed before `Read` was called, so Go returned the timeout without issuing a read.
+    - Main's next write to the unbuffered `GOOS=wasip3` pipe then waited for a reader that only main could be.
+    - The engine's BLOCKED is the reference's answer.
+  - The repair is the witness's, and it is [#1655](https://github.com/scttfrdmn/burroughs/issues/1655).
+
 ### Fixed
+
+- **The fork's poll witness no longer hangs under load: p3poll is rebuilt, its phase 5 unable to wait on its own
+  write** ([#1655](https://github.com/scttfrdmn/burroughs/issues/1655), the repair of
+  [#1486](https://github.com/scttfrdmn/burroughs/issues/1486)'s cause).
+  - **What hung.** `TestForkWasip3PollMatchesWasmtime` hung five times on CI, and 14 and 18 of 1600 times on janus
+    under load. Every hang was in p3poll's phase 5:
+    - a 5 ms read deadline passed before the read was issued, so no read was in flight;
+    - main's write to the unbuffered `GOOS=wasip3` pipe then waited for a reader only main could be.
+  - **The change.** The late bytes are written from a goroutine of their own, and phases 5 and 6 take a 50 ms deadline.
+  - **The bytes.** p3poll is rebuilt on `wasip3/e3fx` with p3hold's toolchain: three builds from two directories, with
+    identical bytes.
+  - **The reading** is unchanged: wasmtime 49.0.3 exits 0 in all 10 runs, with the committed stdout and stderr.
+  - **PROVENANCE** records the build, and marks F5's p3poll entry superseded.
+  - **What was not re-run:** F5's four neuters edit the fork's runtime, and they are not re-run on the new bytes.
+    That is recorded at the witness.
+  - The engine is unchanged. Its BLOCKED was the reference's answer.
+  - **The Windows triage map's row for the test is dropped,** so that #1486 can be shut. If the test fails on Windows
+    again, the verdict reads it as new.
 
 - **A sync cross-component call crosses a type its callee names through an outer type alias, as it crosses any
   other** ([#1643](https://github.com/scttfrdmn/burroughs/issues/1643), found by the component-model suite's lane,
@@ -299,6 +357,19 @@ cut only on Scott's separate word.
     - `TestAUDPBufferSizeReadsBackAsSet` sets each buffer to 65536 before and after the bind, and asserts each
       read-back is 65536.
     - With the halving removed, all four reads are 131072 on linux/amd64.
+- **`ciwatch.sh` no longer says GREEN about a body check that read a body since edited, and it waits for the
+  edit's run** ([#1650](https://github.com/scttfrdmn/burroughs/issues/1650), found on #1648).
+  - **What went wrong.** A re-watch launched four seconds after a body edit listed the head's runs before the edit's
+    `ci` run existed. It read the body check from a run an hour older. The verdict file said `body_stale: true`, so
+    `prmerge.sh` refused the merge, but the same file said `green`, the exit status was 0 and the last line read
+    GREEN. A reader takes the last line, and a caller keys on the status.
+  - **The fix, in two halves.**
+    - A stale body check is its own verdict, `stale`. It exits 5 and ends on a STALE line. A failure outranks it.
+    - Under `CIWATCH_PR`, a watch whose `ci` runs all predate the body's last edit waits for the edit's run,
+      within `CIWATCH_EDIT_WAIT`. `prmerge.sh` refuses `stale` by name, as not a failing tree.
+  - **Witnesses.** `TestCIWatchTakesEachJobClassFromItsOwnRun` gains `a_stale_body_check_is_not_green` and
+    `the_watch_waits_for_the_edits_run`, and `TestPrmergeRefusesUnlessCIItselfIsGreen` gains
+    `a_stale_verdict_is_refused_as_not_failing`. Each fails under its neuter.
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*
