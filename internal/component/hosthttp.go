@@ -996,16 +996,22 @@ func (h *Host) requestGetPath(_ *hostResources, c *interp.CanonCaller, r *httpRe
 }
 
 // validPathWithQuery is the `http` crate's PathAndQuery, as wasmtime 49.0.3 reads it on p3http's request row: "" is
-// "/", anything else begins with "/", a fragment is dropped, and the path's and the query's bytes are the crate's
-// classes, 0x80 and above included. It answers the path the request stores.
+// "/", anything else begins with "/" or with "?", a fragment is dropped, and the path's and the query's bytes are the
+// crate's classes, 0x80 and above included. It answers the path the request stores.
+//
+// **A query with no path is accepted, and stored as written** (#1623): wasi-testsuite's http-request sets "?foo" and
+// reads "?foo" back, and wasmtime 49.0.3 passes it.
 //
 // NEUTER, run: accept every path as written, and TestP3HTTPMatchesWasmtime's request row (and only it) reads "/a b",
 // "a", "*" and "/?q=<" as Ok, "" as "" where wasmtime reads "/", and "/a#f" with its fragment.
+//
+// NEUTER, run: refuse a leading "?" again, and wasi-testsuite's http-request fails at its line 144 on "?foo", and
+// TestValidPathWithQueryTakesAQueryWithNoPath fails.
 func validPathWithQuery(s string) (string, bool) {
 	if s == "" {
 		return "/", true
 	}
-	if s[0] != '/' {
+	if s[0] != '/' && s[0] != '?' {
 		return "", false
 	}
 	if i := strings.IndexByte(s, '#'); i >= 0 {
@@ -1123,7 +1129,11 @@ func (h *Host) requestGetAuthority(_ *hostResources, c *interp.CanonCaller, r *h
 }
 
 // validAuthority is the `http` crate's Authority rule as wasmtime reads it: non-empty; userinfo, a bracketed IPv6
-// host and a port allowed; a port, if a colon follows the host, of digits and non-empty; no "/", "?", "#" or space.
+// host and a port allowed; a port, if a colon follows the host, of digits and non-empty; no "/", "?", "#" or space;
+// and something after an "@" (#1623: wasi-testsuite's http-request refuses ":@", and wasmtime 49.0.3 passes it).
+//
+// NEUTER, run: drop the empty-host check after an "@", and wasi-testsuite's http-request fails at its line 218 on
+// ":@", and TestValidAuthorityRefusesNothingAfterTheAt fails.
 func validAuthority(s string) bool {
 	if s == "" {
 		return false
@@ -1131,7 +1141,7 @@ func validAuthority(s string) bool {
 	host := s
 	if i := strings.LastIndexByte(s, '@'); i >= 0 {
 		host = s[i+1:]
-		if strings.IndexByte(s[:i], '@') >= 0 {
+		if strings.IndexByte(s[:i], '@') >= 0 || host == "" {
 			return false
 		}
 	}

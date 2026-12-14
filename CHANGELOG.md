@@ -41,6 +41,20 @@ cut only on Scott's separate word.
     wasmtime 49.0.3 exits 0 on it locally.
   - **Witness.** `TestOpenAtGivesTheFlagsWasmtimeGives` runs the test's nine rows through `openAt`, and writes through
     each create. With the two lines dropped, five rows fail, two of them on the write, and the lane fails at line 49.
+- **A request's path-with-query may be a query with no path, and an authority must have something after its `@`, as
+  wasmtime 49.0.3 reads both** ([#1623](https://github.com/scttfrdmn/burroughs/issues/1623), found by the WASI 0.3
+  lane, W1).
+  - **What went wrong, in two places in one test.** `set-path-with-query` refused `"?foo"`, which wasi-testsuite's
+    `http-request` sets and reads back as written. Past it, `set-authority` accepted `":@"`, userinfo with no host,
+    which the test asserts refused.
+  - **The fix.** A path-with-query may begin with `?` as well as `/`, and is stored as written. An authority whose `@`
+    has nothing after it is refused, as the `http` crate refuses it. The test's other paths and authorities already
+    read as it asserts.
+  - **The board.** The WASI 0.3 lane moves to 49 pass and 6 mapped failures, and the test's row leaves the map.
+    wasmtime 49.0.3 exits 0 on it locally. `TestP3HTTPMatchesWasmtime`'s request row is unchanged.
+  - **Witnesses.** `TestValidPathWithQueryTakesAQueryWithNoPath` and `TestValidAuthorityRefusesNothingAfterTheAt`
+    hold the test's own lists. With a leading `?` refused again, the first fails and the lane fails at line 144. With
+    the `@` check dropped, the second fails and the lane fails at line 218.
 
 ## [0.21.0] - 2026-12-14
 *Implements contract v0.1.*
