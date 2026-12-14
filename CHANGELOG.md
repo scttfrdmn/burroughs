@@ -222,6 +222,8 @@ cut only on Scott's separate word.
   - **What was not re-run:** F5's four neuters edit the fork's runtime, and they are not re-run on the new bytes.
     That is recorded at the witness.
   - The engine is unchanged. Its BLOCKED was the reference's answer.
+  - **The Windows triage map's row for the test is dropped,** so that #1486 can be shut. If the test fails on Windows
+    again, the verdict reads it as new.
 
 - **A sync cross-component call crosses a type its callee names through an outer type alias, as it crosses any
   other** ([#1643](https://github.com/scttfrdmn/burroughs/issues/1643), found by the component-model suite's lane,
