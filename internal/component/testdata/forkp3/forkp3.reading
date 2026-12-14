@@ -194,6 +194,8 @@
 #              .oracle/wasmtime-49.0.3/wasmtime run p3stdin.wasm < ../p3cat.stdin  (and < /dev/null)
 #              burroughs run <case>.wasm, with the same stdin
 # Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), darwin/arm64, 2026-11-15.
+# Re-read:     p3poll.wasm as rebuilt for #1655 (PROVENANCE), on the same engine, darwin/arm64, 2026-12-13. Its three
+#              lines below are unchanged: exit 0 in every one of ten runs, with the same stdout and stderr.
 #
 # reader                                                  reading
 # wasmtime 49.0.3 on p3poll, 10 of 10                     exit 0

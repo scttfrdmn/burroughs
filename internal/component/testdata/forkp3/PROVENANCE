@@ -205,7 +205,7 @@ Recipe:       phase4/buildp3.sh, whose check [2] now admits exactly seven $root 
 Stdin:        p3stdin's readings are taken on ../p3cat.stdin (20770 bytes, p3cat's committed input, so p3stdin's stdout
               can be read against p3cat's on the same bytes) and on /dev/null.
 
-  p3poll.wasm
+  p3poll.wasm (SUPERSEDED by "p3poll, rebuilt (#1655)" at the end of this file. These bytes are no longer committed.)
     sha256: 88a15968a9df372ee3d55d38ba28319284512404c83911af80081476eef628e7
     bytes:   2529660
     core:    2522068 bytes, sha256 41885ba9a62ace03f57cd4985ce8a79feb1e99a4443f407afe6e1569ca791b62
@@ -773,3 +773,37 @@ What the service gives ADR 0148's witness rows, and what it does not:
 F15's neuter builds 1 to 6 are NOT handed over with this entry: none was built in this step, because the session's
 permission classifier refused the neuter edits. Their sha256s and wasmtime readings are still owed. F15's own neuter table
 (its note, The neuters) was read on builds whose reverts rebuilt these bytes exactly, with neuter 5's build at 161a434f...
+
+p3poll, rebuilt (#1655, the repair of #1486's cause). Under load, F5's p3poll hung in its phase 5. A 5 ms read deadline
+had passed before the read was issued, so no read was in flight, and main's write to the unbuffered pipe waited for a
+reader only main could be. The trace that read it is on #1486, from janus.local build task 374, where 18 of 1600 hung.
+The source changes phases 5 and 6 only. The late bytes are written from a goroutine of their own, and both deadlines are
+50 ms. Every printed line is unchanged, so the committed readings stand. This entry supersedes F5's p3poll.wasm above,
+whose bytes are no longer committed. p3stdin is not rebuilt. Same recipe as F5's, except:
+
+Fork SHA:     1b803994eda83b36665ef2dffb62a190708510d7 (branch wasip3/e3fx, p3hold's checkout, in the fork's
+              wp-phase4 worktree, clean throughout). F5's runtime is an ancestor, and this build compiles e3fx's netpoller
+Toolchain:    go version go1.28-devel_c2c179140a Thu Nov 26 13:25:33 2026 -0800 darwin/arm64 (p3hold's)
+Built on:     darwin/arm64 (Apple M4 Pro), 2026-12-13
+Guest source: p3poll.go.txt (sha256 113dc4f982bd2914f1e8f30fd6e6c26fe581ab8e5a318e6776957f4c8b4ac53d), as main.go of a
+              module whose go.mod is "module p3poll" and "go 1.28", in two scratch directories outside any VCS checkout
+Recipe:       GO=./bin/go phase4/buildp3.sh <dir> <out>, from the worktree's root
+Order:        NOT reading-first. The wasm was built and passed buildp3.sh before its readings were taken, all on
+              2026-12-13 in one session.
+
+  p3poll.wasm
+    sha256: 73a1566caec3166b094d38f8c34e2cc271e3596bd7fec1fa2cb4859ec1447d5c
+    bytes:   2563447
+    core:    2555855 bytes, sha256 7d53f33d33877c142f55532b25d90ff4fee2ac67455c7980a1b029fdf63e97a9
+
+Built three times, from two directories: identical bytes, component and core. Its core module imports 38 names, as F5's
+did.
+
+Readings, as forkp3.reading invokes it. wasmtime 49.0.3: exit 0, 10 of 10. stdout is 312 bytes, sha256 613ea0b8...fed8df,
+and stderr is empty, both equal to the committed lines. On Burroughs, TestForkWasip3PollMatchesWasmtime passes on these
+bytes, plain and under -race.
+
+F5's four neuters (forkp3_test.go, at TestForkWasip3PollMatchesWasmtime) are NOT re-run on these bytes. Each edits the
+fork's runtime or syscall package, and this rebuild changes only the guest program's phases 5 and 6. The fourth neuter, a
+Close that drops a read end without cancelling its read, depends on phase 6's read being in flight, which the 50 ms
+deadline now makes the common case rather than leaves to the host's speed.
