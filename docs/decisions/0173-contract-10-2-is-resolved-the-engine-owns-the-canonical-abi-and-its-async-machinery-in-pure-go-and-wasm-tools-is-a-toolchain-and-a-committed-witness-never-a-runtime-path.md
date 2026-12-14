@@ -1,8 +1,8 @@
 # 0173 — Contract §10.2 is resolved: the engine owns the Canonical ABI and its async machinery in pure Go, and wasm-tools is a toolchain and a committed witness, never a runtime path
 
-Date: 2026-12-13 · Status: **proposed**, held for Scott's stamp of the wording below, because the resolution is marked in contract text. This is D1 of the v0.21.0 plan ([#1617](https://github.com/scttfrdmn/burroughs/issues/1617), [#1615](https://github.com/scttfrdmn/burroughs/issues/1615)), and it resolves [#11](https://github.com/scttfrdmn/burroughs/issues/11) (`type:contract`). It also marks §10.7, which [ADR 0004](0004-versioning-and-contract-independence.md) resolved and the contract's text never recorded ([#16](https://github.com/scttfrdmn/burroughs/issues/16)).
+Date: 2026-12-13 · Status: **accepted**, 2026-12-14, on Scott's stamp of the wording below, in session: *"approved as worded"*, to the recommendation to stamp option 1 as proposed ([recorded on #1654](https://github.com/scttfrdmn/burroughs/pull/1654#issuecomment-7687510074) and [on #11](https://github.com/scttfrdmn/burroughs/issues/11#issuecomment-7687510260) by the actor it was given to). It was held at *proposed* for that stamp, because the resolution is marked in contract text. This is D1 of the v0.21.0 plan ([#1617](https://github.com/scttfrdmn/burroughs/issues/1617), [#1615](https://github.com/scttfrdmn/burroughs/issues/1615)), and it resolves [#11](https://github.com/scttfrdmn/burroughs/issues/11) (`type:contract`). It also marks §10.7, which [ADR 0004](0004-versioning-and-contract-independence.md) resolved and the contract's text never recorded ([#16](https://github.com/scttfrdmn/burroughs/issues/16)).
 - **It retires a lean of Scott's, so the stamp is his.** The lean is not an ADR. But the tree departed from it without any decision doc saying so, and only he can retire it.
-- **Provenance:** the actor proposes the text, and the stamp will be Scott's. Commits resting on it are `Ratio-Class: carried` until the stamp exists.
+- **Provenance:** the actor proposed the text, and the stamp is Scott's. It was given in session and recorded by the actor, so it has no independent provenance, and commits resting on it are `Ratio-Class: carried`.
 
 **Every citation into this tree names a symbol rather than a line** ([ADR 0047](0047-a-location-citation-is-path-qualified-and-names-a-symbol-and-the-positional-population-is-pinned-rather-than-banned.md)).
 
@@ -51,7 +51,7 @@ None of them lifts or lowers a value at a call. That is a runtime's work, and in
 
 ## Choice
 
-**Option 1.** The proposed text, for Scott's stamp:
+**Option 1.** The text Scott stamped, now in the contract's §10:
 
 **§10, item 2:**
 
@@ -81,7 +81,7 @@ None of them lifts or lowers a value at a call. That is a runtime's work, and in
 - **#11 and #16 are shut when the text lands.** The contract's own §10 becomes #16's index.
 - **The contract's version is unchanged** (v0.1), as for every stamp before it (ADR 0160's consequences).
 - **No code changes, and no gate moves.**
-- **Commits:** this record is one commit. The contract text and the CHANGELOG entry are the commit after the stamp, which replaces `proposed` with the stamp's citation. The PR merges only after that commit.
+- **Commits:** this record was one commit. The contract text and the CHANGELOG entry are the commit after the stamp, which replaced `proposed` with the stamp's citation. The PR merged only after that commit.
 
 ## Not decided here
 

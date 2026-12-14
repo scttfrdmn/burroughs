@@ -180,6 +180,19 @@ cut only on Scott's separate word.
   - Milestone 4 is closed. Its open issues (#1559, #1563, #1592) stay open, off the milestone, with their triggers.
   - No gate flips. `v1.0.0` still waits for Scott's separate word (ADR 0004).
 
+- **Contract §10.2 is resolved: the engine owns the Canonical ABI's lifting and lowering and the async/task
+  machinery, in pure Go, and wasm-tools is a toolchain and a committed cross-check, never a runtime dependency**
+  ([#11](https://github.com/scttfrdmn/burroughs/issues/11),
+  [ADR 0173](docs/decisions/0173-contract-10-2-is-resolved-the-engine-owns-the-canonical-abi-and-its-async-machinery-in-pure-go-and-wasm-tools-is-a-toolchain-and-a-committed-witness-never-a-runtime-path.md),
+  D1 of the v0.21.0 plan, on Scott's stamp of the text in session on 2026-12-14: *"approved as worded"*).
+  - **It retires a lean of Scott's** on #11 from 2026-08-03, *"interop through wasm-tools for lifting/lowering; own
+    the async/task machinery"*. The tree had departed from it since ADR 0084 without a decision doc saying so.
+  - **The judges are named:** the pinned reference model (`definitions.py` at 2e7895c, ADR 0102) and the upstream
+    component-model suite on its lane (ADR 0172).
+  - **§10.7 is marked resolved too,** by ADR 0004, which answered it on 2026-07-30 while the contract's text kept
+    asking it ([#16](https://github.com/scttfrdmn/burroughs/issues/16)).
+  - Both items are marked resolved in place, for item 3's reason. **The contract stays v0.1**, as on #13 (ADR 0160).
+
 - **The fork's poll witness, when its hang guard fires, now prints the instance's waitable sets and wakers, and the
   guest's last async built-in calls; with them #1486's cause is read, and it is the witness program's**
   ([#1486](https://github.com/scttfrdmn/burroughs/issues/1486), F1 of the v0.21.0 plan). Five CI runs reported
