@@ -248,6 +248,14 @@ cut only on Scott's separate word.
     - drop a row, and the lane fails on that decline and on what it blocks;
     - map a passing command, and it fails as stale;
     - add `linking` to the read directories, and it fails on each of that directory's 61 declines.
+- **`test/resources/` is read and mapped** (C4, [#1606](https://github.com/scttfrdmn/burroughs/issues/1606), under
+  ADR 0175).
+  - **Its 13 declines map to two defects:**
+    - 12 to guest-defined resources ([#1251](https://github.com/scttfrdmn/burroughs/issues/1251));
+    - 1, `handle-table:213`, to a borrow crossing between components, which needs a borrow scope the engine does
+      not model ([#1666](https://github.com/scttfrdmn/burroughs/issues/1666), filed by this slice).
+  - It has no fail and no blocked command. The reader asks every command in it.
+  - wasmtime 49.0.3 passes all three files at its defaults, so none of the 13 is a refusal.
 
 ### Fixed
 
