@@ -55,6 +55,17 @@ cut only on Scott's separate word.
   - **Witnesses.** `TestValidPathWithQueryTakesAQueryWithNoPath` and `TestValidAuthorityRefusesNothingAfterTheAt`
     hold the test's own lists. With a leading `?` refused again, the first fails and the lane fails at line 144. With
     the `@` check dropped, the second fails and the lane fails at line 218.
+- **A TCP receive before connecting, or a second receive, resolves its future `err(invalid-state)` even when its stream
+  is dropped unread** ([#1626](https://github.com/scttfrdmn/burroughs/issues/1626), found by the WASI 0.3 lane, W1).
+  - **What went wrong.** Such a receive's future was given `invalid-state` as its final value. But the guest's drop of
+    the stream resolves a host stream's future `ok`, `wasi:cli/stdin`'s rule, and it ran first. wasi-testsuite's
+    `sockets-tcp-receive` drops the stream at once and awaits the future, so it read `Ok(())` at its line 16.
+  - **The fix.** A final that is the call's own answer, set before the stream had a source, is marked refused, and the
+    reader's drop leaves it standing. A final the source reached still resolves `ok` on a drop.
+  - **The board.** The WASI 0.3 lane moves to 50 pass and 5 mapped failures, and the test's row leaves the map.
+    wasmtime 49.0.3 exits 0 on it locally.
+  - **Witness.** `TestARefusedReceiveKeepsItsAnswerWhenItsStreamIsDropped` drops each kind of final's stream. With the
+    drop resolving `ok` again, its refused row fails and the lane fails at line 16.
 
 ## [0.21.0] - 2026-12-14
 *Implements contract v0.1.*

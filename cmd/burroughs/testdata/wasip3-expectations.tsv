@@ -23,7 +23,6 @@ http-client-path-none	fail	upstream:https://github.com/WebAssembly/WASI/issues/9
 sockets-tcp-connect	fail	#1624
 sockets-tcp-listen	fail	#1625
 sockets-tcp-properties	fail	#1625
-sockets-tcp-receive	fail	#1626
 
 # Wrong answers on one platform only, where the pinned wasmtime's own expectations for that platform list no failure.
 filesystem-rename	fail	#1631	os:windows

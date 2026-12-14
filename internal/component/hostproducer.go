@@ -81,6 +81,10 @@ type streamProducer struct {
 	reading bool
 	final   *canon.Value
 	done    bool
+	// refused marks a final that is the call's own answer, set before the stream had a source: a receive before
+	// connecting, or a second one, is `err(invalid-state)` (#1626). The reader's drop leaves that answer standing,
+	// where it otherwise resolves the future `ok`.
+	refused bool
 
 	// The three hooks a socket's receive sets (ADR 0123). stdin sets none, and reads as it did under ADR 0122.
 	//
@@ -537,6 +541,13 @@ func (p *streamProducer) finishLocked() {
 //
 // NEUTER: resolve the future unconditionally, and TestP3TcpServeMatchesWasmtime's run panics at the listener's
 // drop on the nil future.
+//
+// **A refused call's answer outlives the drop** (#1626): wasi-testsuite's sockets-tcp-receive drops the stream of a
+// receive on an unconnected socket, and of a second receive, and awaits each future for `invalid-state`, which
+// wasmtime 49.0.3 gives.
+//
+// NEUTER, run: resolve `ok` here whatever refused says, and sockets-tcp-receive fails at its line 16, and
+// TestARefusedReceiveKeepsItsAnswerWhenItsStreamIsDropped fails.
 func (p *streamProducer) readerDroppedLocked() {
 	if p.done {
 		return
@@ -545,6 +556,9 @@ func (p *streamProducer) readerDroppedLocked() {
 	p.dropQueueLocked()
 	if p.future != nil {
 		p.future.payload = &p.ok
+		if p.refused {
+			p.future.payload = p.final
+		}
 		if err := p.future.completeLocked(copyCompleted); err != nil {
 			p.future.completeErr = err
 		}

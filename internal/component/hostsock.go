@@ -1208,7 +1208,7 @@ func (h *Host) tcpReceive(async *asyncHandles, res *hostResources) interp.CanonF
 			}
 		} else {
 			bad := sockErr(nil, "invalid-state")
-			p.final = &bad
+			p.final, p.refused = &bad, true
 		}
 		async.mu.Lock()
 		ri, fi := p.mintLocked()
