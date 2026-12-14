@@ -46,25 +46,47 @@ async/zero-length:615	assert_trap	fail	#1637
 async/zero-length:617	assert_trap	fail	#1637
 binary/binary:44	assert_malformed	fail	#1635
 binary/binary:52	assert_malformed	fail	#1635
+binary/binary:404	component	declined	#1669
 binary/binary:442	assert_malformed	fail	#1635
 binary/binary:451	assert_malformed	fail	#1635
+binary/binary:461	assert_malformed	declined	#1670
+binary/binary:473	assert_malformed	declined	#1670
 binary/binary:483	assert_invalid	fail	#1635
 binary/binary:495	assert_invalid	fail	#1635
 binary/binary:507	assert_invalid	fail	#1635
+binary/binary:520	assert_invalid	declined	#1670
+binary/binary:596	assert_malformed	declined	#1670
 binary/binary:624	assert_malformed	fail	#1635
 binary/binary:646	assert_invalid	fail	#1635
 binary/binary:673	assert_invalid	fail	#1635
 binary/binary:724	assert_invalid	fail	#1635
 binary/binary:733	assert_invalid	fail	#1635
 binary/binary:743	assert_invalid	fail	#1635
+binary/binary:827	component	declined	#1667
+binary/binary:841	component	declined	#1667
+binary/binary:855	assert_malformed	declined	#1667
+binary/binary:877	assert_invalid	declined	#1667
 binary/binary:915	assert_malformed	fail	#1635
 binary/binary:925	assert_malformed	fail	#1635
 binary/binary:935	assert_malformed	fail	#1635
 binary/binary:956	assert_malformed	fail	#1635
 binary/binary:966	assert_malformed	fail	#1635
+binary/binary:978	component	refused	ADR 0102
+binary/binary:985	component	refused	#1370
+binary/binary:994	component	declined	#1665
+binary/binary:1241	assert_malformed	refused	ADR 0100
+binary/binary:1259	assert_malformed	refused	ADR 0100
+binary/binary:1268	assert_malformed	refused	ADR 0100
+binary/binary:1277	assert_malformed	refused	ADR 0100
+binary/binary:1286	assert_malformed	refused	ADR 0100
+binary/binary:1298	component definition	refused	#1370
+binary/binary:1317	component definition	refused	#1370
+binary/binary:1373	component	declined	#1667
+binary/binary:1398	assert_malformed	refused	#1370
 binary/binary:1456	assert_malformed	fail	#1635
 binary/binary:1468	assert_invalid	fail	#1635
 binary/binary:1482	assert_invalid	fail	#1635
+binary/binary:1496	assert_malformed	refused	#1370
 linking/link-time-virtualization:2	component	declined	#1668
 linking/shared-everything-dynamic-linking:4	component	declined	#1668
 linking/tags:7	component	refused	ADR 0008

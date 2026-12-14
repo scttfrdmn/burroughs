@@ -632,7 +632,7 @@ var cmTriageClasses = map[string]bool{"fail": true, "flaky": true, "declined": t
 // mapped, and every `blocked` one ends at a command that is. One C slice of the v0.21.0 plan adds one.
 //
 // NEUTER, run: add "linking", and the lane fails on each of that directory's unmapped declines.
-var cmReadDirs = map[string]bool{"values": true, "resources": true, "linking": true}
+var cmReadDirs = map[string]bool{"values": true, "resources": true, "linking": true, "binary": true}
 
 // loadCMTriage reads the triage map, keyed by `file:line`.
 func loadCMTriage(t *testing.T) map[string]cmTriageRow {

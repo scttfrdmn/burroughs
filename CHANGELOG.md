@@ -269,6 +269,25 @@ cut only on Scott's separate word.
     default (ADR 0008). wasmtime 49.0.3 enables exception handling by default and passes the file, so this is the
     one place where its defaults and Burroughs' differ. The gate moves only on Scott's stamp.
   - Its 65 blocked commands end at mapped ones. Its one fail stays mapped to #1634.
+- **`test/binary/` is read and mapped** (C7, [#1609](https://github.com/scttfrdmn/burroughs/issues/1609), under
+  ADR 0175).
+  - **11 of its 22 declines are `declined`, to four defects:**
+    - 5 to nested component types (#1667);
+    - 4 to binaries the suite rejects as malformed or invalid, where the engine declines by name
+      ([#1670](https://github.com/scttfrdmn/burroughs/issues/1670), filed by this slice);
+    - 1 to an inline export of a type ([#1669](https://github.com/scttfrdmn/burroughs/issues/1669), filed by this
+      slice);
+    - 1 to `backpressure.inc` ([#1665](https://github.com/scttfrdmn/burroughs/issues/1665)).
+  - **11 are `refused`:**
+    - 5 are CM 0.3.1's 🏷️ name attributes and 🗺️ `map` (#1370's ruling 2);
+    - 5 are the shared-everything-threads cancellable form (ADR 0100);
+    - 1 is a 🔧 fixed-length list, which the pinned reference does not define (ADR 0102).
+  - **The pin and the suite disagree on the five thread rows.** At fcdecfa3, the byte after `thread.suspend` and its
+    siblings is a reserved zero, and 0x01 is malformed. At the reference pin, 2e7895c, it is the cancellable flag,
+    which ADR 0100 refuses by name. The rows are mapped to the pin's refusal, and the drift is the next pin move's to
+    read.
+  - wasmtime 49.0.3 passes the file through line 1178 with every component-model feature on, and fails only on a
+    message at 1178. At its defaults, it stops at the fixed-length list.
 
 ### Fixed
 
