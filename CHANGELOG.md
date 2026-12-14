@@ -26,6 +26,57 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
+  implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
+  - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
+    none answered `get-flags` with no flags, where wasmtime answers `read`. A create given no flags, or `read` alone,
+    answered without `write`, and its file was opened read-only, so a write through it failed. wasi-testsuite's
+    `filesystem-flags-and-type` failed at its line 49.
+  - **The fix is the oracle's rule,** in the order the test's rows require: no `read` or `write` gives `read`, and then
+    `create` adds `write`. So a create with `write` alone stays write only, and `write` never implies `read`. The open's
+    mode follows the flags. The read-only rule still judges the flags as given.
+  - **The board.** The WASI 0.3 lane moves to 48 pass and 7 mapped failures, and the test's row leaves the map.
+    wasmtime 49.0.3 exits 0 on it locally.
+  - **Witness.** `TestOpenAtGivesTheFlagsWasmtimeGives` runs the test's nine rows through `openAt`, and writes through
+    each create. With the two lines dropped, five rows fail, two of them on the write, and the lane fails at line 49.
+- **A request's path-with-query may be a query with no path, and an authority must have something after its `@`, as
+  wasmtime 49.0.3 reads both** ([#1623](https://github.com/scttfrdmn/burroughs/issues/1623), found by the WASI 0.3
+  lane, W1).
+  - **What went wrong, in two places in one test.** `set-path-with-query` refused `"?foo"`, which wasi-testsuite's
+    `http-request` sets and reads back as written. Past it, `set-authority` accepted `":@"`, userinfo with no host,
+    which the test asserts refused.
+  - **The fix.** A path-with-query may begin with `?` as well as `/`, and is stored as written. An authority whose `@`
+    has nothing after it is refused, as the `http` crate refuses it. The test's other paths and authorities already
+    read as it asserts.
+  - **The board.** The WASI 0.3 lane moves to 49 pass and 6 mapped failures, and the test's row leaves the map.
+    wasmtime 49.0.3 exits 0 on it locally. `TestP3HTTPMatchesWasmtime`'s request row is unchanged.
+  - **Witnesses.** `TestValidPathWithQueryTakesAQueryWithNoPath` and `TestValidAuthorityRefusesNothingAfterTheAt`
+    hold the test's own lists. With a leading `?` refused again, the first fails and the lane fails at line 144. With
+    the `@` check dropped, the second fails and the lane fails at line 218.
+- **A TCP receive before connecting, or a second receive, resolves its future `err(invalid-state)` even when its stream
+  is dropped unread** ([#1626](https://github.com/scttfrdmn/burroughs/issues/1626), found by the WASI 0.3 lane, W1).
+  - **What went wrong.** Such a receive's future was given `invalid-state` as its final value. But the guest's drop of
+    the stream resolves a host stream's future `ok`, `wasi:cli/stdin`'s rule, and it ran first. wasi-testsuite's
+    `sockets-tcp-receive` drops the stream at once and awaits the future, so it read `Ok(())` at its line 16.
+  - **The fix.** A final that is the call's own answer, set before the stream had a source, is marked refused, and the
+    reader's drop leaves it standing. A final the source reached still resolves `ok` on a drop.
+  - **The board.** The WASI 0.3 lane moves to 50 pass and 5 mapped failures, and the test's row leaves the map.
+    wasmtime 49.0.3 exits 0 on it locally.
+  - **Witness.** `TestARefusedReceiveKeepsItsAnswerWhenItsStreamIsDropped` drops each kind of final's stream. With the
+    drop resolving `ok` again, its refused row fails and the lane fails at line 16.
+- **A TCP connect to the limited broadcast address answers `invalid-argument`, as a multicast address does**
+  ([#1624](https://github.com/scttfrdmn/burroughs/issues/1624), found by the WASI 0.3 lane, W1).
+  - **What went wrong.** `connect` refused a multicast remote address but not 255.255.255.255, which is not unicast
+    either. Its dial reached the OS and answered `other`. wasi-testsuite's `sockets-tcp-connect` failed at its line 52.
+  - **The fix.** `connect` compares the address to the limited broadcast, as `bind` already did, and refuses it before
+    any dial. The test's other cases already answered as it asserts.
+  - **The board.** The WASI 0.3 lane moves to 51 pass and 4 mapped failures, and the test's row leaves the map.
+    wasmtime 49.0.3 exits 0 on it locally.
+  - **Witness.** `TestConnectRefusesANonUnicastRemoteAddress` connects to two multicast addresses and the broadcast.
+    With the compare dropped, the broadcast row starts a dial and reads `other`, and the lane fails at line 52.
+
 ## [0.21.0] - 2026-12-14
 *Implements contract v0.1.*
 

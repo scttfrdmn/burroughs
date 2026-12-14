@@ -694,3 +694,30 @@ func TestCloseAbandonsAProducerBlockedInRead(t *testing.T) {
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestARefusedReceiveKeepsItsAnswerWhenItsStreamIsDropped is #1626's witness: a receive refused before its stream had a
+// source keeps its `err(invalid-state)` when the guest drops the stream unread, as wasi-testsuite's sockets-tcp-receive
+// does and wasmtime 49.0.3 answers. A final the source reached is not such an answer, and a drop still resolves `ok`,
+// `wasi:cli/stdin`'s rule.
+func TestARefusedReceiveKeepsItsAnswerWhenItsStreamIsDropped(t *testing.T) {
+	for _, refused := range []bool{true, false} {
+		t.Run("refused="+strconv.FormatBool(refused), func(t *testing.T) {
+			h := newAsyncHandles()
+			p := &streamProducer{h: h, ok: sockOK(), mapErr: sockErrResult}
+			bad := sockErr(nil, "invalid-state")
+			p.final, p.refused = &bad, refused
+			h.mu.Lock()
+			p.mintLocked()
+			p.readerDroppedLocked()
+			got := p.future.payload
+			h.mu.Unlock()
+			want, name := &p.ok, "ok"
+			if refused {
+				want, name = p.final, "err(invalid-state)"
+			}
+			if got != want {
+				t.Errorf("after the reader's drop the future carries %v, want %s", got, name)
+			}
+		})
+	}
+}

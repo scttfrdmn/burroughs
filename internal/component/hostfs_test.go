@@ -357,6 +357,59 @@ func TestAStreamOutlivesItsDroppedDescriptor(t *testing.T) {
 	}
 }
 
+// TestOpenAtGivesTheFlagsWasmtimeGives is #1622's witness: the flags `get-flags` answers for a descriptor `open-at`
+// made are wasmtime 49.0.3's. The rows are wasi-testsuite's filesystem-flags-and-type, which wasmtime passes: no flags
+// reads, `create` implies `write`, and `write` does not imply `read`. A create given no flags is opened for writing
+// too, so the guest can write through the descriptor whose flags say it may.
+func TestOpenAtGivesTheFlagsWasmtimeGives(t *testing.T) {
+	const r, w = fsFlagRead, fsFlagWrite
+	rows := []struct {
+		name         string
+		path         string
+		oflags       uint32
+		flags, wantF uint8
+	}{
+		{"a directory opened with no flags reads", ".", 0, 0, r},
+		{"a file opened read reads", "hello.txt", 0, r, r},
+		{"a create read and write is both", "c.cleanup", openCreate | openExclusive, r | w, r | w},
+		{"a create with no flags is both", "c.cleanup", openCreate | openExclusive, 0, r | w},
+		{"a create read is both", "c.cleanup", openCreate | openExclusive, r, r | w},
+		{"a create write is write only", "c.cleanup", openCreate | openExclusive, w, w},
+		{"exclusive without create reads", "hello.txt", openExclusive, 0, r},
+		{"a file opened with no flags reads", "hello.txt", 0, 0, r},
+		{"write does not imply read", "hello.txt", 0, w, w},
+	}
+	res := newHostResources()
+	dir := fsTree(t)
+	base := fsTestDir(t, res, dir, fsFlagRead|fsFlagMutateDir)
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			d, label := base.openAt(nil, 0, row.path, row.oflags, row.flags)
+			if label != "" {
+				t.Fatalf("open-at %s (oflags %#x, flags %#x): %s", row.path, row.oflags, row.flags, label)
+			}
+			defer func() {
+				if err := destroyFSDescriptor(d); err != nil {
+					t.Error(err)
+				}
+				if row.path == "c.cleanup" {
+					if err := os.Remove(filepath.Join(dir, row.path)); err != nil {
+						t.Error(err)
+					}
+				}
+			}()
+			if d.flags != row.wantF {
+				t.Errorf("get-flags reads %#x, want wasmtime's %#x", d.flags, row.wantF)
+			}
+			if row.path == "c.cleanup" && d.file != nil {
+				if _, err := d.file.f.WriteAt([]byte("x"), 0); err != nil {
+					t.Errorf("the create's flags say write, and a write through its file fails: %v", err)
+				}
+			}
+		})
+	}
+}
+
 // TestCloseClosesTheFilesTheGuestLeftOpen is the registry's stop (ADR 0133): a file only a stream still holds, which no
 // destructor reaches, is closed by Close's stop, and one a writer holds is left to the writer, which closes it as it
 // ends.

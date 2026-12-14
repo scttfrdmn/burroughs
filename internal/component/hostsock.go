@@ -729,8 +729,17 @@ func (h *Host) tcpConnect(async *asyncHandles, res *hostResources) asyncLowerImp
 		if state != tcpUnbound && state != tcpBound {
 			return fail("invalid-state")
 		}
+		// **The limited broadcast is not unicast either** (#1624): sockets.wit's connect refuses a remote address that is
+		// not unicast with `invalid-argument`, and wasmtime 49.0.3 answers so for 255.255.255.255 as for a multicast
+		// address (sockets-tcp-connect's test_non_unicast). netip has no IsBroadcast, so it is compared, as bind's
+		// tcpUnicastBindable compares it. Without the compare, the dial reaches the OS and answers `other`.
+		//
+		// NEUTER, run: the broadcast compare dropped. TestConnectRefusesANonUnicastRemoteAddress's broadcast row starts a
+		// dial (packed STARTED) and reads `other` (case 14), and the W1 lane's sockets-tcp-connect fails at
+		// sockets-tcp-connect.rs:52.
 		ip := addr.Addr()
-		if fam != sfam || addr.Port() == 0 || ip.IsUnspecified() || ip.Is4In6() || ip.IsMulticast() {
+		if fam != sfam || addr.Port() == 0 || ip.IsUnspecified() || ip.Is4In6() || ip.IsMulticast() ||
+			ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
 			sock.mu.Lock()
 			sock.state = state // an argument refused before any attempt leaves the socket as it was
 			sock.mu.Unlock()
@@ -1208,7 +1217,7 @@ func (h *Host) tcpReceive(async *asyncHandles, res *hostResources) interp.CanonF
 			}
 		} else {
 			bad := sockErr(nil, "invalid-state")
-			p.final = &bad
+			p.final, p.refused = &bad, true
 		}
 		async.mu.Lock()
 		ri, fi := p.mintLocked()

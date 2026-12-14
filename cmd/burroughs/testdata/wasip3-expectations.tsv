@@ -20,12 +20,8 @@ http-service-uri	fail	upstream:https://github.com/WebAssembly/WASI/issues/788
 http-client-path-none	fail	upstream:https://github.com/WebAssembly/WASI/issues/949
 
 # Wrong answers the pinned wasmtime 49.0.3 does not give: each is a defect, repaired in its own slice.
-filesystem-flags-and-type	fail	#1622
-http-request	fail	#1623
-sockets-tcp-connect	fail	#1624
 sockets-tcp-listen	fail	#1625
 sockets-tcp-properties	fail	#1625
-sockets-tcp-receive	fail	#1626
 
 # Wrong answers on one platform only, where the pinned wasmtime's own expectations for that platform list no failure.
 filesystem-rename	fail	#1631	os:windows
