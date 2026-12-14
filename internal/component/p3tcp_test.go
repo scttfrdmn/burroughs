@@ -848,6 +848,38 @@ func TestTheNetworkIsDeniedAtCreateWithoutTheGrant(t *testing.T) {
 	}
 }
 
+// TestConnectRefusesANonUnicastRemoteAddress is sockets-tcp-connect's test_non_unicast, IPv4 half, at the WIT
+// (#1624): a connect to a multicast address or to the limited broadcast resolves RETURNED inline with
+// `err(invalid-argument)`, as wasmtime 49.0.3 answers both, and no dial is started. The multicast row is the control,
+// refused before #1624, so a misread result layout fails it too.
+func TestConnectRefusesANonUnicastRemoteAddress(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		ip   netip.Addr
+	}{
+		{"multicast 224.0.0.1", netip.AddrFrom4([4]byte{224, 0, 0, 1})},
+		{"multicast 239.0.0.1", netip.AddrFrom4([4]byte{239, 0, 0, 1})},
+		{"limited broadcast 255.255.255.255", netip.AddrFrom4([4]byte{255, 255, 255, 255})},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			s := newSockHarness(t)
+			sock := s.create(t)
+			packed := s.connect(t, sock, netip.AddrPortFrom(row.ip, 42))
+			if packed != uint32(subtaskReturned) {
+				st := s.awaitResolved(t, packed>>4)
+				t.Errorf("connect returned packed %#x (resolved %d), want RETURNED inline: a dial was started", packed, st)
+			}
+			b, err := s.cc.Read(128, 8)
+			if err != nil {
+				t.Fatalf("reading connect's result: %v", err)
+			}
+			if b[0] != 1 || b[4] != 2 {
+				t.Errorf("connect to %v = discriminant %d, case %d; want error (1), invalid-argument (2)", row.ip, b[0], b[4])
+			}
+		})
+	}
+}
+
 // TestACancelledConnectResolvesCancelledAndItsDialEnds is connect's cancel (ADR 0123), run under -race too: a dial
 // held in flight is cancelled by the guest's async `subtask.cancel`, which reads CANCELLED_BEFORE_RETURNED inline;
 // the dial's context is cancelled, so its goroutine returns and the registry has none left; and the lend of self is

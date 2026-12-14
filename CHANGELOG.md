@@ -66,6 +66,16 @@ cut only on Scott's separate word.
     wasmtime 49.0.3 exits 0 on it locally.
   - **Witness.** `TestARefusedReceiveKeepsItsAnswerWhenItsStreamIsDropped` drops each kind of final's stream. With the
     drop resolving `ok` again, its refused row fails and the lane fails at line 16.
+- **A TCP connect to the limited broadcast address answers `invalid-argument`, as a multicast address does**
+  ([#1624](https://github.com/scttfrdmn/burroughs/issues/1624), found by the WASI 0.3 lane, W1).
+  - **What went wrong.** `connect` refused a multicast remote address but not 255.255.255.255, which is not unicast
+    either. Its dial reached the OS and answered `other`. wasi-testsuite's `sockets-tcp-connect` failed at its line 52.
+  - **The fix.** `connect` compares the address to the limited broadcast, as `bind` already did, and refuses it before
+    any dial. The test's other cases already answered as it asserts.
+  - **The board.** The WASI 0.3 lane moves to 51 pass and 4 mapped failures, and the test's row leaves the map.
+    wasmtime 49.0.3 exits 0 on it locally.
+  - **Witness.** `TestConnectRefusesANonUnicastRemoteAddress` connects to two multicast addresses and the broadcast.
+    With the compare dropped, the broadcast row starts a dial and reads `other`, and the lane fails at line 52.
 
 ## [0.21.0] - 2026-12-14
 *Implements contract v0.1.*
