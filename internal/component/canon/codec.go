@@ -1907,22 +1907,14 @@ type flatVal struct {
 func (h *heap) lowerFlat(v Value) ([]flatVal, error) {
 	v = despecializeValue(v) // the model's `match despecialize(t)` (def:lower_flat), ADR 0116
 	switch v.Type.Kind {
-	case KindBool, KindU8, KindU16, KindU32, KindChar:
-		return []flatVal{{"i32", v.u}}, nil
-	case KindFlags:
-		// `lower_flat_flags`: the packed integer as one i32 (def:lower_flat_flags).
-		if _, err := flagsLayout(v.Type); err != nil {
+	case KindBool, KindU8, KindU16, KindU32, KindChar, KindFlags, KindS8, KindS16, KindS32,
+		KindU64, KindS64, KindF32, KindF64:
+		// Through the one scalar flat lower (ADR 0174), which the engine's host call of an export runs too.
+		w, err := LowerFlatScalar(v)
+		if err != nil {
 			return nil, err
 		}
-		return []flatVal{{"i32", v.u}}, nil
-	case KindS8, KindS16, KindS32:
-		return []flatVal{{"i32", uint64(uint32(v.u))}}, nil
-	case KindU64, KindS64:
-		return []flatVal{{"i64", v.u}}, nil
-	case KindF32:
-		return []flatVal{{"f32", uint64(canonicalizeNaN32(uint32(v.u)))}}, nil
-	case KindF64:
-		return []flatVal{{"f64", canonicalizeNaN64(v.u)}}, nil
+		return []flatVal{{w.Kind, w.Bits}}, nil
 	case KindString:
 		data := []byte(v.s)
 		p, err := h.realloc(0, 0, 1, len(data))
@@ -2196,32 +2188,112 @@ func (h *heap) loadInt(ptr, nbytes int) uint64 {
 	return v
 }
 
-// lowerFlatVariant lowers a variant to [case_index] + the payload coerced to the joined flat types +
-// zero padding for the slots a shorter case does not fill (CanonicalABI.md lower_flat_variant). The
-// coercion is a widening only — a float bit pattern already lives in flatVal.bits, so every allowed
-// (have, want) pair keeps the bits and takes the wider slot type.
+// lowerFlatVariant lowers a variant through [LowerFlatVariant], the one framing, with the payload lowered by
+// this heap. So the differential's variant, enum, option and result fixtures verify the framing the engine's
+// host call of an export runs (ADR 0174).
 func (h *heap) lowerFlatVariant(v Value) ([]flatVal, error) {
-	cases := v.Type.Cases
-	flatTypes := flattenVariant(cases)
-	out := []flatVal{{"i32", v.u}} // flatTypes[0] is the "i32" discriminant
+	words, err := LowerFlatVariant(v, func(p Value) ([]FlatWord, error) {
+		fv, perr := h.lowerFlat(p)
+		if perr != nil {
+			return nil, perr
+		}
+		ws := make([]FlatWord, len(fv))
+		for i, f := range fv {
+			ws[i] = FlatWord{Kind: f.kind, Bits: f.bits}
+		}
+		return ws, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]flatVal, len(words))
+	for i, w := range words {
+		out[i] = flatVal{w.Kind, w.Bits}
+	}
+	return out, nil
+}
+
+// FlatWord is one lowered core value, as [LowerFlatScalar] and [LowerFlatVariant] produce it: its core type
+// ("i32", "i64", "f32" or "f64") and its bits. A float's bits are its bit pattern.
+type FlatWord struct {
+	Kind string
+	Bits uint64
+}
+
+// LowerFlatScalar is `lower_flat` for the one-word kinds (def:lower_flat): `bool`, the eight integers, the two
+// floats, `char` and `flags`. It is the codec's own flat-lower arms, exported for the engine's host call of an
+// export (ADR 0174) as [LiftFlatScalar] was for `task.return` (#903), so the model heap's `lowerFlat` and the
+// engine run one set of conversions and the differential over `gen/cases.json` verifies both.
+//
+//   - `bool`, `u8`, `u16`, `u32` and `char` are their word as one `i32`;
+//   - the signed kinds up to 32 bits are two's complement in one `i32` (def:lower_flat_signed);
+//   - `u64` and `s64` are one `i64`;
+//   - `f32` and `f64` keep their own core type, with a NaN canonicalized, as the model heap always did;
+//   - `flags` is the packed word as one `i32` (def:lower_flat_flags), after its label count is checked.
+//
+// Any other kind is refused by name: it is not one word.
+func LowerFlatScalar(v Value) (FlatWord, error) {
+	switch v.Type.Kind {
+	case KindBool, KindU8, KindU16, KindU32, KindChar:
+		return FlatWord{"i32", v.u}, nil
+	case KindFlags:
+		if _, err := flagsLayout(v.Type); err != nil {
+			return FlatWord{}, err
+		}
+		return FlatWord{"i32", v.u}, nil
+	case KindS8, KindS16, KindS32:
+		return FlatWord{"i32", uint64(uint32(v.u))}, nil
+	case KindU64, KindS64:
+		return FlatWord{"i64", v.u}, nil
+	case KindF32:
+		return FlatWord{"f32", uint64(canonicalizeNaN32(uint32(v.u)))}, nil
+	case KindF64:
+		return FlatWord{"f64", canonicalizeNaN64(v.u)}, nil
+	default:
+		return FlatWord{}, fmt.Errorf("canon: LowerFlatScalar: %s is not a one-word kind", v.Type.Kind)
+	}
+}
+
+// LowerFlatVariant is `lower_flat_variant`'s framing (def:lower_flat_variant): the case index, then the payload's
+// words widened to the joined slot types (def:flatten_variant), then zero padding for the slots a shorter case
+// does not fill. An enum or option is despecialized to its variant first (def:despecialize).
+//
+// **The payload's own words come from `lowerPayload`**, so the caller decides how a payload is lowered. The model
+// heap lowers it in place. The engine's host call defers a payload's string or list to the callee's task, and
+// gives placeholder words here (ADR 0174, ADR 0098). The widening is the model's: the bits are kept and the slot
+// takes the wider type, so a placeholder `i32` pointer in an `i64` slot comes back as an `i64`.
+//
+// NEUTER, run: drop the zero padding, and nine of TestCodecMatchesReferenceModel's variant and result cases fail
+// through the model heap, which lowers through this framing.
+func LowerFlatVariant(v Value, lowerPayload func(payload Value) ([]FlatWord, error)) ([]FlatWord, error) {
+	v = despecializeValue(v)
+	if v.Type.Kind != KindVariant {
+		return nil, fmt.Errorf("canon: LowerFlatVariant: %s is not a variant, enum or option", v.Type.Kind)
+	}
+	flatTypes := flattenVariant(v.Type.Cases)
+	out := []FlatWord{{"i32", v.u}} // flatTypes[0] is the "i32" discriminant
 	rest := flatTypes[1:]
 	if v.payload != nil {
-		payload, err := h.lowerFlat(*v.payload)
+		payload, err := lowerPayload(*v.payload)
 		if err != nil {
 			return nil, err
 		}
 		have := flattenType(v.payload.Type)
-		for i, fv := range payload {
-			c, err := coerceFlat(have[i], rest[i], fv)
+		if len(payload) != len(have) || len(payload) > len(rest) {
+			return nil, fmt.Errorf("canon: LowerFlatVariant: a %s payload lowered to %d word(s), want %d",
+				v.payload.Type, len(payload), len(have))
+		}
+		for i, w := range payload {
+			c, err := coerceFlat(have[i], rest[i], flatVal{w.Kind, w.Bits})
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, c)
+			out = append(out, FlatWord{c.kind, c.bits})
 		}
 		rest = rest[len(payload):]
 	}
 	for _, want := range rest {
-		out = append(out, flatVal{want, 0})
+		out = append(out, FlatWord{want, 0})
 	}
 	return out, nil
 }

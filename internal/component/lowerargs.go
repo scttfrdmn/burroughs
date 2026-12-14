@@ -5,6 +5,7 @@ package component
 import (
 	"fmt"
 
+	bin "github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
 	"github.com/scttfrdmn/burroughs/internal/interp"
 )
@@ -288,10 +289,24 @@ func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller
 			return fmt.Errorf("%w: argument %q names flat slots %d/%d of %d",
 				ErrUnsupportedForm, p.param, p.ptrSlot, p.lenSlot, len(flat))
 		}
-		flat[p.ptrSlot] = interp.I32(int32(uint32(ptr)))
-		flat[p.lenSlot] = interp.I32(int32(uint32(length)))
+		flat[p.ptrSlot] = patchWord(flat[p.ptrSlot], uint32(ptr))
+		flat[p.lenSlot] = patchWord(flat[p.lenSlot], uint32(length))
 	}
 	return nil
+}
+
+// patchWord is a deferred pointer or length written into its placeholder slot **in the slot's own core type**
+// (ADR 0174). A top-level one's slot is an `i32`. A variant payload's may be an `i64`, where the variant's joined
+// slot is (def:flatten_variant), and the model's `('i32', 'i64')` widening keeps the bits, so the word is the same
+// 32-bit value in a wider type.
+//
+// NEUTER, run: write `interp.I32` whatever the slot, and TestAHostCallLowersAVariantsStringPayloadIntoAnI64Slot's
+// case `s` fails with *"interp: "f" parameter 1 is i64, got i32"*. Its case `n` passes, since nothing is deferred.
+func patchWord(slot interp.Value, w uint32) interp.Value {
+	if slot.Type == bin.I64 {
+		return interp.Value{Type: bin.I64, Bits: uint64(w)}
+	}
+	return interp.I32(int32(w))
 }
 
 // guestAlloc calls the lift's `cabi_realloc` to obtain `len(p.bytes)` bytes in guest memory.

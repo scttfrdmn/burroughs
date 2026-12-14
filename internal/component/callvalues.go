@@ -4,10 +4,12 @@ package component
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	bin "github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
 	"github.com/scttfrdmn/burroughs/internal/interp"
 )
@@ -440,9 +442,82 @@ func lowerOneArg(export, param string, v canon.Value, flat *[]interp.Value, pend
 		}
 		return nil
 
+	case canon.KindBool, canon.KindU8, canon.KindU16, canon.KindU64, canon.KindS8, canon.KindS16,
+		canon.KindS32, canon.KindS64, canon.KindF32, canon.KindF64, canon.KindChar, canon.KindFlags:
+		// **Every other one-word kind, through the codec's one scalar flat lower** (ADR 0174), which the model
+		// heap's `lowerFlat` runs too, so the differential against `definitions.py` verifies these conversions.
+		w, err := canon.LowerFlatScalar(v)
+		if err != nil {
+			return fmt.Errorf("%w: export %q parameter %q: %w", ErrUnsupportedForm, export, param, err)
+		}
+		*flat = append(*flat, coreWord(w))
+		return nil
+
+	case canon.KindVariant, canon.KindEnum, canon.KindOption:
+		// **`lower_flat_variant`'s framing is the codec's** (ADR 0174); the payload is lowered by this walk. So a
+		// payload's string or list is deferred to the callee's task as a top-level one is (ADR 0098), and its
+		// pending slots are shifted past the case index to where the framing places the payload's words.
+		base := len(*flat) + 1
+		words, err := canon.LowerFlatVariant(v, func(pv canon.Value) ([]canon.FlatWord, error) {
+			var sub []interp.Value
+			var subPend []pendingLower
+			if err := lowerOneArg(export, param, pv, &sub, &subPend); err != nil {
+				return nil, err
+			}
+			for _, p := range subPend {
+				p.ptrSlot += base
+				p.lenSlot += base
+				*pend = append(*pend, p)
+			}
+			ws := make([]canon.FlatWord, len(sub))
+			for i, s := range sub {
+				ws[i] = canon.FlatWord{Kind: coreKindName(s.Type), Bits: s.Bits}
+			}
+			return ws, nil
+		})
+		if err != nil {
+			if errors.Is(err, ErrUnsupportedForm) {
+				return err
+			}
+			return fmt.Errorf("%w: export %q parameter %q: %w", ErrUnsupportedForm, export, param, err)
+		}
+		for _, w := range words {
+			*flat = append(*flat, coreWord(w))
+		}
+		return nil
+
 	default:
-		return fmt.Errorf("%w: export %q parameter %q is %s; this engine lowers u32, string, list and "+
-			"record arguments", ErrUnsupportedForm, export, param, v.Type)
+		return fmt.Errorf("%w: export %q parameter %q is %s; this engine lowers the scalars, char, flags, "+
+			"string, list, record, enum, option, result and variant arguments", ErrUnsupportedForm, export, param,
+			v.Type)
+	}
+}
+
+// coreWord is a codec flat word as the interpreter's core value, typed by its core type.
+func coreWord(w canon.FlatWord) interp.Value {
+	switch w.Kind {
+	case "i64":
+		return interp.Value{Type: bin.I64, Bits: w.Bits}
+	case "f32":
+		return interp.Value{Type: bin.F32, Bits: w.Bits}
+	case "f64":
+		return interp.Value{Type: bin.F64, Bits: w.Bits}
+	default:
+		return interp.Value{Type: bin.I32, Bits: w.Bits & 0xffffffff}
+	}
+}
+
+// coreKindName is a core value type's name as the codec's flat words spell it.
+func coreKindName(t bin.ValType) string {
+	switch t {
+	case bin.I64:
+		return "i64"
+	case bin.F32:
+		return "f32"
+	case bin.F64:
+		return "f64"
+	default:
+		return "i32"
 	}
 }
 
@@ -462,7 +537,8 @@ func liftFlatCoreResult(name string, sig *FuncType, res []interp.Value) ([]canon
 		}
 		return nil, nil
 	}
-	// **A sync lift's one-word result other than `u32` is refused by name** — what remains of a longer refusal.
+	// **A sync lift's one-word result of any kind is lifted below, since ADR 0174.** Until then one other than `u32`
+	// was refused by name, and that refusal was what remained of a longer one.
 	//
 	// This said *"A SYNC lift carries `u32` only, and the reason is `post-return` rather than the lift"*, and
 	// named two missing things for a sync `string` result: it spills to a return pointer, and freeing the
@@ -471,8 +547,7 @@ func liftFlatCoreResult(name string, sig *FuncType, res []interp.Value) ([]canon
 	// own memory, inside its run slot, and then runs `post-return` (#1058). Such a result arrives here as
 	// `res.lifted` and is returned above. So this branch is reached only by a result that does NOT spill: one
 	// flat word whose kind is not `u32` (a `bool`, a narrower or signed integer, a float, a `char`, an `enum`,
-	// a handle). Carrying those is a scalar lift this path has not been given. That is a smaller limit than the
-	// one this used to state, and stating the old one would send a reader to a mechanism that now exists.
+	// a handle). ADR 0174 gave this path that lift, through `liftFlatValue`.
 	if sig.Result.Kind != VU32 {
 		// **A result that spills and arrived unlifted is refused for the old reason, which still holds HERE.**
 		// The public path cannot reach this, because `invokeSync` lifts a spilled result before returning. But
@@ -486,9 +561,22 @@ func liftFlatCoreResult(name string, sig *FuncType, res []interp.Value) ([]canon
 				"(invokeSync, ADR 0103) and arrives lifted, not as flat words",
 				ErrUnsupportedForm, name, valKindName(sig.Result.Kind))
 		}
-		return nil, fmt.Errorf("%w: export %q is a sync lift returning a one-word %s; this path lifts a sync "+
-			"lift's u32 result, and a result that spills (a string, list or record) from the lift's memory, "+
-			"but not other one-word kinds yet", ErrUnsupportedForm, name, valKindName(sig.Result.Kind))
+		// **Every other one-word result goes through `task.return`'s lift** (ADR 0174), `liftFlatValue`, which reaches
+		// the codec's `LiftFlatScalar` and `LiftFlatVariant`. No heap is given, because one word has no memory to
+		// read. A `char` outside the scalar range is a trap, as the model's is (def:convert_i32_to_char).
+		if len(res) != 1 {
+			return nil, fmt.Errorf("%w: export %q declares a one-word %s result but the guest returned %d flat "+
+				"value(s)", ErrUnsupportedForm, name, valKindName(sig.Result.Kind), len(res))
+		}
+		ct, cerr := canonTypeOf(*sig.Result)
+		if cerr != nil {
+			return nil, fmt.Errorf("%w: export %q result: %w", ErrUnsupportedForm, name, cerr)
+		}
+		v, _, lerr := liftFlatValue(nil, fmt.Sprintf("export %q's result", name), ct, res, nil)
+		if lerr != nil {
+			return nil, lerr
+		}
+		return []canon.Value{v}, nil
 	}
 	// A declared result the guest never produced is a distinct failure from a wrong value, and is named as
 	// one: the async lift leaves `result` empty when `task.return` was never reached.
