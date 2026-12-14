@@ -90,8 +90,10 @@ type cmLane struct {
 	insts map[string]*component.Instantiated
 	all   []*component.Instantiated
 	cur   *component.Instantiated
-	// curLine is the line of the command that made cur, or that failed to.
+	// curLine is the line of the command that made cur, or that failed to, or whose call hung on it.
 	curLine int
+	// cmdLine is the line of the command being run.
+	cmdLine int
 	rows    []cmRow
 }
 
@@ -314,7 +316,12 @@ func (l *cmLane) call(inv node) ([]canon.Value, cmVerdict, string, error) {
 			return nil, cmUnsupported, r, nil
 		}
 		if errors.Is(err, errCMHang) {
-			l.cur = nil // a hung call holds the instance
+			// A hung call holds the instance, so what it blocks is blocked by the hung command, and a read
+			// directory's chain (ADR 0175) ends at that command's row rather than at the definition's pass.
+			//
+			// NEUTER, run: keep curLine at the definition, and the lane fails on three blocked commands of
+			// async/, each "blocked by" a definition that passes and so has no row.
+			l.cur, l.curLine = nil, l.cmdLine
 			return nil, cmFail, "the call hung", err
 		}
 		return nil, cmPass, "", err
@@ -326,6 +333,7 @@ func (l *cmLane) call(inv node) ([]canon.Value, cmVerdict, string, error) {
 func (l *cmLane) run(nodes []node) {
 	for _, n := range nodes {
 		head := n.head()
+		l.cmdLine = n.line
 		switch head {
 		case "component":
 			if len(n.list) > 1 && n.list[1].atom == "instance" {
@@ -629,11 +637,15 @@ const cmTriagePath = "testdata/component-model-triage.tsv"
 var cmTriageClasses = map[string]bool{"fail": true, "flaky": true, "declined": true, "refused": true}
 
 // cmReadDirs are the suite directories the lane has read (ADR 0175): in each, every `unsupported` command is
-// mapped, and every `blocked` one ends at a command that is. One C slice of the v0.21.0 plan adds one.
+// mapped, and every `blocked` one ends at a command that is. One C slice of the v0.21.0 plan added each, and
+// since C6 and C8 every directory of the suite is read.
 //
-// NEUTER, run: add "validation", not yet read, and the lane fails on each of that directory's 127 declines
-// outside nyi.txt's files. (At ADR 0175 the neuter added "linking", which failed on 61.)
-var cmReadDirs = map[string]bool{"values": true, "resources": true, "linking": true, "binary": true}
+// NEUTER, run: drop "async", and the lane fails on each of its 122 rows, mapped in a directory nothing judges.
+// (Before C6 the neuter added "validation", not yet read, which failed on its 127 unmapped declines, and at ADR
+// 0175 it added "linking", which failed on 61.)
+var cmReadDirs = map[string]bool{
+	"values": true, "resources": true, "linking": true, "binary": true, "validation": true, "async": true,
+}
 
 // loadCMTriage reads the triage map, keyed by `file:line`.
 func loadCMTriage(t *testing.T) map[string]cmTriageRow {

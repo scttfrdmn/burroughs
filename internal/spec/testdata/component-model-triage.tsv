@@ -12,34 +12,156 @@
 # A fail with no row fails the lane, and so does an unsupported command of a read directory with no row.
 # A blocked command of a read directory needs no row: its chain of blockers must end at one that has.
 # A repair deletes its rows in the PR that makes them pass.
+async/async-calls-sync:250	assert_return	declined	#1675
+async/async-calls-sync:251	assert_return	declined	#1675
+async/cancel-and-exclusive-lock:196	assert_return	declined	#1674
+async/cancel-delivery:4	component	declined	#1672
+async/cancel-delivery:382	component	refused	ADR 0086
+async/cancel-not-delivered:3	component	refused	ADR 0086
+async/cancel-resumed-callback-switch:151	assert_return	declined	#1674
+async/cancel-resumed-callback-switch:155	component	refused	ADR 0086
+async/cancel-stream:222	assert_return	declined	#1674
 async/cancel-subtask:205	assert_return	fail	#1637
 async/cancel-targeted-resume:97	assert_return	fail	#1637
+async/cancel-targeted-resume:106	component	refused	ADR 0086
+async/cancel-targeted-resume:460	assert_return	declined	#1674
+async/cancel-targeted-resume:607	assert_return	declined	#1674
+async/cancel-targeted-resume:613	component	declined	#1672
+async/closed-stream:102	invoke	declined	#1674
+async/cross-abi-calls:475	assert_return	declined	#1675
+async/cross-abi-calls:483	assert_return	declined	#1675
 async/cross-abi-calls:485	assert_return	fail	#1637
+async/cross-abi-calls:489	assert_return	declined	#1664
+async/cross-abi-calls:491	assert_return	declined	#1675
 async/cross-abi-calls:493	assert_return	fail	#1637
 async/cross-abi-calls:495	assert_return	fail	#1637
+async/cross-abi-calls:499	assert_return	declined	#1675
+async/cross-abi-calls:501	assert_return	declined	#1676
 async/cross-abi-calls:503	assert_return	fail	#1637
 async/cross-abi-calls:505	assert_return	fail	#1637
+async/cross-abi-calls:507	assert_return	declined	#1675
 async/cross-abi-calls:509	assert_return	fail	#1637
 async/cross-abi-calls:511	assert_return	fail	#1637
 async/cross-abi-calls:513	assert_return	fail	#1637
+async/cross-abi-calls:515	assert_return	declined	#1675
 async/cross-abi-calls:517	assert_return	fail	#1637
 async/cross-abi-calls:519	assert_return	fail	#1637
+async/cross-task-future:103	assert_return	declined	#1675
 async/deadlock:73	assert_trap	fail	#1637
 async/dont-block-start:3	assert_trap component	fail	#1637
 async/dont-block-start:24	assert_trap component	fail	#1637
+async/drop-cross-task-borrow:305	assert_return	declined	#1251
+async/drop-cross-task-borrow:307	assert_return	declined	#1251
+async/drop-cross-task-borrow:309	assert_trap	declined	#1251
+async/drop-stream:158	assert_trap	declined	#1674
+async/drop-stream:160	assert_trap	declined	#1674
+async/drop-waitable-set:84	assert_trap	declined	#1675
+async/dtor-context-is-zero:53	assert_return	declined	#1251
+async/dtor-context-is-zero:158	assert_return	declined	#1251
+async/during-sync-call-blocking-ops:6	component	refused	ADR 0122
 async/during-sync-call-exclusive-resume:59	assert_return	fail	#1637
 async/during-sync-call-exclusive-resume:102	assert_return	fail	#1637
 async/during-sync-call-may-block-if-other-ready-threads:206	assert_return	fail	#1637
 async/during-sync-call-no-sibling-resume:156	assert_return	flaky	#1640
+async/during-sync-scheduling-candidates:19	component	declined	#1672
+async/during-sync-scheduling-candidates:78	component	declined	#1672
+async/during-sync-scheduling-candidates:144	component	declined	#1672
+async/during-sync-scheduling-candidates:303	component instance	declined	#1672
+async/during-sync-scheduling-candidates:307	component instance	declined	#1672
+async/during-sync-scheduling-candidates:403	component instance	declined	#1672
+async/during-sync-scheduling-candidates:407	component instance	declined	#1672
+async/during-sync-scheduling-candidates:414	component	declined	#1672
+async/futures-must-write:117	assert_return	declined	#1674
+async/futures-must-write:118	assert_trap	declined	#1674
+async/idle-drop:535	component instance	refused	ADR 0122
+async/idle-drop:537	component instance	refused	ADR 0122
+async/idle-drop:539	component instance	refused	ADR 0122
+async/idle-drop:541	component instance	refused	ADR 0122
+async/idle-drop:543	component instance	refused	ADR 0122
+async/idle-drop:545	component instance	refused	ADR 0122
+async/idle-drop:547	component instance	refused	ADR 0122
+async/idle-drop:550	assert_return	declined	#1674
+async/idle-drop:552	assert_return	declined	#1674
+async/idle-drop:554	assert_return	declined	#1674
+async/idle-drop:556	assert_return	declined	#1674
+async/idle-drop:558	assert_return	declined	#1674
+async/idle-drop:561	component instance	refused	ADR 0122
+async/idle-drop:563	component instance	refused	ADR 0122
+async/idle-drop:565	component instance	refused	ADR 0122
+async/idle-drop:567	component instance	refused	ADR 0122
+async/idle-drop:569	component instance	refused	ADR 0122
+async/idle-drop:571	component instance	refused	ADR 0122
+async/partial-stream-copies:238	assert_return	declined	#1674
 async/partial-stream-copies:366	assert_return	fail	#1637
+async/passing-resources:175	assert_return	declined	#1674
+async/passing-resources:176	assert_trap	declined	#1674
+async/reentrance:198	assert_return	declined	#1251
 async/reentrance:346	assert_return	fail	#1637
 async/reentrance:521	assert_return	fail	#1637
 async/reentrance:658	assert_return	fail	#1637
 async/switch-to-ready-callback:359	assert_trap	fail	#1637
 async/switch-to-ready-callback:367	assert_trap	fail	#1637
+async/sync-barges-in:322	component instance	declined	#1672
+async/sync-streams:7	component	refused	ADR 0122
+async/trap-if-block-and-sync:315	component instance	declined	#1672
+async/trap-if-block-and-sync:317	component instance	declined	#1672
+async/trap-if-block-and-sync:319	component instance	declined	#1672
+async/trap-if-block-and-sync:321	component instance	declined	#1672
+async/trap-if-block-and-sync:323	component instance	declined	#1672
+async/trap-if-block-and-sync:325	component instance	declined	#1672
+async/trap-if-block-and-sync:327	component instance	declined	#1672
+async/trap-if-block-and-sync:329	component instance	declined	#1672
+async/trap-if-block-and-sync:331	component instance	declined	#1672
+async/trap-if-block-and-sync:333	component instance	declined	#1672
+async/trap-if-block-and-sync:335	component instance	declined	#1672
+async/trap-if-block-and-sync:337	component instance	declined	#1672
+async/trap-if-block-and-sync:339	component instance	declined	#1672
+async/trap-if-block-and-sync:341	component instance	declined	#1672
+async/trap-if-block-and-sync:343	component instance	declined	#1672
+async/trap-if-block-and-sync:345	component instance	declined	#1672
+async/trap-if-block-and-sync:347	component instance	declined	#1672
+async/trap-if-block-and-sync:349	component instance	declined	#1672
+async/trap-if-block-and-sync:351	component instance	declined	#1672
+async/trap-if-block-and-sync:353	component instance	declined	#1672
+async/trap-if-block-and-sync:355	component instance	declined	#1672
+async/trap-if-block-and-sync:357	component instance	declined	#1672
+async/trap-if-block-and-sync:359	component instance	declined	#1672
+async/trap-if-block-and-sync:361	component instance	declined	#1672
+async/trap-if-done:495	assert_trap	declined	#1674
+async/trap-if-done:497	assert_trap	declined	#1674
+async/trap-if-done:499	assert_trap	declined	#1674
+async/trap-if-done:501	assert_trap	declined	#1673
+async/trap-if-done:503	assert_trap	declined	#1673
+async/trap-if-done:505	assert_trap	declined	#1673
+async/trap-if-done:507	assert_trap	declined	#1673
+async/trap-if-done:509	assert_trap	declined	#1674
+async/trap-if-done:511	assert_trap	declined	#1674
+async/trap-if-done:513	assert_trap	declined	#1673
+async/trap-if-done:515	assert_trap	declined	#1673
+async/trap-if-done:517	assert_trap	declined	#1673
+async/trap-if-done:519	assert_trap	declined	#1673
+async/trap-if-done:521	assert_trap	declined	#1673
+async/trap-if-done:523	assert_trap	declined	#1673
+async/trap-if-sync-and-waitable-set:300	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:302	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:304	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:306	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:308	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:310	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:312	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:314	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:316	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:318	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:320	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:322	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:324	component instance	refused	ADR 0122
+async/trap-if-sync-and-waitable-set:326	component instance	refused	ADR 0122
+async/trap-if-transfer-in-waitable-set:49	assert_trap	declined	#1673
+async/trap-if-transfer-in-waitable-set:51	assert_trap	declined	#1673
 async/validate-no-stream-char:3	assert_invalid	fail	#1634
 async/validate-task-return:3	assert_invalid	fail	#1634
 async/validate-task-return:8	assert_invalid	fail	#1634
+async/zero-length:223	assert_return	declined	#1675
 async/zero-length:611	assert_trap	fail	#1637
 async/zero-length:613	assert_trap	fail	#1637
 async/zero-length:615	assert_trap	fail	#1637
@@ -200,11 +322,43 @@ validation/annotated-names:124	assert_invalid	fail	#1634
 validation/annotated-names:128	assert_invalid	fail	#1634
 validation/annotated-names:143	assert_invalid	fail	#1634
 validation/annotated-names:153	assert_invalid	fail	#1634
+validation/annotated-names:164	component	declined	#1667
+validation/annotated-names:170	assert_invalid	declined	#1667
+validation/annotated-names:176	assert_invalid	declined	#1669
 validation/annotated-names:193	assert_invalid	fail	#1634
 validation/annotated-names:198	assert_invalid	fail	#1634
+validation/attributes:2	component definition	refused	#1370
+validation/attributes:30	component definition	refused	#1370
+validation/attributes:87	assert_malformed	refused	#1370
+validation/attributes:91	assert_malformed	refused	#1370
+validation/attributes:98	assert_invalid	refused	#1370
+validation/attributes:101	assert_invalid	refused	#1370
+validation/attributes:106	assert_invalid	refused	#1370
+validation/attributes:112	assert_invalid	refused	#1370
+validation/attributes:118	assert_invalid	refused	#1370
+validation/attributes:124	assert_invalid	refused	#1370
+validation/attributes:130	assert_invalid	refused	#1370
+validation/attributes:136	assert_invalid	refused	#1370
+validation/attributes:144	assert_invalid	refused	#1370
+validation/attributes:149	assert_invalid	refused	#1370
+validation/attributes:157	assert_invalid	declined	#1667
+validation/attributes:160	assert_invalid	declined	#1667
+validation/attributes:163	assert_invalid	refused	#1370
+validation/attributes:166	assert_invalid	refused	#1370
+validation/attributes:174	assert_invalid	refused	#1370
+validation/attributes:179	assert_invalid	refused	#1370
+validation/attributes:184	assert_invalid	declined	#1667
+validation/attributes:188	assert_invalid	refused	#1370
+validation/attributes:192	assert_invalid	refused	#1370
+validation/attributes:202	component definition	refused	#1370
+validation/attributes:213	component definition	refused	#1370
+validation/attributes:226	assert_invalid	refused	#1370
+validation/attributes:235	assert_invalid	refused	#1370
 validation/core-modules:36	assert_invalid	fail	#1634
 validation/core-modules:43	assert_invalid	fail	#1634
 validation/core-modules:51	assert_invalid	fail	#1634
+validation/core-modules:62	assert_invalid	declined	#1667
+validation/core-modules:72	assert_invalid	declined	#1667
 validation/core-modules:86	assert_invalid	fail	#1634
 validation/core-modules:94	assert_invalid	fail	#1634
 validation/core-modules:102	assert_invalid	fail	#1634
@@ -228,6 +382,7 @@ validation/defined-types:85	assert_invalid	fail	#1634
 validation/defined-types:88	assert_invalid	fail	#1634
 validation/defined-types:121	assert_invalid	fail	#1634
 validation/defined-types:126	assert_invalid	fail	#1634
+validation/defined-types:131	assert_invalid	declined	#1667
 validation/defined-types:139	assert_invalid	fail	#1634
 validation/defined-types:142	assert_invalid	fail	#1634
 validation/defined-types:145	assert_invalid	fail	#1634
@@ -238,11 +393,15 @@ validation/defined-types:161	assert_invalid	fail	#1634
 validation/defined-types:164	assert_invalid	fail	#1634
 validation/defined-types:179	assert_invalid	fail	#1634
 validation/defined-types:184	assert_invalid	fail	#1634
+validation/defined-types:192	assert_invalid	declined	#1667
 validation/defined-types:198	assert_invalid	fail	#1634
 validation/defined-types:204	assert_invalid	fail	#1634
 validation/defined-types:214	assert_invalid	fail	#1634
+validation/defined-types:219	assert_invalid	declined	#1667
 validation/defined-types:225	assert_invalid	fail	#1634
 validation/defined-types:234	assert_invalid	fail	#1634
+validation/defined-types:239	assert_invalid	declined	#1667
+validation/defined-types:245	assert_invalid	declined	#1667
 validation/extern-names:18	assert_invalid	fail	#1634
 validation/extern-names:26	assert_invalid	fail	#1634
 validation/extern-names:29	assert_invalid	fail	#1634
@@ -284,12 +443,20 @@ validation/external-visibility:337	assert_invalid	fail	#1634
 validation/external-visibility:346	assert_invalid	fail	#1634
 validation/external-visibility:353	assert_invalid	fail	#1634
 validation/external-visibility:368	assert_invalid	fail	#1634
+validation/external-visibility:377	assert_invalid	declined	#1667
+validation/external-visibility:384	assert_invalid	declined	#1667
+validation/external-visibility:394	assert_invalid	declined	#1667
+validation/external-visibility:432	assert_invalid	declined	#1669
 validation/external-visibility:443	assert_invalid	fail	#1634
 validation/external-visibility:458	assert_invalid	fail	#1634
 validation/external-visibility:489	assert_invalid	fail	#1634
 validation/external-visibility:497	assert_invalid	fail	#1634
 validation/external-visibility:587	assert_invalid	fail	#1634
 validation/external-visibility:595	assert_invalid	fail	#1634
+validation/indicies:5	component	declined	#1667
+validation/indicies:73	component	declined	#1667
+validation/indicies:280	component	declined	#1667
+validation/indicies:328	component	declined	#1667
 validation/instantiation:14	assert_invalid	fail	#1634
 validation/instantiation:23	assert_invalid	fail	#1634
 validation/instantiation:32	assert_invalid	fail	#1634
@@ -317,21 +484,57 @@ validation/instantiation:230	assert_invalid	fail	#1634
 validation/instantiation:237	assert_invalid	fail	#1634
 validation/instantiation:244	assert_invalid	fail	#1634
 validation/instantiation:251	assert_invalid	fail	#1634
+validation/instantiation:269	assert_invalid	declined	#1667
 validation/instantiation:297	assert_invalid	fail	#1634
 validation/instantiation:305	assert_invalid	fail	#1634
 validation/instantiation:313	assert_invalid	fail	#1634
 validation/instantiation:321	assert_invalid	fail	#1634
+validation/instantiation:483	assert_invalid	declined	#1670
+validation/instantiation:490	assert_invalid	declined	#1667
 validation/instantiation:500	assert_invalid	fail	#1634
 validation/instantiation:509	assert_invalid	fail	#1634
+validation/instantiation:521	assert_invalid	declined	#1669
 validation/instantiation:529	assert_invalid	fail	#1634
+validation/instantiation:619	assert_invalid	declined	#1670
+validation/instantiation:631	assert_invalid	declined	#1670
+validation/instantiation:637	assert_invalid	declined	#1670
+validation/instantiation:644	assert_invalid	declined	#1667
 validation/instantiation:653	assert_invalid	fail	#1634
 validation/instantiation:659	assert_invalid	fail	#1634
+validation/map:3	component definition	refused	#1370
+validation/map:33	assert_invalid	refused	#1370
+validation/map:36	assert_invalid	refused	#1370
+validation/map:39	assert_invalid	refused	#1370
+validation/map:42	assert_invalid	refused	#1370
+validation/map:47	assert_invalid	refused	#1370
+validation/map:52	assert_invalid	refused	#1370
+validation/map:57	assert_invalid	refused	#1370
+validation/map:61	assert_invalid	refused	#1370
+validation/map:65	assert_invalid	refused	#1370
+validation/map:70	assert_invalid	refused	#1370
+validation/map:76	assert_invalid	refused	#1370
+validation/map:81	assert_invalid	refused	#1370
+validation/max-value-size:6	component	refused	ADR 0102
+validation/max-value-size:25	assert_invalid	refused	ADR 0102
+validation/max-value-size:31	assert_invalid	refused	ADR 0102
+validation/max-value-size:37	assert_invalid	refused	ADR 0102
+validation/max-value-size:43	assert_invalid	refused	ADR 0102
+validation/max-value-size:48	assert_invalid	refused	ADR 0102
+validation/max-value-size:57	assert_invalid	refused	ADR 0102
+validation/max-value-size:63	assert_invalid	refused	ADR 0102
 validation/outer-alias:39	assert_invalid	fail	#1634
 validation/outer-alias:46	assert_invalid	fail	#1634
 validation/outer-alias:54	assert_invalid	fail	#1634
 validation/outer-alias:62	assert_invalid	fail	#1634
+validation/outer-alias:69	assert_invalid	declined	#1667
 validation/outer-alias:82	assert_invalid	fail	#1634
 validation/outer-alias:90	assert_invalid	fail	#1634
+validation/outer-alias:130	component definition	declined	#1667
+validation/outer-alias:154	component definition	declined	#1667
+validation/outer-alias:171	assert_invalid	declined	#1667
+validation/outer-alias:180	assert_invalid	declined	#1667
+validation/outer-alias:187	assert_invalid	declined	#1667
+validation/outer-alias:194	assert_invalid	declined	#1667
 validation/outer-alias:203	assert_invalid	fail	#1634
 validation/outer-alias:210	assert_invalid	fail	#1634
 validation/outer-alias:217	assert_invalid	fail	#1634
@@ -359,13 +562,17 @@ validation/resources:280	assert_invalid	fail	#1634
 validation/resources:301	assert_invalid	fail	#1634
 validation/resources:371	assert_invalid	fail	#1634
 validation/resources:387	assert_invalid	fail	#1634
+validation/resources:404	component	declined	#1667
 validation/resources:417	assert_invalid	fail	#1634
 validation/resources:434	assert_invalid	fail	#1634
+validation/resources:446	component	declined	#1667
+validation/resources:461	assert_invalid	declined	#1667
 validation/resources:479	assert_invalid	fail	#1634
 validation/resources:494	assert_invalid	fail	#1634
 validation/resources:508	assert_invalid	fail	#1634
 validation/resources:545	assert_invalid	fail	#1634
 validation/resources:577	assert_invalid	fail	#1634
+validation/resources:594	component	declined	#1667
 validation/resources:651	assert_invalid	fail	#1634
 validation/resources:659	assert_invalid	fail	#1634
 validation/resources:668	assert_invalid	fail	#1634
@@ -377,16 +584,58 @@ validation/resources:701	assert_invalid	fail	#1634
 validation/resources:707	assert_invalid	fail	#1634
 validation/resources:713	assert_invalid	fail	#1634
 validation/resources:719	assert_invalid	fail	#1634
+validation/resources:729	assert_invalid	declined	#1667
 validation/resources:735	assert_invalid	fail	#1634
 validation/resources:750	assert_invalid	fail	#1634
 validation/resources:758	assert_invalid	fail	#1634
 validation/resources:765	assert_invalid	fail	#1634
+validation/resources:771	assert_invalid	declined	#1667
+validation/resources:777	assert_invalid	declined	#1667
 validation/resources:783	assert_invalid	fail	#1634
 validation/resources:790	assert_invalid	fail	#1634
 validation/resources:796	assert_invalid	fail	#1634
 validation/resources:803	assert_invalid	fail	#1634
+validation/resources:836	component	declined	#1667
+validation/version-suffix:2	component definition	refused	ADR 0171
+validation/version-suffix:21	assert_invalid	refused	ADR 0171
+validation/version-suffix:24	assert_invalid	refused	ADR 0171
+validation/version-suffix:27	assert_invalid	refused	ADR 0171
+validation/version-suffix:30	assert_invalid	refused	ADR 0171
+validation/version-suffix:33	assert_invalid	refused	ADR 0171
+validation/version-suffix:47	assert_invalid	refused	ADR 0171
+validation/version-suffix:50	assert_invalid	refused	ADR 0171
+validation/version-suffix:53	assert_invalid	refused	ADR 0171
+validation/version-suffix:56	assert_invalid	refused	ADR 0171
 validation/version-suffix:61	assert_invalid	fail	#1634
 validation/version-suffix:64	assert_invalid	fail	#1634
+validation/version-suffix:69	assert_invalid	refused	ADR 0171
+validation/version-suffix:72	assert_invalid	refused	ADR 0171
+validation/version-suffix:75	assert_invalid	refused	ADR 0171
+validation/version-suffix:78	assert_invalid	refused	ADR 0171
+validation/version-suffix:81	assert_invalid	refused	ADR 0171
+validation/version-suffix:84	assert_invalid	refused	ADR 0171
+validation/version-suffix:87	assert_invalid	refused	ADR 0171
+validation/version-suffix:90	assert_invalid	refused	ADR 0171
+validation/version-suffix:93	assert_invalid	refused	ADR 0171
+validation/version-suffix:98	assert_invalid	refused	ADR 0171
+validation/version-suffix:101	assert_invalid	refused	ADR 0171
+validation/version-suffix:106	assert_invalid	refused	ADR 0171
+validation/version-suffix:109	assert_invalid	refused	ADR 0171
+validation/version-suffix:112	assert_invalid	refused	ADR 0171
+validation/version-suffix:115	assert_invalid	refused	ADR 0171
+validation/version-suffix:120	component definition	refused	ADR 0171
+validation/version-suffix:130	assert_invalid	refused	#1370
+validation/version-suffix:133	assert_invalid	refused	ADR 0171
+validation/version-suffix:136	assert_invalid	refused	ADR 0171
+validation/version-suffix:139	assert_invalid	refused	ADR 0171
+validation/version-suffix:142	assert_invalid	refused	ADR 0171
+validation/version-suffix:147	component definition	refused	ADR 0171
+validation/version-suffix:153	component definition	refused	ADR 0171
+validation/version-suffix:179	assert_invalid	refused	ADR 0171
+validation/version-suffix:184	assert_invalid	refused	ADR 0171
+validation/version-suffix:189	assert_invalid	refused	ADR 0171
+validation/version-suffix:197	component definition	refused	ADR 0171
+validation/version-suffix:208	assert_invalid	refused	ADR 0171
 values/alignment:82	assert_trap	declined	#1664
 values/alignment:111	assert_trap	declined	#1664
 values/alignment:138	component instance	declined	#1663
