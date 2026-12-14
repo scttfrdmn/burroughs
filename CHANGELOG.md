@@ -256,6 +256,19 @@ cut only on Scott's separate word.
       not model ([#1666](https://github.com/scttfrdmn/burroughs/issues/1666), filed by this slice).
   - It has no fail and no blocked command. The reader asks every command in it.
   - wasmtime 49.0.3 passes all three files at its defaults, so none of the 13 is a refusal.
+- **`test/linking/` is read and mapped** (C5, [#1607](https://github.com/scttfrdmn/burroughs/issues/1607), under
+  ADR 0175).
+  - **57 of its 61 declines are three defects:**
+    - 41 are guest-defined resources (#1251): a cross-component `own` of a guest resource, a `canon resource.new`
+      through the stub host, and the calls locked by the trap before them;
+    - 10 are an instance of an imported or aliased core module or component, which the linker does not resolve
+      ([#1668](https://github.com/scttfrdmn/burroughs/issues/1668));
+    - 6 are a nested component type or an instance type's `core:type`, which the type reader does not model
+      ([#1667](https://github.com/scttfrdmn/burroughs/issues/1667)).
+  - **4 are `refused`:** `tags.wast`'s core modules use exception handling, whose gate is off by its recorded
+    default (ADR 0008). wasmtime 49.0.3 enables exception handling by default and passes the file, so this is the
+    one place where its defaults and Burroughs' differ. The gate moves only on Scott's stamp.
+  - Its 65 blocked commands end at mapped ones. Its one fail stays mapped to #1634.
 
 ### Fixed
 
