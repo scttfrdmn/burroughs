@@ -611,8 +611,8 @@ func TestComponentModelSuite(t *testing.T) {
 // component-model lane's board at the suite's pin (ADR 0172), each exact and re-based in the PR that
 // moves it. The fail column has no bound: the triage map pins it row by row.
 const (
-	componentLanePassFloor          = 783
-	componentLaneUnsupportedCeiling = 399
+	componentLanePassFloor          = 788
+	componentLaneUnsupportedCeiling = 394
 	componentLaneBlockedCeiling     = 386
 )
 
@@ -622,6 +622,18 @@ type cmTriageRow struct {
 }
 
 const cmTriagePath = "testdata/component-model-triage.tsv"
+
+// cmTriageClasses are the map's classes. `fail` and `flaky` map fails (ADR 0172). `declined` and `refused`
+// map an `unsupported` command of a read directory: the first to the filed defect whose repair would answer
+// it, the second to the ruling that keeps it refused (ADR 0175).
+var cmTriageClasses = map[string]bool{"fail": true, "flaky": true, "declined": true, "refused": true}
+
+// cmReadDirs are the suite directories the lane has read (ADR 0175): in each, every `unsupported` command is
+// mapped, and every `blocked` one ends at a command that is. One C slice of the v0.21.0 plan adds one.
+//
+// NEUTER, run: add "validation", not yet read, and the lane fails on each of that directory's 127 declines
+// outside nyi.txt's files. (At ADR 0175 the neuter added "linking", which failed on 61.)
+var cmReadDirs = map[string]bool{"values": true, "resources": true, "linking": true, "binary": true}
 
 // loadCMTriage reads the triage map, keyed by `file:line`.
 func loadCMTriage(t *testing.T) map[string]cmTriageRow {
@@ -636,8 +648,21 @@ func loadCMTriage(t *testing.T) map[string]cmTriageRow {
 			continue
 		}
 		f := strings.Split(ln, "\t")
-		if len(f) != 4 || (f[2] != "fail" && f[2] != "flaky") || !strings.HasPrefix(f[3], "#") {
-			t.Fatalf("%s:%d: want `file:line<TAB>head<TAB>fail|flaky<TAB>#issue`, got %q", cmTriagePath, i+1, ln)
+		if len(f) != 4 || !cmTriageClasses[f[2]] {
+			t.Fatalf("%s:%d: want `file:line<TAB>head<TAB>fail|flaky|declined|refused<TAB>citation`, got %q",
+				cmTriagePath, i+1, ln)
+		}
+		// A citation is a filed issue, or, for a refusal only, the decision record that keeps it (ADR 0175),
+		// which must exist.
+		switch adr, isADR := strings.CutPrefix(f[3], "ADR "); {
+		case strings.HasPrefix(f[3], "#"):
+		case isADR && f[2] == "refused":
+			if m, _ := filepath.Glob(filepath.Join("..", "..", "docs", "decisions", adr+"-*.md")); len(m) != 1 {
+				t.Fatalf("%s:%d: %s cites ADR %s, which resolves to %d records", cmTriagePath, i+1, f[0], adr, len(m))
+			}
+		default:
+			t.Fatalf("%s:%d: %s's citation %q is not `#issue`, nor `ADR NNNN` on a refused row", cmTriagePath, i+1,
+				f[0], f[3])
 		}
 		if _, dup := out[f[0]]; dup {
 			t.Fatalf("%s:%d: %s is mapped twice", cmTriagePath, i+1, f[0])
@@ -707,16 +732,118 @@ func judgeCMRows(t *testing.T, rows []cmRow, nyi map[string]bool, tri map[string
 			continue
 		}
 		v, ran := verdict[key]
-		if m.class == "fail" && v != cmFail {
-			now := "absent from the suite"
-			if ran {
-				now = v.String()
-			}
+		now := "absent from the suite"
+		if ran {
+			now = v.String()
+		}
+		switch {
+		case m.class == "fail" && v != cmFail:
 			t.Errorf("%s: a stale row: %s maps it as a fail (%s), and it is %s now. Delete the row in the PR "+
 				"that moved it", key, cmTriagePath, m.issue, now)
+		case (m.class == "declined" || m.class == "refused") && !cmReadDirs[cmDir(file)]:
+			t.Errorf("%s: %s maps it %s, in a directory the lane has not read (cmReadDirs), where nothing judges it",
+				key, cmTriagePath, m.class)
+		case (m.class == "declined" || m.class == "refused") && v != cmUnsupported:
+			t.Errorf("%s: a stale row: %s maps it %s (%s), and it is %s now. Delete the row in the PR that moved it",
+				key, cmTriagePath, m.class, m.issue, now)
 		}
 	}
+	judgeCMReadDirs(t, rows, nyi, tri)
 	return nyiFails, flakyFailed
+}
+
+// cmDir is a suite file's directory.
+func cmDir(file string) string { return strings.SplitN(file, "/", 2)[0] }
+
+// judgeCMReadDirs holds a read directory's declines and blocks against the map (ADR 0175). Every
+// `unsupported` command has a `declined` or `refused` row, and a reader decline only a `refused` one, and
+// never a *"not read yet"*, which is work the slice owes. Every `blocked` command's chain of blockers ends at
+// a command with a row, or one in nyi.txt's files.
+//
+// NEUTER, run: delete a values/ row, and the lane fails on it as an unmapped decline; map a passing values/
+// command `declined`, and it fails as a stale row.
+func judgeCMReadDirs(t *testing.T, rows []cmRow, nyi map[string]bool, tri map[string]cmTriageRow) {
+	t.Helper()
+	byKey := map[string]cmRow{}
+	for _, r := range rows {
+		byKey[fmt.Sprintf("%s:%d", r.file, r.line)] = r
+	}
+	type tally struct{ declined, refused, blocked int }
+	per := map[string]*tally{}
+	for _, r := range rows {
+		d := cmDir(r.file)
+		if !cmReadDirs[d] || nyi[r.file] {
+			continue
+		}
+		if per[d] == nil {
+			per[d] = &tally{}
+		}
+		key := fmt.Sprintf("%s:%d", r.file, r.line)
+		switch r.verdict {
+		case cmUnsupported:
+			m, ok := tri[key]
+			switch {
+			case strings.HasPrefix(r.reason, "reader: ") && strings.HasSuffix(r.reason, " not read yet"):
+				t.Errorf("%s %s: %s, in a read directory: reading it is the slice's work, not a row", key, r.head, r.reason)
+			case !ok || (m.class != "declined" && m.class != "refused"):
+				t.Errorf("%s %s: an unmapped decline in read directory %s: %s. Map it `declined` to the filed "+
+					"defect that would answer it, or `refused` to the ruling that keeps it, in %s",
+					key, r.head, d, r.reason, cmTriagePath)
+			case m.head != r.head:
+				t.Errorf("%s: %s maps it as %s, but the command there is %s", key, cmTriagePath, m.head, r.head)
+			case strings.HasPrefix(r.reason, "reader: ") && m.class != "refused":
+				t.Errorf("%s: %s maps a reader decline %s; a reader decline is mapped `refused` or not at all",
+					key, cmTriagePath, m.class)
+			case m.class == "declined":
+				per[d].declined++
+			default:
+				per[d].refused++
+			}
+		case cmBlocked:
+			root, ok := cmBlockRoot(byKey, r)
+			_, mapped := tri[root]
+			switch {
+			case !ok:
+				t.Errorf("%s %s: blocked by a command the lane cannot find (%s)", key, r.head, r.reason)
+			case !mapped:
+				t.Errorf("%s %s: blocked by %s, which has no row in %s", key, r.head, root, cmTriagePath)
+			default:
+				per[d].blocked++
+			}
+		default:
+		}
+	}
+	var ds []string
+	for d := range per {
+		ds = append(ds, d)
+	}
+	sort.Strings(ds)
+	for _, d := range ds {
+		t.Logf("read directory %s: %d declined, %d refused, and %d blocked by a mapped command",
+			d, per[d].declined, per[d].refused, per[d].blocked)
+	}
+}
+
+// cmBlockRoot follows a blocked row's `line N` attributions to the first command that is not blocked, and
+// returns its key. A chain is within one file, and each link points at an earlier line, so it ends.
+func cmBlockRoot(byKey map[string]cmRow, r cmRow) (string, bool) {
+	for r.verdict == cmBlocked {
+		rest, ok := strings.CutPrefix(r.reason, "line ")
+		if !ok {
+			return "", false
+		}
+		num, _, _ := strings.Cut(rest, ":")
+		n, err := strconv.Atoi(num)
+		if err != nil || n >= r.line {
+			return "", false
+		}
+		next, ok := byKey[fmt.Sprintf("%s:%d", r.file, n)]
+		if !ok {
+			return "", false
+		}
+		r = next
+	}
+	return fmt.Sprintf("%s:%d", r.file, r.line), true
 }
 
 // componentSuiteFiles reads the pin's population.

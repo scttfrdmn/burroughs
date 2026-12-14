@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
+	"github.com/scttfrdmn/burroughs/internal/interp"
 )
 
 // Witnesses for lowering a `string` argument through the guest's own `cabi_realloc` (#902, ADR 0098).
@@ -261,8 +262,9 @@ func TestALoweredPayloadPastTheStringCapIsRefusedBeforeTheRealloc(t *testing.T) 
 	}
 }
 
-// TestAMisalignedReallocResultIsRefused covers definitions.py:LiftLowerContext.reallocate:"trap_if(ptr != align_to(ptr, alignment))"'s trap with a pointer the ABI can
-// actually produce.
+// TestAMisalignedReallocResultTraps covers definitions.py:LiftLowerContext.reallocate:"trap_if(ptr != align_to(ptr, alignment))"'s trap with a pointer the ABI can
+// actually produce. Until #1660 it was TestAMisalignedReallocResultIsRefused and asserted `ErrUnsupportedForm`,
+// so it held the engine to declining by name what the reference traps.
 //
 // # Why the fixture grew a third realloc
 //
@@ -274,7 +276,7 @@ func TestALoweredPayloadPastTheStringCapIsRefusedBeforeTheRealloc(t *testing.T) 
 // So `realloc-misaligned` returns page start **+ 2**, and `echo-misaligned` is a lift naming it. The
 // alignment-4 demand stands in for a `list<u32>` argument until the list lowering lands; the pointer is
 // the guest's own.
-func TestAMisalignedReallocResultIsRefused(t *testing.T) {
+func TestAMisalignedReallocResultTraps(t *testing.T) {
 	in := loadStringArgFixture(t)
 	aligned := in.export.exports["echo"]
 	misaligned := in.export.exports["echo-misaligned"]
@@ -307,12 +309,18 @@ func TestAMisalignedReallocResultIsRefused(t *testing.T) {
 		t.Fatal("a pointer at page+2 was accepted for an alignment-4 payload; that is a list<u32>'s " +
 			"alignment and the model traps on it (definitions.py:LiftLowerContext.reallocate)")
 	}
-	if !errors.Is(err, ErrUnsupportedForm) {
-		t.Errorf("the refusal is not ErrUnsupportedForm: %v", err)
+	// **A trap, and not a decline** (#1660): the reference's answer is the trap, so the error must carry one and
+	// no engine sentinel beside it, or the call reads as a feature the engine lacks.
+	var tr *interp.Trap
+	if !errors.As(err, &tr) {
+		t.Errorf("the misaligned pointer is not a trap: %v", err)
+	}
+	if errors.Is(err, ErrUnsupportedForm) {
+		t.Errorf("the misalignment trap carries ErrUnsupportedForm, so it reads as a decline: %v", err)
 	}
 	for _, want := range []string{"aligned", "\"xs\""} {
 		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the refusal %q does not mention %q", err, want)
+			t.Errorf("the trap %q does not mention %q", err, want)
 		}
 	}
 }
@@ -432,17 +440,25 @@ func TestAParameterTypeIsComparedStructurallyNotByKind(t *testing.T) {
 	}
 }
 
-// TestAListArgumentThroughAMisalignedReallocIsRefused is the misalignment trap firing through a **real
-// parameter**, which is what the hand-built `pendingLower` in `TestAMisalignedReallocResultIsRefused`
-// stood in for until the list argument path existed.
+// TestAListArgumentThroughAMisalignedReallocTraps is the misalignment trap firing through a **real
+// parameter**, which is what the hand-built `pendingLower` in `TestAMisalignedReallocResultTraps`
+// stood in for until the list argument path existed. Until #1660 it was
+// TestAListArgumentThroughAMisalignedReallocIsRefused, and the engine declined by name rather than trapped.
 //
 // `sum-list-misaligned` has the same signature as `sum-list` and names the realloc returning page+2. A
 // `list<u32>` demands alignment 4; page+2 is a multiple of 2 and not of 4.
-func TestAListArgumentThroughAMisalignedReallocIsRefused(t *testing.T) {
+func TestAListArgumentThroughAMisalignedReallocTraps(t *testing.T) {
 	in := loadStringArgFixture(t)
 	lst, err := canon.List(canon.Type{Kind: canon.KindU32}, canon.U32(1), canon.U32(2))
 	if err != nil {
 		t.Fatalf("building the list value: %v", err)
+	}
+
+	// **The control arm comes first**: the same list through the page-aligned realloc works, so the trap below
+	// is about the pointer and not about lists. It must run first, because a trap ends the instance, and the
+	// reference refuses every later call into it.
+	if _, werr := in.CallValues("sum-list", lst); werr != nil {
+		t.Fatalf("the list through the aligned realloc was refused: %v", werr)
 	}
 
 	_, err = in.CallValues("sum-list-misaligned", lst)
@@ -450,13 +466,12 @@ func TestAListArgumentThroughAMisalignedReallocIsRefused(t *testing.T) {
 		t.Fatal("a list<u32> was lowered through a realloc returning page+2; its elements require " +
 			"alignment 4 and the model traps on a misaligned pointer (definitions.py:LiftLowerContext.reallocate)")
 	}
-	if !strings.Contains(err.Error(), "aligned") {
-		t.Errorf("the refusal %q does not name the alignment", err)
+	var tr *interp.Trap
+	if !errors.As(err, &tr) || errors.Is(err, ErrUnsupportedForm) {
+		t.Errorf("the misaligned pointer is not a trap free of ErrUnsupportedForm (#1660): %v", err)
 	}
-	// And the same list through the page-aligned realloc works, so the refusal is about the pointer and
-	// not about lists.
-	if _, werr := in.CallValues("sum-list", lst); werr != nil {
-		t.Fatalf("the same list through the aligned realloc was refused: %v", werr)
+	if !strings.Contains(err.Error(), "aligned") {
+		t.Errorf("the trap %q does not name the alignment", err)
 	}
 }
 

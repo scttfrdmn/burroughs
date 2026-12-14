@@ -238,6 +238,70 @@ cut only on Scott's separate word.
     deferred word patched as an `i32`. And `TestCodecMatchesReferenceModel`, where nine variant and result cases fail
     with the framing's padding dropped.
 
+- **The component-model lane maps every decline in the directories it has read, and `test/values/` is read and
+  mapped** ([ADR 0175](docs/decisions/0175-a-read-directory-of-the-component-model-lane-maps-every-declined-command-to-a-filed-defect-or-to-the-ruling-that-keeps-it-refused-and-a-blocked-command-through-the-command-that-blocks-it.md),
+  C3's mapping slice, [#1605](https://github.com/scttfrdmn/burroughs/issues/1605)). Until now the triage map held
+  fails only, and `unsupported` and `blocked` were held by their counts.
+  - **The map gains two classes.**
+    - `declined` cites the filed defect whose repair would answer the command.
+    - `refused` cites the ruling that keeps it refused, an issue or an ADR.
+  - **The rules in a read directory (`cmReadDirs`, now `values`):**
+    - every decline outside `nyi.txt`'s files has a row, and a row whose command no longer declines is stale;
+    - a blocked command's chain of blockers must end at a command with a row;
+    - a reader decline may be `refused` only, and never one that is *"not read yet"*;
+    - outside a read directory, such a row fails the lane.
+  - **values/'s 12 declines are mapped:**
+    - 8 to string transcoding ([#1663](https://github.com/scttfrdmn/burroughs/issues/1663)) and 2 to the spilled
+      parameter list ([#1664](https://github.com/scttfrdmn/burroughs/issues/1664)), both filed by this slice;
+    - 1 to CM 0.3.1's `map` (#1370's ruling 2), and 1 to the stackful async lift (ADR 0086).
+
+    Its 21 blocked commands end at them, and its other non-passes are in the two files `nyi.txt` names. No count
+    moves. ADR 0172 gains a note.
+  - **Neuter runs:**
+    - drop a row, and the lane fails on that decline and on what it blocks;
+    - map a passing command, and it fails as stale;
+    - add `linking` to the read directories, and it fails on each of that directory's 61 declines.
+- **`test/resources/` is read and mapped** (C4, [#1606](https://github.com/scttfrdmn/burroughs/issues/1606), under
+  ADR 0175).
+  - **Its 13 declines map to two defects:**
+    - 12 to guest-defined resources ([#1251](https://github.com/scttfrdmn/burroughs/issues/1251));
+    - 1, `handle-table:213`, to a borrow crossing between components, which needs a borrow scope the engine does
+      not model ([#1666](https://github.com/scttfrdmn/burroughs/issues/1666), filed by this slice).
+  - It has no fail and no blocked command. The reader asks every command in it.
+  - wasmtime 49.0.3 passes all three files at its defaults, so none of the 13 is a refusal.
+- **`test/linking/` is read and mapped** (C5, [#1607](https://github.com/scttfrdmn/burroughs/issues/1607), under
+  ADR 0175).
+  - **57 of its 61 declines are three defects:**
+    - 41 are guest-defined resources (#1251): a cross-component `own` of a guest resource, a `canon resource.new`
+      through the stub host, and the calls locked by the trap before them;
+    - 10 are an instance of an imported or aliased core module or component, which the linker does not resolve
+      ([#1668](https://github.com/scttfrdmn/burroughs/issues/1668));
+    - 6 are a nested component type or an instance type's `core:type`, which the type reader does not model
+      ([#1667](https://github.com/scttfrdmn/burroughs/issues/1667)).
+  - **4 are `refused`:** `tags.wast`'s core modules use exception handling, whose gate is off by its recorded
+    default (ADR 0008). wasmtime 49.0.3 enables exception handling by default and passes the file, so this is the
+    one place where its defaults and Burroughs' differ. The gate moves only on Scott's stamp.
+  - Its 65 blocked commands end at mapped ones. Its one fail stays mapped to #1634.
+- **`test/binary/` is read and mapped** (C7, [#1609](https://github.com/scttfrdmn/burroughs/issues/1609), under
+  ADR 0175).
+  - **11 of its 22 declines are `declined`, to four defects:**
+    - 5 to nested component types (#1667);
+    - 4 to binaries the suite rejects as malformed or invalid, where the engine declines by name
+      ([#1670](https://github.com/scttfrdmn/burroughs/issues/1670), filed by this slice);
+    - 1 to an inline export of a type ([#1669](https://github.com/scttfrdmn/burroughs/issues/1669), filed by this
+      slice);
+    - 1 to `backpressure.inc` ([#1665](https://github.com/scttfrdmn/burroughs/issues/1665)).
+  - **11 are `refused`:**
+    - 5 are CM 0.3.1's 🏷️ name attributes and 🗺️ `map` (#1370's ruling 2);
+    - 5 are the shared-everything-threads cancellable form (ADR 0100);
+    - 1 is a 🔧 fixed-length list, which the pinned reference does not define (ADR 0102).
+  - **The pin and the suite disagree on the five thread rows.** At fcdecfa3, the byte after `thread.suspend` and its
+    siblings is a reserved zero, and 0x01 is malformed. At the reference pin, 2e7895c, it is the cancellable flag,
+    which ADR 0100 refuses by name. The rows are mapped to the pin's refusal, and the drift is the next pin move's to
+    read.
+  - wasmtime 49.0.3 passes the file through line 1178 with every component-model feature on, and fails only on a
+    message at 1178. At its defaults, it stops at the fixed-length list.
+
 ### Fixed
 
 - **The fork's poll witness no longer hangs under load: p3poll is rebuilt, its phase 5 unable to wait on its own
@@ -403,6 +467,27 @@ cut only on Scott's separate word.
   - **Witnesses.** `TestCIWatchTakesEachJobClassFromItsOwnRun` gains `a_stale_body_check_is_not_green` and
     `the_watch_waits_for_the_edits_run`, and `TestPrmergeRefusesUnlessCIItselfIsGreen` gains
     `a_stale_verdict_is_refused_as_not_failing`. Each fails under its neuter.
+- **A lowered argument's realloc result traps where the reference traps, rather than being declined by name**
+  ([#1660](https://github.com/scttfrdmn/burroughs/issues/1660), found by C3's reading of `values/`, #1605).
+  - **What went wrong.** `def:LiftLowerContext.reallocate` traps on a misaligned pointer, then on one past the end
+    of memory, and it reads the pointer as unsigned. `compFunc.guestAlloc` answered a misaligned or negative pointer
+    with `ErrUnsupportedForm`, made no bounds check at all, and wrapped a realloc's own trap in `ErrUnsupportedForm`.
+    `lowerPending` wrapped every codec error the same way. So a call the reference traps read as a feature the engine
+    lacks. That was the direct host call and the callee's side of a sync cross-component call.
+  - **The fix.** `guestAlloc` traps on both conditions, in the reference's order, for a zero-byte request too. A
+    realloc's trap and a codec's trap pass through as themselves.
+  - **The board.** `values/realloc.wast`'s five `assert_trap` rows move from `unsupported` to `pass`. The lane's floor
+    moves to 788 and its unsupported ceiling to 394.
+  - **Neuter runs:**
+    - wrap a trap as before, and all five read `unsupported`;
+    - drop the alignment check, and `values/realloc:94` fails;
+    - drop the bounds check, and `:67` and `:111` fail, each an empty list.
+  - `TestAMisalignedReallocResultTraps` and `TestAListArgumentThroughAMisalignedReallocTraps` were
+    `…IsRefused` and asserted the decline. The second now calls its control arm first, because a trap ends the
+    instance.
+  - **Filed beside it:** the caller's side, `guestHeap.Realloc`, checks neither condition
+    ([#1662](https://github.com/scttfrdmn/burroughs/issues/1662)). `guestAlloc` still declines a 0 for a non-empty
+    request, which the reference admits ([#1661](https://github.com/scttfrdmn/burroughs/issues/1661)).
 
 ## [0.20.0] - 2026-12-11
 *Implements contract v0.1.*

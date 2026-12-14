@@ -1,11 +1,17 @@
-# The component-model suite's triage map (ADR 0172), read by TestComponentModelSuite.
+# The component-model suite's triage map (ADRs 0172 and 0175), read by TestComponentModelSuite.
 #
 # One row per command of component-model test/ (at scripts/fetch-cm-tests.sh's pin) that does not
 # pass, outside nyi.txt's files, whose non-passes the board counts as upstream's own exclusion.
-# Columns, tab-separated: file:line, the command's head, the class, the defect it is mapped to.
-#   fail   the command fails on every run; a row whose command does not fail is stale, and fails the lane
-#   flaky  the command may pass; its defect is the nondeterminism
-# A fail with no row fails the lane. A repair deletes its rows in the PR that makes them pass.
+# Columns, tab-separated: file:line, the command's head, the class, and the citation it is mapped to.
+#   fail      the command fails on every run; a row whose command does not fail is stale, and fails the lane
+#   flaky     the command may pass; its defect is the nondeterminism
+#   declined  an unsupported command of a read directory (cmReadDirs); the citation is the filed defect
+#             whose repair would answer it
+#   refused   an unsupported command of a read directory; the citation is the ruling that keeps it refused,
+#             an issue or `ADR NNNN`. A reader decline is mapped refused or not at all
+# A fail with no row fails the lane, and so does an unsupported command of a read directory with no row.
+# A blocked command of a read directory needs no row: its chain of blockers must end at one that has.
+# A repair deletes its rows in the PR that makes them pass.
 async/cancel-subtask:205	assert_return	fail	#1637
 async/cancel-targeted-resume:97	assert_return	fail	#1637
 async/cross-abi-calls:485	assert_return	fail	#1637
@@ -40,26 +46,122 @@ async/zero-length:615	assert_trap	fail	#1637
 async/zero-length:617	assert_trap	fail	#1637
 binary/binary:44	assert_malformed	fail	#1635
 binary/binary:52	assert_malformed	fail	#1635
+binary/binary:404	component	declined	#1669
 binary/binary:442	assert_malformed	fail	#1635
 binary/binary:451	assert_malformed	fail	#1635
+binary/binary:461	assert_malformed	declined	#1670
+binary/binary:473	assert_malformed	declined	#1670
 binary/binary:483	assert_invalid	fail	#1635
 binary/binary:495	assert_invalid	fail	#1635
 binary/binary:507	assert_invalid	fail	#1635
+binary/binary:520	assert_invalid	declined	#1670
+binary/binary:596	assert_malformed	declined	#1670
 binary/binary:624	assert_malformed	fail	#1635
 binary/binary:646	assert_invalid	fail	#1635
 binary/binary:673	assert_invalid	fail	#1635
 binary/binary:724	assert_invalid	fail	#1635
 binary/binary:733	assert_invalid	fail	#1635
 binary/binary:743	assert_invalid	fail	#1635
+binary/binary:827	component	declined	#1667
+binary/binary:841	component	declined	#1667
+binary/binary:855	assert_malformed	declined	#1667
+binary/binary:877	assert_invalid	declined	#1667
 binary/binary:915	assert_malformed	fail	#1635
 binary/binary:925	assert_malformed	fail	#1635
 binary/binary:935	assert_malformed	fail	#1635
 binary/binary:956	assert_malformed	fail	#1635
 binary/binary:966	assert_malformed	fail	#1635
+binary/binary:978	component	refused	ADR 0102
+binary/binary:985	component	refused	#1370
+binary/binary:994	component	declined	#1665
+binary/binary:1241	assert_malformed	refused	ADR 0100
+binary/binary:1259	assert_malformed	refused	ADR 0100
+binary/binary:1268	assert_malformed	refused	ADR 0100
+binary/binary:1277	assert_malformed	refused	ADR 0100
+binary/binary:1286	assert_malformed	refused	ADR 0100
+binary/binary:1298	component definition	refused	#1370
+binary/binary:1317	component definition	refused	#1370
+binary/binary:1373	component	declined	#1667
+binary/binary:1398	assert_malformed	refused	#1370
 binary/binary:1456	assert_malformed	fail	#1635
 binary/binary:1468	assert_invalid	fail	#1635
 binary/binary:1482	assert_invalid	fail	#1635
+binary/binary:1496	assert_malformed	refused	#1370
+linking/link-time-virtualization:2	component	declined	#1668
+linking/shared-everything-dynamic-linking:4	component	declined	#1668
+linking/tags:7	component	refused	ADR 0008
+linking/tags:36	component	refused	ADR 0008
+linking/tags:64	component	refused	ADR 0008
+linking/tags:93	component	refused	ADR 0008
 linking/tags:137	assert_invalid	fail	#1634
+linking/unit:588	component	declined	#1667
+linking/unit:725	assert_return	declined	#1251
+linking/unit:726	assert_return	declined	#1251
+linking/unit:727	assert_return	declined	#1251
+linking/unit:728	assert_return	declined	#1251
+linking/unit:729	assert_return	declined	#1251
+linking/unit:730	assert_return	declined	#1251
+linking/unit:788	assert_return	declined	#1251
+linking/unit:789	assert_return	declined	#1251
+linking/unit:790	assert_return	declined	#1251
+linking/unit:791	assert_return	declined	#1251
+linking/unit:792	assert_return	declined	#1251
+linking/unit:793	assert_return	declined	#1251
+linking/unit:864	assert_return	declined	#1251
+linking/unit:865	assert_return	declined	#1251
+linking/unit:866	assert_return	declined	#1251
+linking/unit:867	assert_return	declined	#1251
+linking/unit:931	assert_return	declined	#1251
+linking/unit:932	assert_return	declined	#1251
+linking/unit:933	assert_return	declined	#1251
+linking/unit:934	assert_return	declined	#1251
+linking/unit:995	assert_return	declined	#1251
+linking/unit:996	assert_return	declined	#1251
+linking/unit:997	assert_return	declined	#1251
+linking/unit:998	assert_return	declined	#1251
+linking/unit:1019	assert_return	declined	#1251
+linking/unit:1020	assert_return	declined	#1251
+linking/unit:1021	assert_return	declined	#1251
+linking/unit:1022	assert_return	declined	#1251
+linking/unit:1023	assert_return	declined	#1251
+linking/unit:1094	assert_return	declined	#1251
+linking/unit:1095	assert_return	declined	#1251
+linking/unit:1096	assert_return	declined	#1251
+linking/unit:1097	assert_return	declined	#1251
+linking/unit:1161	assert_return	declined	#1251
+linking/unit:1162	assert_return	declined	#1251
+linking/unit:1163	assert_return	declined	#1251
+linking/unit:1164	assert_return	declined	#1251
+linking/unit:1165	assert_return	declined	#1251
+linking/unit:1166	assert_return	declined	#1251
+linking/unit:1167	assert_return	declined	#1251
+linking/unit:1168	assert_return	declined	#1251
+linking/unit:1173	component	declined	#1668
+linking/unit:1192	component	declined	#1667
+linking/unit:1230	component	declined	#1668
+linking/unit:1267	component	declined	#1667
+linking/unit:1318	component	declined	#1668
+linking/unit:1362	component	declined	#1667
+linking/unit:1418	component	declined	#1668
+linking/unit:1468	component	declined	#1668
+linking/unit:1535	component	declined	#1668
+linking/unit:1595	component	declined	#1667
+linking/unit:1733	component	declined	#1668
+linking/unit:2050	component	declined	#1668
+linking/unit:2076	component	declined	#1667
+resources/borrows:159	assert_return	declined	#1251
+resources/borrows:162	assert_trap	declined	#1251
+resources/handle-table:49	assert_return	declined	#1251
+resources/handle-table:106	assert_return	declined	#1251
+resources/handle-table:203	assert_trap	declined	#1251
+resources/handle-table:205	assert_trap	declined	#1251
+resources/handle-table:211	assert_trap	declined	#1251
+resources/handle-table:213	assert_trap	declined	#1666
+resources/handle-table:260	assert_return	declined	#1251
+resources/handle-table:261	assert_trap	declined	#1251
+resources/handle-table:322	assert_trap	declined	#1251
+resources/handle-table:324	assert_trap	declined	#1251
+resources/multiple-resources:170	assert_return	declined	#1251
 validation/abi:4	assert_invalid	fail	#1634
 validation/abi:38	assert_invalid	fail	#1634
 validation/abi:48	assert_invalid	fail	#1634
@@ -285,3 +387,15 @@ validation/resources:796	assert_invalid	fail	#1634
 validation/resources:803	assert_invalid	fail	#1634
 validation/version-suffix:61	assert_invalid	fail	#1634
 validation/version-suffix:64	assert_invalid	fail	#1634
+values/alignment:82	assert_trap	declined	#1664
+values/alignment:111	assert_trap	declined	#1664
+values/alignment:138	component instance	declined	#1663
+values/alignment:170	component instance	declined	#1663
+values/alignment:172	component instance	declined	#1663
+values/concat:463	component	refused	#1370
+values/transcode:7	component	declined	#1663
+values/transcode:117	component	declined	#1663
+values/transcode:205	component	declined	#1663
+values/transcode:323	component	declined	#1663
+values/transcode:437	component	declined	#1663
+values/variants:83	component	refused	ADR 0086
