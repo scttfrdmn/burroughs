@@ -290,8 +290,8 @@ func (r *reader) funcType() (*FuncType, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkLabels(roleParam, paramLabels(params)); err != nil {
-		return nil, err
+	if lerr := checkLabels(roleParam, paramLabels(params)); lerr != nil {
+		return nil, lerr
 	}
 	res, err := r.resultList()
 	if err != nil {

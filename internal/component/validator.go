@@ -45,11 +45,11 @@ func kebab(s string, acronyms bool) bool {
 		if frag == "" {
 			return false
 		}
-		if i == 0 && !('a' <= frag[0] && frag[0] <= 'z' || acronyms && 'A' <= frag[0] && frag[0] <= 'Z') {
+		if first := frag[0]; i == 0 && (first < 'a' || first > 'z') && (!acronyms || first < 'A' || first > 'Z') {
 			return false
 		}
 		var lower, upper bool
-		for j := 0; j < len(frag); j++ {
+		for j := range len(frag) {
 			switch ch := frag[j]; {
 			case 'a' <= ch && ch <= 'z':
 				lower = true
@@ -272,7 +272,7 @@ func firstRune(s string) string {
 // canonical form is the first step alone.
 func strongName(name string) string {
 	s := strings.ToLower(strings.ReplaceAll(name, "-", ""))
-	var kept string
+	var kept strings.Builder
 	annotated := false
 	for strings.HasPrefix(s, "[") {
 		end := strings.IndexByte(s, ']')
@@ -280,7 +280,7 @@ func strongName(name string) string {
 			break
 		}
 		if a := s[:end+1]; a == "[constructor]" || a == "[set]" {
-			kept += a
+			kept.WriteString(a)
 		}
 		annotated = true
 		s = s[end+1:]
@@ -288,7 +288,7 @@ func strongName(name string) string {
 	if res, fn, ok := strings.Cut(s, "."); annotated && ok && res == fn {
 		return res
 	}
-	return kept + s
+	return kept.String() + s
 }
 
 // nameScope is one scope's names by canonical form, for the strong-uniqueness rule (Binary.md: *"The `externname`s
@@ -492,6 +492,8 @@ func (c *Component) checkAnnotatedNames() error {
 			if e.Kind == SortType {
 				exports.register(c, e.Index, e.Name)
 			}
+		default:
+			// No other section adds a name to either namespace.
 		}
 	}
 	return nil
@@ -543,6 +545,8 @@ func (c *Component) exportFuncType(e Export) (*FuncType, bool) {
 		if d.Item < len(c.Canons) && c.Canons[d.Item].Kind == CanonLift {
 			return c.localFuncType(c.Canons[d.Item].TypeIdx)
 		}
+	default:
+		// An alias of an instance's function: its type's references are in that instance type's scope.
 	}
 	return nil, false
 }
@@ -564,7 +568,7 @@ func (c *Component) derefVal(vt ValType) (ValType, bool) {
 // checkAnnotation applies the annotation rules to one import or export. isFunc is whether it is a function, and ft
 // its type when ok.
 func (c *Component) checkAnnotation(what, name string, isFunc bool, ft *FuncType, ok bool, ns resourceNames) error {
-	ann, res := "", ""
+	var ann, res string
 	switch {
 	case strings.HasPrefix(name, "[constructor]"):
 		ann, res = "constructor", strings.TrimPrefix(name, "[constructor]")
