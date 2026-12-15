@@ -557,7 +557,13 @@ func (w *walker) coreInstanceStep(ci CoreInstance) error {
 	// NEUTER, run: keep the first instance made for m on the loaded form and hand it to the next walk, and
 	// TestInstancesOfOneLoadedFormShareItAndOwnTheirState and TestAComponentsInstancesShareItsLoadedFormAndNotItsState
 	// read one instance's write in another.
+	if w.async != nil {
+		w.async.starting.Store(true)
+	}
 	in, trap, err := interp.InstantiateLinked(m, w.resolverFor(m, ci.Args))
+	if w.async != nil {
+		w.async.starting.Store(false)
+	}
 	if derr := w.doorErr; derr != nil && err != nil {
 		w.doorErr, w.pendingDoors = nil, nil
 		return derr // the resolver declined the spawn door's import, and this is why (#1337)
@@ -571,6 +577,18 @@ func (w *walker) coreInstanceStep(ci CoreInstance) error {
 		return fmt.Errorf("component: instantiate core module %d trapped: %w", ci.ModuleIdx, trap)
 	}
 	w.toClose = append(w.toClose, in)
+	// **A failure instantiation recorded rather than trapped fails it too.** `interp` puts one on `Deferred`,
+	// and this read neither it nor anything else: a lowered import's refusal in a start function
+	// (ErrUnsupportedForm, for a sync lower of an async lift) left the component instantiated, with nothing
+	// reporting that its start never ran (dont-block-start.wast:24, where wasmtime 49.0.3 traps). Appended to
+	// toClose first, so the walk's close on this error closes it.
+	//
+	// NEUTER, run: drop this check, and dont-block-start:24 fails "instantiation succeeded" and
+	// TestAStartFunctionsRefusalFailsInstantiation instantiates.
+	if derr := in.Deferred(); derr != nil {
+		w.pendingDoors = nil
+		return fmt.Errorf("component: instantiate core module %d did not complete: %w", ci.ModuleIdx, derr)
+	}
 	w.coreInstances = append(w.coreInstances, realInst{in: in})
 	// The spawn door's importer must export its `mstart` (#1337, ADR 0131), refused here, at link.
 	return w.adoptSpawnDoors(in, len(w.coreInstances)-1)

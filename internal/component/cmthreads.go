@@ -511,13 +511,43 @@ const errSyncTail = "cannot block a synchronous task before returning: it waits 
 // NEUTER: drop the `!t.asyncTyped` test, and TestP3SleepMatchesWasmtime traps "cannot block a synchronous
 // task before returning", and TestAnAsyncTypedSyncWaitOnAHostEventBlocks traps in both gate states.
 func (tt *threadTable) syncTail(h *asyncHandles) []*cmThread {
+	syncWaiters, candidate := tt.judge(h, nil)
+	if len(syncWaiters) == 0 || candidate {
+		return nil
+	}
+	trap := &interp.Trap{Reason: errSyncTail}
+	tt.mu.Lock()
+	var aborted []*cmThread
+	var closes []chan struct{}
+	for _, t := range syncWaiters {
+		if t.state != threadWaiting {
+			continue
+		}
+		t.state = threadKilled
+		t.abortErr = trap
+		aborted = append(aborted, t)
+		closes = append(closes, t.waitAbort)
+	}
+	tt.mu.Unlock()
+	for _, ch := range closes {
+		close(ch)
+	}
+	return aborted
+}
+
+// judge is the sync tail's candidate test, shared by syncTail and a wait made outside any task (startWaitTrap). It
+// returns the judged sync waiters of the table and whether any candidate exists. own is the ready_func of a waiter
+// that is in no Thread, or nil; with own nil and no judged waiter, nothing is judged and no candidate is read.
+func (tt *threadTable) judge(h *asyncHandles, own func() bool) (syncWaiters []*cmThread, candidate bool) {
 	tt.mu.Lock()
 	if len(tt.ready) > 0 {
 		tt.mu.Unlock()
-		return nil
+		return nil, true
 	}
-	var syncWaiters []*cmThread
 	var readies []func() bool
+	if own != nil {
+		readies = append(readies, own)
+	}
 	// **A spawned agent that is not waiting is a candidate** (#1336, ADR 0130's §5, row 5). It is executing, or
 	// about to (an ADR 0101 instance's agent waiting for the slot), so it can make a waiter's event ready, which is
 	// what a candidate is. The reference has one runner and no such thread; this was the one-runner test. A waiting
@@ -541,11 +571,11 @@ func (tt *threadTable) syncTail(h *asyncHandles) []*cmThread {
 		}
 	}
 	tt.mu.Unlock()
-	if len(syncWaiters) == 0 {
-		return nil
+	if own == nil && len(syncWaiters) == 0 {
+		return nil, false
 	}
 	h.mu.Lock()
-	candidate := h.liftsInFlight > 0 || agentRunning
+	candidate = h.liftsInFlight > 0 || agentRunning
 	for _, r := range readies {
 		if candidate {
 			break
@@ -553,27 +583,29 @@ func (tt *threadTable) syncTail(h *asyncHandles) []*cmThread {
 		candidate = r()
 	}
 	h.mu.Unlock()
-	if candidate {
+	return syncWaiters, candidate
+}
+
+// startWaitTrap is the sync tail for a judged wait a core start function makes, or nil if the wait may block.
+//
+// **A start function runs during instantiation, on its instance's host stack, with no Thread**, so a wait it makes
+// has no record, and the walk's `starting` flag says that it is a start function's. Every lift's entry carries a
+// Thread index (`invokeSync` and the async lift's loop use `InvokeCMThread`), a spawned agent has its own record,
+// and a realloc or `post-return` traps at may_leave before reaching a wait (mayLeaveGuard). **No record is not by
+// itself enough:** this package's tests invoke a core export directly, after instantiation, and the first draft,
+// keyed on the record alone, trapped three of their waits that a resolution was on its way to wake.
+//
+// **It is judged as a sync-typed task's wait.** The pin defines no core start function, and the suite's
+// dont-block-start.wast:3 asserts the trap, which wasmtime 49.0.3 gives with this message on an empty set. Before
+// this, the wait took `suspending`'s unjudged path and waited forever on a set nothing could wake.
+//
+// The candidates are the instance's, as for a sync waiter in the table (syncTail), plus the wait's own
+// ready_func, which is in no Thread.
+func (tt *threadTable) startWaitTrap(h *asyncHandles, ready func() bool) error {
+	if _, candidate := tt.judge(h, ready); candidate {
 		return nil
 	}
-	trap := &interp.Trap{Reason: errSyncTail}
-	tt.mu.Lock()
-	var aborted []*cmThread
-	var closes []chan struct{}
-	for _, t := range syncWaiters {
-		if t.state != threadWaiting {
-			continue
-		}
-		t.state = threadKilled
-		t.abortErr = trap
-		aborted = append(aborted, t)
-		closes = append(closes, t.waitAbort)
-	}
-	tt.mu.Unlock()
-	for _, ch := range closes {
-		close(ch)
-	}
-	return aborted
+	return &interp.Trap{Reason: errSyncTail}
 }
 
 // assertSlotHeld is the lost-wakeup argument as an instrument (ADR 0101's Option A, point 5): in a test

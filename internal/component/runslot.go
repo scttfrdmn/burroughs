@@ -356,6 +356,18 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		}
 		h.mu.Unlock()
 		if !held {
+			// A judged wait outside any task while the walk runs a core start function is the start function's, and
+			// the sync tail's too (startWaitTrap).
+			//
+			// NEUTER, run: drop this arm, and dont-block-start:3 hangs to the lane's bound and
+			// TestAStartFunctionsWaitOnAnEmptySetTraps misses its bound. Drop the `starting` test, and
+			// TestWaitableSetSynthRoundTrip and TestBMM1AsyncWakeIsAnAcquireEdgeOverTheAddressSpace trap "cannot block
+			// a synchronous task", their direct core Invoke's wait judged as a start function's.
+			if rec == nil && judged && tt != nil && h.starting.Load() {
+				if terr := tt.startWaitTrap(h, ready); terr != nil {
+					return terr
+				}
+			}
 			return fn(nil)
 		}
 		// **ADR 0101's Option A, point 4: the wait is a `block()`, so it is a handoff.** Where the instance
