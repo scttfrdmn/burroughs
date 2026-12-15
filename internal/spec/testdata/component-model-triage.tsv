@@ -162,19 +162,9 @@ async/zero-length:617	assert_trap	fail	#1637
 binary/binary:44	assert_malformed	fail	#1635
 binary/binary:52	assert_malformed	fail	#1635
 binary/binary:404	component	declined	#1669
-binary/binary:442	assert_malformed	fail	#1635
-binary/binary:451	assert_malformed	fail	#1635
-binary/binary:461	assert_malformed	declined	#1670
-binary/binary:473	assert_malformed	declined	#1670
-binary/binary:483	assert_invalid	fail	#1635
-binary/binary:495	assert_invalid	fail	#1635
 binary/binary:507	assert_invalid	fail	#1635
-binary/binary:520	assert_invalid	declined	#1670
 binary/binary:596	assert_malformed	declined	#1670
 binary/binary:624	assert_malformed	fail	#1635
-binary/binary:646	assert_invalid	fail	#1635
-binary/binary:673	assert_invalid	fail	#1635
-binary/binary:724	assert_invalid	fail	#1635
 binary/binary:733	assert_invalid	fail	#1635
 binary/binary:743	assert_invalid	fail	#1635
 binary/binary:827	component	declined	#1667
@@ -205,7 +195,6 @@ linking/tags:7	component	refused	ADR 0008
 linking/tags:36	component	refused	ADR 0008
 linking/tags:64	component	refused	ADR 0008
 linking/tags:93	component	refused	ADR 0008
-linking/tags:137	assert_invalid	fail	#1634
 linking/unit:588	component	declined	#1667
 linking/unit:725	assert_return	declined	#1251
 linking/unit:726	assert_return	declined	#1251
@@ -316,35 +305,11 @@ validation/attributes:202	component definition	refused	#1370
 validation/attributes:213	component definition	refused	#1370
 validation/attributes:226	assert_invalid	refused	#1370
 validation/attributes:235	assert_invalid	refused	#1370
-validation/core-modules:36	assert_invalid	fail	#1634
-validation/core-modules:43	assert_invalid	fail	#1634
-validation/core-modules:51	assert_invalid	fail	#1634
 validation/core-modules:62	assert_invalid	declined	#1667
 validation/core-modules:72	assert_invalid	declined	#1667
-validation/core-modules:102	assert_invalid	fail	#1634
-validation/core-modules:110	assert_invalid	fail	#1634
-validation/defined-types:85	assert_invalid	fail	#1634
-validation/defined-types:88	assert_invalid	fail	#1634
-validation/defined-types:121	assert_invalid	fail	#1634
-validation/defined-types:126	assert_invalid	fail	#1634
 validation/defined-types:131	assert_invalid	declined	#1667
-validation/defined-types:139	assert_invalid	fail	#1634
-validation/defined-types:142	assert_invalid	fail	#1634
-validation/defined-types:145	assert_invalid	fail	#1634
-validation/defined-types:148	assert_invalid	fail	#1634
-validation/defined-types:151	assert_invalid	fail	#1634
-validation/defined-types:154	assert_invalid	fail	#1634
-validation/defined-types:161	assert_invalid	fail	#1634
-validation/defined-types:164	assert_invalid	fail	#1634
-validation/defined-types:179	assert_invalid	fail	#1634
-validation/defined-types:184	assert_invalid	fail	#1634
 validation/defined-types:192	assert_invalid	declined	#1667
-validation/defined-types:198	assert_invalid	fail	#1634
-validation/defined-types:204	assert_invalid	fail	#1634
-validation/defined-types:214	assert_invalid	fail	#1634
 validation/defined-types:219	assert_invalid	declined	#1667
-validation/defined-types:225	assert_invalid	fail	#1634
-validation/defined-types:234	assert_invalid	fail	#1634
 validation/defined-types:239	assert_invalid	declined	#1667
 validation/defined-types:245	assert_invalid	declined	#1667
 validation/external-visibility:19	assert_invalid	fail	#1634
@@ -430,7 +395,6 @@ validation/instantiation:509	assert_invalid	fail	#1634
 validation/instantiation:529	assert_invalid	fail	#1634
 validation/instantiation:619	assert_invalid	declined	#1670
 validation/instantiation:631	assert_invalid	declined	#1670
-validation/instantiation:637	assert_invalid	declined	#1670
 validation/instantiation:644	assert_invalid	declined	#1667
 validation/instantiation:653	assert_invalid	fail	#1634
 validation/instantiation:659	assert_invalid	fail	#1634
@@ -468,17 +432,6 @@ validation/outer-alias:171	assert_invalid	declined	#1667
 validation/outer-alias:180	assert_invalid	declined	#1667
 validation/outer-alias:187	assert_invalid	declined	#1667
 validation/outer-alias:194	assert_invalid	declined	#1667
-validation/outer-alias:203	assert_invalid	fail	#1634
-validation/outer-alias:210	assert_invalid	fail	#1634
-validation/outer-alias:217	assert_invalid	fail	#1634
-validation/outer-alias:224	assert_invalid	fail	#1634
-validation/outer-alias:228	assert_invalid	fail	#1634
-validation/outer-alias:237	assert_invalid	fail	#1634
-validation/outer-alias:241	assert_invalid	fail	#1634
-validation/outer-alias:245	assert_invalid	fail	#1634
-validation/outer-alias:249	assert_invalid	fail	#1634
-validation/outer-alias:253	assert_invalid	fail	#1634
-validation/outer-alias:257	assert_invalid	fail	#1634
 validation/resources:6	assert_invalid	fail	#1634
 validation/resources:28	assert_invalid	fail	#1634
 validation/resources:72	assert_invalid	fail	#1634
@@ -509,8 +462,6 @@ validation/resources:594	component	declined	#1667
 validation/resources:651	assert_invalid	fail	#1634
 validation/resources:659	assert_invalid	fail	#1634
 validation/resources:668	assert_invalid	fail	#1634
-validation/resources:677	assert_invalid	fail	#1634
-validation/resources:682	assert_invalid	fail	#1634
 validation/resources:687	assert_invalid	fail	#1634
 validation/resources:693	assert_invalid	fail	#1634
 validation/resources:701	assert_invalid	fail	#1634

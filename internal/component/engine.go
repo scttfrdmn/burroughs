@@ -10,10 +10,10 @@ type ref struct {
 	idx   uint32
 }
 
-// refsOf returns the index-space references a definition makes. Type references (canon lift's component
-// type, a resource built-in's resource type) are omitted: this slice does not model the type spaces, so
-// it neither counts them nor checks references into them (a later slice does). Outer aliases reference
-// an enclosing component's scope, not this stream, and are omitted for the same reason.
+// refsOf returns the index-space references a definition makes. A canon lift's function type is one since
+// ADR 0177's V2, and an import's type index is judged where it is read (checkExternDesc). A resource built-in's
+// resource type is still omitted. Outer aliases reference an enclosing component's scope, not this stream, and
+// are judged by the validator's pass (checkOuterAliases).
 func (c *Component) refsOf(d Def) []ref {
 	switch d.Section {
 	case SectionCoreInstance:
@@ -44,7 +44,8 @@ func (c *Component) refsOf(d Def) []ref {
 		cn := c.Canons[d.Item]
 		switch cn.Kind {
 		case CanonLift:
-			return []ref{{SpaceCoreFunc, cn.FuncIdx}} // + a type ref, not modeled here
+			// NEUTER, run: drop the type reference, and the lane's defined-types row 164 fails.
+			return []ref{{SpaceCoreFunc, cn.FuncIdx}, {SpaceType, cn.TypeIdx}}
 		case CanonLower:
 			return []ref{{SpaceFunc, cn.FuncIdx}}
 		default: // resource built-ins reference a type, not modeled here
@@ -93,9 +94,11 @@ func (c *Component) checkForwardRefs() error {
 	count := map[Space]uint32{}
 	for pos, d := range c.Defs {
 		for _, r := range c.refsOf(d) {
+			// An index no earlier definition gave is out of bounds, the reference's words for it. A plain error
+			// until ADR 0177's V2, when the rule moved onto the validator's sentinel (its choice 2).
 			if r.idx >= count[r.space] {
-				return fmt.Errorf("component: definition at stream position %d (%s) references %s index %d, defined at or after it — a forward reference",
-					pos, d.Section, spaceName(r.space), r.idx)
+				return invalidf("%s index out of bounds: definition at stream position %d (%s) references %s index %d, "+
+					"defined at or after it — a forward reference", spaceName(r.space), pos, d.Section, spaceName(r.space), r.idx)
 			}
 		}
 		count[d.Space]++
@@ -119,6 +122,10 @@ func spaceName(s Space) string {
 		return "instance"
 	case SpaceComponent:
 		return "component"
+	case SpaceType:
+		return "type"
+	case SpaceCoreType:
+		return "core type"
 	default:
 		return fmt.Sprintf("space(%d)", uint8(s))
 	}

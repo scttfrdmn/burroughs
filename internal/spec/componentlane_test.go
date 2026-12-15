@@ -619,8 +619,8 @@ func TestComponentModelSuite(t *testing.T) {
 // component-model lane's board at the suite's pin (ADR 0172), each exact and re-based in the PR that
 // moves it. The fail column has no bound: the triage map pins it row by row.
 const (
-	componentLanePassFloor          = 888
-	componentLaneUnsupportedCeiling = 392
+	componentLanePassFloor          = 937
+	componentLaneUnsupportedCeiling = 388
 	componentLaneBlockedCeiling     = 386
 )
 
