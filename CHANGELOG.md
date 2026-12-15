@@ -146,7 +146,7 @@ cut only on Scott's separate word.
     of the argument that supplied it, and an export ascribed `(sub resource)` takes a fresh one. A type argument or
     a handle in a supplied function matches only a resource of the same identity. Locality is judged by identity too,
     so this component's own resource, passed to a child with `with` and aliased back from its export, stays local.
-  - **The board.** The component-model lane moves from 977 to 1021 pass. 45 of its `fail` rows leave the map:
+  - **The board.** The component-model lane moves from 977 to 1022 pass. 45 of its `fail` rows leave the map:
     #1634's 38 in `resources.wast` and 6 in `outer-alias.wast`, and #1635's `binary.wast:733`. The WASI 0.3 lane is
     unchanged at 53 pass.
 - **A component whose imports or exports use a type with no externally visible name no longer loads**
@@ -170,7 +170,7 @@ cut only on Scott's separate word.
   - **Judged where the names are read** (ADR 0177 rule 6). A type reached through an outer alias of a scope this pass
     does not view, or resolved inline from an imported instance's type, is read for its kind only, and its parts
     count as named.
-  - **The board.** The component-model lane moves from 1021 to 1058 pass. #1634's 36 `fail` rows in
+  - **The board.** The component-model lane moves from 1022 to 1059 pass. #1634's 36 `fail` rows in
     `external-visibility.wast` leave the map, and so does its row 432, declined under #1669, which load now
     rejects. The WASI 0.3 lane is unchanged at 53 pass. One of the tree's own fixtures, `variantI64Slot`, exported a
     function with an anonymous variant parameter. It now exports the variant first.
