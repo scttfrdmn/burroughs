@@ -346,8 +346,12 @@ func (c ComponentConfig) Run(wasm []byte) (exitCode int, err error) {
 		// A core module the validator refuses or declines (#1162): the same two verdicts core `Instantiate`
 		// reports, classified the same way at all three component doors.
 		// A canon option the component model refuses, a mistyped `realloc` (#1134 class C) or a sync-typed function
-		// lifted `async` (#1314), is the same verdict.
-		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) {
+		// lifted `async` (#1314), is the same verdict. So is a component the validator rejects (ADR 0177 choice 3).
+		//
+		// NEUTER, run (2026-12-15, darwin/arm64): falsify the ErrComponentInvalid clause here and at the two LoadComponent
+		// doors, and TestEveryEntryPointClassifiesARefusalTheSameWay's validator row fails at all three on errors.Is.
+		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) ||
+			errors.Is(err, component.ErrComponentInvalid) {
 			return 0, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 		if errors.Is(err, component.ErrCoreModuleDeclined) {
@@ -508,8 +512,9 @@ func (c ComponentConfig) LoadComponent(wasm []byte) (*Component, error) {
 		if errors.Is(err, bin.ErrFeatureDisabled) {
 			return nil, fmt.Errorf("%w: %w", ErrGated, err)
 		}
-		// #1162's two verdicts, and #1134's canon option — see ComponentConfig.Run.
-		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) {
+		// #1162's two verdicts, #1134's canon option, and ADR 0177's validator — see ComponentConfig.Run.
+		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) ||
+			errors.Is(err, component.ErrComponentInvalid) {
 			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 		if errors.Is(err, component.ErrCoreModuleDeclined) {
@@ -693,8 +698,9 @@ func LoadComponent(wasm []byte) (*Component, error) {
 		if errors.Is(err, bin.ErrFeatureDisabled) {
 			return nil, fmt.Errorf("%w: %w", ErrGated, err)
 		}
-		// #1162's two verdicts, and #1134's canon option — see ComponentConfig.Run.
-		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) {
+		// #1162's two verdicts, #1134's canon option, and ADR 0177's validator — see ComponentConfig.Run.
+		if errors.Is(err, component.ErrCoreModuleInvalid) || errors.Is(err, component.ErrCanonOptionInvalid) ||
+			errors.Is(err, component.ErrComponentInvalid) {
 			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 		if errors.Is(err, component.ErrCoreModuleDeclined) {

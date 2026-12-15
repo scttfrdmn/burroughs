@@ -290,6 +290,9 @@ func (r *reader) funcType() (*FuncType, error) {
 	if err != nil {
 		return nil, err
 	}
+	if lerr := checkLabels(roleParam, paramLabels(params)); lerr != nil {
+		return nil, lerr
+	}
 	res, err := r.resultList()
 	if err != nil {
 		return nil, err
@@ -306,7 +309,8 @@ func (r *reader) instanceType() (*InstanceType, error) {
 		return nil, err
 	}
 	inst := &InstanceType{}
-	var local []TypeDef // the instance's nested type space
+	var local []TypeDef  // the instance's nested type space
+	names := nameScope{} // its export declarations' names, one scope (Binary.md's strong-uniqueness bullet)
 	for range n {
 		disc, err := r.byte()
 		if err != nil {
@@ -336,6 +340,9 @@ func (r *reader) instanceType() (*InstanceType, error) {
 			}
 			ie, isType, err := r.exportDecl(name, &local)
 			if err != nil {
+				return nil, err
+			}
+			if err := names.add("export", name); err != nil {
 				return nil, err
 			}
 			if isType {
@@ -1150,6 +1157,9 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		if err != nil {
 			return ValType{}, err
 		}
+		if err := checkLabels(roleField, paramLabels(fields)); err != nil {
+			return ValType{}, err
+		}
 		// **An empty record is refused, matching the reference validator.** Measured rather than
 		// assumed: a component declaring `(record)` encodes fine — `wasm-tools parse` accepts it — and
 		// `wasm-tools validate` refuses with *"record type must have at least one field (at offset
@@ -1161,10 +1171,11 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		// layout cannot carry a value, so refusing it at load is strictly better than accepting a type
 		// nothing can do anything with.
 		//
-		// **Refused at decode, which is where this engine can refuse it.** The component path has no
-		// separate validation pass and its decode errors surface without the malformed/invalid split
-		// the core-module boundary draws — so the honest thing is to name the rule in the message, which
-		// is what a reader needs whichever sentinel it eventually wears. Reported as the *rule* being
+		// **Refused at decode, which is where this engine can refuse it.** When this was written the component
+		// path had no validation pass and its decode errors surfaced without the malformed/invalid split the
+		// core-module boundary draws, so the honest thing was to name the rule in the message. ADR 0177 gave it
+		// both, and this rule moves onto ErrComponentInvalid in its family's slice (V2, #1692), as that
+		// record's choice 2 has it. Reported as the *rule* being
 		// broken rather than as a short read, because the bytes are well-formed; this is grave #301's
 		// distinction, applied in the direction that engine has to be careful about.
 		if len(fields) == 0 {
@@ -1192,10 +1203,19 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		return ValType{Kind: VTuple, Elems: elems}, nil
 	case 0x71: // variant
 		cases, err := r.variantCases()
-		return ValType{Kind: VVariant, Cases: cases}, err
+		if err != nil {
+			return ValType{}, err
+		}
+		if err := checkLabels(roleCase, caseLabels(cases)); err != nil {
+			return ValType{}, err
+		}
+		return ValType{Kind: VVariant, Cases: cases}, nil
 	case 0x6e: // flags
 		labels, err := r.labelVec()
 		if err != nil {
+			return ValType{}, err
+		}
+		if err := checkLabels(roleFlag, labels); err != nil {
 			return ValType{}, err
 		}
 		// **The record arm's rule, for flags' bound** (#1247): the pin gives flags a layout only for 1 to 32
@@ -1214,7 +1234,13 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		return ValType{Kind: VFlags, Labels: labels}, nil
 	case 0x6d: // enum
 		labels, err := r.labelVec()
-		return ValType{Kind: VEnum, Labels: labels}, err
+		if err != nil {
+			return ValType{}, err
+		}
+		if err := checkLabels(roleTag, labels); err != nil {
+			return ValType{}, err
+		}
+		return ValType{Kind: VEnum, Labels: labels}, nil
 	case 0x67, 0x63, 0x62: // 🔧 fixed-length list, 🗺️ map, 💍 union: in Binary.md, not modeled here (#1636)
 		return ValType{}, fmt.Errorf("%w: valtype opcode %#x not modeled this slice", ErrUnsupportedForm, op)
 	default:

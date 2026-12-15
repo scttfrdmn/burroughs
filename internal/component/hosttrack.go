@@ -82,25 +82,17 @@ func serve[V any](m map[string]V, classes []string, name string, v V) {
 // semverClass is a version's compatibility class: `0.0.p` for 0.0.x (every patch breaks), `0.m` for 0.x,
 // and the major alone from 1 up. A pre-release keeps its core's class (`0.3.0-rc-2026-02-09` is `0.3`). The
 // parse is strict SemVer 2.0.0, so `0.3`, `v0.3.0` or `0.03.0` is unparseable rather than guessed at.
+//
+// **The parse is the validator's** (semverReason, ADR 0177), so a name the loader admits and the class its host
+// track reads are judged by one grammar. This function kept a parse of its own until the validator needed one with
+// reasons, and two parses of one grammar drift (grave #885's shape).
 func semverClass(v string) string {
-	bad := classUnparseable + v
-	core, build, hasBuild := strings.Cut(v, "+")
-	if hasBuild && !semverIdents(build, false) {
-		return bad
+	if semverReason(v) != "" {
+		return classUnparseable + v
 	}
-	core, pre, hasPre := strings.Cut(core, "-")
-	if hasPre && !semverIdents(pre, true) {
-		return bad
-	}
+	core, _, _ := strings.Cut(v, "+")
+	core, _, _ = strings.Cut(core, "-")
 	parts := strings.Split(core, ".")
-	if len(parts) != 3 {
-		return bad
-	}
-	for _, p := range parts {
-		if !semverNumeric(p) {
-			return bad
-		}
-	}
 	switch {
 	case parts[0] != "0":
 		return parts[0]
@@ -109,43 +101,6 @@ func semverClass(v string) string {
 	default:
 		return "0.0." + parts[2]
 	}
-}
-
-// semverNumeric reports a SemVer numeric identifier: ASCII digits, with no leading zero unless it is "0".
-func semverNumeric(s string) bool {
-	if s == "" || (len(s) > 1 && s[0] == '0') {
-		return false
-	}
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// semverIdents reports a dot-separated pre-release or build list: each identifier non-empty and drawn
-// from [0-9A-Za-z-]. In a pre-release (numericNoLeadingZero) an all-digit identifier has no leading zero.
-func semverIdents(s string, numericNoLeadingZero bool) bool {
-	for _, id := range strings.Split(s, ".") {
-		if id == "" {
-			return false
-		}
-		digits := true
-		for i := range len(id) {
-			switch c := id[i]; {
-			case c >= '0' && c <= '9':
-			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '-':
-				digits = false
-			default:
-				return false
-			}
-		}
-		if numericNoLeadingZero && digits && !semverNumeric(id) {
-			return false
-		}
-	}
-	return true
 }
 
 // lookupHost meets a lowered import's identity with one host table. All four binding sites in walk.go use

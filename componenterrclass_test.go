@@ -28,6 +28,16 @@ var nestedComponentTypeComponent = []byte{
 	0x01, 0x41, 0x00, // one type: a componenttype with no declarations
 }
 
+// invalidNameComponent is a component whose only section imports a resource type named "aBc", which is not
+// kebab case: `(import "aBc" (type (sub resource)))`. Well-formed, and invalid (ADR 0177).
+var invalidNameComponent = []byte{
+	0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
+	0x0a, 0x08, // import section, 8 bytes
+	0x01,                         // one import
+	0x00, 0x03, 0x61, 0x42, 0x63, // plain name "aBc"
+	0x03, 0x01, // a type, bounded by `sub resource`
+}
+
 // TestEveryEntryPointClassifiesARefusalTheSameWay is the boundary's own witness: one refusal must
 // cross as one sentinel whichever door it came through.
 //
@@ -178,6 +188,15 @@ func TestEveryEntryPointClassifiesARefusalTheSameWay(t *testing.T) {
 			async:   "0",
 			want:    burroughs.ErrUnsupported,
 			because: "nested component type (0x41) not modeled",
+		},
+		// ADR 0177 choice 3: a component the specification rejects reads ErrInvalid at every door, as an invalid
+		// core module does. Before the validator it loaded, since nothing judged an import's name.
+		{
+			refusal: "a component the validator rejects",
+			wasm:    invalidNameComponent,
+			async:   "0",
+			want:    burroughs.ErrInvalid,
+			because: "`aBc` is not in kebab case",
 		},
 	} {
 		t.Run(r.refusal, func(t *testing.T) {

@@ -5,6 +5,7 @@ package component
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 )
 
 // errShort is returned when a read runs past the end of its buffer.
@@ -114,7 +115,22 @@ func (r *reader) name() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(s), nil
+	return utf8Name(s)
+}
+
+// utf8Name is a name's bytes as a string, refused as malformed when they are not UTF-8: Binary.md's `name` is
+// `len:<u32> n:<core:name>`, and a core:name is UTF-8 by the core spec's grammar, so invalid bytes are a
+// malformedness and not a validation rejection (binary.wast's *"malformed UTF-8 encoding"*). Until ADR 0177's
+// validator no rule read a name's bytes at all; once its kebab rule did, an invalid name read as invalid, which
+// answered binary.wast:1456 with the wrong classification.
+//
+// NEUTER, run: skip the check, and TestANameThatIsNotUTF8IsMalformedAndNotInvalid reads a validation rejection, the
+// kebab rule's. The lane still passes binary row 1456, since it judges that a component is refused and not why.
+func utf8Name(b []byte) (string, error) {
+	if !utf8.Valid(b) {
+		return "", fmt.Errorf("malformed UTF-8 encoding")
+	}
+	return string(b), nil
 }
 
 // externType reads an `externtype`, consuming the whole production so a caller's vec stays in sync, and
@@ -265,7 +281,7 @@ func (r *reader) coreName() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(s), nil
+	return utf8Name(s)
 }
 
 // coreSortIdx reads a `core:sortidx`: a core:sort byte and a u32 index.
