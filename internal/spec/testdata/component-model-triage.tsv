@@ -22,7 +22,6 @@ async/cancel-resumed-callback-switch:151	assert_return	declined	#1674
 async/cancel-resumed-callback-switch:155	component	refused	ADR 0086
 async/cancel-stream:222	assert_return	declined	#1674
 async/cancel-subtask:205	assert_return	fail	#1637
-async/cancel-targeted-resume:97	assert_return	fail	#1637
 async/cancel-targeted-resume:106	component	refused	ADR 0086
 async/cancel-targeted-resume:460	assert_return	declined	#1674
 async/cancel-targeted-resume:607	assert_return	declined	#1674

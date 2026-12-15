@@ -3,6 +3,7 @@
 package component
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,12 @@ import (
 // other failure, and "hang" for a call that did not return within the bound.
 func readTaskReturnEarly(t *testing.T, row uint32, gate string, n int) map[string]int {
 	t.Helper()
+	return readTaskReturnEarlyAs(t, context.Background(), row, gate, n)
+}
+
+// readTaskReturnEarlyAs is readTaskReturnEarly with each call made under ctx, for an exclusive call (ADR 0178).
+func readTaskReturnEarlyAs(t *testing.T, ctx context.Context, row uint32, gate string, n int) map[string]int {
+	t.Helper()
 	t.Setenv(asyncGateEnv, "1")
 	t.Setenv(cmThreadsGateEnv, gate)
 	b, err := os.ReadFile("testdata/task-return-early.wasm")
@@ -32,7 +39,7 @@ func readTaskReturnEarly(t *testing.T, row uint32, gate string, n int) map[strin
 		}
 		ch := make(chan string, 1)
 		go func() {
-			res, e := in.CallValues("go", canon.U32(row))
+			res, e := in.CallValuesCtx(ctx, "go", canon.U32(row))
 			var tr *interp.Trap
 			switch {
 			case errors.As(e, &tr):
@@ -123,14 +130,12 @@ func TestAReturnInsideTheCancelHandBackIsResolvedAtTheExit(t *testing.T) {
 //     on an empty set. wasmtime 49.0.3: "wasm `unreachable` instruction executed";
 //   - twice: the child's second `task.return` traps. wasmtime 49.0.3: "`task.return` or `task.cancel` called more
 //     than once for current task";
-//   - no-return: the child EXITs without returning. wasmtime 49.0.3: "async-lifted export failed to produce a
-//     result". **The pin no longer traps here:** since fcdecfa3 (upstream 9ff90fd) a task's last Thread may exit
-//     unresolved, and `refread.reading`'s no-return row is HANG where 2e7895c's trapped. Which oracle this row
-//     follows is #1698's subject (the v0.22.0 plan's A2); until it lands, the row asserts wasmtime's trap.
+//
+// The no-return row was the third, and is TestACalleeThatExitsUnresolvedLeavesItsParentWaiting's since A2.
 //
 // Each message here is Burroughs' own for the same rule. On main the child's trap resolved the parent RETURNED with
-// nothing, so trap-after and twice hung and no-return read 70144, a result of 0. **NEUTER, run:** skip the adapter's
-// isTrap arm, so no lock is set, and the three rows read hang, hang and 70144 in both gate states.
+// nothing, so trap-after and twice hung. **NEUTER, run:** skip the adapter's isTrap arm, so no lock is set, and the
+// two rows read hang and hang in both gate states.
 func TestACrossComponentCalleesTrapEndsTheCall(t *testing.T) {
 	rows := []struct {
 		row  uint32
@@ -139,7 +144,6 @@ func TestACrossComponentCalleesTrapEndsTheCall(t *testing.T) {
 	}{
 		{2, "trap-after", "trap: unreachable"},
 		{3, "twice", "trap: task.return called on a task that is already resolved"},
-		{4, "no-return", "trap: async lift returned EXIT without resolving its task via task.return"},
 	}
 	for _, gate := range []string{"0", "1"} {
 		for _, r := range rows {
@@ -147,6 +151,25 @@ func TestACrossComponentCalleesTrapEndsTheCall(t *testing.T) {
 			if got[r.want] != 10 {
 				t.Errorf("gate=%q %s: outcomes %v, want %q every time", gate, r.name, got, r.want)
 			}
+		}
+	}
+}
+
+// TestACalleeThatExitsUnresolvedLeavesItsParentWaiting is task-return-early's no-return row under fcdecfa3's rule
+// (A2, #1698). The child EXITs without `task.return`, which traps nothing since upstream 9ff90fd, so the parent's
+// subtask stays unresolved and the parent's WAIT on it can never end. `refread.reading` reads the pin's HANG. Read
+// through an exclusive call, that is ADR 0178's deadlock, as exit-without-resolving.wast:86 asserts; through a public
+// call it is ADR 0128's hang. wasmtime 49.0.3 predates 9ff90fd and traps at the exit, "async-lifted export failed to
+// produce a result".
+//
+// NEUTER, run: trap at the EXIT as before (link_component.go's EXIT arm), and the row reads "trap: async lift
+// returned EXIT without resolving its task via task.return" in both gate states.
+func TestACalleeThatExitsUnresolvedLeavesItsParentWaiting(t *testing.T) {
+	const want = "trap: " + errDeadlock
+	for _, gate := range []string{"0", "1"} {
+		got := readTaskReturnEarlyAs(t, WithExclusiveCall(context.Background()), 4, gate, 10)
+		if got[want] != 10 {
+			t.Errorf("gate=%q no-return: outcomes %v, want %q every time", gate, got, want)
 		}
 	}
 }

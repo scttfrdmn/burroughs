@@ -154,7 +154,7 @@ func (f *compFunc) invokeWithPending(ctx context.Context, params []interp.Value,
 	caller *interp.CanonCaller,
 ) (liftResult, error) {
 	if f.async {
-		return f.runLiftTask(f.newLiftTask(ctx), params, pend)
+		return f.runLiftTaskToResolution(f.newLiftTask(ctx), params, pend)
 	}
 	return f.invokeSync(ctx, params, pend, caller)
 }
@@ -385,7 +385,35 @@ type liftResult struct {
 // `invokeAsyncLift()` delegating to this was dead the moment it was written, and the `unused` linter said
 // so. One entry point, and the params-free case is a nil argument rather than a second name for it.
 func (f *compFunc) invokeAsyncLiftWith(ctx context.Context, params []interp.Value) (liftResult, error) {
-	return f.runLiftTask(f.newLiftTask(ctx), params, nil)
+	return f.runLiftTaskToResolution(f.newLiftTask(ctx), params, nil)
+}
+
+// runLiftTaskToResolution is runLiftTask for a caller that is not a guest: an embedder's call, or a host call
+// of an export. Where the implicit Thread exits before the task resolved (errExitedUnresolved), the call
+// waits for the task to resolve, which an explicit Thread of it may still do. It also ends on the store's
+// lock or on the call's context. A task none of whose Threads remain never resolves, so the wait is ADR
+// 0128's hang, as the model's caller waits for ever.
+//
+// NEUTER, run: return runLiftTask's result as it is, and
+// TestAnEmbeddersCallIsAnsweredByAThreadThatOutlivesTheImplicitOne fails with errExitedUnresolved's text.
+func (f *compFunc) runLiftTaskToResolution(task *liftTask, params []interp.Value, pend []pendingLower) (liftResult, error) {
+	res, err := f.runLiftTask(task, params, pend)
+	if !errors.Is(err, errExitedUnresolved) {
+		return res, err
+	}
+	select {
+	case <-task.resolvedCh:
+	case <-f.h.lock.wait():
+		return liftResult{}, f.h.lock.locked()
+	case <-task.ctx.Done():
+		return liftResult{}, task.ctx.Err()
+	}
+	f.h.mu.Lock()
+	defer f.h.mu.Unlock()
+	if task.cancelledResolution {
+		return liftResult{}, ErrCancelled
+	}
+	return liftResult{flat: task.result, lifted: task.lifted}, nil
 }
 
 // newLiftTask creates a lift task and REGISTERS it, separately from running it (grave #892).
@@ -420,7 +448,9 @@ func (f *compFunc) newLiftTask(ctx context.Context) *liftTask {
 	// the analog of `Task.start()` (def:Task.start). The two are kept apart so a cancel arriving in that
 	// window is refused by name as the before-started case (status 3, no reference reading, #884) rather
 	// than silently taking the started path and claiming a status Burroughs has never measured.
-	task := &liftTask{cb: f.cb, state: liftInitial, cancelWake: make(chan struct{}), ctx: ctx}
+	task := &liftTask{
+		cb: f.cb, state: liftInitial, cancelWake: make(chan struct{}), ctx: ctx, resolvedCh: make(chan struct{}),
+	}
 	// **The task's implicit Thread is registered with the task**, eagerly, which is where the reference
 	// puts it: `enter_implicit_thread` ends in `self.inst.threads.add(self.implicit_thread)`, before the callee
 	// runs. `runLiftTask` frees it on exit — the reference frees at `exit_implicit_thread`, which
@@ -625,8 +655,15 @@ func (f *compFunc) runLiftTask(task *liftTask, params []interp.Value, pend []pen
 			f.h.mu.Lock()
 			state, cancelledResolution := task.state, task.cancelledResolution
 			f.h.mu.Unlock()
+			// **An EXIT before the task resolved is not a trap** (A2, #1698). At fcdecfa3 a Thread's exit traps
+			// nothing (upstream 9ff90fd), and an explicit Thread of the task may still resolve it, as
+			// cancel-targeted-resume.wast:97's keeper does. The caller's wait decides what happens
+			// (errExitedUnresolved).
+			//
+			// NEUTER, run: trap here as before, and cancel-targeted-resume:97 and exit-without-resolving:91 and
+			// :92 fail on the store's lock, and TestACalleeThatExitsUnresolvedLeavesItsParentWaiting reads the trap.
 			if state != liftResolved {
-				return liftResult{}, &interp.Trap{Reason: "async lift returned EXIT without resolving its task via task.return"}
+				return liftResult{}, errExitedUnresolved
 			}
 			// **A cancelled task resolves too, and its resolution is not a result.** The model expresses
 			// this as `on_resolve(None)` from `Task.cancel` (def:Task.cancel:"on_resolve(None)"); here it is the explicit

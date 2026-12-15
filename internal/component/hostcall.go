@@ -113,7 +113,7 @@ func (in *Instantiated) callReturningBody(ctx context.Context, name string, held
 		}
 		onReturn(vals)
 	}
-	_, err = fn.runLiftTask(task, flat, pend)
+	_, err = fn.runLiftTaskToResolution(task, flat, pend)
 	if err != nil {
 		return err
 	}

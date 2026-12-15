@@ -4,6 +4,7 @@ package component
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -840,6 +841,18 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 			case answered.Load():
 				// Answered at its task.return; the exit adds nothing, and a cancellation request after it is
 				// answered by the resolved subtask (beginSubtaskCancel's inline arm).
+				return
+			case errors.Is(err, errExitedUnresolved):
+				// **The implicit Thread exited before the task resolved, so the parent's subtask stays unresolved**
+				// (A2, #1698, fcdecfa3's rule). An explicit Thread of the task may still resolve it, through the hook
+				// above, as cancel-targeted-resume.wast:97's keeper does. If none does, the parent's wait decides:
+				// exit-without-resolving.wast's async-typed WAIT is ADR 0178's deadlock, and its no-wait caller
+				// returns.
+				//
+				// NEUTER, run: drop this arm, so the arm below resolves the parent as a failure, and
+				// cancel-targeted-resume:97 and exit-without-resolving:91 trap `unreachable`, the parent reading a
+				// status it asserts against, and :92 is locked behind :91's trap.
+				// TestACalleeThatExitsUnresolvedLeavesItsParentWaiting reads 70144, a result of 0.
 				return
 			}
 			// The store's chain is the held reader's, so the caller's fence admits it (nil when unfenced).
