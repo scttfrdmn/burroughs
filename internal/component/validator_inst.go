@@ -703,18 +703,24 @@ func limitsMatch(x, y coreLim) bool {
 
 // checkExportAliases judges every `alias export $i "x" (sort)` whose instance's exports this component knows: an
 // imported instance whose type the loader read, an instantiation of a component it defines, or a bag of inline
-// exports. An export of the name must be of the aliased sort (instantiation.wast: "is not a module"). Whether the
-// export exists at all is the walk's, as it was before V3.
+// exports. The export must exist (binary.wast: "instance 0 has no export named `t`"), and be of the aliased sort
+// (instantiation.wast: "is not a module"). Until B1 whether it existed was left to the walk, and three rows that
+// alias a missing export loaded.
 //
-// NEUTER, run: return nil here, and the lane's instantiation rows 653 and 659 fail.
+// NEUTER, run: return nil here, and the lane's instantiation rows 619, 631, 653 and 659 and binary row 507 fail.
+// Skip only the existence arm, and instantiation rows 619 and 631 and binary row 507 are the ones that fail.
 func (c *Component) checkExportAliases() error {
 	for _, a := range c.Aliases {
 		if a.Kind != AliasExport {
 			continue
 		}
-		sort, found := c.instanceExportSort(a.InstanceIdx, a.Name)
-		if !found || sort == a.Sort {
+		sort, known, found := c.instanceExportSort(a.InstanceIdx, a.Name)
+		switch {
+		case !known || found && sort == a.Sort:
 			continue
+		case !found:
+			return invalidf("instance %d has no export named `%s`", a.InstanceIdx, a.Name)
+		default:
 		}
 		word := a.Sort.String()
 		if a.Sort == SortCore {
@@ -729,50 +735,52 @@ func (c *Component) checkExportAliases() error {
 	return nil
 }
 
-// instanceExportSort is the sort of instance ord's export name, where the instance's exports are known here and it has
-// that export.
-func (c *Component) instanceExportSort(ord uint32, name string) (Sort, bool) {
+// instanceExportSort is the sort of instance ord's export name: known reports whether the instance's exports are
+// known here, and found whether it has that export.
+func (c *Component) instanceExportSort(ord uint32, name string) (sort Sort, known, found bool) {
 	d, _, ok := c.spaceDef(SpaceInstance, ord)
 	if !ok {
-		return 0, false
+		return 0, false, false
 	}
 	switch d.Section {
 	case SectionImport:
 		if d.Item >= len(c.Imports) || c.Imports[d.Item].Kind != ExternInstance {
-			return 0, false
+			return 0, false, false
 		}
 		td, ok := c.typeOrdinal(c.Imports[d.Item].TypeIndex, 0)
 		if !ok || td.Kind != TDInstance || td.Inst == nil {
-			return 0, false
+			return 0, false, false
 		}
 		for _, e := range td.Inst.Exports {
 			if e.Name == name {
-				return e.Sort, true
+				return e.Sort, true, true
 			}
 		}
+		return 0, true, false
 	case SectionInstance:
 		if d.Item >= len(c.Instances) {
-			return 0, false
+			return 0, false, false
 		}
 		in := c.Instances[d.Item]
 		if !in.Instantiate {
 			for _, e := range in.InlineExports {
 				if e.Name == name {
-					return e.Sort, true
+					return e.Sort, true, true
 				}
 			}
-			return 0, false
+			return 0, true, false
 		}
 		nc := c.definedComponent(in.ComponentIdx)
 		if nc == nil {
-			return 0, false
+			return 0, false, false
 		}
 		for _, e := range nc.Exports {
 			if e.Name == name {
-				return e.Kind, true
+				return e.Kind, true, true
 			}
 		}
+		return 0, true, false
 	default:
 	}
-	return 0, false
+	return 0, false, false
 }

@@ -181,7 +181,9 @@ func TestANestedComponentsInvalidityIsItsParents(t *testing.T) {
 
 // TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead reads coreModuleType on the bodies after a module type's 0x50,
 // for the two rules no lane row witnesses (a limit whose minimum exceeds its maximum, and a tag's type index out of
-// bounds), and for its conservatism: a declaration it does not decode makes the module type opaque, not invalid.
+// bounds), and for its conservatism: a declaration it does not decode makes the module type opaque, not invalid. A
+// byte the grammar does not allow is malformed (B1), so the undecoded form is a real one, a `rec` group, and the
+// malformed cases are beside it.
 func TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead(t *testing.T) {
 	imp := []byte{0x00, 0x01, 'a', 0x01, 'b'} // core:import "a" "b"
 	cat := func(parts ...[]byte) []byte {
@@ -194,7 +196,7 @@ func TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		body []byte
-		want string // "" for valid, "opaque" for errOpaque, else the invalidity's words
+		want string // "" for valid, "opaque" for errOpaque, "malformed: " and its words, else the invalidity's words
 	}{
 		{"a func import of its type", cat([]byte{0x02, 0x01, 0x60, 0x00, 0x00}, imp, []byte{0x00, 0x00}), ""},
 		{
@@ -206,7 +208,10 @@ func TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead(t *testing.T) {
 			"size minimum must not be greater than maximum",
 		},
 		{"a tag of type 0 with no types", cat([]byte{0x01}, imp, []byte{0x04, 0x00, 0x00}), "type index out of bounds"},
-		{"a declaration it does not decode", []byte{0x01, 0x07}, "opaque"},
+		{"a declaration it does not decode, a rec group", []byte{0x01, 0x01, 0x4E, 0x00}, "opaque"},
+		{"a declaration byte past 0x03", []byte{0x01, 0x07}, "malformed: for module type declaration"},
+		{"a core type that is not a rectype", []byte{0x01, 0x01, 0x00}, "malformed: for core type"},
+		{"a subtype with no composite type", []byte{0x01, 0x01, 0x50, 0x00, 0x01}, "malformed: for composite type"},
 		{"a truncated body", []byte{0x01, 0x00, 0x01}, "opaque"},
 	} {
 		r := &reader{b: tc.body}
@@ -221,6 +226,13 @@ func TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead(t *testing.T) {
 				t.Errorf("%s: %v; want errOpaque", tc.name, err)
 			}
 		default:
+			if words, ok := strings.CutPrefix(tc.want, "malformed: "); ok {
+				if err == nil || errors.Is(err, errOpaque) || errors.Is(err, ErrComponentInvalid) ||
+					!strings.Contains(err.Error(), words) {
+					t.Errorf("%s: %v; want a malformedness naming %q", tc.name, err, words)
+				}
+				continue
+			}
 			if !errors.Is(err, ErrComponentInvalid) || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: %v; want an invalidity naming %q", tc.name, err, tc.want)
 			}

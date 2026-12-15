@@ -156,21 +156,12 @@ async/zero-length:611	assert_trap	fail	#1637
 async/zero-length:613	assert_trap	fail	#1637
 async/zero-length:615	assert_trap	fail	#1637
 async/zero-length:617	assert_trap	fail	#1637
-binary/binary:44	assert_malformed	fail	#1635
-binary/binary:52	assert_malformed	fail	#1635
 binary/binary:404	component	declined	#1669
-binary/binary:507	assert_invalid	fail	#1635
 binary/binary:596	assert_malformed	declined	#1670
-binary/binary:624	assert_malformed	fail	#1635
 binary/binary:827	component	declined	#1667
 binary/binary:841	component	declined	#1667
 binary/binary:855	assert_malformed	declined	#1667
 binary/binary:877	assert_invalid	declined	#1667
-binary/binary:915	assert_malformed	fail	#1635
-binary/binary:925	assert_malformed	fail	#1635
-binary/binary:935	assert_malformed	fail	#1635
-binary/binary:956	assert_malformed	fail	#1635
-binary/binary:966	assert_malformed	fail	#1635
 binary/binary:978	component	refused	ADR 0102
 binary/binary:985	component	refused	#1370
 binary/binary:994	component	declined	#1665
@@ -304,8 +295,6 @@ validation/indicies:280	component	declined	#1667
 validation/indicies:328	component	declined	#1667
 validation/instantiation:269	assert_invalid	declined	#1667
 validation/instantiation:490	assert_invalid	declined	#1667
-validation/instantiation:619	assert_invalid	declined	#1670
-validation/instantiation:631	assert_invalid	declined	#1670
 validation/instantiation:644	assert_invalid	declined	#1667
 validation/map:3	component definition	refused	#1370
 validation/map:33	assert_invalid	refused	#1370
