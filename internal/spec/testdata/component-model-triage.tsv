@@ -151,9 +151,6 @@ async/trap-if-sync-and-waitable-set:324	component instance	declined	#1272
 async/trap-if-sync-and-waitable-set:326	component instance	declined	#1272
 async/trap-if-transfer-in-waitable-set:49	assert_trap	declined	#1673
 async/trap-if-transfer-in-waitable-set:51	assert_trap	declined	#1673
-async/validate-no-stream-char:3	assert_invalid	fail	#1634
-async/validate-task-return:3	assert_invalid	fail	#1634
-async/validate-task-return:8	assert_invalid	fail	#1634
 async/zero-length:223	assert_return	declined	#1675
 async/zero-length:611	assert_trap	fail	#1637
 async/zero-length:613	assert_trap	fail	#1637
@@ -165,7 +162,6 @@ binary/binary:404	component	declined	#1669
 binary/binary:507	assert_invalid	fail	#1635
 binary/binary:596	assert_malformed	declined	#1670
 binary/binary:624	assert_malformed	fail	#1635
-binary/binary:743	assert_invalid	fail	#1635
 binary/binary:827	component	declined	#1667
 binary/binary:841	component	declined	#1667
 binary/binary:855	assert_malformed	declined	#1667
@@ -262,18 +258,6 @@ resources/handle-table:261	assert_trap	declined	#1251
 resources/handle-table:322	assert_trap	declined	#1251
 resources/handle-table:324	assert_trap	declined	#1251
 resources/multiple-resources:170	assert_return	declined	#1251
-validation/abi:4	assert_invalid	fail	#1634
-validation/abi:38	assert_invalid	fail	#1634
-validation/abi:48	assert_invalid	fail	#1634
-validation/abi:55	assert_invalid	fail	#1634
-validation/abi:62	assert_invalid	fail	#1634
-validation/abi:72	assert_invalid	fail	#1634
-validation/abi:83	assert_invalid	fail	#1634
-validation/abi:98	assert_invalid	fail	#1634
-validation/abi:214	assert_invalid	fail	#1634
-validation/abi:250	assert_invalid	fail	#1634
-validation/abi:257	assert_invalid	fail	#1634
-validation/abi:267	assert_invalid	fail	#1634
 validation/annotated-names:164	component	declined	#1667
 validation/annotated-names:170	assert_invalid	declined	#1667
 validation/annotated-names:176	assert_invalid	declined	#1669

@@ -45,6 +45,15 @@ func checkValRefs(vt ValType, bound uint32, at typeAt) error {
 		if k, ok := resolvedKind(at(vt.Ref)); ok && k != TDResource {
 			return invalidf("type index %d is not a resource type", vt.Ref)
 		}
+	case VStream:
+		// **A stream of `char` is invalid, for now**: validate-no-stream-char.wast calls it *"a temporary
+		// limitation"* and cites component-model#607, and CanonicalABI.md does not state it at the suite's pin.
+		// The element is read through a type index too, since `(type $c char)` names the same type. ADR 0177's V6.
+		//
+		// NEUTER, run: drop this check, and the lane's validate-no-stream-char row 3 and binary row 743 fail.
+		if vt.Elem != nil && isChar(*vt.Elem, at) {
+			return invalidf("`stream<char>` is not valid")
+		}
 	default:
 	}
 	for _, e := range []*ValType{vt.Elem, vt.Ok, vt.Err} {

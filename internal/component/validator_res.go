@@ -327,15 +327,24 @@ func (c *Component) checkResourceDefs() error {
 // component defines (or of a bag of inline exports naming one), and nil otherwise: a lowered function's type is the
 // lowering's, which this pass does not compute.
 func (c *Component) coreFuncSigAt(ord uint32, depth int) *CoreFuncSig {
+	if e := c.coreExportAt(SpaceCoreFunc, CoreSortFunc, ord, depth); e != nil {
+		return e.Sig
+	}
+	return nil
+}
+
+// coreExportAt is the type of the core definition of sort at ord in space, where it is an export of a core instance
+// whose module this component defines (or of a bag of inline exports naming one), and nil otherwise.
+func (c *Component) coreExportAt(space Space, sort CoreSort, ord uint32, depth int) *CoreExtern {
 	if depth > maxTypeChase {
 		return nil
 	}
-	d, _, ok := c.spaceDef(SpaceCoreFunc, ord)
+	d, _, ok := c.spaceDef(space, ord)
 	if !ok || d.Section != SectionAlias || d.Item >= len(c.Aliases) {
 		return nil
 	}
 	a := c.Aliases[d.Item]
-	if a.Kind != AliasCoreExport || a.CoreSort != CoreSortFunc {
+	if a.Kind != AliasCoreExport || a.CoreSort != sort {
 		return nil
 	}
 	id, _, ok := c.spaceDef(SpaceCoreInstance, a.InstanceIdx)
@@ -345,8 +354,8 @@ func (c *Component) coreFuncSigAt(ord uint32, depth int) *CoreFuncSig {
 	ci := c.CoreInstances[id.Item]
 	if !ci.Instantiate {
 		for _, e := range ci.InlineExports {
-			if e.Name == a.Name && e.Sort == CoreSortFunc {
-				return c.coreFuncSigAt(e.Idx, depth+1)
+			if e.Name == a.Name && e.Sort == sort {
+				return c.coreExportAt(space, sort, e.Idx, depth+1)
 			}
 		}
 		return nil
@@ -357,7 +366,7 @@ func (c *Component) coreFuncSigAt(ord uint32, depth int) *CoreFuncSig {
 	}
 	for _, e := range coreModuleTypeOf(c.CoreModules[md.Item]).Exports {
 		if e.Name == a.Name {
-			return e.Desc.Sig
+			return &e.Desc
 		}
 	}
 	return nil
