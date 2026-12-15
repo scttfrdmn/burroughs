@@ -270,6 +270,26 @@ cut only on Scott's separate word.
   - **The board.** The component-model lane moves from 1092 to 1095 pass. `cancel-targeted-resume.wast:97` leaves the
     map, and `exit-without-resolving.wast`'s rows 91 and 92, in `nyi.txt`'s files, pass. The WASI 0.3 lane is
     unchanged at 53 pass.
+- **While a sync call is in progress, only its instance's Threads run: an exclusive call is answered at its task's
+  resolution, a callback task at its YIELD arm is a sync task's candidate, and other instances' ticks hold**
+  ([ADR 0180](docs/decisions/0180-while-a-sync-call-is-in-progress-only-its-instances-threads-run-an-exclusive-call-is-answered-at-resolution-a-yield-arm-callback-is-a-candidate-and-other-instances-ticks-hold.md),
+  [#1700](https://github.com/scttfrdmn/burroughs/issues/1700), A4 of the v0.22.0 plan, for
+  [#1637](https://github.com/scttfrdmn/burroughs/issues/1637) and
+  [#1640](https://github.com/scttfrdmn/burroughs/issues/1640)).
+  - **What went wrong.** An async callback task that resolved and then YIELDed was answered only at its exit, so the
+    suite's driver hung at `during-sync-call-exclusive-resume.wast:59` and `:102` and
+    `during-sync-call-may-block-if-other-ready-threads.wast:206`. Once answered, the sync calls after them trapped
+    *"cannot block a synchronous task"* where the model returns 42, because a callback task at its YIELD arm was not
+    counted as ready. And `during-sync-call-no-sibling-resume.wast:156` was flaky: another instance's scheduler ran a
+    Thread that was never resumed while a sync call was in progress, and it reached `unreachable`.
+  - **The rule.** A call marked exclusive is answered at its task's resolution, as wasmtime 49.0.3's `call_async` is.
+    `Component.Call`, `ComponentConfig.Run` and `burroughs run` mark nothing, so ADR 0136's answer at the exit stands
+    for them. A sync-typed task that blocks counts an unfenced callback task at its YIELD arm among its instance's
+    candidates (`canon_lift`'s `trap_if(not candidates)`), and that task's next arm wakes it. An exclusive sync-typed
+    call holds every other instance's tick until it ends, as `Store.tick` runs nothing while a call is executing.
+  - **The board.** The component-model lane moves from 1095 to 1101 pass, over 20 runs. Rows 59, 102, 206 and 156
+    leave the map, so the map holds no `flaky` row. The blocked ceiling falls from 387 to 384. #1640's row failed 14
+    of 40 runs before and 0 of 40 after. The WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
