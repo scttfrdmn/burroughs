@@ -993,6 +993,7 @@ func (r *reader) instance() (Instance, error) {
 			return Instance{}, err
 		}
 		exps := make([]InlineExport, n)
+		names := nameScope{} // an instance's exports are one scope (Binary.md's strong-uniqueness bullet)
 		for i := range n {
 			name, err := r.name()
 			if err != nil {
@@ -1000,6 +1001,9 @@ func (r *reader) instance() (Instance, error) {
 			}
 			sort, cs, idx, err := r.sortIdxFull()
 			if err != nil {
+				return Instance{}, err
+			}
+			if err := names.add("export", name); err != nil {
 				return Instance{}, err
 			}
 			exps[i] = InlineExport{Name: name, Sort: sort, CoreSort: cs, Idx: idx}

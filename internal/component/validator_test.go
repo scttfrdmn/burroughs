@@ -1,0 +1,167 @@
+// Copyright 2026 Scott Friedman. SPDX-License-Identifier: Apache-2.0
+
+package component
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+// TestASemverIsJudgedAsTheReferenceJudgesIt reads semverReason against the versions extern-names.wast and
+// version-suffix.wast state, both ways, with the reason the suite expects. The lane judges the same rows, but only
+// where the vendored suite is fetched; this runs everywhere.
+func TestASemverIsJudgedAsTheReferenceJudgesIt(t *testing.T) {
+	for _, v := range []string{
+		"1.0.0", "123456.7890.488", "0.0.0+abcd", "0.0.0+abcd-efg", "0.0.0-abcd+efg", "0.0.0-abcd.1.2+efg.4.ee.5",
+		"0.2.6+sha.5114f85", "1.2.3-alpha+sha", "0.3.0-rc-2026-02-09",
+	} {
+		if why := semverReason(v); why != "" {
+			t.Errorf("semverReason(%q) = %q; extern-names.wast and version-suffix.wast accept it", v, why)
+		}
+	}
+	for _, c := range []struct{ v, want string }{
+		{"", "empty string"},
+		{".", "unexpected character '.'"},
+		{"1.", "unexpected end of input"},
+		{"a.2", "unexpected character 'a'"},
+		{"2.b", "unexpected character 'b'"},
+		{"2.0x0", "unexpected character 'x'"},
+		{"2.0.0+", "empty identifier segment"},
+		{"2.0.0-", "empty identifier segment"},
+		{"1", "unexpected end of input"},
+		{"0.2", "unexpected end of input"},
+		{"01.0.0", "invalid leading zero"},
+		{"1.0.0-01", "invalid leading zero"},
+	} {
+		if why := semverReason(c.v); !strings.Contains(why, c.want) {
+			t.Errorf("semverReason(%q) = %q; want it to contain %q", c.v, why, c.want)
+		}
+	}
+}
+
+// TestNamesAreCanonicalizedAsTextMdSays reads strongName against Text.md § Name Uniqueness's own lists at
+// fcdecfa3: the set it calls strongly-unique has distinct canonical forms, and each name it says conflicts has the
+// canonical form of the name it conflicts with. The 📡 names are left out: they are declined (plainNameReason).
+func TestNamesAreCanonicalizedAsTextMdSays(t *testing.T) {
+	unique := []string{
+		"foo", "foo-bar", "[constructor]foo", "[method]foo.bar", "[static]foo.baz", "foo:bar/baz",
+		"[method]foo.get-prop", "[method]foo.set-prop",
+	}
+	seen := map[string]string{}
+	for _, n := range unique {
+		k := strongName(n)
+		if prev, dup := seen[k]; dup {
+			t.Errorf("%q and %q canonicalize to %q; Text.md calls them strongly-unique", prev, n, k)
+		}
+		seen[k] = n
+	}
+	for _, c := range []struct{ name, conflictsWith string }{
+		{"FOO", "foo"},
+		{"[method]foo.foo", "foo"},
+		{"foo-BAR", "foo-bar"},
+		{"foobar", "foo-bar"},
+		{"foob-ar", "foo-bar"},
+		{"[static]foobar.FOOBAR", "foo-bar"},
+		{"[static]foo-BAR.FOO-bar", "foo-bar"},
+		{"[constructor]FOO", "[constructor]foo"},
+		{"[method]foo.BAR", "[method]foo.bar"},
+		{"[static]foo.bar", "[method]foo.bar"},
+		{"[method]foo.baz", "[static]foo.baz"},
+		{"foo:bar/BAZ", "foo:bar/baz"},
+	} {
+		if a, b := strongName(c.name), strongName(c.conflictsWith); a != b {
+			t.Errorf("strongName(%q) = %q and strongName(%q) = %q; Text.md says they conflict", c.name, a,
+				c.conflictsWith, b)
+		}
+	}
+}
+
+// TestTheExternNameGrammarIsTheSpecs reads externNameReason over Text.md's grammar: names kebab.wast,
+// extern-names.wast and Text.md's examples accept, and names they reject. A 📡 getter or setter is declined.
+func TestTheExternNameGrammarIsTheSpecs(t *testing.T) {
+	for _, n := range []string{
+		"a", "a1", "a-1-b-2-c-3", "B", "B1", "B-1-C-2-D-3", "a11-B11-123-ABC-abc", "ns-1-a:b-1-c/D-2",
+		"[constructor]blob", "[method]blob.read", "[static]blob.merge", "wasi:http/types@1.0.0",
+		"wasi:cli/run@0.3.0-rc-2026-02-09",
+	} {
+		if why, err := externNameReason(n); why != "" || err != nil {
+			t.Errorf("externNameReason(%q) = %q, %v; the spec's grammar accepts it", n, why, err)
+		}
+	}
+	for _, c := range []struct{ name, want string }{
+		{"1", "`1` is not in kebab case"},
+		{"", "`` is not in kebab case"},
+		{"a--", "is not in kebab case"},
+		{"aBc", "`aBc` is not in kebab case"},
+		{"wasi/http", "`wasi/http` is not in kebab case"},
+		{"WaSi:http/types", "`WaSi` is not in kebab case"},
+		{"wasi:HtTp/types", "`HtTp` is not in kebab case"},
+		{"wasi:http/TyPeS", "`TyPeS` is not in kebab case"},
+		{"wasi:/", "`` is not in kebab case"},
+		{"ns:pkg-A/b", "`pkg-A` is not in kebab case"},
+		{"[constructor]", "not in kebab case"},
+		{"[method]a", "failed to find `.` character"},
+		{"[static]a.b.c", "`b.c` is not in kebab case"},
+		{"foo:bar:baz/qux", "expected `/` after package name"},
+		{"foo:bar/baz/qux", "trailing characters found: `/qux`"},
+		{"a:b/c@1", "version `1` is not valid"},
+	} {
+		why, err := externNameReason(c.name)
+		if err != nil || !strings.Contains(why, c.want) {
+			t.Errorf("externNameReason(%q) = %q, %v; want a reason containing %q", c.name, why, err, c.want)
+		}
+	}
+	if _, err := externNameReason("[method][get]blob.position"); !errors.Is(err, ErrUnsupportedForm) {
+		t.Errorf("a 📡 getter name is not declined: %v", err)
+	}
+}
+
+// TestANameThatIsNotUTF8IsMalformedAndNotInvalid is binary.wast:1456's row read below the lane: a name whose bytes
+// are not UTF-8 is refused by the reader, with a plain decode error, before any validation rule reads it. The kebab
+// rule also refuses it, as invalid, which is why the lane cannot tell the two apart and this test can.
+func TestANameThatIsNotUTF8IsMalformedAndNotInvalid(t *testing.T) {
+	b := []byte{
+		0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
+		0x0a, 0x07, 0x01, 0x00, 0x02, 0xff, 0xfe, 0x03, 0x01, // (import "\ff\fe" (type (sub resource)))
+	}
+	_, err := Load(b)
+	if err == nil || errors.Is(err, ErrComponentInvalid) || !strings.Contains(err.Error(), "malformed UTF-8 encoding") {
+		t.Errorf("a non-UTF-8 import name: %v; want a malformedness naming the encoding, not a validation rejection", err)
+	}
+}
+
+// componentWithNested is a component whose only section is one nested component, the bytes given.
+func componentWithNested(nested []byte) []byte {
+	b := []byte{0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, 0x04, byte(len(nested))}
+	return append(b, nested...)
+}
+
+// TestANestedComponentsInvalidityIsItsParents is ADR 0177 choice 4: a nested component that the validator rejects
+// fails its parent's load, though nothing instantiates it, and one that uses a form the reader declines leaves the
+// parent loading, its decline deferred to the walk as ADR 0141 has it.
+//
+// NEUTER, run: return nil from checkNested, and the first case loads.
+func TestANestedComponentsInvalidityIsItsParents(t *testing.T) {
+	invalid := []byte{
+		0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
+		0x0a, 0x08, 0x01, 0x00, 0x03, 0x61, 0x42, 0x63, 0x03, 0x01, // (import "aBc" (type (sub resource)))
+	}
+	if _, err := Load(invalid); !errors.Is(err, ErrComponentInvalid) {
+		t.Fatalf("the nested component alone: %v; want ErrComponentInvalid, so this case measures nothing", err)
+	}
+	if _, err := Load(componentWithNested(invalid)); !errors.Is(err, ErrComponentInvalid) {
+		t.Errorf("a parent defining an invalid nested component: %v; want ErrComponentInvalid", err)
+	}
+
+	declined := []byte{
+		0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
+		0x07, 0x03, 0x01, 0x41, 0x00, // (type (component)), a nested component type the reader declines (#1636)
+	}
+	if _, err := Load(declined); !errors.Is(err, ErrUnsupportedForm) {
+		t.Fatalf("the nested component alone: %v; want ErrUnsupportedForm, so this case measures nothing", err)
+	}
+	if _, err := Load(componentWithNested(declined)); err != nil {
+		t.Errorf("a parent defining a nested component that uses a declined form: %v; want it to load", err)
+	}
+}

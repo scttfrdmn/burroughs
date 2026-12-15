@@ -60,6 +60,28 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A component with an invalid name no longer loads, and reads `ErrInvalid` at every door**
+  ([ADR 0177](docs/decisions/0177-a-component-is-validated-at-load-each-rule-where-the-decoder-reads-its-data-or-in-one-pass-when-it-spans-definitions-and-every-rejection-is-errinvalid.md),
+  [#1691](https://github.com/scttfrdmn/burroughs/issues/1691), V1 of the v0.22.0 plan, for
+  [#1634](https://github.com/scttfrdmn/burroughs/issues/1634)).
+  - **What went wrong.** The loader judged no name. A component importing `aBc`, `a:b/c@1` or `[method]a`, two imports
+    named `foo-bar` and `FOOBAR`, a record with two fields `x` and `X`, or a core module importing one name twice
+    loaded and ran, where the component-model suite rejects each.
+  - **The rules are the pinned spec's, at fcdecfa3.** Text.md's `externname` grammar (kebab-case labels, the interface
+    name's namespace, package, projection and semver version), its strong-uniqueness of the names in one scope, and
+    Binary.md's annotation rules: a `[constructor]`, `[method]` or `[static]` name is a function, of the resource named
+    in the same namespace, with the result or `self` parameter that names it. Labels (record fields, variant cases,
+    flags, enum tags, function parameters) are non-empty, kebab case and strongly-unique. A name whose bytes are not
+    UTF-8 is malformed. A 📡 getter or setter name is declined by name, since its rules are not modeled.
+  - **Where they run** is ADR 0177's: a name's grammar and a scope's uniqueness where the reader holds them, and the
+    annotation rules in a pass after load. A nested component's invalidity now fails its parent's load, and a decline
+    in it stays deferred to the walk. The new sentinel `ErrComponentInvalid` is internal. The root's three load doors
+    map it to the public `ErrInvalid`.
+  - **The board.** The component-model lane moves from 796 to 889 pass. 61 of its `fail` rows (58 of #1634's, and
+    `binary.wast`'s 1456, 1468 and 1482 of #1635's) and one declined row (`instantiation.wast:521`, #1669) leave the map,
+    and 31 rows of `kebab.wast`, a file `nyi.txt` names, pass. The WASI 0.3 lane is unchanged at 53 pass.
+  - **One semver grammar.** The host-track version class (`semverClass`) now judges validity through the validator's
+    semver parse, rather than through a second parse of the same grammar.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with

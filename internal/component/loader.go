@@ -339,6 +339,9 @@ func LoadWithFeatures(b []byte, feats bin.Features) (*Component, error) {
 				}
 				return nil, fmt.Errorf("%w: core module %d: %w", ErrCoreModuleInvalid, len(c.CoreModules), verr)
 			}
+			if verr := checkCoreImportNames(m); verr != nil {
+				return nil, fmt.Errorf("component: core module %d: %w", len(c.CoreModules), verr)
+			}
 			c.CoreModules = append(c.CoreModules, m)
 			c.def(SpaceCoreModule, SectionCoreModule, len(c.CoreModules)-1)
 		case SectionImport:
@@ -395,8 +398,17 @@ func LoadWithFeatures(b []byte, feats bin.Features) (*Component, error) {
 	if err := c.checkCanonOpts(); err != nil {
 		return nil, err
 	}
-	// Last, once this component is accepted, so a component refused above loads none of its nested ones.
+	// After the decode-time rules, so a component refused above loads none of its nested ones, and before the pass,
+	// since a nested component's invalidity is its parent's (ADR 0177 choice 4). This read "Last, once this component
+	// is accepted" until that choice, when the nested forms became something the parent's load judges.
 	c.loadNested()
+	if err := c.checkNested(); err != nil {
+		return nil, err
+	}
+	// The rules that span definitions (ADR 0177 choice 1), once every definition and every nested form is in.
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
 	return c, nil
 }
 
@@ -408,6 +420,7 @@ func (c *Component) parseImports(body []byte) error {
 	if err != nil {
 		return fmt.Errorf("component: import count: %w", err)
 	}
+	scope := c.importScope()
 	for i := range n {
 		name, err := r.name()
 		if err != nil {
@@ -416,6 +429,9 @@ func (c *Component) parseImports(body []byte) error {
 		kind, typeIdx, sub, err := r.externType()
 		if err != nil {
 			return fmt.Errorf("component: import %d (%q) externtype: %w", i, name, err)
+		}
+		if err := scope.add("import", name); err != nil {
+			return fmt.Errorf("component: import %d: %w", i, err)
 		}
 		c.Imports = append(c.Imports, Import{Name: name, Kind: kind, TypeIndex: typeIdx, SubResource: sub})
 		c.def(externKindSpace(kind), SectionImport, len(c.Imports)-1)
@@ -435,6 +451,7 @@ func (c *Component) parseExports(body []byte) error {
 	if err != nil {
 		return fmt.Errorf("component: export count: %w", err)
 	}
+	scope := c.exportScope()
 	for i := range n {
 		name, err := r.name()
 		if err != nil {
@@ -469,6 +486,9 @@ func (c *Component) parseExports(body []byte) error {
 			}
 		default:
 			return fmt.Errorf("component: export %d (%q): type-ascription flag %#x is not 0x00/0x01", i, name, present)
+		}
+		if err := scope.add("export", name); err != nil {
+			return fmt.Errorf("component: export %d: %w", i, err)
 		}
 		c.Exports = append(c.Exports, Export{Name: name, Kind: sort, Index: idx})
 		// **An export introduces a new index in its sort** (#1258; Binary.md: *"All exports (of all `sort`s)

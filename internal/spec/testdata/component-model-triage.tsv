@@ -198,9 +198,6 @@ binary/binary:1298	component definition	refused	#1370
 binary/binary:1317	component definition	refused	#1370
 binary/binary:1373	component	declined	#1667
 binary/binary:1398	assert_malformed	refused	#1370
-binary/binary:1456	assert_malformed	fail	#1635
-binary/binary:1468	assert_invalid	fail	#1635
-binary/binary:1482	assert_invalid	fail	#1635
 binary/binary:1496	assert_malformed	refused	#1370
 linking/link-time-virtualization:2	component	declined	#1668
 linking/shared-everything-dynamic-linking:4	component	declined	#1668
@@ -289,37 +286,9 @@ validation/abi:214	assert_invalid	fail	#1634
 validation/abi:250	assert_invalid	fail	#1634
 validation/abi:257	assert_invalid	fail	#1634
 validation/abi:267	assert_invalid	fail	#1634
-validation/annotated-names:17	assert_invalid	fail	#1634
-validation/annotated-names:21	assert_invalid	fail	#1634
-validation/annotated-names:25	assert_invalid	fail	#1634
-validation/annotated-names:29	assert_invalid	fail	#1634
-validation/annotated-names:34	assert_invalid	fail	#1634
-validation/annotated-names:39	assert_invalid	fail	#1634
-validation/annotated-names:44	assert_invalid	fail	#1634
-validation/annotated-names:56	assert_invalid	fail	#1634
-validation/annotated-names:60	assert_invalid	fail	#1634
-validation/annotated-names:64	assert_invalid	fail	#1634
-validation/annotated-names:68	assert_invalid	fail	#1634
-validation/annotated-names:72	assert_invalid	fail	#1634
-validation/annotated-names:76	assert_invalid	fail	#1634
-validation/annotated-names:80	assert_invalid	fail	#1634
-validation/annotated-names:84	assert_invalid	fail	#1634
-validation/annotated-names:88	assert_invalid	fail	#1634
-validation/annotated-names:92	assert_invalid	fail	#1634
-validation/annotated-names:104	assert_invalid	fail	#1634
-validation/annotated-names:108	assert_invalid	fail	#1634
-validation/annotated-names:112	assert_invalid	fail	#1634
-validation/annotated-names:116	assert_invalid	fail	#1634
-validation/annotated-names:120	assert_invalid	fail	#1634
-validation/annotated-names:124	assert_invalid	fail	#1634
-validation/annotated-names:128	assert_invalid	fail	#1634
-validation/annotated-names:143	assert_invalid	fail	#1634
-validation/annotated-names:153	assert_invalid	fail	#1634
 validation/annotated-names:164	component	declined	#1667
 validation/annotated-names:170	assert_invalid	declined	#1667
 validation/annotated-names:176	assert_invalid	declined	#1669
-validation/annotated-names:193	assert_invalid	fail	#1634
-validation/annotated-names:198	assert_invalid	fail	#1634
 validation/attributes:2	component definition	refused	#1370
 validation/attributes:30	component definition	refused	#1370
 validation/attributes:87	assert_malformed	refused	#1370
@@ -352,25 +321,8 @@ validation/core-modules:43	assert_invalid	fail	#1634
 validation/core-modules:51	assert_invalid	fail	#1634
 validation/core-modules:62	assert_invalid	declined	#1667
 validation/core-modules:72	assert_invalid	declined	#1667
-validation/core-modules:86	assert_invalid	fail	#1634
-validation/core-modules:94	assert_invalid	fail	#1634
 validation/core-modules:102	assert_invalid	fail	#1634
 validation/core-modules:110	assert_invalid	fail	#1634
-validation/defined-types:31	assert_invalid	fail	#1634
-validation/defined-types:34	assert_invalid	fail	#1634
-validation/defined-types:37	assert_invalid	fail	#1634
-validation/defined-types:40	assert_invalid	fail	#1634
-validation/defined-types:43	assert_invalid	fail	#1634
-validation/defined-types:49	assert_invalid	fail	#1634
-validation/defined-types:52	assert_invalid	fail	#1634
-validation/defined-types:55	assert_invalid	fail	#1634
-validation/defined-types:58	assert_invalid	fail	#1634
-validation/defined-types:61	assert_invalid	fail	#1634
-validation/defined-types:64	assert_invalid	fail	#1634
-validation/defined-types:70	assert_invalid	fail	#1634
-validation/defined-types:73	assert_invalid	fail	#1634
-validation/defined-types:76	assert_invalid	fail	#1634
-validation/defined-types:79	assert_invalid	fail	#1634
 validation/defined-types:85	assert_invalid	fail	#1634
 validation/defined-types:88	assert_invalid	fail	#1634
 validation/defined-types:121	assert_invalid	fail	#1634
@@ -395,17 +347,6 @@ validation/defined-types:225	assert_invalid	fail	#1634
 validation/defined-types:234	assert_invalid	fail	#1634
 validation/defined-types:239	assert_invalid	declined	#1667
 validation/defined-types:245	assert_invalid	declined	#1667
-validation/extern-names:18	assert_invalid	fail	#1634
-validation/extern-names:26	assert_invalid	fail	#1634
-validation/extern-names:29	assert_invalid	fail	#1634
-validation/extern-names:32	assert_invalid	fail	#1634
-validation/extern-names:35	assert_invalid	fail	#1634
-validation/extern-names:38	assert_invalid	fail	#1634
-validation/extern-names:41	assert_invalid	fail	#1634
-validation/extern-names:44	assert_invalid	fail	#1634
-validation/extern-names:47	assert_invalid	fail	#1634
-validation/extern-names:53	assert_invalid	fail	#1634
-validation/extern-names:56	assert_invalid	fail	#1634
 validation/external-visibility:19	assert_invalid	fail	#1634
 validation/external-visibility:28	assert_invalid	fail	#1634
 validation/external-visibility:38	assert_invalid	fail	#1634
@@ -486,7 +427,6 @@ validation/instantiation:483	assert_invalid	declined	#1670
 validation/instantiation:490	assert_invalid	declined	#1667
 validation/instantiation:500	assert_invalid	fail	#1634
 validation/instantiation:509	assert_invalid	fail	#1634
-validation/instantiation:521	assert_invalid	declined	#1669
 validation/instantiation:529	assert_invalid	fail	#1634
 validation/instantiation:619	assert_invalid	declined	#1670
 validation/instantiation:631	assert_invalid	declined	#1670
@@ -599,8 +539,6 @@ validation/version-suffix:47	assert_invalid	refused	ADR 0171
 validation/version-suffix:50	assert_invalid	refused	ADR 0171
 validation/version-suffix:53	assert_invalid	refused	ADR 0171
 validation/version-suffix:56	assert_invalid	refused	ADR 0171
-validation/version-suffix:61	assert_invalid	fail	#1634
-validation/version-suffix:64	assert_invalid	fail	#1634
 validation/version-suffix:69	assert_invalid	refused	ADR 0171
 validation/version-suffix:72	assert_invalid	refused	ADR 0171
 validation/version-suffix:75	assert_invalid	refused	ADR 0171
