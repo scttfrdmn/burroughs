@@ -47,10 +47,14 @@ func (c *Component) checkInstantiations() error {
 			seen[e.Name] = true
 		}
 	}
-	for i, in := range c.Instances {
-		if !in.Instantiate {
+	var count spaceCounts
+	for _, d := range c.Defs {
+		ord := count[d.Space] // the definition's ordinal in its space
+		count[d.Space]++
+		if d.Section != SectionInstance || d.Item >= len(c.Instances) || !c.Instances[d.Item].Instantiate {
 			continue
 		}
+		i, in := d.Item, c.Instances[d.Item]
 		seen := map[string]bool{}
 		for _, a := range in.Args {
 			// NEUTER, run: skip this check, and the lane's instantiation row 509 fails.
@@ -63,12 +67,22 @@ func (c *Component) checkInstantiations() error {
 		if nc == nil {
 			continue
 		}
+		for _, imp := range nc.Imports {
+			// **Every import is supplied** (resources.wast's "missing import named `x`"; Explainer.md's instantiate).
+			// The match is by strong name, the more accepting reading, so no argument wasmparser would pair is missed.
+			// ADR 0177's V4.
+			//
+			// NEUTER, run: skip this check, and the lane's resources row 668 fails.
+			if !slices.ContainsFunc(in.Args, func(a InstantiateArg) bool { return strongName(a.Name) == strongName(imp.Name) }) {
+				return invalidf("instance %d: missing import named `%s`", i, imp.Name)
+			}
+		}
 		for _, a := range in.Args {
 			j := slices.IndexFunc(nc.Imports, func(imp Import) bool { return imp.Name == a.Name })
 			if j < 0 {
 				continue
 			}
-			if err := c.matchArg(a, nc, nc.Imports[j]); err != nil {
+			if err := c.matchArg(ord, in, a, nc, nc.Imports[j]); err != nil {
 				return invalidf("instance %d: type mismatch for component instantiation argument `%s`: %v", i, a.Name, err)
 			}
 		}
@@ -114,8 +128,9 @@ func externWord(k ExternKind) string {
 	return k.String()
 }
 
-// matchArg judges argument a, of this component, against nc's import imp of the same name.
-func (c *Component) matchArg(a InstantiateArg, nc *Component, imp Import) error {
+// matchArg judges argument a, of this component, against nc's import imp of the same name, for the instance at ord
+// that in makes.
+func (c *Component) matchArg(ord uint32, in Instance, a InstantiateArg, nc *Component, imp Import) error {
 	got, ok := argKind(a)
 	if !ok {
 		return nil
@@ -125,25 +140,20 @@ func (c *Component) matchArg(a InstantiateArg, nc *Component, imp Import) error 
 	if got != imp.Kind {
 		return fmt.Errorf("expected %s, found %s", externWord(imp.Kind), externWord(got))
 	}
-	m := matcher{e: nc, a: c}
+	// The expected side is nc's, with its imports read as the arguments this instance supplies (V4).
+	want := side{c: nc, rid: func(vt ValType) string { return c.lift(ord, in, nc.rid(vt.Ref, 0), 0) }}
+	m := matcher{e: want, a: c.ownSide()}
 	switch imp.Kind {
 	case ExternType:
-		if imp.SubResource {
-			return nil // a resource's identity is V4's
-		}
-		want, ok1 := nc.typeOrdinal(imp.TypeIndex, 0)
-		have, ok2 := c.typeOrdinal(a.Idx, 0)
-		if !ok1 || !ok2 || want.Kind != TDVal || have.Kind != TDVal {
-			return nil
-		}
-		return m.defined(want.Val, have.Val)
+		return m.typeArg(c, a.Idx, nc, imp, func(r string) string { return c.lift(ord, in, r, 0) })
 	case ExternFunc:
-		want, ok1 := nc.importFuncType(imp)
-		have, ok2 := c.funcTypeAt(a.Idx)
+		wantFt, ok1 := nc.importFuncType(imp)
+		haveFt, haveSide, ok2 := c.funcSide(a.Idx)
 		if !ok1 || !ok2 {
 			return nil
 		}
-		return m.function(want, have)
+		m.a = haveSide
+		return m.function(wantFt, haveFt)
 	case ExternCoreModule:
 		want, have := nc.coreModuleTypeAt(imp.TypeIndex), c.coreModuleAt(a.Idx)
 		if want == nil || have == nil {
@@ -155,8 +165,131 @@ func (c *Component) matchArg(a InstantiateArg, nc *Component, imp Import) error 
 	}
 }
 
-// matcher judges a supplied type (in a's type space) against an expected one (in e's).
-type matcher struct{ e, a *Component }
+// matcher judges a supplied type (side a) against an expected one (side e).
+type matcher struct{ e, a side }
+
+// typeArg judges a type argument, the type at idx in c, against nc's type import imp. An import bound `sub resource`
+// takes a resource, and one bound `eq` takes its bound: the same resource, as lift maps nc's identities into c's, or a
+// value type that matches it structurally.
+func (m matcher) typeArg(c *Component, idx uint32, nc *Component, imp Import, lift func(string) string) error {
+	have, haveOK := c.typeOrdinal(idx, 0)
+	haveRID := c.rid(idx, 0)
+	haveRes := haveRID != "" || haveOK && have.Kind == TDResource
+	// NEUTER, run: answer false here, and the lane's resources row 651 fails.
+	notResource := func() bool { return haveOK && have.Kind != TDResource && haveRID == "" }
+	if imp.SubResource {
+		if notResource() {
+			return fmt.Errorf("expected resource, found %s", typeDefWord(have.Kind))
+		}
+		return nil
+	}
+	want, wantOK := nc.typeOrdinal(imp.TypeIndex, 0)
+	wantRID := lift(nc.rid(imp.TypeIndex, 0))
+	switch {
+	case wantRID != "" || wantOK && want.Kind == TDResource:
+		if notResource() {
+			return fmt.Errorf("expected resource, found %s", typeDefWord(have.Kind))
+		}
+		// NEUTER, run: skip this check, and the lane's resources rows 6, 28, 387, 417, 434, 479, 494, 508 and 577
+		// fail.
+		if wantRID != "" && haveRID != "" && wantRID != haveRID {
+			return fmt.Errorf("resource types are not the same")
+		}
+		return nil
+	case wantOK && want.Kind == TDVal:
+		// NEUTER, run: skip this check, and the lane's resources row 659 fails.
+		if haveRes {
+			return fmt.Errorf("expected defined type, found resource")
+		}
+		if !haveOK || have.Kind != TDVal {
+			return nil
+		}
+		return m.defined(want.Val, have.Val)
+	default:
+		return nil
+	}
+}
+
+// typeDefWord is a type definition's kind as wasmparser's messages name it.
+func typeDefWord(k TypeDefKind) string {
+	switch k {
+	case TDVal:
+		return "defined type"
+	case TDFunc:
+		return "func type"
+	case TDInstance:
+		return "instance type"
+	default:
+		return "resource"
+	}
+}
+
+// ownSide is this component's own types as a matcher reads them: their references are into its type section, and a
+// handle's resource is its own identity.
+func (c *Component) ownSide() side {
+	return side{c: c, rid: func(vt ValType) string { return c.rid(vt.Ref, 0) }}
+}
+
+// funcSide is the type of the function at ord in this component's function space, and the side its references are
+// read from: its own for an import or a lift, nc's through the instance for an export of an instance of a component it
+// defines, and the instance type's for an export of an imported instance, whose types were resolved where they were
+// declared.
+func (c *Component) funcSide(ord uint32) (*FuncType, side, bool) {
+	if ft, ok := c.funcTypeAt(ord); ok {
+		return ft, c.ownSide(), true
+	}
+	d, _, ok := c.spaceDef(SpaceFunc, ord)
+	if !ok || d.Section != SectionAlias || d.Item >= len(c.Aliases) {
+		return nil, side{}, false
+	}
+	al := c.Aliases[d.Item]
+	if al.Kind != AliasExport || al.Sort != SortFunc {
+		return nil, side{}, false
+	}
+	if path, it := c.instancePath(al.InstanceIdx, 0); it != nil {
+		for _, e := range it.Exports {
+			if e.Name == al.Name && e.Func != nil {
+				return e.Func, side{rid: func(vt ValType) string { return typedRID(path, vt.Resource) }}, true
+			}
+		}
+		return nil, side{}, false
+	}
+	id, iord, ok := c.spaceDef(SpaceInstance, al.InstanceIdx)
+	if !ok || id.Section != SectionInstance || id.Item >= len(c.Instances) || !c.Instances[id.Item].Instantiate {
+		return nil, side{}, false
+	}
+	in := c.Instances[id.Item]
+	nc := c.definedComponent(in.ComponentIdx)
+	if nc == nil {
+		return nil, side{}, false
+	}
+	for _, e := range nc.Exports {
+		if e.Name == al.Name && e.Kind == SortFunc {
+			ft, ok := nc.exportFuncType(e)
+			if !ok {
+				return nil, side{}, false
+			}
+			return ft, side{c: nc, rid: func(vt ValType) string { return c.lift(iord, in, nc.rid(vt.Ref, 0), 0) }}, true
+		}
+	}
+	return nil, side{}, false
+}
+
+// side is one side of a match: the component whose type section a reference names (nil where the types were
+// resolved where they were declared, an instance type's), and a handle's resource identity in the validating
+// component's terms ("" where it is not known).
+type side struct {
+	c   *Component
+	rid func(ValType) string
+}
+
+// deref is a value type with a type reference followed on this side, and false where it does not resolve.
+func (s side) deref(vt ValType) (ValType, bool) {
+	if s.c == nil {
+		return vt, vt.Kind != VUnresolvedAlias && vt.Kind != VRef
+	}
+	return s.c.derefVal(vt)
+}
 
 // isPrimitive reports a primitive value type's kind, error-context among them, as wasmparser's PrimitiveValType has it.
 func isPrimitive(k ValKind) bool { return k <= VErrorContext }
@@ -189,8 +322,8 @@ func primitive(e, a ValKind) error {
 //
 // NEUTER, run: return nil here, and the lane's instantiation rows 14 to 205 fail.
 func (m matcher) defined(e, a ValType) error {
-	e, ok1 := m.e.derefVal(e)
-	a, ok2 := m.a.derefVal(a)
+	e, ok1 := m.e.deref(e)
+	a, ok2 := m.a.deref(a)
 	if !ok1 || !ok2 || e.Kind == VRef || a.Kind == VRef {
 		return nil
 	}
@@ -208,8 +341,8 @@ func (m matcher) defined(e, a ValType) error {
 
 // val judges a value type in a compound's or a function's position.
 func (m matcher) val(e, a ValType) error {
-	e, ok1 := m.e.derefVal(e)
-	a, ok2 := m.a.derefVal(a)
+	e, ok1 := m.e.deref(e)
+	a, ok2 := m.a.deref(a)
 	if !ok1 || !ok2 || e.Kind == VRef || a.Kind == VRef {
 		return nil
 	}
@@ -285,6 +418,17 @@ func (m matcher) compound(e, a ValType) error {
 			return err
 		}
 		return m.resultArm("err", e.Err, a.Err)
+	case VOwn, VBorrow:
+		// **Resource types are generative** (V4): a handle matches one of the same resource, each side's identity
+		// read in the validating component's terms.
+		//
+		// NEUTER, run: skip this check, and the lane's resources rows 72, 91, 167, 200, 211, 222, 241, 260, 280,
+		// 301, 371 and 545 fail.
+		if m.e.rid != nil && m.a.rid != nil {
+			if re, ra := m.e.rid(e), m.a.rid(a); re != "" && ra != "" && re != ra {
+				return fmt.Errorf("resource types are not the same")
+			}
+		}
 	default:
 	}
 	return nil

@@ -165,7 +165,6 @@ binary/binary:404	component	declined	#1669
 binary/binary:507	assert_invalid	fail	#1635
 binary/binary:596	assert_malformed	declined	#1670
 binary/binary:624	assert_malformed	fail	#1635
-binary/binary:733	assert_invalid	fail	#1635
 binary/binary:743	assert_invalid	fail	#1635
 binary/binary:827	component	declined	#1667
 binary/binary:841	component	declined	#1667
@@ -382,64 +381,20 @@ validation/max-value-size:43	assert_invalid	refused	ADR 0102
 validation/max-value-size:48	assert_invalid	refused	ADR 0102
 validation/max-value-size:57	assert_invalid	refused	ADR 0102
 validation/max-value-size:63	assert_invalid	refused	ADR 0102
-validation/outer-alias:39	assert_invalid	fail	#1634
-validation/outer-alias:46	assert_invalid	fail	#1634
-validation/outer-alias:54	assert_invalid	fail	#1634
-validation/outer-alias:62	assert_invalid	fail	#1634
 validation/outer-alias:69	assert_invalid	declined	#1667
-validation/outer-alias:82	assert_invalid	fail	#1634
-validation/outer-alias:90	assert_invalid	fail	#1634
 validation/outer-alias:130	component definition	declined	#1667
 validation/outer-alias:154	component definition	declined	#1667
 validation/outer-alias:171	assert_invalid	declined	#1667
 validation/outer-alias:180	assert_invalid	declined	#1667
 validation/outer-alias:187	assert_invalid	declined	#1667
 validation/outer-alias:194	assert_invalid	declined	#1667
-validation/resources:6	assert_invalid	fail	#1634
-validation/resources:28	assert_invalid	fail	#1634
-validation/resources:72	assert_invalid	fail	#1634
-validation/resources:91	assert_invalid	fail	#1634
-validation/resources:167	assert_invalid	fail	#1634
-validation/resources:200	assert_invalid	fail	#1634
-validation/resources:211	assert_invalid	fail	#1634
-validation/resources:222	assert_invalid	fail	#1634
-validation/resources:241	assert_invalid	fail	#1634
-validation/resources:260	assert_invalid	fail	#1634
-validation/resources:280	assert_invalid	fail	#1634
-validation/resources:301	assert_invalid	fail	#1634
-validation/resources:371	assert_invalid	fail	#1634
-validation/resources:387	assert_invalid	fail	#1634
 validation/resources:404	component	declined	#1667
-validation/resources:417	assert_invalid	fail	#1634
-validation/resources:434	assert_invalid	fail	#1634
 validation/resources:446	component	declined	#1667
 validation/resources:461	assert_invalid	declined	#1667
-validation/resources:479	assert_invalid	fail	#1634
-validation/resources:494	assert_invalid	fail	#1634
-validation/resources:508	assert_invalid	fail	#1634
-validation/resources:545	assert_invalid	fail	#1634
-validation/resources:577	assert_invalid	fail	#1634
 validation/resources:594	component	declined	#1667
-validation/resources:651	assert_invalid	fail	#1634
-validation/resources:659	assert_invalid	fail	#1634
-validation/resources:668	assert_invalid	fail	#1634
-validation/resources:687	assert_invalid	fail	#1634
-validation/resources:693	assert_invalid	fail	#1634
-validation/resources:701	assert_invalid	fail	#1634
-validation/resources:707	assert_invalid	fail	#1634
-validation/resources:713	assert_invalid	fail	#1634
-validation/resources:719	assert_invalid	fail	#1634
 validation/resources:729	assert_invalid	declined	#1667
-validation/resources:735	assert_invalid	fail	#1634
-validation/resources:750	assert_invalid	fail	#1634
-validation/resources:758	assert_invalid	fail	#1634
-validation/resources:765	assert_invalid	fail	#1634
 validation/resources:771	assert_invalid	declined	#1667
 validation/resources:777	assert_invalid	declined	#1667
-validation/resources:783	assert_invalid	fail	#1634
-validation/resources:790	assert_invalid	fail	#1634
-validation/resources:796	assert_invalid	fail	#1634
-validation/resources:803	assert_invalid	fail	#1634
 validation/resources:836	component	declined	#1667
 validation/version-suffix:2	component definition	refused	ADR 0171
 validation/version-suffix:21	assert_invalid	refused	ADR 0171

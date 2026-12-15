@@ -404,7 +404,7 @@ func checkCoreImportNames(m *bin.Module) error {
 
 // validate runs the spanning rules over the decoded form, in stream order. outers are the enclosing components'
 // index-space sizes at this component's position, innermost last (loadNested).
-func (c *Component) validate(outers []spaceCounts) error {
+func (c *Component) validate(outers []enclosing) error {
 	if err := c.checkOuterAliases(outers); err != nil {
 		return err
 	}
@@ -412,6 +412,9 @@ func (c *Component) validate(outers []spaceCounts) error {
 		return err
 	}
 	if err := c.checkExportAliases(); err != nil {
+		return err
+	}
+	if err := c.checkResourceDefs(); err != nil {
 		return err
 	}
 	if err := c.checkInstantiations(); err != nil {
@@ -426,7 +429,7 @@ func (c *Component) validate(outers []spaceCounts) error {
 // component's position the index must be. A top-level component has no enclosing one, so any count but 0 is invalid.
 //
 // NEUTER, run: return nil here, and the lane's outer-alias rows 203 to 257 and binary rows 483 and 495 fail.
-func (c *Component) checkOuterAliases(outers []spaceCounts) error {
+func (c *Component) checkOuterAliases(outers []enclosing) error {
 	var count spaceCounts
 	for _, d := range c.Defs {
 		if d.Section == SectionAlias && d.Item < len(c.Aliases) && c.Aliases[d.Item].Kind == AliasOuter {
@@ -441,9 +444,20 @@ func (c *Component) checkOuterAliases(outers []spaceCounts) error {
 			case int(a.Count) > len(outers):
 				return invalidf("invalid outer alias count of %d: %d enclosing component(s)", a.Count, len(outers))
 			default:
-				if n := outers[len(outers)-int(a.Count)][s]; a.Index >= n {
+				o := outers[len(outers)-int(a.Count)]
+				if n := o.counts[s]; a.Index >= n {
 					return invalidf("index out of bounds: outer alias %d %d, of %s, where %d are defined", a.Count,
 						a.Index, spaceName(s), n)
+				}
+				// **Only a resource-free type crosses a component boundary** (Explainer.md's outer aliases, at
+				// fcdecfa3: a resource type is generative, so an alias of one, or of a type that refers to one, from
+				// inside a component definition is invalid; outer-alias.wast's "transitively refers to resources").
+				// ADR 0177's V4.
+				//
+				// NEUTER, run: drop this check, and the lane's outer-alias rows 39 to 62 and 82 to 90 fail.
+				if s == SpaceType && o.c != nil && o.c.typeRefersToResources(a.Index, 0) {
+					return invalidf("type index %d, aliased from %d component(s) out, transitively refers to resources",
+						a.Index, a.Count)
 				}
 			}
 		}

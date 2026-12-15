@@ -232,7 +232,7 @@ func TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead(t *testing.T) {
 // limits, where the lane's instantiation.wast rows read them only when the vendored suite is fetched. The words are
 // the suite's expected text; "" is a match.
 func TestAnArgumentIsJudgedAgainstItsImportInWasmparsersWords(t *testing.T) {
-	m := matcher{e: &Component{}, a: &Component{}}
+	m := matcher{e: side{c: &Component{}}, a: side{c: &Component{}}}
 	u32, str := ValType{Kind: VU32}, ValType{Kind: VString}
 	rec := func(name string, vt ValType) ValType {
 		return ValType{Kind: VRecord, Fields: []NamedVal{{Name: name, Type: vt}}}

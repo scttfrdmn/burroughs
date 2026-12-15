@@ -135,6 +135,9 @@ type InstExport struct {
 	// projects the export is judged against it (ADR 0177's V3, checkExportAliases).
 	Sort Sort
 	Func *FuncType
+	// Inst is an instance-typed export's instance type, whose resources an alias through it reaches (ADR 0177's V4,
+	// instanceRID). Nil for any other export.
+	Inst *InstanceType
 }
 
 // InstTypeExport is one type export of an instance type: `(export "x" (type (eq N)))`, whose Def is the
@@ -154,6 +157,10 @@ type TypeDef struct {
 	// Resource is a TDResource's identity, the form ValType.Resource carries (ADR 0118); "" for a resource
 	// the component defines itself.
 	Resource string
+	// Dtor is a defined resource's destructor, a core function index, where HasDtor. ADR 0177's V4 judges it
+	// (checkResourceDefs): in bounds, and of type [i32] -> [].
+	Dtor    uint32
+	HasDtor bool
 }
 
 // selfResourceID is the identity of a resource an instance type declares with `(export "x" (type (sub
@@ -220,16 +227,18 @@ func (r *reader) typeDef() (TypeDef, error) {
 		if err != nil {
 			return TypeDef{}, err
 		}
+		td := TypeDef{Kind: TDResource}
 		switch present {
 		case 0x00:
 		case 0x01:
-			if _, err := r.u32(); err != nil {
+			if td.Dtor, err = r.u32(); err != nil {
 				return TypeDef{}, err
 			}
+			td.HasDtor = true
 		default:
 			return TypeDef{}, fmt.Errorf("resourcetype dtor flag %#x is not 0x00/0x01", present)
 		}
-		return TypeDef{Kind: TDResource}, nil
+		return td, nil
 	case 0x41: // componenttype (nested) — not reached by the ten import signatures
 		return TypeDef{}, fmt.Errorf("%w: nested component type (0x41) not modeled this slice", ErrUnsupportedForm) // #1636
 	case 0x43: // async functype — recognized (gate:async, ADR 0086): decoded like a functype, marked async
@@ -332,6 +341,15 @@ func (r *reader) instanceType() (*InstanceType, error) {
 			r.outer = r.outer[:len(r.outer)-1]
 			if err != nil {
 				return nil, err
+			}
+			// **A resource is defined only in a concrete component** (Binary.md: *"resourcetype ... only valid in
+			// a concrete component"*; resources.wast's "resources can only be defined within a concrete
+			// component"). An instance type declares one with `(export "x" (type (sub resource)))`, which is
+			// exportDecl's, never with a definition. ADR 0177's V4.
+			//
+			// NEUTER, run: drop this check, and the lane's resources row 735 fails.
+			if td.Kind == TDResource {
+				return nil, invalidf("resources can only be defined within a concrete component")
 			}
 			if err := checkTypeDefRefs(td, uint32(len(local)), sliceTypeAt(local)); err != nil {
 				return nil, err
@@ -1047,7 +1065,11 @@ func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isTyp
 		if err := checkLocalExtern(*local, i, TDInstance); err != nil {
 			return InstExport{}, false, err
 		}
-		return InstExport{Name: name, Sort: SortInstance}, false, nil
+		ie := InstExport{Name: name, Sort: SortInstance}
+		if int(i) < len(*local) && (*local)[i].Kind == TDInstance {
+			ie.Inst = (*local)[i].Inst
+		}
+		return ie, false, nil
 	case 0x00: // core module
 		if b, err := r.byte(); err != nil || b != 0x11 {
 			return InstExport{}, false, fmt.Errorf("exportdecl core sort not module")

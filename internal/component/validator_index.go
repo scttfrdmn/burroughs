@@ -38,6 +38,13 @@ func checkValRefs(vt ValType, bound uint32, at typeAt) error {
 		if vt.Ref >= bound {
 			return invalidf("type index out of bounds: %d", vt.Ref)
 		}
+		// A handle names a resource (Binary.md's `own`/`borrow`: *"i must refer to a resource type"*). ADR 0177's
+		// V4.
+		//
+		// NEUTER, run: drop this check, and the lane's resources rows 687 and 693 and binary row 733 fail.
+		if k, ok := resolvedKind(at(vt.Ref)); ok && k != TDResource {
+			return invalidf("type index %d is not a resource type", vt.Ref)
+		}
 	default:
 	}
 	for _, e := range []*ValType{vt.Elem, vt.Ok, vt.Err} {
@@ -84,11 +91,58 @@ func checkTypeDefRefs(td TypeDef, bound uint32, at typeAt) error {
 			}
 		}
 		if td.Func.Result != nil {
-			return checkValRefs(*td.Func.Result, bound, at)
+			if err := checkValRefs(*td.Func.Result, bound, at); err != nil {
+				return err
+			}
+			// A function's result holds no `borrow`, at any depth (Binary.md: *"the result of a functype
+			// must not contain a borrow"*; resources.wast's "function result cannot contain a `borrow`
+			// type"). A borrow is the caller's to lend, and a result outlives the call. ADR 0177's V4.
+			//
+			// NEUTER, run: drop this check, and the lane's resources rows 701 to 719 fail.
+			if containsBorrow(*td.Func.Result, at, 0) {
+				return invalidf("function result cannot contain a `borrow` type")
+			}
 		}
 	case TDInstance, TDResource:
 	}
 	return nil
+}
+
+// containsBorrow reports whether a value type holds a `borrow`, following a type index to the value type it names.
+// A reference the lookup does not resolve is not followed, so it reports none (ADR 0177 rule 6).
+func containsBorrow(vt ValType, at typeAt, depth int) bool {
+	if depth > maxTypeChase {
+		return false
+	}
+	switch vt.Kind {
+	case VBorrow:
+		return true
+	case VRef:
+		td, ok := at(vt.Ref)
+		return ok && td.Kind == TDVal && containsBorrow(td.Val, at, depth+1)
+	default:
+	}
+	for _, e := range []*ValType{vt.Elem, vt.Ok, vt.Err} {
+		if e != nil && containsBorrow(*e, at, depth+1) {
+			return true
+		}
+	}
+	for _, f := range vt.Fields {
+		if containsBorrow(f.Type, at, depth+1) {
+			return true
+		}
+	}
+	for _, cs := range vt.Cases {
+		if cs.Type != nil && containsBorrow(*cs.Type, at, depth+1) {
+			return true
+		}
+	}
+	for _, e := range vt.Elems {
+		if containsBorrow(e, at, depth+1) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkExternDesc judges an import's or an export ascription's externtype at the component's scope: its type
