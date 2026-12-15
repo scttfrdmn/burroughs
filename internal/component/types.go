@@ -125,6 +125,11 @@ type InstanceType struct {
 	// copied out of it (ADR 0118). A top-level `alias export $inst "x" (type)` of an imported instance
 	// resolves to the entry named x.
 	Types []InstTypeExport
+	// hidden marks an instance type an import or export may not use (ADR 0177's V5): one of its export declarations
+	// names a record, variant, enum, flags or resource type without an externally visible name in the instance type,
+	// one that no export declaration before it introduced. Defining such a type is valid; only using it is not
+	// (external-visibility.wast: "an instance type containing an unexportable type export is definable").
+	hidden bool
 }
 
 // InstExport is one export declaration of an instance type: a name and the func type it names (nil for
@@ -199,7 +204,9 @@ func (c *Component) parseTypes(body []byte) error {
 		if err := checkTypeDefRefs(td, c.spaceLen(SpaceType), c.sectionTypeAt()); err != nil {
 			return fmt.Errorf("component: type %d: %w", len(c.Types), err)
 		}
-		// Resolved as it is defined (grave #1256), so every later reference to it shares the resolved form.
+		// Resolved as it is defined (grave #1256), so every later reference to it shares the resolved form. The
+		// decoded form is kept too, for the indices it names (rawVals).
+		c.rawVals = append(c.rawVals, td.Val)
 		c.Types = append(c.Types, resolveDefined(td, c.sectionTypeAt(), c.spaceLen(SpaceType)))
 		c.def(SpaceType, SectionType, len(c.Types)-1)
 	}
@@ -325,6 +332,7 @@ func (r *reader) instanceType() (*InstanceType, error) {
 	}
 	inst := &InstanceType{}
 	var local []TypeDef  // the instance's nested type space
+	var vis localVis     // that space as external visibility reads it (ADR 0177's V5)
 	names := nameScope{} // its export declarations' names, one scope (Binary.md's strong-uniqueness bullet)
 	for range n {
 		disc, err := r.byte()
@@ -356,21 +364,31 @@ func (r *reader) instanceType() (*InstanceType, error) {
 			}
 			// Resolved as it is defined (grave #1256): see resolveDefined.
 			local = append(local, resolveDefined(td, sliceTypeAt(local), uint32(len(local))))
+			vis.add(td.Val, false, false)
 		case 0x02: // alias — an outer/export type alias within the instance type
 			if err := r.instanceAlias(&local); err != nil {
 				return nil, err
 			}
+			// An outer alias's target is the enclosing scope's, which this reader does not judge (ADR 0177 rule 6).
+			vis.add(ValType{}, true, true)
 		case 0x04: // exportdecl: nameattributes + externtype
 			name, err := r.name()
 			if err != nil {
 				return nil, err
 			}
-			ie, isType, err := r.exportDecl(name, &local)
+			ie, isType, ref, err := r.exportDecl(name, &local)
 			if err != nil {
 				return nil, err
 			}
 			if err := names.add("export", name); err != nil {
 				return nil, err
+			}
+			// NEUTER, run: skip this check, and the lane's external-visibility rows 328, 337 and 368 fail.
+			if !vis.declNamed(ie.Sort, ref, local) {
+				inst.hidden = true
+			}
+			if isType {
+				vis.introduce(ref)
 			}
 			if isType {
 				// The definition the export introduced is the one exportDecl just appended to local.
@@ -1031,63 +1049,72 @@ func (q *qualifier) val(vt ValType) ValType {
 // exportDecl reads an exportdecl's externtype and, for a function export, resolves its type from the
 // instance's local type space. A type-exporting decl (a resource subtype or a type eq) introduces a
 // type into that space, so it appends to local — keeping later func references' indices aligned — and
-// reports isType, so the caller records the export.
-func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isType bool, err error) {
+// reports isType, so the caller records the export. ref is the local type index the declaration names (a function's
+// or an instance's type, or an `eq` bound's target), or -1, which external visibility reads (localVis).
+func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isType bool, ref int, err error) {
 	disc, err := r.byte()
 	if err != nil {
-		return InstExport{}, false, err
+		return InstExport{}, false, -1, err
 	}
 	switch disc {
 	case 0x01: // func (type i)
 		i, err := r.u32()
 		if err != nil {
-			return InstExport{}, false, err
+			return InstExport{}, false, -1, err
 		}
 		if err := checkLocalExtern(*local, i, TDFunc); err != nil {
-			return InstExport{}, false, err
+			return InstExport{}, false, -1, err
 		}
 		if int(i) < len(*local) && (*local)[i].Kind == TDFunc {
-			return InstExport{Name: name, Sort: SortFunc, Func: (*local)[i].Func}, false, nil
+			return InstExport{Name: name, Sort: SortFunc, Func: (*local)[i].Func}, false, int(i), nil
 		}
-		return InstExport{Name: name, Sort: SortFunc}, false, nil
+		return InstExport{Name: name, Sort: SortFunc}, false, int(i), nil
 	case 0x03: // type b — exports (and introduces) a type: a resource subtype or a type eq
 		eq, idx, err := r.typeBound()
 		if err != nil {
-			return InstExport{}, false, err
+			return InstExport{}, false, -1, err
 		}
 		*local = append(*local, exportedTypeDef(name, eq, idx, *local)) // the exported type joins the local space
-		return InstExport{Name: name, Sort: SortType}, true, nil
+		return InstExport{Name: name, Sort: SortType}, true, typeRef(eq, idx), nil
 	case 0x05: // instance (type i)
 		i, err := r.u32()
 		if err != nil {
-			return InstExport{}, false, err
+			return InstExport{}, false, -1, err
 		}
 		if err := checkLocalExtern(*local, i, TDInstance); err != nil {
-			return InstExport{}, false, err
+			return InstExport{}, false, -1, err
 		}
 		ie := InstExport{Name: name, Sort: SortInstance}
 		if int(i) < len(*local) && (*local)[i].Kind == TDInstance {
 			ie.Inst = (*local)[i].Inst
 		}
-		return ie, false, nil
+		return ie, false, int(i), nil
 	case 0x00: // core module
 		if b, err := r.byte(); err != nil || b != 0x11 {
-			return InstExport{}, false, fmt.Errorf("exportdecl core sort not module")
+			return InstExport{}, false, -1, fmt.Errorf("exportdecl core sort not module")
 		}
 		if _, err := r.u32(); err != nil {
-			return InstExport{}, false, err
+			return InstExport{}, false, -1, err
 		}
-		return InstExport{Name: name, Sort: SortCore}, false, nil
+		return InstExport{Name: name, Sort: SortCore}, false, -1, nil
 	case 0x02: // value
-		return InstExport{Name: name, Sort: SortValue}, false, r.valueBound()
+		return InstExport{Name: name, Sort: SortValue}, false, -1, r.valueBound()
 	case 0x04: // component
 		if _, err := r.u32(); err != nil {
-			return InstExport{}, false, err
+			return InstExport{}, false, -1, err
 		}
-		return InstExport{Name: name, Sort: SortComponent}, false, nil
+		return InstExport{Name: name, Sort: SortComponent}, false, -1, nil
 	default:
-		return InstExport{}, false, fmt.Errorf("exportdecl externtype %#x undefined", disc)
+		return InstExport{}, false, -1, fmt.Errorf("exportdecl externtype %#x undefined", disc)
 	}
+}
+
+// typeRef is the local index a type bound names: an `eq` bound's target, or -1 for `sub resource`.
+func typeRef(eq bool, idx uint32) int {
+	if !eq {
+		return -1
+	}
+	return int(idx)
 }
 
 // exportedTypeDef is the definition a type export introduces into its instance type's local space (#1248,

@@ -193,6 +193,10 @@ func loadedFormDiff(a, b *Component) string {
 			}
 		case f.Name == "nestedForms":
 			// compared below, by form and by message
+		case f.Name == "rawVals":
+			if !reflect.DeepEqual(a.rawVals, b.rawVals) {
+				return f.Name
+			}
 		default:
 			return "the unexported field " + f.Name + ", which this comparison does not know; extend loadedFormDiff"
 		}

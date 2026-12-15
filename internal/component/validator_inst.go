@@ -160,6 +160,28 @@ func (c *Component) matchArg(ord uint32, in Instance, a InstantiateArg, nc *Comp
 			return nil
 		}
 		return matchCoreModule(want, have)
+	case ExternInstance:
+		// **An instance supplies every export its import's type declares** (Explainer.md's instantiate; wasmparser's
+		// "missing expected export"), by its visible type: an ascribed export's ascription, not the instance behind
+		// it (external-visibility.wast: "ascription replaces the visible type"). Only names are judged, where both
+		// sides' are read (ADR 0177 rule 6). V5.
+		//
+		// NEUTER, run: skip this check, and the lane's external-visibility row 595 fails.
+		want, ok := nc.typeOrdinal(imp.TypeIndex, 0)
+		if !ok || want.Kind != TDInstance || want.Inst == nil {
+			return nil
+		}
+		v := &visView{c: c}
+		have, known := v.instNames(v.instAt(a.Idx, 0))
+		if !known {
+			return nil
+		}
+		for _, x := range want.Inst.Exports {
+			if !have[x.Name] {
+				return fmt.Errorf("missing expected export `%s`", x.Name)
+			}
+		}
+		return nil
 	default:
 		return nil
 	}

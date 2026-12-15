@@ -15,6 +15,9 @@ import (
 //
 // For case `s` it returns the string's length times 256 plus its first byte. For case `n` it returns the `u64`'s
 // low word.
+//
+// The variant is exported before `f` uses it, since an exported function's variant needs an externally visible
+// name (ADR 0177's V5, Text.md's "External Visibility of Types"). It was anonymous until V5 judged that.
 const variantI64Slot = `(component
   (core module $M
     (memory (export "mem") 1)
@@ -33,7 +36,9 @@ const variantI64Slot = `(component
         (else (i32.wrap_i64 (local.get $w)))))
   )
   (core instance $m (instantiate $M))
-  (func (export "f") (param "v" (variant (case "s" string) (case "n" u64))) (result u32)
+  (type $V (variant (case "s" string) (case "n" u64)))
+  (export $V' "v" (type $V))
+  (func (export "f") (param "v" $V') (result u32)
     (canon lift (core func $m "f") (memory (core memory $m "mem")) (realloc (core func $m "realloc"))))
 )`
 

@@ -146,9 +146,34 @@ cut only on Scott's separate word.
     of the argument that supplied it, and an export ascribed `(sub resource)` takes a fresh one. A type argument or
     a handle in a supplied function matches only a resource of the same identity. Locality is judged by identity too,
     so this component's own resource, passed to a child with `with` and aliased back from its export, stays local.
-  - **The board.** The component-model lane moves from 977 to 1021 pass. 45 of its `fail` rows leave the map:
+  - **The board.** The component-model lane moves from 977 to 1022 pass. 45 of its `fail` rows leave the map:
     #1634's 38 in `resources.wast` and 6 in `outer-alias.wast`, and #1635's `binary.wast:733`. The WASI 0.3 lane is
     unchanged at 53 pass.
+- **A component whose imports or exports use a type with no externally visible name no longer loads**
+  ([ADR 0177](docs/decisions/0177-a-component-is-validated-at-load-each-rule-where-the-decoder-reads-its-data-or-in-one-pass-when-it-spans-definitions-and-every-rejection-is-errinvalid.md),
+  [#1695](https://github.com/scttfrdmn/burroughs/issues/1695), V5 of the v0.22.0 plan, for
+  [#1634](https://github.com/scttfrdmn/burroughs/issues/1634)).
+  - **What went wrong.** The loader judged no import's or export's type for names. A function exported with an
+    anonymous record, variant, enum or flags type in its signature loaded. So did a resource handle of an unexported
+    resource, an exported list or tuple of an unexported record, an import naming a type only an export had named,
+    and an instance type whose declarations did any of these, once an import or export used it.
+  - **The rule is Text.md's "External Visibility of Types", at fcdecfa3, with external-visibility.wast's rows.** A
+    record, variant, enum or flags type, and the resource behind an `own` or `borrow`, that an import's or export's
+    type uses must be named: by the index an import or export of it introduced, or an alias of that index. The name
+    belongs to the index, so the index passed into an export stays unnamed. An import may use only names imports
+    introduced. Each import and export is judged in definition order, against the names introduced before it. An
+    imported or exported instance names every type it exports. Its own exports are judged in turn, and an instance
+    type's exports in its own scope, where a type is named once an export declaration introduces it.
+  - **Two instance rules come with it.** An instance export's ascription may drop exports but not add them. An
+    instance supplied as an instantiation argument has every export its import's type declares, by its visible
+    type, which is the ascription where there is one.
+  - **Judged where the names are read** (ADR 0177 rule 6). A type reached through an outer alias of a scope this pass
+    does not view, or resolved inline from an imported instance's type, is read for its kind only, and its parts
+    count as named.
+  - **The board.** The component-model lane moves from 1022 to 1059 pass. #1634's 36 `fail` rows in
+    `external-visibility.wast` leave the map, and so does its row 432, declined under #1669, which load now
+    rejects. The WASI 0.3 lane is unchanged at 53 pass. One of the tree's own fixtures, `variantI64Slot`, exported a
+    function with an anonymous variant parameter. It now exports the variant first.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with

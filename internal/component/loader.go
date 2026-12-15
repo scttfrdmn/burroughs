@@ -205,6 +205,12 @@ type Export struct {
 	// one it names (resources.wast: "multiple exports of one resource with export ascription"). ADR 0177's V4
 	// reads it (instanceRID).
 	FreshResource bool
+	// Ascribed marks an export with an ascribed externtype, of kind AscKind naming type AscType (a function or
+	// instance type's index; 0 for a type bound). The ascription is the export's visible type, which ADR 0177's V5
+	// judges for external visibility in place of the definition's (checkVisibility).
+	Ascribed bool
+	AscKind  ExternKind
+	AscType  uint32
 }
 
 // Section records one top-level section's kind and byte size, in file order — the structural spine an
@@ -248,6 +254,12 @@ type Component struct {
 	// always has: at that component's step (walker.componentStep). Any other load error fails this component's
 	// load (ADR 0177 choice 4, checkNested); this said every error was kept until that choice.
 	nestedForms []nestedForm
+
+	// rawVals is each type definition's value type as decoded, in Types' order, before resolveDefined inlined the
+	// indices it names (the zero ValType for a definition of another kind). ADR 0177's V5 reads a definition's parts
+	// by those indices, since whether a part has an externally visible name is a property of the index, not of the
+	// type it resolves to (checkVisibility).
+	rawVals []ValType
 }
 
 // nestedForm is one nested component's load: its loaded form, or the error loading it gave.
@@ -511,7 +523,7 @@ func (c *Component) parseExports(body []byte) error {
 		if err != nil {
 			return fmt.Errorf("component: export %d (%q) type-ascription flag: %w", i, name, err)
 		}
-		freshResource := false
+		ex := Export{Name: name, Kind: sort, Index: idx}
 		switch present {
 		case 0x00:
 			// no ascribed externtype
@@ -523,14 +535,15 @@ func (c *Component) parseExports(body []byte) error {
 			if terr := c.checkExternDesc(kind, typeIdx, sub); terr != nil {
 				return fmt.Errorf("component: export %d (%q) ascribed externtype: %w", i, name, terr)
 			}
-			freshResource = kind == ExternType && sub
+			ex.FreshResource = kind == ExternType && sub
+			ex.Ascribed, ex.AscKind, ex.AscType = true, kind, typeIdx
 		default:
 			return fmt.Errorf("component: export %d (%q): type-ascription flag %#x is not 0x00/0x01", i, name, present)
 		}
 		if err := scope.add("export", name); err != nil {
 			return fmt.Errorf("component: export %d: %w", i, err)
 		}
-		c.Exports = append(c.Exports, Export{Name: name, Kind: sort, Index: idx, FreshResource: freshResource})
+		c.Exports = append(c.Exports, ex)
 		// **An export introduces a new index in its sort** (#1258; Binary.md: *"All exports (of all `sort`s)
 		// introduce a new index that aliases the exported definition and can be used by all subsequent
 		// definitions just like an alias"*). It recorded none, so every ordinal of the sort after an export was
