@@ -11,7 +11,7 @@ import (
 )
 
 // TestALiftOverA64BitMemoryTakesI64Pointers is V6's witness that a sync lift's core signature is flattened with
-// the pointer type of its `memory` (def:ptr_type): a string result over a 64-bit memory spills to one `i64`. The
+// the pointer type of its `memory` (def:MemInst.ptr_type): a string result over a 64-bit memory spills to one `i64`. The
 // first draft flattened every pointer as `i32`, and rejected the suite's valid transcode-memory64.wast:121, which
 // the lane counted only as a move from refused to nyi-fail. The control lifts the same function into an `i32`
 // result, which the 64-bit memory makes the wrong type.

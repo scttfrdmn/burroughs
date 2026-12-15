@@ -186,7 +186,7 @@ func spilled(flat []string, limit int, ptr string) []string {
 	return flat
 }
 
-// ptrType is the core type of a pointer into a canonical definition's `memory` (def:ptr_type): `i64` for a 64-bit
+// ptrType is the core type of a pointer into a canonical definition's `memory` (def:MemInst.ptr_type): `i64` for a 64-bit
 // memory. It reports false, with `i32`, where the memory's type is not read, a memory imported or out of an instance
 // the component does not define the module of, so the signature is not judged (ADR 0177 rule 6). With no `memory`,
 // a pointer is never passed, since a type that would pass one requires the option.
