@@ -196,6 +196,22 @@ cut only on Scott's separate word.
   - **The board.** The component-model lane moves from 1059 to 1075 pass. #1634's 15 `fail` rows (12 in
     `abi.wast`, 2 in `validate-task-return.wast` and 1 in `validate-no-stream-char.wast`) and #1635's
     `binary.wast:743` leave the map. The WASI 0.3 lane is unchanged at 53 pass.
+- **A component binary that breaks the binary grammar where the decoder skipped it no longer loads**
+  ([#1635](https://github.com/scttfrdmn/burroughs/issues/1635), B1 of the v0.22.0 plan).
+  - **What went wrong.** The decoder skipped a custom section whole, a variant case's trailing byte, and a module
+    type's declaration from the first form it did not decode. So a custom section whose name ran past the section's
+    end or was not UTF-8 loaded, as did a variant case ending in a byte other than 0x00. In a module type, a
+    declaration byte past 0x03, an outer alias whose sort or target byte was wrong, and a core type that was no
+    `core:rectype` made the module type opaque rather than malformed. An alias of an export that the instance does
+    not have loaded too, where the instance's exports are known.
+  - **The rules are Binary.md's grammar at fcdecfa3**: `core:custom`'s name, `case`'s trailing `0x00`,
+    `core:moduledecl`'s four forms, `core:alias`'s `0x10 0x01`, and the core spec's `core:rectype`, whose leading
+    bytes are judged and whose body past a function type is still opaque. An export alias names an export the
+    instance has, where its exports are an imported instance's type, a defined component's exports or inline
+    exports.
+  - **The board.** The component-model lane moves from 1074 to 1085 pass. #1635's last 9 `fail` rows leave the map,
+    and so do `instantiation.wast:619` and `:631`, declined under #1670, which the export-alias rule answers. The
+    WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
