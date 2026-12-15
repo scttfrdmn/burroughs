@@ -209,7 +209,7 @@ cut only on Scott's separate word.
     bytes are judged and whose body past a function type is still opaque. An export alias names an export the
     instance has, where its exports are an imported instance's type, a defined component's exports or inline
     exports.
-  - **The board.** The component-model lane moves from 1074 to 1085 pass. #1635's last 9 `fail` rows leave the map,
+  - **The board.** The component-model lane moves from 1075 to 1086 pass. #1635's last 9 `fail` rows leave the map,
     and so do `instantiation.wast:619` and `:631`, declined under #1670, which the export-alias rule answers. The
     WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
