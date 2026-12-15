@@ -174,6 +174,28 @@ cut only on Scott's separate word.
     `external-visibility.wast` leave the map, and so does its row 432, declined under #1669, which load now
     rejects. The WASI 0.3 lane is unchanged at 53 pass. One of the tree's own fixtures, `variantI64Slot`, exported a
     function with an anonymous variant parameter. It now exports the variant first.
+- **A canonical definition missing an option its type requires, or lifting a core function of the wrong type, no
+  longer loads**
+  ([ADR 0177](docs/decisions/0177-a-component-is-validated-at-load-each-rule-where-the-decoder-reads-its-data-or-in-one-pass-when-it-spans-definitions-and-every-rejection-is-errinvalid.md),
+  [#1696](https://github.com/scttfrdmn/burroughs/issues/1696), V6 of the v0.22.0 plan, for
+  [#1634](https://github.com/scttfrdmn/burroughs/issues/1634) and
+  [#1635](https://github.com/scttfrdmn/burroughs/issues/1635)).
+  - **What went wrong.** The loader judged a canonical definition's options only for what needs no index space. A
+    lift or lower of a string or list with no `memory` or `realloc` loaded, and so did a `memory` option out of
+    bounds, a lift of a non-function type, and a sync lift whose core function, or `post-return`, had the wrong
+    type. So did a `task.return` whose result held a `borrow`, and a `stream<char>`.
+  - **The rules are CanonicalABI.md's canonopt, `canon lift`, `canon lower` and `canon task.return` validation, at
+    fcdecfa3.** A `memory` option names an in-bounds core memory. A list or string, or more flat values than the core
+    signature carries, needs the `memory` it is copied through, and the `realloc` that allocates it where it is
+    lifted. A sync lift's core function has flatten_functype's type, with a pointer typed by its memory, `i64` for
+    a 64-bit one. Its `post-return` takes the flat results and returns nothing. `task.return`'s result holds no
+    `borrow` at any depth. `stream<char>` is invalid for now, by validate-no-stream-char.wast.
+  - **Judged where the types are read** (ADR 0177 rule 6). A lower of an aliased function, and a lift whose type is
+    not one of this component's type section entries, are not judged. A lift's core signature is judged only where
+    its core function and memory are exports of a module this component defines, and never for an async lift.
+  - **The board.** The component-model lane moves from 1058 to 1074 pass. #1634's 15 `fail` rows (12 in
+    `abi.wast`, 2 in `validate-task-return.wast` and 1 in `validate-no-stream-char.wast`) and #1635's
+    `binary.wast:743` leave the map. The WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
