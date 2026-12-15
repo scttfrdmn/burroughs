@@ -411,6 +411,12 @@ func (c *Component) validate(outers []spaceCounts) error {
 	if err := c.checkCoreExportAliases(); err != nil {
 		return err
 	}
+	if err := c.checkExportAliases(); err != nil {
+		return err
+	}
+	if err := c.checkInstantiations(); err != nil {
+		return err
+	}
 	return c.checkAnnotatedNames()
 }
 
@@ -571,7 +577,14 @@ func (c *Component) exportFuncType(e Export) (*FuncType, bool) {
 	if e.Kind != SortFunc {
 		return nil, false
 	}
-	d, _, ok := c.spaceDef(SpaceFunc, e.Index)
+	return c.funcTypeAt(e.Index)
+}
+
+// funcTypeAt is the type of the function at ord in this component's function space: an imported function's type, or
+// a lifted one's. It reports false for any other function (an alias of an instance's export, a lowered core
+// function's component signature is not in this space).
+func (c *Component) funcTypeAt(ord uint32) (*FuncType, bool) {
+	d, _, ok := c.spaceDef(SpaceFunc, ord)
 	if !ok {
 		return nil, false
 	}

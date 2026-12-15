@@ -210,7 +210,7 @@ func TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead(t *testing.T) {
 		{"a truncated body", []byte{0x01, 0x00, 0x01}, "opaque"},
 	} {
 		r := &reader{b: tc.body}
-		err := r.coreModuleType()
+		_, err := r.coreModuleType()
 		switch tc.want {
 		case "":
 			if err != nil {
@@ -224,6 +224,69 @@ func TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead(t *testing.T) {
 			if !errors.Is(err, ErrComponentInvalid) || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: %v; want an invalidity naming %q", tc.name, err, tc.want)
 			}
+		}
+	}
+}
+
+// TestAnArgumentIsJudgedAgainstItsImportInWasmparsersWords reads V3's matcher on resolved types, and core subtyping on
+// limits, where the lane's instantiation.wast rows read them only when the vendored suite is fetched. The words are
+// the suite's expected text; "" is a match.
+func TestAnArgumentIsJudgedAgainstItsImportInWasmparsersWords(t *testing.T) {
+	m := matcher{e: &Component{}, a: &Component{}}
+	u32, str := ValType{Kind: VU32}, ValType{Kind: VString}
+	rec := func(name string, vt ValType) ValType {
+		return ValType{Kind: VRecord, Fields: []NamedVal{{Name: name, Type: vt}}}
+	}
+	opt := ValType{Kind: VOption, Elem: &ValType{Kind: VS32}}
+	for _, tc := range []struct {
+		name string
+		got  error
+		want string
+	}{
+		{"u32 for u32", m.defined(u32, u32), ""},
+		{"string for u32", m.defined(u32, str), "expected primitive `u32` found primitive `string`"},
+		{"a record for u32", m.defined(u32, rec("f", u32)), "expected primitive, found record"},
+		{"u32 for a record", m.defined(rec("f", u32), u32), "expected record, found u32"},
+		{
+			"a tuple field for u32", m.defined(rec("x", u32), rec("x", ValType{Kind: VTuple, Elems: []ValType{{Kind: VU8}}})),
+			"expected u32, found tuple",
+		},
+		{"u32 for an option field", m.defined(rec("x", opt), rec("x", u32)), "type mismatch in record field `x`"},
+		{"field b for field a", m.defined(rec("a", u32), rec("b", u32)), "expected field name `a`, found `b`"},
+		{"a field named in another case", m.defined(rec("a-b", u32), rec("A-B", u32)), ""},
+		{
+			"a result for none", m.function(&FuncType{}, &FuncType{Result: &str}),
+			"expected a result, found none",
+		},
+		{
+			"param y for param x",
+			m.function(&FuncType{Params: []NamedVal{{Name: "y", Type: u32}}}, &FuncType{Params: []NamedVal{{Name: "x", Type: u32}}}),
+			"expected parameter named `y`, found `x`",
+		},
+	} {
+		switch {
+		case tc.want == "" && tc.got != nil:
+			t.Errorf("%s: %v; want a match", tc.name, tc.got)
+		case tc.want != "" && (tc.got == nil || !strings.Contains(tc.got.Error(), tc.want)):
+			t.Errorf("%s: %v; want a mismatch naming %q", tc.name, tc.got, tc.want)
+		}
+	}
+	table := func(lo, hi uint64, hasMax bool) CoreExtern {
+		return CoreExtern{Kind: 0x01, Elem: 0x70, Lim: coreLim{Min: lo, Max: hi, HasMax: hasMax}}
+	}
+	for _, tc := range []struct {
+		name string
+		x, y CoreExtern
+		want bool
+	}{
+		{"table 2 as table 1", table(2, 0, false), table(1, 0, false), true},
+		{"table 1 as table 2", table(1, 0, false), table(2, 0, false), false},
+		{"table 2 3 as table 2 2", table(2, 3, true), table(2, 2, true), false},
+		{"table 2 as table 1 2", table(2, 0, false), table(1, 2, true), false},
+		{"a func as a global", CoreExtern{Kind: 0x00}, CoreExtern{Kind: 0x03, Val: 0x7F}, false},
+	} {
+		if got := coreSubtype(tc.x, tc.y); got != tc.want {
+			t.Errorf("%s: coreSubtype = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

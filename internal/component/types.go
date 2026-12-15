@@ -131,6 +131,9 @@ type InstanceType struct {
 // exports that are not functions — resources, types — which the marshaling does not reach).
 type InstExport struct {
 	Name string
+	// Sort is the export's sort, SortCore for a core module (the only core sort an exportdecl names). An alias that
+	// projects the export is judged against it (ADR 0177's V3, checkExportAliases).
+	Sort Sort
 	Func *FuncType
 }
 
@@ -1026,16 +1029,16 @@ func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isTyp
 			return InstExport{}, false, err
 		}
 		if int(i) < len(*local) && (*local)[i].Kind == TDFunc {
-			return InstExport{Name: name, Func: (*local)[i].Func}, false, nil
+			return InstExport{Name: name, Sort: SortFunc, Func: (*local)[i].Func}, false, nil
 		}
-		return InstExport{Name: name}, false, nil
+		return InstExport{Name: name, Sort: SortFunc}, false, nil
 	case 0x03: // type b — exports (and introduces) a type: a resource subtype or a type eq
 		eq, idx, err := r.typeBound()
 		if err != nil {
 			return InstExport{}, false, err
 		}
 		*local = append(*local, exportedTypeDef(name, eq, idx, *local)) // the exported type joins the local space
-		return InstExport{Name: name}, true, nil
+		return InstExport{Name: name, Sort: SortType}, true, nil
 	case 0x05: // instance (type i)
 		i, err := r.u32()
 		if err != nil {
@@ -1044,7 +1047,7 @@ func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isTyp
 		if err := checkLocalExtern(*local, i, TDInstance); err != nil {
 			return InstExport{}, false, err
 		}
-		return InstExport{Name: name}, false, nil
+		return InstExport{Name: name, Sort: SortInstance}, false, nil
 	case 0x00: // core module
 		if b, err := r.byte(); err != nil || b != 0x11 {
 			return InstExport{}, false, fmt.Errorf("exportdecl core sort not module")
@@ -1052,14 +1055,14 @@ func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isTyp
 		if _, err := r.u32(); err != nil {
 			return InstExport{}, false, err
 		}
-		return InstExport{Name: name}, false, nil
+		return InstExport{Name: name, Sort: SortCore}, false, nil
 	case 0x02: // value
-		return InstExport{Name: name}, false, r.valueBound()
+		return InstExport{Name: name, Sort: SortValue}, false, r.valueBound()
 	case 0x04: // component
 		if _, err := r.u32(); err != nil {
 			return InstExport{}, false, err
 		}
-		return InstExport{Name: name}, false, nil
+		return InstExport{Name: name, Sort: SortComponent}, false, nil
 	default:
 		return InstExport{}, false, fmt.Errorf("exportdecl externtype %#x undefined", disc)
 	}
