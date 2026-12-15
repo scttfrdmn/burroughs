@@ -206,6 +206,13 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 			ev, _ := e.pendingEventLocked()
 			return []interp.Value{interp.I32(int32(ev.p2))}, nil
 		}
+		// The second arriver's same-instance rule comes before any of its arms, the zero-length ones included
+		// (sameInstanceCopyTrap, #1697).
+		if e.conn != nil && e.conn.hasRead && !e.conn.resolved {
+			if err := sameInstanceCopyTrap(e.conn, e); err != nil {
+				return nil, err
+			}
+		}
 		// A guest read of 0 is pending: it is notified with progress 0 and this write parks, the reference's
 		// def:End.copy:"elif buffer.remain() > 0 or (is_read and self.other.buffer.remain() == 0):" arm seen from
 		// the writer (ADR 0122). Driving the copy completed both with 0. Unreachable while every reader was the
@@ -421,15 +428,10 @@ func driveStreamCopyLocked(r *readableStreamEnd, w *writableStreamEnd) (uint32, 
 			return 0, fmt.Errorf("%w: a host consumer reads a stream<u8>, and this stream's element is %s (ADR 0124)",
 				ErrUnsupportedForm, el)
 		}
-	} else if !el.numeric {
-		// **Two guest ends are one instance's** (ADR 0124): stream.new mints both in one instance's table and no
-		// built-in or lift moves an end out of it. So a copy between them traps unless the element is a number, at
-		// the copy, whichever side arrives second; the write that parks before it does not.
-		//
+	} else if err := sameInstanceCopyTrap(r, w); err != nil {
 		// NEUTER: drop this arm, and TestTypedStreamElementsMatchTheOracle's string-copy, string-copy-read-first and
 		// own-copy complete, progress 1.
-		return 0, &interp.Trap{Reason: fmt.Sprintf("stream copy: cannot read from and write to an intra-instance "+
-			"stream with a non-numeric payload, %s (the pin's End.copy: trap_if(... not none_or_number_type))", el)}
+		return 0, err
 	}
 	nb := uint64(n) * uint64(el.size)
 	if nb == 0 { // a stream with no element: n unit values, and no bytes
@@ -458,6 +460,26 @@ func driveStreamCopyLocked(r *readableStreamEnd, w *writableStreamEnd) (uint32, 
 		return 0, fmt.Errorf("component: stream copy: writing %d elements to reader at %#x: %w", n, r.dstPtr, err)
 	}
 	return n, nil
+}
+
+// sameInstanceCopyTrap is def:End.copy's rule for a second arriver whose other end has a buffer: **two guest ends
+// are one instance's** (ADR 0124), since stream.new mints both in one instance's table and no built-in or lift moves
+// an end out of it, so a copy between them traps unless the element is a number. A host producer or consumer is no
+// instance's end, and the write that parks first does not trap.
+//
+// **Since 36b9b95 the rule heads the arm, before either length is read** (the pin at fcdecfa3:
+// def:End.copy:"else:", then "trap_if(self.owner and self.owner is self.other.owner and not
+// none_or_number_type(self.t))", then "if buffer.remain() > 0 and self.other.buffer.remain() > 0:"). It sat inside
+// the both-non-empty arm before, and so did this check, so a copy of 0 elements completed or parked (#1697).
+//
+// NEUTER, run: call it only from driveStreamCopyLocked, and TestTypedStreamElementsMatchTheOracle's
+// string-zero-read, string-zero-write, string-write-at-zero-read and string-read-at-zero-write complete or park.
+func sameInstanceCopyTrap(r *readableStreamEnd, w *writableStreamEnd) error {
+	if w.producer != nil || r.hostSink != nil || w.elem.numeric {
+		return nil
+	}
+	return &interp.Trap{Reason: fmt.Sprintf("stream copy: cannot read from and write to an intra-instance "+
+		"stream with a non-numeric payload, %s (the pin's End.copy: trap_if(... not none_or_number_type))", w.elem)}
 }
 
 // hostReadLocked is the host consumer's read of a readable stream end — the internal counterpart to the
@@ -894,6 +916,10 @@ func streamRead(h *asyncHandles, elem *elemType) interp.CanonFunc {
 			return w.producer.readLocked(e)
 		}
 		if w != nil && w.hasWrite && !w.resolved {
+			// The second arriver's same-instance rule comes first (sameInstanceCopyTrap, #1697).
+			if err := sameInstanceCopyTrap(e, w); err != nil {
+				return nil, err
+			}
 			// The two zero-length arms, def:End.copy:"elif buffer.remain() > 0 or (is_read and
 			// self.other.buffer.remain() == 0):" and def:End.copy:"self.notify(progress = 0)", in that order.
 			//

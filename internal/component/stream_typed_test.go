@@ -87,19 +87,24 @@ func runTypedStreamRowWith(t *testing.T, b []byte, export string, h *Host) ([]ca
 // typedStreamTrapNeedles names, for each trap row, the phrase Burroughs' trap carries, so each row is held to its
 // own check rather than to any trap. wasmtime's text is in the reading; these are this engine's.
 var typedStreamTrapNeedles = map[string]string{
-	"misaligned-read":        "not aligned",
-	"misaligned-write":       "not aligned",
-	"out-of-range-write":     "outside memory",
-	"out-of-range-read":      "outside memory",
-	"max-length-write":       "longer than",
-	"mismatch-write":         "of a different type",
-	"mismatch-read":          "of a different type",
-	"mismatch-cancel-write":  "of a different type",
-	"mismatch-drop-writable": "of a different type",
-	"mismatch-drop-readable": "of a different type",
-	"string-copy":            "non-numeric payload",
-	"string-copy-read-first": "non-numeric payload",
-	"own-copy":               "non-numeric payload",
+	"misaligned-read":           "not aligned",
+	"misaligned-read-zero":      "not aligned",
+	"misaligned-write":          "not aligned",
+	"out-of-range-write":        "outside memory",
+	"out-of-range-read":         "outside memory",
+	"max-length-write":          "longer than",
+	"mismatch-write":            "of a different type",
+	"mismatch-read":             "of a different type",
+	"mismatch-cancel-write":     "of a different type",
+	"mismatch-drop-writable":    "of a different type",
+	"mismatch-drop-readable":    "of a different type",
+	"string-copy":               "non-numeric payload",
+	"string-copy-read-first":    "non-numeric payload",
+	"own-copy":                  "non-numeric payload",
+	"string-zero-read":          "non-numeric payload",
+	"string-zero-write":         "non-numeric payload",
+	"string-write-at-zero-read": "non-numeric payload",
+	"string-read-at-zero-write": "non-numeric payload",
 }
 
 // TestTypedStreamElementsMatchTheOracle is ADR 0124's witness (#1275): every row of stream-typed-copy.reading and

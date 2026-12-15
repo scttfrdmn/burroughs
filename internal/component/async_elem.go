@@ -236,11 +236,18 @@ func checkStreamEndType(op string, i uint32, end, named *elemType) error {
 // ptr, in the pin's order (ADR 0124):
 //
 //	trap_if(length > Buffer.MAX_LENGTH)
-//	if t and length > 0:
-//	  trap_if(ptr != align_to(ptr, alignment(t, cx.opts.memory.ptr_type())))
-//	  trap_if(ptr + length * elem_size(t, cx.opts.memory.ptr_type()) > len(cx.opts.memory))
+//	if t is not None:
+//	  trap_if(ptr != align_to(ptr, alignment(cx, t)))
+//	  trap_if(ptr + length * elem_size(cx, t) > len(cx.opts.memory))
 //
 // c is the built-in's own caller, bound to the memory its canonopts name.
+//
+// **A buffer of no elements is judged too, since 36b9b95** (at the suite's pin, fcdecfa3): the earlier pin's guard
+// was `if t and length > 0`, and this function kept it after A0 moved the pin, so a zero-length read or write at a
+// misaligned or out-of-range pointer returned where the model traps (#1697). wasmtime 49.0.3 predates the change
+// and returns too. A unit stream's buffer (`t` None) is still never judged.
+//
+// NEUTER, run: skip both checks when n is 0, and the lane's zero-length rows 611, 613, 615 and 617 fail.
 //
 // NEUTER (the MAX_LENGTH line): drop it, and TestTypedStreamElementsMatchTheOracle's max-length-write still traps, for
 // its range, since 2^28 u32 elements pass the end of its one page; it fails on its phrase only. A memory large enough
@@ -250,7 +257,7 @@ func checkGuestBuffer(c *interp.CanonCaller, op string, el *elemType, ptr, n uin
 		return &interp.Trap{Reason: fmt.Sprintf("%s: a buffer of %d elements is longer than %d (def:GuestBuffer)", op, n,
 			bufferMaxLength)}
 	}
-	if el.t == nil || n == 0 {
+	if el.t == nil {
 		return nil
 	}
 	// NEUTER: drop this check, and TestTypedStreamElementsMatchTheOracle's misaligned-read and misaligned-write park,
