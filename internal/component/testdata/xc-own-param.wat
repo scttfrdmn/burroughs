@@ -7,7 +7,7 @@
 ;; The parent then prints "<child's stderr index> <parent's stdout index> <index the child was handed>\n" on a
 ;; fresh stdout handle.
 ;;
-;; The reference moves the own (def:lift_own in the parent, def:lower_own in the child), so the child's line goes
+;; The reference moves the own (def:lift_own in the parent, def:add_own in the child), so the child's line goes
 ;; to stdout and the child is handed a fresh index. Passing the word through hands the child index 1, its own
 ;; stderr handle, so the line goes to stderr and the child's drop destroys its own handle.
 ;; Assembled with `wasm-tools parse xc-own-param.wat -o xc-own-param.wasm` (wasm-tools 1.258.0); the readings are

@@ -12,7 +12,7 @@ import (
 // Component-type decoding (PR C / C.1, ADR 0084 §6). The loader framed the type section and B.1 read
 // types only to canon's depth; the value-marshaling path (C.2) needs function types resolved to their
 // parameter and result value types, so the type section now parses — to the guest-driven depth of the
-// ten import signatures and the types they reach, per `Binary.md` @ 2e7895c. A type form beyond that
+// ten import signatures and the types they reach, per `Binary.md` @ fcdecfa3. A type form beyond that
 // (async func, nested component type, map/stream/future, fixed-length list) refuses at parse by name,
 // and the section is consumed exactly, as elsewhere.
 

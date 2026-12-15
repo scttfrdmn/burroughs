@@ -13,7 +13,7 @@ import (
 )
 
 // The differential fixtures are the reference model's own reading. `gen/gen.py` drives the pinned
-// `definitions.py` (component-model @ 2e7895c) over `gen/cases.json` and emits `testdata/fixtures.json`;
+// `definitions.py` (component-model @ fcdecfa3) over `gen/cases.json` and emits `testdata/fixtures.json`;
 // this test compares Burroughs' codec to it with no Python in the loop — the wabt precedent, so
 // BURROUGHS_NO_SKIP=1 passes with no interpreter present. Regenerate with `make canon-fixtures`.
 const fixturesPath = "testdata/fixtures.json"
@@ -288,7 +288,7 @@ func valueFromJSON(t *testing.T, typ Type, raw any) Value {
 		return v
 	case KindOwn:
 		// An own handle's fixture value is its resource representation (an i32 rep); the codec's
-		// lower_own assigns the table index, as the reference model does.
+		// add_own assigns the table index, as the reference model does.
 		return Own(typ.RT, uint32(mustParseUint(t, raw.(json.Number))))
 	case KindFlags:
 		// A flags value is the list of labels set, which `gen.py` turns into the model's {label: bool}.
@@ -378,7 +378,7 @@ func TestCodecMatchesReferenceModel(t *testing.T) {
 			}
 			assertRealloc(t, "store", sh.calls, c.Store.Realloc)
 			// The store's handle table matches the model's (empty for non-own types; for an own-bearing
-			// type, lower_own's entry — the index the memory holds, its rep/own bit) — #728.
+			// type, add_own's entry — the index the memory holds, its rep/own bit) — #728.
 			assertTable(t, "after store", serializeTable(sh.table), c.Store.Table)
 
 			// flat: lower to core values, compare types, values, and the memory the lowering touched.

@@ -30,7 +30,7 @@ import (
 // newHostTable is a table of host-resource handles that belongs to no instance: the host's own side of a host call
 // of an export (ADR 0136). An `own<R>` argument leaves it on the callee's entry, and an `own<R>` in the result
 // enters it inside `task.return`, which is the pin's host-as-instance reading (def:lift_own from one table,
-// def:lower_own into the other). It has no sockets, files or HTTP registry, since nothing in it is a guest's, so
+// def:add_own into the other). It has no sockets, files or HTTP registry, since nothing in it is a guest's, so
 // only `mint`, `give`, `takeAs` and `closeAll` apply to it.
 func newHostTable() *hostResources {
 	return &hostResources{table: canon.NewHandleTable(), objs: map[uint32]any{}, types: map[int]*hostResource{}}

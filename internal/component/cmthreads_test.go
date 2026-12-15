@@ -108,7 +108,7 @@ func TestTheGateMatrixSaysWhichGateIsMissing(t *testing.T) {
 // eagerly.
 //
 // **Derived, not measured.** `wasmtime run` instantiates afresh for each `--invoke`, so no reading can
-// show a second call on one instance. The expectation comes from the reference: `unregister_thread` does
+// show a second call on one instance. The expectation comes from the reference: a Thread's exit does
 // `inst.threads.remove(thread.index)` when a Thread's function returns, `Table.remove` pushes the index
 // onto the free list, and `Concurrency.md` § Thread-Local Storage says *"each call to an export logically
 // creates a fresh thread"*. So successive calls reuse index 1.

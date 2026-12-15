@@ -265,7 +265,7 @@ func (p *streamProducer) copyIntoLocked(r *readableStreamEnd) (uint32, error) {
 
 // copyOwnsLocked is the copy's `own` arm (ADR 0125, the element descriptor's own, ADR 0124): `min(readN, queued)`
 // accepted sockets are delivered, each minted as a fresh own of `own` in the reading instance's table
-// (def:lower_own, through hostResources.mint) and its i32 index stored at `dstPtr + 4*i`, which is
+// (def:add_own, through hostResources.mint) and its i32 index stored at `dstPtr + 4*i`, which is
 // def:WritableGuestBuffer.write's store of an own element. The rest stay queued. The mint takes
 // `hostResources.mu` under `asyncHandles.mu`, the order ADR 0125 states, acyclic because that lock is a leaf. The
 // reader's buffer was checked as def:GuestBuffer checks it when its stream.read was called. The caller holds p.h.mu

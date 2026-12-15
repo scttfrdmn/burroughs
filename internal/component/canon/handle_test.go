@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// handleFix is an own-handle round-trip the reference model emitted: lower_own's stored index, table
+// handleFix is an own-handle round-trip the reference model emitted: store_own's stored index, table
 // state, and realloc, then lift_own's returned rep and (emptied) table. Borrow has no value round-trip
 // here — its lend accounting is PR B's, at the call scope (disposition on #694).
 type handleFix struct {
@@ -76,7 +76,7 @@ func assertTable(t *testing.T, what string, got, want []tableEntry) {
 	}
 }
 
-// TestHandleCodecMatchesReferenceModel is PR A's own-handle exit: lower_own's stored index, table
+// TestHandleCodecMatchesReferenceModel is PR A's own-handle exit: store_own's stored index, table
 // entry, and lift_own's returned rep and emptied table match the reference model, and own/borrow's
 // static shape (size/align/flat) matches. The borrow lend/lifetime discipline is PR B's.
 func TestHandleCodecMatchesReferenceModel(t *testing.T) {
@@ -111,16 +111,16 @@ func TestHandleCodecMatchesReferenceModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			if serr := h.store(Own(hc.RT, hc.Rep), ptr); serr != nil {
-				t.Fatalf("lower_own: %v", serr)
+				t.Fatalf("store_own: %v", serr)
 			}
 			if got := hex.EncodeToString(h.mem); got != hc.Lower.MemoryHex {
-				t.Errorf("lower_own memory:\n got %s\nwant %s", got, hc.Lower.MemoryHex)
+				t.Errorf("store_own memory:\n got %s\nwant %s", got, hc.Lower.MemoryHex)
 			}
 			if got := int(h.loadInt(ptr, 4)); got != hc.Lower.Index {
-				t.Errorf("lower_own index = %d, want %d", got, hc.Lower.Index)
+				t.Errorf("store_own index = %d, want %d", got, hc.Lower.Index)
 			}
-			assertRealloc(t, "lower_own", h.calls, hc.Lower.Realloc)
-			assertTable(t, "after lower_own", serializeTable(h.table), hc.Lower.Table)
+			assertRealloc(t, "store_own", h.calls, hc.Lower.Realloc)
+			assertTable(t, "after store_own", serializeTable(h.table), hc.Lower.Table)
 
 			v, err := h.load(ptr, typ)
 			if err != nil {

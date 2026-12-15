@@ -35,7 +35,7 @@ type elemType struct {
 	numeric bool
 	// own is the host resource an `own<R>` element names, resolved as resource.drop resolves its type
 	// (hostResourceNamed), or nil. A host producer whose element has one mints each element it delivers as an own of
-	// it, the pin's def:lower_own: listen's stream of accepted sockets (copyOwnsLocked, ADR 0125).
+	// it, the pin's def:add_own: listen's stream of accepted sockets (copyOwnsLocked, ADR 0125).
 	own *hostResource
 	// vt is the element as the walk resolved it, for an element the codec does not lay out, so two descriptors of one
 	// can still be compared (same); nil otherwise. A future of one is minted, unlike a stream of one (#1282).

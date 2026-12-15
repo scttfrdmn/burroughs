@@ -16,43 +16,43 @@
 # One row per claim, tab-separated: the ADR number, a verbatim quote of the claim (whitespace-insensitive, no
 # tab), read_at (the full pin SHA it was last re-read at), the verdict (holds or false), the issue (a number, or
 # - when it holds), and a note.
-0004	no `thread.spawn` in the shipped Canonical ABI	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	absent: spawn (found by the 0001–0083 sweep, 2026-10-21)
-0084	is absent from 0.3.0's shipped ABI	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	no spawn in definitions.py; the 🧵-gated thread.new-indirect is present under its own name
-0087	no `thread.spawn` in the shipped Canonical ABI	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	absent: spawn
-0089	no `thread.spawn` in the shipped Canonical ABI	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	absent: spawn
-0092	The three it lacks are exactly	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	46 canon_* against 49 productions at 2e7895c; the three missing are still thread.spawn-ref, spawn-indirect, available-parallelism
-0094	There is no instance-level cancel, and no context parameter	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	Store.invoke returns OnCancel; no cancel on ComponentInstance
-0094	The model asserts, which specifies nothing	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	request_cancellation asserts STARTED
-0095	The reference has one runner	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1075	request_cancellation resumes a cancellable ready implicit Thread inside the caller's subtask.cancel (#726)
-0095	A blocked callee is resumed only by	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1075	request_cancellation resumes at nesting depth above zero
-0095	What the reference forbids is progress **after the callee's first suspension**	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1075	#726
-0095	which the reference never does	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1075	#726
-0095	In the reference no callee is mid-segment when its caller resumes	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	Thread.resume returns only once the resumed Thread is blocked or exited
-0097	There is no behaviour to support	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1082	lower_flat_record lowers an empty record; the type is refused by validation instead
-0098	has no matching free	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	absent: free, unlower
-0098	side has no `MAX_STRING_BYTE_LENGTH` trap	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	only load_string_from_range traps on it
-0100	The reference does not model instance poisoning	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1040	trap locks the store (def:trap)
-0100	is therefore not constrained by the reference	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1040	Store.invoke asserts not lockdown
-0100	and the reference does not require it	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1040	trap locks the store
-0100	does not define `0x40`	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	absent: spawn, available_parallelism
-0100	None of the eleven requires a shared linear memory	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	no shared-memory precondition in any canon_thread_*
-0100	carries only `trap_if(i == thread.index)`	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	canon_thread_suspend_then_promote
-0100	neither touches `self.threads` or `store.waiting`	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	Task.return_ and Task.cancel
-0100	filters on readiness and nothing else	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	Store.tick adds only lockdown and nesting asserts
-0100	there is no such loop and no such trap	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	Store.tick: if candidates, with no else
-0100	only sets `PENDING_CANCEL`	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1075	#726: the STARTED arm also resumes a cancellable ready implicit Thread
-0100	So a suspended Thread is never handed a cancel	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	cancellable is set only in canon_lift's callback arms
-0100	takes no flag	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	def canon_thread_suspend(): no parameter
-0100	takes the cancel arm only for	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	canon_lower.on_resolve: if result is None
-0101	which `Task.needs_exclusive` asserts only of async-typed functions	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	Task.needs_exclusive asserts ft.async_
-0101	consults `exclusive_thread` only for async-typed entries	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	enter_implicit_thread: if self.ft.async_
-0101	The reference has no reentrance rule at this pin	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	canon_lower guards only may_leave; absent: may_enter, reentr
-0101	there is no `may_block` in `definitions.py`	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	absent: may_block
-0101	In the reference it is not a field at all	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	threads serialised by Continuation.lock and Handler.lock
-0101	in the reference nothing runs between	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	Thread.resume resumes the successor directly (now via block(switch_to=…))
-0101	resumes only candidates from `inst.threads`	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	canon_lift's sync tail
-0102	checks only `may_leave`, so a sync task may block	2e7895c76905cd3fb7e6be4ac632258972b1f688	false	1005	false at both pins (canon_lift's sync tail traps); #1005 (closed) corrected it in the ADR's own 2026-10-16 section
-0104	is silent on preemption	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	absent: preempt, interrupt, timer; Threads switch only through yield_, suspend_then_resume, wait_until
-0105	Every other parked Thread is never resumed	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	Store.tick asserts not lockdown; the cancel on_cancel asserts it too; no other path wakes a waiting Thread
-0105	the pin leaves an in-flight call unresolved	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	a trap reaches only its resumer chain (resume re-raises it); no on_resolve fires for other tasks
-0129	definitions.py at the pin never mentions shared	2e7895c76905cd3fb7e6be4ac632258972b1f688	holds	-	absent: shared (case-insensitive); MemInst is bytes and addrtype; the canonopt rule is CanonicalABI.md prose
+0004	no `thread.spawn` in the shipped Canonical ABI	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	absent: spawn (found by the 0001–0083 sweep, 2026-10-21)
+0084	is absent from 0.3.0's shipped ABI	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	no spawn in definitions.py; the 🧵-gated thread.new-indirect is present under its own name
+0087	no `thread.spawn` in the shipped Canonical ABI	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	absent: spawn
+0089	no `thread.spawn` in the shipped Canonical ABI	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	absent: spawn
+0092	The three it lacks are exactly	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	46 canon_* against 49 productions at 2e7895c and again at fcdecfa3 (the built-in table's only change is its pin); the three missing are still thread.spawn-ref, spawn-indirect, available-parallelism
+0094	There is no instance-level cancel, and no context parameter	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	Store.invoke returns OnCancel; no cancel on ComponentInstance
+0094	The model asserts, which specifies nothing	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	request_cancellation asserts STARTED
+0095	The reference has one runner	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1075	request_cancellation resumes a cancellable ready implicit Thread inside the caller's subtask.cancel (#726)
+0095	A blocked callee is resumed only by	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1075	request_cancellation resumes at nesting depth above zero
+0095	What the reference forbids is progress **after the callee's first suspension**	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1075	#726
+0095	which the reference never does	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1075	#726
+0095	In the reference no callee is mid-segment when its caller resumes	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	Thread.resume returns only once the resumed Thread is blocked or exited
+0097	There is no behaviour to support	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1082	lower_flat_record lowers an empty record; the type is refused by validation instead
+0098	has no matching free	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	absent: free, unlower
+0098	side has no `MAX_STRING_BYTE_LENGTH` trap	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	only load_string_from_range traps on it
+0100	The reference does not model instance poisoning	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1040	trap locks the store (def:trap)
+0100	is therefore not constrained by the reference	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1040	Store.invoke asserts not lockdown
+0100	and the reference does not require it	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1040	trap locks the store
+0100	does not define `0x40`	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	absent: spawn, available_parallelism
+0100	None of the eleven requires a shared linear memory	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	no shared-memory precondition in any canon_thread_*
+0100	carries only `trap_if(i == thread.index)`	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	canon_thread_suspend_then_promote
+0100	neither touches `self.threads` or `store.waiting`	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	Task.return_ and Task.cancel
+0100	filters on readiness and nothing else	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	Store.tick adds only lockdown and nesting asserts
+0100	there is no such loop and no such trap	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	Store.tick: if candidates, with no else
+0100	only sets `PENDING_CANCEL`	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1075	#726: the STARTED arm also resumes a cancellable ready implicit Thread
+0100	So a suspended Thread is never handed a cancel	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	cancellable is set only in canon_lift's callback arms
+0100	takes no flag	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	def canon_thread_suspend(): no parameter
+0100	takes the cancel arm only for	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	canon_lower.on_resolve: if result is None
+0101	which `Task.needs_exclusive` asserts only of async-typed functions	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	Task.needs_exclusive asserts ft.async_
+0101	consults `exclusive_thread` only for async-typed entries	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	enter_implicit_thread: if self.ft.async_
+0101	The reference has no reentrance rule at this pin	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	canon_lower guards only may_leave; absent: may_enter, reentr
+0101	there is no `may_block` in `definitions.py`	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	absent: may_block
+0101	In the reference it is not a field at all	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	threads serialised by Continuation.lock and Handler.lock
+0101	in the reference nothing runs between	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	Thread.resume resumes the successor directly (now via block(switch_to=…))
+0101	resumes only candidates from `inst.threads`	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	canon_lift's sync tail
+0102	checks only `may_leave`, so a sync task may block	fcdecfa312c904f46546ab9bc68a686a5c4157f9	false	1005	false at both pins (canon_lift's sync tail traps); #1005 (closed) corrected it in the ADR's own 2026-10-16 section
+0104	is silent on preemption	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	absent: preempt, interrupt, timer; Threads switch only through yield_, suspend_then_resume, wait_until
+0105	Every other parked Thread is never resumed	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	Store.tick asserts not lockdown; the cancel on_cancel asserts it too; no other path wakes a waiting Thread
+0105	the pin leaves an in-flight call unresolved	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	a trap reaches only its resumer chain (resume re-raises it); no on_resolve fires for other tasks
+0129	definitions.py at the pin never mentions shared	fcdecfa312c904f46546ab9bc68a686a5c4157f9	holds	-	absent: shared (case-insensitive); MemInst is bytes and addrtype; the canonopt rule is CanonicalABI.md prose

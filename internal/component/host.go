@@ -510,7 +510,7 @@ func (h *Host) resourceSource() hostResourceSource {
 	serve(types, wasiP3, "wasi:sockets/types::udp-socket", udpSocketResource)
 
 	m := map[string]resourceMethod{}
-	// The stdio getters mint an own of their stream (def:lower_own), built at the call so a Stdout set
+	// The stdio getters mint an own of their stream (def:add_own), built at the call so a Stdout set
 	// after NewHost is the one written. stdin's stream is an input-stream; it was minted as an
 	// output-stream over io.Discard while the handle maps were untyped, and nothing could tell.
 	serve(m, wasiP2, "wasi:cli/stdout::get-stdout", mints(outputStreamResource, func() any { return &outputStream{out: h.stdioOutFor(h.Stdout)} }))

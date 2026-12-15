@@ -1,0 +1,131 @@
+# REFERENCE READING — definitions.py @ 2e7895c76905cd3fb7e6be4ac632258972b1f688, not a wasmtime reading.
+# definitions.py sha256 eff34e28dc0917f8a3690cb6cf3a182977b168a38ba2171c9c49b0edba38c8ca; Python 3.14.8 (uv-managed).
+# Each line is the set of outcomes over DETERMINISTIC_PROFILE in {False, True} x seeds [0, 1, 2, 3, 4, 5, 6, 7].
+# HANG means no result and no trap within 5s.
+wait-runs-ready (calibration; wasmtime 49.0.2: 5): value 5
+wait-runs-ready control (T never readied): HANG
+trap-while-waiting (wasmtime 49.0.2: trap in t2): trap t2
+trap-while-waiting control (unreachable -> nop): value 1
+nested-sync-unwind (T traps): trap T
+nested-sync-unwind control (T releases): trap h's wait (the sync tail)
+residual (#977; wasmtime 49.0.2: BUG): value 8
+residual control (T2 does nothing): HANG
+sync-wait-own-thread (#1005's admitted case; wasmtime 49.0.2: 7): value 7
+sync-wait-own-thread control (T does not write): trap h's wait (the sync tail)
+promote-implicit (#1012; wasmtime 49.0.2: 16): value 16
+promote-implicit control (a never-readied U; wasmtime 49.0.2: 16): value 16 | value 17
+sync-wait-host-import (ADR 0102's gate-off row; wasmtime 49.0.2: trap): trap run's wait (the sync tail) | value 7
+sync-wait-host-import, eager control (wasmtime 49.0.2: 7): value 7
+cancel-wat's shape, sync canceller (wasmtime 49.0.2 harness: returned, 1 then 4): value 20
+cancel-wat's shape, async canceller (control; wasmtime 49.0.2: 20): value 20
+cancel, late child, sync canceller (wasmtime 49.0.2: trap): trap go's sync subtask.cancel (the sync tail) | value 20
+cancel, late child, async canceller (wasmtime 49.0.2: 20): value 20
+future-self-copy (#1006, default path; wasmtime 49.0.2: 262151): value 262151
+poll-before-suspend (#1020, outside the class; wasmtime 49.0.2: 1): value 1 | value 9002
+host-event-later (#1020 mechanism (a): the lower's state): value 1
+host-event-later, sync cancel (#1020 mechanism (b)): value 20
+first-segment-return (#1020 mechanism (c); wasmtime 49.0.3: 2): value 2
+host-event-inline (#1020 mechanism (c): call-wat-parent's inline arm): value 2
+reenter-after-suspend (the fence's re-entry; wasmtime 49.0.3: 8): value 8
+trap-then-call (#1040; wasmtime 49.0.3: call 1 trap, call 2 'cannot enter component instance'): call 1 trap T; is_locked_down True; call 2 refused (Store.invoke: assert not lockdown)
+trap-then-call control (T returns): call 1 value 1; is_locked_down False; call 2 value 7
+parked-threads-and-a-runner, N=4 (#771's sp5 shape): value 1000
+parked-threads-and-a-runner, N=1 (#771's h4 shape): value 1000
+parked-threads-and-a-runner control (never released; must HANG): HANG
+future-write-then-read (#1325; wasmtime 49.0.3: (4294967295, 0, 7, 5, 2, 0, 2, 0)): value (4294967295, 0, 7, 5, 2, 0, 2, 0)
+future-write-then-read, sync write (#1325; wasmtime 49.0.3: hang): HANG
+future-write-then-read-cancel (#1325; wasmtime 49.0.3: (4294967295, 0, 7, 51966, 0, 0, 2, 0)): value (4294967295, 0, 7, 51966, 0, 0, 2, 0)
+future-write-then-read-bool (#1325; wasmtime 49.0.3: trap, non-numeric payload): trap future.read
+future-read-then-write (#1325's control; wasmtime 49.0.3: (0, 4294967295, 7, 4, 1, 0, 2, 0)): value (0, 4294967295, 7, 4, 1, 0, 2, 0)
+future-drop-cancel drop-writable-after-write (#1362; wasmtime 49.0.3: 117506052): value 117506052
+future-drop-cancel drop-writable-after-write-event-taken (#1362; wasmtime 49.0.3: 117571589): value 117571589
+future-drop-cancel drop-writable-event-untaken (#1362; wasmtime 49.0.3: trap, busy): trap future.drop-writable
+future-drop-cancel drop-writable-write-pending (#1362; wasmtime 49.0.3: trap, busy): trap future.drop-writable
+future-drop-cancel drop-writable-idle (#1362; wasmtime 49.0.3: trap, without first writing a value): trap future.drop-writable
+future-drop-cancel drop-writable-idle-reader-parked (#1362; wasmtime 49.0.3: trap, without first writing a value): trap future.drop-writable
+future-drop-cancel cancel-read-parked (#1362; wasmtime 49.0.3: 2): value 2
+future-drop-cancel poll-after-cancel-read (#1362; wasmtime 49.0.3: 0): value 0
+future-drop-cancel write-after-cancel-read (#1362; wasmtime 49.0.3: 4294967295): value 4294967295
+future-drop-cancel read-after-cancel-read (#1362; wasmtime 49.0.3: 1792): value 1792
+future-drop-cancel cancel-read-after-copy (#1362; wasmtime 49.0.3: 1792): value 1792
+future-drop-cancel poll-after-cancel-read-after-copy (#1362; wasmtime 49.0.3: 117440512): value 117440512
+future-drop-cancel cancel-read-idle (#1362; wasmtime 49.0.3: trap, no read is pending): trap future.cancel-read
+future-drop-cancel cancel-read-after-event-taken (#1362; wasmtime 49.0.3: trap, no read is pending): trap future.cancel-read
+future-drop-cancel cancel-read-sync-joined (#1362; wasmtime 49.0.3: trap, synchronously while added to a waitable set): trap future.cancel-read
+future-drop-cancel drop-writable-after-reader-dropped (#1362; wasmtime 49.0.3: 1): value 1
+future-drop-cancel cancel-read-async-parked (#1362; wasmtime 49.0.3: 2): value 2
+future-drop-cancel cancel-read-async-joined (#1362; wasmtime 49.0.3: 2): value 2
+future-write-after-cancel cancel-write-parked (#1353; wasmtime 49.0.3: 2): value 2
+future-write-after-cancel write-after-cancel-write (#1353; wasmtime 49.0.3: 4294967295): value 4294967295
+future-write-after-cancel read-after-write-after-cancel-write (#1353; wasmtime 49.0.3: 1792): value 1792
+future-write-after-cancel poll-after-write-after-cancel-write (#1353; wasmtime 49.0.3: 117571589): value 117571589
+future-write-after-cancel write-to-parked-read-after-cancel-write (#1353; wasmtime 49.0.3: 0): value 0
+future-write-after-cancel drop-writable-after-cancel-write (#1353; wasmtime 49.0.3: trap, without first writing a value): trap future.drop-writable
+future-stream-checks drop-readable-read-pending (#1364; wasmtime 49.0.3: trap, busy): trap future.drop-readable
+future-stream-checks drop-readable-event-untaken (#1364; wasmtime 49.0.3: trap, busy): trap future.drop-readable
+future-stream-checks drop-readable-after-event-taken (#1364; wasmtime 49.0.3: 117506052): value 117506052
+future-stream-checks drop-readable-idle (#1364; wasmtime 49.0.3: 7): value 7
+future-stream-checks cancel-write-sync-joined (#1364; wasmtime 49.0.3: trap, synchronously while added to a waitable set): trap future.cancel-write
+future-stream-checks cancel-write-idle-joined (#1364; wasmtime 49.0.3: trap, no write is pending): trap future.cancel-write
+future-stream-checks stream-cancel-read-idle-joined (#1364; wasmtime 49.0.3: trap, no read is pending): trap stream.cancel-read
+future-stream-checks stream-cancel-write-idle-joined (#1364; wasmtime 49.0.3: trap, no write is pending): trap stream.cancel-write
+future-stream-checks read-after-read-pending (#1364; wasmtime 49.0.3: trap, concurrent operations): trap future.read
+future-stream-checks read-after-read-event-untaken (#1364; wasmtime 49.0.3: trap, concurrent operations): trap future.read
+future-stream-checks read-after-read-done (#1364; wasmtime 49.0.3: trap, after previous read succeeded): trap future.read
+future-stream-checks cancel-write-async-parked (#1364; wasmtime 49.0.3: 2): value 2
+future-stream-checks cancel-write-async-joined (#1364; wasmtime 49.0.3: 2): value 2
+future-typed-traps mismatch-read (#1282 item 1, #1364 item 4; wasmtime 49.0.3: trap, of a different type): trap future.read
+future-typed-traps mismatch-write (#1282 item 1, #1364 item 4; wasmtime 49.0.3: trap, of a different type): trap future.write
+future-typed-traps mismatch-cancel-read (#1282 item 1, #1364 item 4; wasmtime 49.0.3: trap, of a different type): trap future.cancel-read
+future-typed-traps mismatch-cancel-write (#1282 item 1, #1364 item 4; wasmtime 49.0.3: trap, of a different type): trap future.cancel-write
+future-typed-traps mismatch-drop-readable (#1282 item 1, #1364 item 4; wasmtime 49.0.3: trap, of a different type): trap future.drop-readable
+future-typed-traps mismatch-drop-writable (#1282 item 1, #1364 item 4; wasmtime 49.0.3: trap, of a different type): trap future.drop-writable
+future-typed-traps same-structure-read (#1282 item 1, #1364 item 4; wasmtime 49.0.3: 4294967295): value 4294967295
+future-typed-traps same-structure-write (#1282 item 1, #1364 item 4; wasmtime 49.0.3: 1792): value 1792
+future-typed-traps mismatch-new32-read8 (#1282 item 1, #1364 item 4; wasmtime 49.0.3: trap, of a different type): trap future.read
+future-typed-traps nested-same-structure-read (#1282 item 1, #1364 item 4; wasmtime 49.0.3: 4294967295): value 4294967295
+future-typed-traps nested-mismatch-read (#1282 item 1, #1364 item 4; wasmtime 49.0.3: trap, of a different type): trap future.read
+future-sync sync-write-to-parked-read (#1352; wasmtime 49.0.3: 0): value 0
+future-sync sync-read-of-parked-write (#1352; wasmtime 49.0.3: 1792): value 1792
+future-sync sync-write-after-reader-dropped (#1352; wasmtime 49.0.3: 1): value 1
+future-sync sync-write-joined (#1352; wasmtime 49.0.3: trap, synchronously while added to a waitable set): trap future.write
+future-sync sync-read-joined (#1352; wasmtime 49.0.3: trap, synchronously while added to a waitable set): trap future.read
+future-sync sync-write-no-reader (#1352; wasmtime 49.0.3: hang): HANG
+future-sync sync-read-no-writer (#1352; wasmtime 49.0.3: hang): HANG
+future-sync sync-write-no-reader-sync-typed (#1352; wasmtime 49.0.3: trap, cannot block a synchronous task): trap future.write
+sync-future-own-thread sync-read-own-thread (#1352; wasmtime 49.0.3: 1792): value 1792
+sync-future-own-thread sync-write-own-thread (#1352; wasmtime 49.0.3: 1792): value 1792
+sync-future-own-thread sync-read-own-thread-control (#1352; wasmtime 49.0.3: trap, cannot block a synchronous task): trap run's sync future.read
+sync-future-own-thread sync-read-cancelled-by-thread (#1352; wasmtime 49.0.3: trap, synchronously while added to a waitable set): trap T's future.cancel-read
+sync-future-own-thread sync-read-joined-by-thread (#1352; wasmtime 49.0.3: trap, synchronously while added to a waitable set): trap T's waitable.join
+host-stream-arg-kind wvs-readable-end (#1367; wasmtime 49.0.3: 7): value 7
+host-stream-arg-kind wvs-writable-end (#1367; wasmtime 49.0.3: trap, not a readable end of a stream): trap write-via-stream's lift
+host-stream-arg-kind wvs-future-end (#1367; wasmtime 49.0.3: trap, not a stream): trap write-via-stream's lift
+host-stream-arg-kind wvs-no-handle (#1367; wasmtime 49.0.3: trap, unknown handle index 99): trap write-via-stream's lift
+host-stream-arg-kind wvs-u32-stream (#1367; wasmtime 49.0.3: trap, a stream of a different type): trap write-via-stream's lift
+host-stream-arg-kind wvs-joined-end (#1367; wasmtime 49.0.3: trap, in a waitable set): trap write-via-stream's lift
+host-stream-arg-kind wvs-reading-end (#1367; wasmtime 49.0.3: trap, busy stream): trap write-via-stream's lift
+fs-readdir empty (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 65792): value 65792
+fs-readdir one (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 84218367): value 84218367
+fs-readdir one-name (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 2020879969): value 2020879969
+fs-readdir one-drain (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 16777473): value 16777473
+fs-readdir many (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 69381): value 69381
+fs-readdir many-bytes (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 1495): value 1495
+fs-readdir kinds (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 50594309): value 50594309
+fs-readdir names-realloc (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 9634052): value 9634052
+fs-readdir names-content (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 20075155): value 20075155
+fs-readdir one-at-a-time (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 17829904): value 17829904
+fs-readdir one-at-a-time-imm (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 33554431): value 33554431
+fs-readdir batch (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 12799): value 12799
+fs-readdir file-fd (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 2533425408): value 2533425408
+fs-readdir no-read-flag (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 1179392): value 1179392
+fs-readdir read-zero (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 0): value 0
+fs-readdir early-drop (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: 4351): value 4351
+fs-readdir writer-first (#1374 E1b, ADR 0134's host; wasmtime 49.0.3: no row): value 16846864
+task-return-early early (#1384 E2-in-a; wasmtime 49.0.3: 66055): value 66055
+task-return-early later (#1384 E2-in-a; wasmtime 49.0.3: 65799): value 65799 | value 66055
+task-return-early trap-after (#1384 E2-in-a; wasmtime 49.0.3: trap, unreachable): trap g's callback (unreachable)
+task-return-early twice (#1384 E2-in-a; wasmtime 49.0.3: trap, task.return or task.cancel called more than once): trap g's second task.return
+task-return-early no-return (#1384 E2-in-a; wasmtime 49.0.3: trap, async-lifted export failed to produce a result): trap g's EXIT without task.return
+task-return-early at-exit (#1384 E2-in-a; wasmtime 49.0.3: 69895): value 69895 | value 70151
+task-return-early cancel-poll (#1384 E2-in-a; wasmtime 49.0.3: hang, its canceller spinning): value 4615

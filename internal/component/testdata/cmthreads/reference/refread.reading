@@ -1,5 +1,5 @@
-# REFERENCE READING — definitions.py @ 2e7895c76905cd3fb7e6be4ac632258972b1f688, not a wasmtime reading.
-# definitions.py sha256 eff34e28dc0917f8a3690cb6cf3a182977b168a38ba2171c9c49b0edba38c8ca; Python 3.14.8 (uv-managed).
+# REFERENCE READING — definitions.py @ fcdecfa312c904f46546ab9bc68a686a5c4157f9, not a wasmtime reading.
+# definitions.py sha256 e0b607c56b62de412a9ad7a97bb4d259a4e6acbef82bca8a8d05c21a193aaa1b; Python 3.14.8 (uv-managed).
 # Each line is the set of outcomes over DETERMINISTIC_PROFILE in {False, True} x seeds [0, 1, 2, 3, 4, 5, 6, 7].
 # HANG means no result and no trap within 5s.
 wait-runs-ready (calibration; wasmtime 49.0.2: 5): value 5
@@ -126,6 +126,6 @@ task-return-early early (#1384 E2-in-a; wasmtime 49.0.3: 66055): value 66055
 task-return-early later (#1384 E2-in-a; wasmtime 49.0.3: 65799): value 65799 | value 66055
 task-return-early trap-after (#1384 E2-in-a; wasmtime 49.0.3: trap, unreachable): trap g's callback (unreachable)
 task-return-early twice (#1384 E2-in-a; wasmtime 49.0.3: trap, task.return or task.cancel called more than once): trap g's second task.return
-task-return-early no-return (#1384 E2-in-a; wasmtime 49.0.3: trap, async-lifted export failed to produce a result): trap g's EXIT without task.return
+task-return-early no-return (#1384 E2-in-a; wasmtime 49.0.3: trap, async-lifted export failed to produce a result): HANG
 task-return-early at-exit (#1384 E2-in-a; wasmtime 49.0.3: 69895): value 69895 | value 70151
 task-return-early cancel-poll (#1384 E2-in-a; wasmtime 49.0.3: hang, its canceller spinning): value 4615

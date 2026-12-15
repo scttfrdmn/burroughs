@@ -132,8 +132,8 @@ func alignmentRecord(fields []Field) int {
 // # Padding happens TWICE, and only one of them is obvious
 //
 //   - **Per field**: each field starts at `align_to(s, alignment(f))`, so a `u8` followed by a `u32`
-//     leaves three bytes between them (def:elem_size_record:"s = align_to(s, alignment(f.t, ptr_type))").
-//   - **Once at the end**: the total is rounded up to the record's own alignment (def:elem_size_record:"return align_to(s, alignment_record(fields, ptr_type))"), so a `u32`
+//     leaves three bytes between them (def:elem_size_record:"s = align_to(s, alignment(cx, f.t))").
+//   - **Once at the end**: the total is rounded up to the record's own alignment (def:elem_size_record:"return align_to(s, alignment_record(cx, fields))"), so a `u32`
 //     followed by a `u8` is five bytes of content and **eight** of size.
 //
 // A layout implementing only the first is correct for the first shape and wrong for the second, and the
@@ -737,7 +737,7 @@ func LoadList(h ReadHeap, ptr, count int, elem Type, loadElem func(int) (Value, 
 		return Value{}, fmt.Errorf("canon: list pointer %d is negative", ptr)
 	}
 	if a := alignment(elem); a > 0 && ptr%a != 0 {
-		// The trap in definitions.py:load_list_from_range:"trap_if(ptr != align_to(ptr, alignment(elem_type,",
+		// The trap in definitions.py:load_list_from_range:"trap_if(ptr != align_to(ptr, alignment(cx, elem_type)))",
 		// on the lifting side: a list's data must sit at its element's alignment. Non-vacuous as soon as the element is wider than a byte, unlike a string's.
 		return Value{}, fmt.Errorf("canon: list pointer %d is not aligned to %d", ptr, a)
 	}
@@ -984,7 +984,7 @@ func LoadVia(h ReadHeap, t Type, ptr int) (Value, error) {
 // and padded with zeros.
 //
 // **The two traps def:lift_flat_values raises on the tuple come first**: ptr must be aligned to t, and the
-// whole of t must lie in memory (def:lift_flat_values:"trap_if(ptr != align_to(ptr, alignment(tuple_type, cx.opts.memory.ptr_type())))").
+// whole of t must lie in memory (def:lift_flat_values:"trap_if(ptr != align_to(ptr, alignment(cx, tuple_type)))").
 //
 // A `string` or `list` leaf yields its `(ptr, len)` pair as it lies in memory, and its bytes are not read: a
 // host that lifts it later reads them, and raises their traps, then. An `own` or `borrow` yields its index,
@@ -1532,7 +1532,7 @@ func LiftFlatVariant(t Type, words []uint64, liftPayload func(payload Type, word
 // ResourceHandle is one entry in a component instance's handle table (def:ResourceHandle): the resource
 // type it names, the representation the type's implementation chose, whether the entry owns it, and how
 // many borrows of it are lent out. The reference's `borrow_scope` is not carried, because nothing here
-// mints a borrow handle yet: a host lowers no borrow, and `lower_borrow` arrives with guest-defined
+// mints a borrow handle yet: a host lowers no borrow, and `add_borrow` arrives with guest-defined
 // resources (ADR 0117).
 type ResourceHandle struct {
 	rt       int
@@ -1791,7 +1791,7 @@ func (h *heap) store(v Value, ptr int) error {
 		// definitions.py record fixtures — including both padding shapes.
 		return StoreRecord(h, v, ptr, h.store)
 	case KindOwn:
-		// The model heap assigns the handle index through its own table (lower_own); the guest heap
+		// The model heap assigns the handle index through its own table (add_own); the guest heap
 		// receives an already-minted handle (StoreVia's KindOwn). Both write an i32 — the same encoding.
 		h.storeInt(uint64(h.lowerOwn(v)), ptr, 4)
 		return nil
@@ -1984,7 +1984,8 @@ func (h *heap) lowerFlat(v Value) ([]flatVal, error) {
 }
 
 // lowerOwn adds an owned handle to the instance table and returns its index (CanonicalABI.md
-// lower_own). num_lends starts at 0; LiftBorrow and EndLend account for it.
+// add_own, which the pin named lower_own until fcdecfa3). num_lends starts at 0; LiftBorrow and EndLend
+// account for it.
 func (h *heap) lowerOwn(v Value) int {
 	return h.table.Add(v.Type.RT, uint32(v.u), true)
 }

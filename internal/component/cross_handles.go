@@ -22,13 +22,13 @@ import (
 //
 // The pin never passes the index. It **moves the handle**: the caller's lift takes it out of the caller's
 // table (def:lift_own:"h = cx.inst.handles.remove(i)") and the callee's lower adds it to the callee's
-// (def:lower_own:"return cx.inst.handles.add(h)"), and a result moves back the same way.
+// (def:add_own:"return cx.inst.handles.add(h)"), and a result moves back the same way.
 //
 // # What moves, and what is refused by name
 //
 //   - **A top-level `own<R>` of a host resource, as a parameter or as the result of a sync call, moves.** The
 //     object leaves the caller's table and is minted into the callee's (`hostResources.give`), which is the
-//     whole of def:lift_own and def:lower_own for a resource whose implementation is the host.
+//     whole of def:lift_own and def:add_own for a resource whose implementation is the host.
 //   - **A `borrow` is refused.** The pin lends it for the subtask (def:lift_borrow:"cx.borrow_scope.add_lender(h)"),
 //     releases the lend at def:Subtask.deliver_resolve, and counts it against the callee's task, which traps
 //     if a borrow outlives it (def:Task.return_:"trap_if(self.num_borrows > 0)"). This engine models no borrow
@@ -170,7 +170,7 @@ func whyNotMoved(k, outer ValKind) string {
 	switch k {
 	case VBorrow:
 		return "the pin lends a borrow for the subtask and counts it against the callee's task " +
-			"(def:lift_borrow, def:lower_borrow), and this engine models no borrow scope"
+			"(def:lift_borrow, def:add_borrow), and this engine models no borrow scope"
 	case VStream, VFuture:
 		return "moving an end between two instances' tables (def:lift_async_value, def:lower_async_value) " +
 			"would leave its two ends' copy state under two tables' locks"
@@ -191,7 +191,7 @@ func crossHandleRefusal(where string, k ValKind, why string) error {
 }
 
 // moveParams moves each own parameter from the caller's table into the callee's, returning the callee's
-// flat words (def:lift_own, then def:lower_own). The words are copied, so the caller's slice is untouched.
+// flat words (def:lift_own, then def:add_own). The words are copied, so the caller's slice is untouched.
 func (p crossHandles) moveParams(from, to *hostResources, args []interp.Value) ([]interp.Value, error) {
 	if len(p.params) == 0 {
 		return args, nil
@@ -228,7 +228,7 @@ func (p crossHandles) moveResult(from, to *hostResources, flat []interp.Value) (
 	return []interp.Value{interp.I32(idx)}, nil
 }
 
-// give moves an own<t> from this table into another (def:lift_own here, def:lower_own there): the handle
+// give moves an own<t> from this table into another (def:lift_own here, def:add_own there): the handle
 // leaves this table, refused as the pin refuses it if it is not held, names another type, is lent or is a
 // borrow, and its object is minted into `to` under a rep of `to`'s. The two locks are never held together.
 func (r *hostResources) give(t *hostResource, idx int32, to *hostResources) (int32, error) {

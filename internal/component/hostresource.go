@@ -18,7 +18,7 @@ import (
 // `descriptor` next. Each handle is an entry in the **holding instance's** handle table, which is the codec's
 // exported `canon.HandleTable`, so production uses the table the reference fixtures test:
 //
-//   - a host import returning `own<T>` lowers it with `Add` (def:lower_own);
+//   - a host import returning `own<T>` lowers it with `Add` (def:add_own);
 //   - a `self: borrow<T>` argument is lent for the call with `LiftBorrow` and released at return
 //     (def:lift_borrow, def:Subtask.deliver_resolve);
 //   - an `own<T>` argument transfers to the host with `LiftOwn` (def:lift_own);
@@ -169,7 +169,7 @@ func resourceTrap(op string, t *hostResource, idx int32, err error) error {
 }
 
 // mint lowers a host object as a fresh `own<t>` in this instance's table and returns the guest's index
-// (def:lower_own).
+// (def:add_own).
 func (r *hostResources) mint(t *hostResource, obj any) int32 {
 	r.mu.Lock()
 	defer r.mu.Unlock()

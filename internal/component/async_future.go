@@ -201,7 +201,7 @@ func futureReadLocked(h *asyncHandles, elem *elemType, async bool, c *interp.Can
 	// **A read of a future the host has already completed is the second arriver, and completes inline**
 	// (ADR 0120). The host's completion parked its value on the future first, as the reference's writer
 	// parks its buffer, and the read that arrives after it copies the value and takes its own event in the
-	// same call (def:End.copy:"elif buffer.remain() > 0 and self.other.buffer.remain() > 0:"). A guest that
+	// same call (def:End.copy:"if buffer.remain() > 0 and self.other.buffer.remain() > 0:"). A guest that
 	// drops its stream's writer before it reads write-via-stream's future has the host resolve the future
 	// first, and this refused that read as single-shot. The reader is IDLE in the pin's terms, so the state check
 	// below passes it, and the join check applies to it.
@@ -238,7 +238,7 @@ func futureReadLocked(h *asyncHandles, elem *elemType, async bool, c *interp.Can
 	fe.caller = c
 	// **A read that finds the guest's write parked is the second arriver, and drives the copy** (#1325).
 	// The pin has one rendezvous for both orders: whichever end's `copy` finds the other's buffer moves the
-	// value and notifies both, def:End.copy:"elif buffer.remain() > 0 and self.other.buffer.remain() > 0:"
+	// value and notifies both, def:End.copy:"if buffer.remain() > 0 and self.other.buffer.remain() > 0:"
 	// then def:End.copy:"self.notify(buffer.progress)" and def:End.copy:"self.other.notify(self.other.buffer.progress)".
 	// So the read takes its own COMPLETED inline (def:copy:"code,index,payload = end.get_pending_event()")
 	// and the write's FUTURE_WRITE COMPLETED is left pending for its wait. Only futureWrite's direction was

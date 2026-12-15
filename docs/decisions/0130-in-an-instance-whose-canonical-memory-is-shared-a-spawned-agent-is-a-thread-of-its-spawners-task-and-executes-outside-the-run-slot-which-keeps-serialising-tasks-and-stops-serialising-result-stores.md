@@ -37,7 +37,7 @@ v0.15.0 is a Go program with GOMAXPROCS > 1 inside a component (#1332). Its Ms r
 
 `asyncHandles.spawnAgent` (in `agents.go`) is the mechanism E3's import will call. Its caller in E2 is the test harness.
 
-- **It is registered in the instance's Thread table** as a `cmThread` with `agent` set. Its `task` and `owner` are its spawner's, which is the reference's `Thread(task, …)` and `task.register_thread` (`def:Task.register_thread`), so a trap in it is routed to that owner (ADR 0101's Option A, point 7) and a trap of that owner ends its waits.
+- **It is registered in the instance's Thread table** as a `cmThread` with `agent` set. Its `task` and `owner` are its spawner's, which is the reference's `Thread(task, …)` and `task.register_thread` (`def@2e7895c:Task.register_thread`), so a trap in it is routed to that owner (ADR 0101's Option A, point 7) and a trap of that owner ends its waits.
 - **Its index is carried on its own stack** (`interp.AgentHooks.CMThread`), as `InvokeCMThread` carries an entry's, so `callerTask`, `callerStorage`, `thread.index` and `suspending` find its record and not its spawner's.
 - **Its context storage is its own** (`cmThread.storage`, zero at start), as the reference keeps storage per Thread.
 - **Its globals are its own (§2 T-6)**: it is an `interp` spawned thread (`interp.Instance.SpawnAgent`), whose defined globals are built from the module's initializers. A component's entries run on the instance's initial agent, `&in.host`, as before.

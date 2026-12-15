@@ -84,7 +84,7 @@ func sortSpace(s Sort) Space {
 	}
 }
 
-// The instantiation sections (Binary.md @ 2e7895c), parsed structurally here so PR B's engine can wire
+// The instantiation sections (Binary.md @ fcdecfa3), parsed structurally here so PR B's engine can wire
 // them. Slice 1 framed these; this parses their contents. An unmodeled form refuses at parse with the
 // discriminant named, and every parser requires its body consumed exactly — the loader's discipline
 // extended to the instantiation grammar.
@@ -478,7 +478,7 @@ func (r *reader) canon() (Canon, error) {
 	case 0x05, 0x06, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14,
 		0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23,
 		0x24, 0x25:
-		// The async family (Binary.md @ 2e7895c, 🔀 + 📝): recognized, not modeled. The operands are read
+		// The async family (Binary.md @ fcdecfa3, 🔀 + 📝): recognized, not modeled. The operands are read
 		// so the section advances exactly; the built-in refuses by name at bind under gate:async (ADR 0086).
 		return r.canonAsyncBuiltin(kind)
 	case 0x26:

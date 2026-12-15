@@ -41,7 +41,7 @@ std's reads cannot show when a host's `stream.read` returns BLOCKED, so `testdat
 
 ### What the pin does
 
-- `copy` traps unless the end is IDLE, then hands the end a buffer (def:copy:"trap_if(end.state != End.State.IDLE)"). A guest buffer traps at construction if its range is outside memory (def:GuestBuffer:"trap_if(ptr + length * elem_size(t, cx.opts.memory.ptr_type()) > len(cx.opts.memory))").
+- `copy` traps unless the end is IDLE, then hands the end a buffer (def:copy:"trap_if(end.state != End.State.IDLE)"). A guest buffer traps at construction if its range is outside memory (def@2e7895c:GuestBuffer:"trap_if(ptr + length * elem_size(t, cx.opts.memory.ptr_type()) > len(cx.opts.memory))").
 - `End.copy` has four arms. With no other end, the event is already pending (def:End.copy:"assert(self.has_pending_event())"). With no buffer on the other end, it parks. With both non-empty, the second arriver moves `min` of the two and notifies both. Otherwise a reader arriving at a writer of 0, or any copy at an empty other buffer, notifies the other with progress 0 and parks, or notifies itself with 0 (def:End.copy:"self.notify(progress = 0)").
 - `End.drop` unlinks both sides (def:End.drop:"self.other.other = None"), and notifies the other end with progress 0 **unless it is DONE or already has an event pending** (def:End.drop:"if self.other.state != End.State.DONE and not self.other.has_pending_event():"). An IDLE end is notified too.
 - The event is computed when it is taken, not when it is armed. `stream_event` reads `other` at that time, so an end whose writer has gone reports DROPPED, with the progress its notify recorded (def:StreamEnd.notify.stream_event:"if self.other is None:").
@@ -110,7 +110,7 @@ For `Close`:
 
 ### Divergences from wasmtime 49.0.3, recorded
 
-None measured. Both p3cat readings, and every read-park row, match byte for byte. One arm is unmeasured: **a read served from bytes left in the buffer completes inline**, COMPLETED with its progress. Since every `Read` is sized at the guest's request, bytes are left only when a read is cancelled or replaced by a shorter one while its `Read` is in flight, which none of the readings does. wasmtime's second read in `twice` returns BLOCKED, and so does this host's, because nothing was read ahead. The inline arm is the pin's second-arriver copy (def:End.copy:"elif buffer.remain() > 0 and self.other.buffer.remain() > 0:").
+None measured. Both p3cat readings, and every read-park row, match byte for byte. One arm is unmeasured: **a read served from bytes left in the buffer completes inline**, COMPLETED with its progress. Since every `Read` is sized at the guest's request, bytes are left only when a read is cancelled or replaced by a shorter one while its `Read` is in flight, which none of the readings does. wasmtime's second read in `twice` returns BLOCKED, and so does this host's, because nothing was read ahead. The inline arm is the pin's second-arriver copy (def@2e7895c:End.copy:"elif buffer.remain() > 0 and self.other.buffer.remain() > 0:").
 
 ### Out of scope, recorded
 

@@ -38,6 +38,25 @@ cut only on Scott's separate word.
   wherever the kernel has it enabled, which the Ubuntu CI runners have, and an MPTCP socket refuses `IP_TTL` and every
   IPV6 option read. So a guest's listener answered `not-supported` for its hop limit, and a bind failed once the guest
   had set one. wasmtime's listener is TCP.
+- **The Canonical ABI reference model is read at the component-model suite's pin, fcdecfa3, where it was 2e7895c**
+  ([#1689](https://github.com/scttfrdmn/burroughs/issues/1689), the v0.22.0 plan's A0). The suite's async rows encode 25
+  upstream commits the old pin predates, so a repair judged against it would be judged against the wrong oracle.
+  - **Every canon fixture regenerates byte-identically but for its `pin` field.** `gen.py` and `gen_borrow.py` were
+    ported to the model's new signatures: a direction on `LiftLowerContext`, a `cx` where a pointer type was, a
+    `StringHint` in a string value, and `rep_val` and `impl_inst` on a handle and a resource type.
+  - **Every `def:` citation resolves at the new pin.** Live code is re-cited where upstream renamed a function or moved
+    a quoted line (`lower_own` to `add_own`, `lower_borrow` to `add_borrow`, `End.copy`'s copy arm). Records, meaning
+    released entries and ADRs, cite `def@2e7895c:`, the pin they were read at. All 40 negative claims were re-read at
+    fcdecfa3, and every verdict holds.
+  - **The cmthreads reference readings were re-taken** (`refread.reading`, with 2e7895c's kept as
+    `refread-2e7895c.reading`). Since fcdecfa3, `thread.new-indirect` may fail with -1 at random. No fixture's guest
+    checks for that, and Burroughs never fails, so the readings hold creation to success; `REFREAD_NEW_MAY_FAIL=1`
+    takes the arm. **One row moved:** an async-lifted callee that exits without `task.return` now hangs on the pin,
+    where it trapped, because a task's last Thread may exit unresolved (upstream 9ff90fd). wasmtime 49.0.3 still traps,
+    and so does Burroughs. Which oracle the row follows is #1698's.
+  - **Binary.md's grammar moved only by the 💍 `union` type**, which the decoder already refuses by name (#1636). Its
+    validation prose moved too (version suffixes, outer aliases of resources, `map`), and the validator's slices take
+    it (#1691, #1694). `End.copy`'s same-owner trap now fires on a zero-length copy too, which #1697 takes.
 
 ### Fixed
 
@@ -5305,7 +5324,7 @@ each recurring failure mapped to an open issue in the triage map.
     child's stdout handle wrote to its own stderr handle. A child given a stream end dropped its own end, so the
     parent's write parked where wasmtime 49.0.3's reads DROPPED. This held on the sync arm and on the async arm.
   - **The repair:** a top-level `own` of a host resource, as a parameter or as the result of a sync call, now moves
-    out of the sender's table and is minted into the receiver's, as `def:lift_own` and `def:lower_own` do. The
+    out of the sender's table and is minted into the receiver's, as `def:lift_own` and `def@2e7895c:lower_own` do. The
     call refuses by name, citing #1281, if a signature carries a `borrow`, a `stream`, a `future`, an
     `error-context`, a guest resource's `own`, or a handle inside an aggregate. It also refuses any handle in a
     signature crossing through the adapter or an async lower. A borrow would need a borrow scope, which is not

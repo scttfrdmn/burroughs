@@ -447,7 +447,7 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 	}
 }
 
-// storeEvent is the pin's `unpack_event` (`definitions.py` @ 2e7895c, upstream #741): it traps unless `ptr` is
+// storeEvent is the pin's `unpack_event` (`definitions.py` since 2e7895c, upstream #741): it traps unless `ptr` is
 // 4-aligned and the 8-byte event fits in memory, then stores (p1, p2) as two little-endian u32.
 //
 // **The two checks entered the pin when it moved from 2bed77e**, which had neither (#1026). Burroughs stored at any

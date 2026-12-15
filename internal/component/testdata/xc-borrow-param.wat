@@ -7,7 +7,7 @@
 ;; it.
 ;;
 ;; The reference lends the handle for the subtask (def:lift_borrow) and gives the child a borrow handle of its own
-;; (def:lower_borrow), so the child's line goes to stdout. Passing the word through hands the child index 1, its
+;; (def:add_borrow), so the child's line goes to stdout. Passing the word through hands the child index 1, its
 ;; own stderr handle, so the line goes to stderr and the child's drop destroys its own own. Burroughs models no
 ;; borrow scope, so a cross-component borrow is refused by name (#1281).
 ;; Assembled with `wasm-tools parse xc-borrow-param.wat -o xc-borrow-param.wasm` (wasm-tools 1.258.0); the
