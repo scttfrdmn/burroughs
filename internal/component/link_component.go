@@ -211,7 +211,7 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 	// core func's own returns are the whole result and the caller lifts them. That asymmetry is what
 	// `liftResult` exists to make explicit rather than leave to a nil check nobody documents.
 	// **The implicit Thread is registered here and freed on every exit path** — the reference's
-	// `enter_implicit_thread` (which ends in `register_thread`, so the allocation is eager) and
+	// `enter_implicit_thread` (which ends in `self.inst.threads.add`, so the allocation is eager) and
 	// `exit_implicit_thread`, called from `canon_lift`'s sync arm after the callee and `post_return`
 	// have run.
 	//
@@ -422,7 +422,7 @@ func (f *compFunc) newLiftTask(ctx context.Context) *liftTask {
 	// than silently taking the started path and claiming a status Burroughs has never measured.
 	task := &liftTask{cb: f.cb, state: liftInitial, cancelWake: make(chan struct{}), ctx: ctx}
 	// **The task's implicit Thread is registered with the task**, eagerly, which is where the reference
-	// puts it: `enter_implicit_thread` ends in `register_thread(self.implicit_thread)`, before the callee
+	// puts it: `enter_implicit_thread` ends in `self.inst.threads.add(self.implicit_thread)`, before the callee
 	// runs. `runLiftTask` frees it on exit — the reference frees at `exit_implicit_thread`, which
 	// `canon_lift`'s callback arm calls **after** the loop ends on EXIT, i.e. after resolution. Freeing
 	// at resolution instead would unregister a Thread that is still running, and ADR 0100 records that

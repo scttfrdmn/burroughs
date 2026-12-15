@@ -106,7 +106,7 @@ type liftTask struct {
 
 	// held is the host's own table of host-resource handles for a host call of this export (ADR 0136): an
 	// `own<R>` in the result `task.return` lifts leaves this instance's table and enters this one
-	// (def:lift_own, then the host's def:lower_own). nil for every other caller, which then cannot carry an own
+	// (def:lift_own, then the host's def:add_own). nil for every other caller, which then cannot carry an own
 	// out. Set before the task's goroutine starts and only read after.
 	held *hostResources
 
@@ -758,7 +758,7 @@ type ownLift func(ct canon.Type, idx int32) (canon.Value, error)
 
 // ownsInto is the own lift for a task whose caller holds the table `to`, over the callee's table `from`
 // (ADR 0136): the handle leaves `from` with the pin's four traps (def:lift_own, which `give` applies) and is
-// minted into `to` (def:lower_own), and the value carries its index there, the guest heap's convention for
+// minted into `to` (def:add_own), and the value carries its index there, the guest heap's convention for
 // an own (canon.StoreVia's KindOwn). nil when `to` is: a caller with no table cannot be handed an own, and
 // liftFlatValue refuses one by name.
 func ownsInto(to, from *hostResources, resAt func(uint32) *hostResource) ownLift {
@@ -940,7 +940,7 @@ func liftFlatValue(h canon.ReadHeap, label string, ct canon.Type, words []interp
 		if lerr != nil {
 			// A guest's own `(ptr, count)` failing the model's traps is a guest fault, not an engine
 			// error — it traps, as `load_list`'s alignment and bounds checks do
-			// (def:load_list_from_range:"trap_if(ptr != align_to(ptr, alignment(elem_type," and the span
+			// (def:load_list_from_range:"trap_if(ptr != align_to(ptr, alignment(cx, elem_type)))" and the span
 			// check), and as the string arm above does for the same class of defect.
 			return canon.Value{}, 0, &interp.Trap{Reason: fmt.Sprintf("%s's %s value: %v", label, ct, lerr)}
 		}

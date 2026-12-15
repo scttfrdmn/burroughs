@@ -207,7 +207,7 @@ type pendingLower struct {
 	lenSlot int
 	// own, when set, makes this the lowering of a top-level `own<R>` of that host resource (ADR 0136): the
 	// handle at val's index in held leaves it and is minted into the callee's table (def:lift_own from the
-	// host's table, def:lower_own into the callee's), and the callee's index lands at ptrSlot. lenSlot is unused.
+	// host's table, def:add_own into the callee's), and the callee's index lands at ptrSlot. lenSlot is unused.
 	own  *hostResource
 	held *hostResources
 }
@@ -228,7 +228,7 @@ func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller
 	for i := range pend {
 		p := &pend[i]
 		// **An own moves on this entry, inside the callee's task**, where the model's def:canon_lift lowers its
-		// parameters (`lower_flat_values` after `task.start()`): def:lower_own adds the handle to the callee's
+		// parameters (`lower_flat_values` after `task.start()`): def:add_own adds the handle to the callee's
 		// table there, so no sibling entry can observe the index before the callee runs (ADR 0136). It needs no
 		// memory and no realloc, and a call that ends before its entry leaves the handle in the host's table.
 		//

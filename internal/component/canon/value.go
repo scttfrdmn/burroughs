@@ -4,7 +4,7 @@
 // between a component's linear memory and a value, for the guest-driven type scope on #694.
 //
 // This slice is the value codec proper — `size`/`alignment`/`store`/`load` and the flat lowering — read
-// at the pinned reference model (`component-model @ 2e7895c`, `CanonicalABI.md` and `definitions.py`).
+// at the pinned reference model (`component-model @ fcdecfa3`, `CanonicalABI.md` and `definitions.py`).
 // Its correctness is held by a differential test against fixtures the reference model itself emits
 // (`gen/`), so a wrong offset, width, or encoding is caught rather than reasoned about. A type outside
 // the modeled scope has no case here and is refused by name — the loader's refuse-by-name discipline,

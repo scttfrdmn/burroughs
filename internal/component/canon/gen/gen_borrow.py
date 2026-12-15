@@ -70,7 +70,7 @@ def scenario_lend_released():
     nested call is live and 0 after it resolves — the release the model performs at scope close."""
     store = Store()
     inst = ComponentInstance(store)
-    rt = ResourceType(inst, dtor=lambda rep: [])
+    rt = ResourceType(inst, "i32", dtor=lambda rep: [])  # a rep's core type is an argument since fcdecfa3
     opts = mk_opts()
 
     host_ft = FuncType([BorrowType(rt)], [])
@@ -101,8 +101,9 @@ def scenario_lend_released():
 
 
 def main():
-    # Re-run at 2e7895c when the pin moved (2026-10-17): lend-released-at-return still reads 0, 1, 0.
-    out = {"pin": "2e7895c76905cd3fb7e6be4ac632258972b1f688", "borrow": [scenario_lend_released()]}
+    # Re-run at each pin move: at 2e7895c (2026-10-17) and at fcdecfa3 (2026-12-14, #1689),
+    # lend-released-at-return still reads 0, 1, 0.
+    out = {"pin": "fcdecfa312c904f46546ab9bc68a686a5c4157f9", "borrow": [scenario_lend_released()]}
     json.dump(out, sys.stdout, indent=2)
     sys.stdout.write("\n")
 

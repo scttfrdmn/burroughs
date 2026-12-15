@@ -11,7 +11,7 @@ Serving `wasi:http/handler#handle` is a host call of an async-lifted export, onc
 1. **The result arrives at the task's exit, not at `task.return`.** `taskReturn` only recorded the result on the task. `runLiftTask` returns only from its `callbackExit` arm, and the cross-component adapter (`liftAsAsyncImpl`) resolved the caller's subtask only after `runLiftTask` returned. A handler that returns its response and then streams the body would deadlock against a host that waits for the response before reading the body.
 2. **No own crosses a host's call of an export.** `lowerOneArg` carried `u32`, `string`, `list` and `record`, and `liftFlatValue`, the lift inside `task.return`, had no arm for an own, so `handle(request: own<request>) -> result<own<response>, error-code>` could be neither called nor answered.
 
-The pin answers the first. `canon_task_return` lifts the result and calls `Task.return_`, which calls the caller's `on_resolve` at once (def:Task.return_:"self.on_resolve(result)") and only then marks the task RESOLVED. The callee runs on in the same callback, and its task ends at `exit_implicit_thread`, whose `unregister_thread` traps if it was never resolved (def:Task.unregister_thread:"trap_if(self.state != Task.State.RESOLVED)"). For a cross-component caller, `on_resolve` is `canon_lower`'s, which lowers the result and resolves the subtask there (def:canon_lower.on_resolve).
+The pin answers the first. `canon_task_return` lifts the result and calls `Task.return_`, which calls the caller's `on_resolve` at once (def:Task.return_:"self.on_resolve(result)") and only then marks the task RESOLVED. The callee runs on in the same callback, and its task ends at `exit_implicit_thread`, whose `unregister_thread` traps if it was never resolved (def@2e7895c:Task.unregister_thread:"trap_if(self.state != Task.State.RESOLVED)"). For a cross-component caller, `on_resolve` is `canon_lower`'s, which lowers the result and resolves the subtask there (def:canon_lower.on_resolve).
 
 ### What the oracles do, measured
 
@@ -43,7 +43,7 @@ The value is g's result, the lower's state, `exited` when the parent read the re
 
 **For an own crossing a host call:**
 
-- **(a) A host table of its own** (`newHostTable`): a `hostResources` that belongs to no instance. An own argument moves out of it into the callee's table, and an own in the result moves from the callee's table into it. *For:* it is the pin's host-as-instance reading (the host lifts from its table and the callee lowers into its own, def:lift_own and def:lower_own), and `mint`, `give` and `takeAs` already do each step.
+- **(a) A host table of its own** (`newHostTable`): a `hostResources` that belongs to no instance. An own argument moves out of it into the callee's table, and an own in the result moves from the callee's table into it. *For:* it is the pin's host-as-instance reading (the host lifts from its table and the callee lowers into its own, def:lift_own and def@2e7895c:lower_own), and `mint`, `give` and `takeAs` already do each step.
 - **(b) Pass Go objects beside the values.** *Costs:* `canon.Value` carries no object, so a parallel channel of objects keyed by position, which is the drift a value union exists to avoid.
 
 ## Choice

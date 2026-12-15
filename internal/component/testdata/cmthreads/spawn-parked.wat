@@ -2,8 +2,9 @@
 ;;
 ;; The witness for ADR 0100's parked-Thread wake. The created Thread is bare-suspended — the reference's
 ;; `suspended()`, `ready_func is None`, not in `store.waiting` — so nothing in the model can run it, and the
-;; task resolves and the call returns while it is still registered (legal: `unregister_thread` constrains
-;; only the LAST Thread's exit, and ADR 0100 records that Threads outlive resolution).
+;; task resolves and the call returns while it is still registered (legal: at 2e7895c `unregister_thread`
+;; constrained only the LAST Thread's exit, and since fcdecfa3 no Thread's exit is; ADR 0100 records that
+;; Threads outlive resolution).
 ;;
 ;; In this engine that Thread is a goroutine parked in a Go `select`, which is the case neither
 ;; `interp.ErrClosed` (needs a re-entry) nor `interp.ErrTerminated` (needs a safepoint) can reach.

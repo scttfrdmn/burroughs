@@ -681,14 +681,20 @@ func (w *walker) threadBuiltinFunc(op byte, tbl interp.Extern) (interp.CanonFunc
 // threadNewIndirect implements `canon thread.new-indirect` (0x27, `canon_thread_new_indirect`): resolve
 // the entry from the table NOW, create a suspended Thread registered on the task, and return its index.
 //
-// The reference, for the order of operations:
+// The reference, for the order of operations (at fcdecfa3; 2e7895c registered through
+// `task.register_thread`, which the same table insertion replaced):
 //
 //	f = ftbl.get(fi)
 //	trap_if(f.t != ft)
+//	if not DETERMINISTIC_PROFILE and random.randint(0,1):
+//	  return [-1]
 //	new_thread = Thread(task, thread_func)
 //	assert(new_thread.suspended())
-//	task.register_thread(new_thread)
+//	new_thread.index = task.inst.threads.add(new_thread)
 //	return [new_thread.index]
+//
+// The `-1` arm is the model's failed creation, taken at random outside the deterministic profile, so an
+// implementation that always creates is one of the model's own outcomes; Burroughs never returns -1.
 //
 // **The goroutine is started here and parks at once**, on `resume` or `kill`. That is what "suspended"
 // means for an engine whose Threads are goroutines: it exists, holds an index, and runs nothing.
@@ -758,7 +764,8 @@ func threadNewIndirect(h *asyncHandles, tt *threadTable, tbl interp.Extern) inte
 // declined to make.
 //
 // Unregistering BEFORE the report is the reference's `thread_func` ending in
-// `task.unregister_thread(new_thread)` before the chain continues, which frees the index for the next
+// `task.inst.threads.remove(new_thread.index)` (`task.unregister_thread(new_thread)` until fcdecfa3) before
+// the chain continues, which frees the index for the next
 // Thread the chain creates — the reuse `switch.reading` measures.
 func (t *cmThread) run(s *cmScheduler) {
 	defer close(t.done)
@@ -914,7 +921,7 @@ func (tt *threadTable) current(c *interp.CanonCaller) *cmThread {
 // registration ORDER only matters once a second Thread exists. The argument was about the wrong thing:
 // lazy allocation has no natural free point. The index landed on the per-call stack, the stack died with
 // the call, and nothing freed the table entry — so three calls on one instance read **1, 2, 3** where the
-// reference gives 1, 1, 1 (`unregister_thread` → `inst.threads.remove`, and *"each call to an export
+// reference gives 1, 1, 1 (`inst.threads.remove` at a Thread's exit, and *"each call to an export
 // logically creates a fresh thread"*). Found because `live()` was written for a leak test, flagged unused
 // by the linter, and tested rather than deleted.
 //

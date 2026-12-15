@@ -40,7 +40,7 @@ import sys
 import threading
 import time
 
-PIN = "2e7895c76905cd3fb7e6be4ac632258972b1f688"  # the Makefile's CANON_PIN (from 2bed77e, 2026-10-17)
+PIN = "fcdecfa312c904f46546ab9bc68a686a5c4157f9"  # the Makefile's CANON_PIN (from 2e7895c, 2026-12-14, #1689)
 VENDOR = os.path.join(os.path.dirname(__file__), "..", "..", "..", "canon", "gen", "vendor")
 # REFREAD_DEFINITIONS reads a definitions.py other than the vendored pin, to compare a candidate pin against
 # the current one row by row. Unset, the vendored pin is read.
@@ -55,6 +55,25 @@ if os.environ.get("REFREAD_DEFINITIONS"):
 else:
     sys.path.insert(0, VENDOR)
     import definitions as d  # noqa: E402
+
+# Since fcdecfa3 (upstream 38db7ee), `thread.new-indirect` fails with -1 at random outside the deterministic
+# profile (def:canon_thread_new_indirect:"return [-1]"). No fixture's guest checks for -1, and Burroughs always
+# creates the Thread, so the readings are of the runs in which creation succeeds: the scenarios call the model's
+# function with the profile held deterministic for that one call. REFREAD_NEW_MAY_FAIL=1 takes the arm. Read with
+# the arm at #1689, 21 rows of scenarios that create a Thread gained an outcome from the -1 index's use (mostly
+# `trap ?`); read without it, only task-return-early's no-return row moved from 2e7895c's reading, by 9ff90fd.
+if not os.environ.get("REFREAD_NEW_MAY_FAIL") and hasattr(d, "canon_thread_new_indirect"):
+    _new_indirect = d.canon_thread_new_indirect
+
+    def _new_indirect_succeeds(*args):
+        det = d.DETERMINISTIC_PROFILE
+        d.DETERMINISTIC_PROFILE = True
+        try:
+            return _new_indirect(*args)
+        finally:
+            d.DETERMINISTIC_PROFILE = det
+
+    d.canon_thread_new_indirect = _new_indirect_succeeds
 
 SEEDS = range(8)
 BOUND_S = 5.0
@@ -1770,7 +1789,7 @@ class HostDir:
         self.offered = False
         reader, self.writer = d.new_stream(FS_DE, None)
         fr, self.fw = d.new_future(FS_RES, None)
-        cx = d.LiftLowerContext(d.CanonicalOptions(memory=mem), inst)
+        cx = d.LiftLowerContext("lower", d.CanonicalOptions(memory=mem), inst)  # lowering ends into inst
         self.ri = d.lower_async_value(d.ReadableStreamEnd, cx, reader, FS_DE)
         self.fi = d.lower_async_value(d.ReadableFutureEnd, cx, fr, FS_RES)
 
@@ -1784,7 +1803,7 @@ class HostDir:
         if self.ended:
             return
         if n == 0:
-            self.writer.copy(HostValues(FS_DE, [{"type": {"regular-file": None}, "name": ("-", "utf8", 1)}]))
+            self.writer.copy(HostValues(FS_DE, [{"type": {"regular-file": None}, "name": ("-", d.StringHint.UTF8, 1)}]))
             self.offered = True
         elif self.pos == len(self.entries) or self.final is not None:
             self.end()
@@ -1801,7 +1820,7 @@ class HostDir:
 
     def after_blocked(self, n):
         k = min(n, len(self.entries) - self.pos)
-        vs = [{"type": {kind: None}, "name": (name, "utf8", len(name.encode("utf-8")))}
+        vs = [{"type": {kind: None}, "name": (name, d.StringHint.UTF8, len(name.encode("utf-8")))}
               for kind, name in self.entries[self.pos:self.pos + k]]
         self.writer.copy(HostValues(FS_DE, vs))
         self.writer.get_pending_event()  # the host takes its write's completion, so its writer is IDLE to drop
@@ -2027,7 +2046,7 @@ def fs_readdir_steps(row, g):
         # return is COMPLETED with its progress, and the end is a second read's DROPPED. That is why DROPPED with
         # progress comes only to a read that parked (ADR 0134).
         hd = g.readdir(t["one"])
-        hd.writer.copy(HostValues(FS_DE, [{"type": {"regular-file": None}, "name": ("a.txt", "utf8", 5)}]))
+        hd.writer.copy(HostValues(FS_DE, [{"type": {"regular-file": None}, "name": ("a.txt", d.StringHint.UTF8, 5)}]))
         hd.pos = 1
         [a] = g.call("stream.read", d.canon_stream_read, g.st, g.opts, hd.ri, 1024, 8)
         hd.writer.get_pending_event()

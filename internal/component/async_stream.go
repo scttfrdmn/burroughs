@@ -218,7 +218,7 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 			return blockedResult(), nil
 		}
 		// Host-first: the paired readable end already has a pending read. Drive the copy now and complete
-		// inline — the write is the second arriver (def:End.copy:"elif buffer.remain() > 0 and self.other.buffer.remain() > 0:").
+		// inline — the write is the second arriver (def:End.copy:"if buffer.remain() > 0 and self.other.buffer.remain() > 0:").
 		//
 		// **A write of 0 elements completes only itself** (ADR 0120): the reference's last `End.copy` arm,
 		// def:End.copy:"self.notify(progress = 0)", notifies the writer and leaves the reader parked. Driving
@@ -381,7 +381,7 @@ func (e *readableStreamEnd) armLocked(progress uint32, r copyResult) {
 
 // driveStreamCopyLocked copies min(read_n, write_n) elements from the writable end's source buffer into the
 // readable end's destination buffer, returning the count (the shared progress both ends report). This is
-// SharedStreamImpl's copy (def:End.copy:"elif buffer.remain() > 0 and self.other.buffer.remain() > 0:" / 1000–1005): the second arriver moves the bytes; each side supplies
+// SharedStreamImpl's copy (def:End.copy:"if buffer.remain() > 0 and self.other.buffer.remain() > 0:"): the second arriver moves the bytes; each side supplies
 // its own buffer at its own ptr in its own memory. Caller holds asyncHandles.mu.
 //
 // **The copy strides by the element** (ADR 0124, #1275): `n` elements are `n * size` bytes

@@ -18,7 +18,7 @@ The pin's rule for a copy between two ends of one instance is def:End.copy's:
 trap_if(self.owner and self.owner is self.other.owner and not none_or_number_type(self.t))
 ```
 
-so within one instance only numbers copy (`none_or_number_type`: no element, an integer, or a float). A host-produced end has no owner, and its own-handle elements are lowered with def:lower_own, a mint.
+so within one instance only numbers copy (`none_or_number_type`: no element, an integer, or a float). A host-produced end has no owner, and its own-handle elements are lowered with def@2e7895c:lower_own, a mint.
 
 ### What the oracle does, measured
 

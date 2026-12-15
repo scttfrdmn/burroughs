@@ -34,7 +34,7 @@ func runXCWasi(t *testing.T, name string) (string, error) {
 
 // TestACrossComponentOwnMovesBetweenTables is #1281's witness. An own<output-stream> crossing a sync
 // cross-component call moves out of the sender's handle table and into the receiver's, as def:lift_own and
-// def:lower_own do, so the receiver writes through the handle it was sent rather than through whatever its own
+// def:add_own do, so the receiver writes through the handle it was sent rather than through whatever its own
 // table holds at the sender's index. Each fixture arranges that collision: the receiver's table already holds a
 // different live handle at that index.
 //

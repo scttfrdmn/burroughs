@@ -124,7 +124,9 @@ func TestAReturnInsideTheCancelHandBackIsResolvedAtTheExit(t *testing.T) {
 //   - twice: the child's second `task.return` traps. wasmtime 49.0.3: "`task.return` or `task.cancel` called more
 //     than once for current task";
 //   - no-return: the child EXITs without returning. wasmtime 49.0.3: "async-lifted export failed to produce a
-//     result".
+//     result". **The pin no longer traps here:** since fcdecfa3 (upstream 9ff90fd) a task's last Thread may exit
+//     unresolved, and `refread.reading`'s no-return row is HANG where 2e7895c's trapped. Which oracle this row
+//     follows is #1698's subject (the v0.22.0 plan's A2); until it lands, the row asserts wasmtime's trap.
 //
 // Each message here is Burroughs' own for the same rule. On main the child's trap resolved the parent RETURNED with
 // nothing, so trap-after and twice hung and no-return read 70144, a result of 0. **NEUTER, run:** skip the adapter's

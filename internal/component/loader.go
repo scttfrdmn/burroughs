@@ -7,8 +7,10 @@
 // import/export names and their kinds — so a loaded component can be enumerated and its core modules
 // reached. It does **not** lift or lower values across the Canonical ABI; that is slice 2.
 //
-// The grammar is read at the pinned spec commit `WebAssembly/component-model @ 2e7895c` (ADR 0084; moved from
-// 2bed77e on 2026-10-17, and every claim below re-checked against that Binary.md).
+// The grammar is read at the pinned spec commit `WebAssembly/component-model @ fcdecfa3` (ADR 0084; moved from
+// 2bed77e on 2026-10-17 and from 2e7895c on 2026-12-14, #1689, and every claim below re-checked against that
+// Binary.md. Its grammar moved at the second move only by the 💍 `union` type, which `valTypeFromOpcode` refuses by
+// name).
 // The internal contents of the type, canon, instance, alias, core-instance/core-type, and value
 // sections are walked at the framing level and recorded, not interpreted — their semantics belong to
 // later slices. An undefined section id refuses at load with the id named, the unknown-opcode
@@ -49,7 +51,7 @@ var (
 // from a malformed one.
 var ErrNotComponent = errors.New("component: not a component binary")
 
-// SectionKind is a top-level component section id (Binary.md @ 2e7895c).
+// SectionKind is a top-level component section id (Binary.md @ fcdecfa3).
 type SectionKind uint8
 
 // The thirteen top-level section kinds the pin defines. An id past [SectionValue] is undefined and
@@ -268,7 +270,7 @@ func (c *Component) nestedComponent(i int) (*Component, error) {
 	return Load(c.NestedComponents[i])
 }
 
-// componentVersion is the format version at the pin (Binary.md @ 2e7895c: version 0x000d, layer
+// componentVersion is the format version at the pin (Binary.md @ fcdecfa3: version 0x000d, layer
 // 0x0001). A different version is a different format and refuses at load, named — the same discipline
 // as an unknown opcode, because the loader was written against exactly one spec state.
 const (

@@ -3,7 +3,7 @@
 #
 # Offline fixture generator for the Canonical ABI differential (ADR 0084, slice 2 / PR A).
 #
-# It drives the pinned component-model reference model (`definitions.py` @ 2e7895c, vendored beside this
+# It drives the pinned component-model reference model (`definitions.py` @ fcdecfa3, vendored beside this
 # script under gen/vendor/, gitignored) over every in-scope value type and case, and emits committed
 # fixtures: for each case, the linear-memory byte image and realloc trace of a `store`, and the flat
 # core-value sequence of a `lower_flat`. The fixtures are the oracle's reading; the Go codec's
@@ -20,7 +20,7 @@ import os
 import struct
 import sys
 
-PIN = "2e7895c76905cd3fb7e6be4ac632258972b1f688"
+PIN = "fcdecfa312c904f46546ab9bc68a686a5c4157f9"
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "vendor"))
 
 import definitions  # noqa: E402
@@ -31,7 +31,7 @@ from definitions import (  # noqa: E402
     FlagsType, EnumType, OptionType,
     MemInst, CanonicalOptions, ComponentInstance,
     LiftLowerContext, Store, store, load, lower_flat_values, flatten_types, align_to,
-    alignment, elem_size, ResourceType, ResourceHandle,
+    alignment, elem_size, ResourceType, ResourceHandle, StringHint,
 )
 
 definitions.DETERMINISTIC_PROFILE = True
@@ -60,6 +60,9 @@ class TracingHeap:
         return [ret]
 
 
+# Every fixture's context lowers: a `store` and a `lower_flat` write a value into the heap, which is the
+# model's 'lower' direction (a context carries one since fcdecfa3, and `flatten_functype` reverses it for
+# parameters). The direction is read only by `pass_rep_not_handle`, so it moves no non-borrow answer.
 def mk_cx(heap, encoding="utf8"):
     opts = CanonicalOptions()
     opts.memory = MemInst(heap.memory, "i32")
@@ -69,7 +72,7 @@ def mk_cx(heap, encoding="utf8"):
     opts.sync_task_return = False
     opts.async_ = False
     opts.callback = None
-    return LiftLowerContext(opts, ComponentInstance(Store()))
+    return LiftLowerContext("lower", opts, ComponentInstance(Store()))
 
 
 def trapping(f):
@@ -155,7 +158,9 @@ def build_value(spec, value):
             return struct.unpack("<f", struct.pack("<I", bits))[0]
         return struct.unpack("<d", struct.pack("<Q", bits))[0]
     if k == "string":
-        return (value, "utf8", len(value.encode("utf-8")))
+        # The model's String is (str, hint, code units) since fcdecfa3, where it was (str, encoding,
+        # tagged code units); a UTF-8 source's code units are its bytes either way.
+        return (value, StringHint.UTF8, len(value.encode("utf-8")))
     if k == "list":
         return [build_value(spec["elem"], e) for e in value]
     if k in ("record", "tuple"):
@@ -225,12 +230,12 @@ def emit(case):
     scx = mk_cx(store_heap)
     # Reserve the value's own region first — as lower_flat_values' spill and a list element store do —
     # so a string/list's data reallocs land after the header rather than colliding with it at ptr 0.
-    ptr = store_heap.realloc([0, 0, alignment(t, "i32"), elem_size(t, "i32")])[0]
+    ptr = store_heap.realloc([0, 0, alignment(scx, t), elem_size(scx, t)])[0]
     store(scx, v, t, ptr)
 
     flat_heap = TracingHeap(case.get("heap_size", 64))
     fcx = mk_cx(flat_heap)
-    flat_types = flatten_types([t], fcx.opts)
+    flat_types = flatten_types(fcx, [t])
     flat_vals = lower_flat_values(fcx, 16, [v], [t])
     # Record a float flat slot as its IEEE bits, not the Python float: Go's == makes every NaN unequal
     # to itself, so the differential compares bit patterns (Scott's PR-A refinement 1).
@@ -260,7 +265,7 @@ def emit(case):
     }
 
 
-# Own-handle round-trip cases. A handle's value is a resource representation (an int); lower_own adds an
+# Own-handle round-trip cases. A handle's value is a resource representation (an int); add_own adds an
 # owned entry to the instance table and stores its index, lift_own consumes it. The borrow value path is
 # PR B's (its lend accounting lives at the call scope), so no borrow round-trip here.
 OWN_CASES = [
@@ -274,7 +279,7 @@ def serialize_table(tbl):
     out = []
     for i, h in enumerate(tbl.array):
         if h is not None and isinstance(h, ResourceHandle):
-            out.append({"index": i, "rt": h.rt, "rep": h.rep, "own": h.own, "num_lends": h.num_lends})
+            out.append({"index": i, "rt": h.rt, "rep": h.rep_val, "own": h.own, "num_lends": h.num_lends})
     return out
 
 
@@ -284,8 +289,8 @@ def emit_own(c):
     # An int rt, as build_type uses for the result cases and as the Go codec uses (OwnType(int),
     # lift_own's int rt check) — so serialize_table's rt is a plain int the fixture can carry (#728).
     t = OwnType(c.get("rt", 0))
-    ptr = heap.realloc([0, 0, alignment(t, "i32"), elem_size(t, "i32")])[0]
-    store(cx, c["rep"], t, ptr)  # lower_own: add owned handle, store its index
+    ptr = heap.realloc([0, 0, alignment(cx, t), elem_size(cx, t)])[0]
+    store(cx, c["rep"], t, ptr)  # store_own: add_own adds the owned handle, store its index
     idx = int.from_bytes(heap.memory[ptr:ptr + 4], "little")
     lower_table = serialize_table(cx.inst.handles)
     lifted = load(cx, ptr, t)  # lift_own: consume the handle, return the rep
@@ -299,14 +304,14 @@ def emit_own(c):
 def emit_shapes():
     heap = TracingHeap(64)
     cx = mk_cx(heap)
-    rt = ResourceType(cx.inst)
+    rt = ResourceType(cx.inst, "i32")
     shapes = []
     for kind, t in (("own", OwnType(rt)), ("borrow", BorrowType(rt))):
         shapes.append({
             "kind": kind,
-            "size": elem_size(t, "i32"),
-            "align": alignment(t, "i32"),
-            "flat": flatten_types([t], cx.opts),
+            "size": elem_size(cx, t),
+            "align": alignment(cx, t),
+            "flat": flatten_types(cx, [t]),
         })
     return shapes
 
@@ -346,7 +351,9 @@ def emit_async_lower(case):
     rtype = [build_type(case["result"])] if case["result"] is not None else []
     ft_inner = FuncType(ptypes, rtype, async_=True)
     opts_async = mk_opts(True)
-    flat_ft = flatten_functype(opts_async, ft_inner, "lower")
+    # The context `canon_lower` builds for itself (def:canon_lower:"cx = LiftLowerContext('lower', opts, thread.task.inst, subtask)").
+    lcx = LiftLowerContext("lower", opts_async, inst)
+    flat_ft = flatten_functype(lcx, ft_inner)
 
     rv = case["ret_value"]
 
@@ -362,7 +369,7 @@ def emit_async_lower(case):
         args = list(case["args"])
         retptr = None
         if rtype:  # async results land at a retptr appended to the flat params
-            retptr = heap.realloc([0, 0, alignment(rtype[0], "i32"), elem_size(rtype[0], "i32")])[0]
+            retptr = heap.realloc([0, 0, alignment(lcx, rtype[0]), elem_size(lcx, rtype[0])])[0]
             args = args + [retptr]
         ret = core_lower(args)
         captured["ret"] = [int(x) for x in ret]
@@ -436,7 +443,8 @@ def emit_async_lower_blocking(case):
     rtype = [build_type(case["result"])] if case["result"] is not None else []
     ft_inner = FuncType(ptypes, rtype, async_=True)
     opts_async = mk_opts(True)
-    flat_ft = flatten_functype(opts_async, ft_inner, "lower")
+    lcx = LiftLowerContext("lower", opts_async, inst)  # as canon_lower builds it; see emit_async_lower
+    flat_ft = flatten_functype(lcx, ft_inner)
 
     rv = case["ret_value"]
     cap = {}
@@ -451,7 +459,7 @@ def emit_async_lower_blocking(case):
         args = list(case["args"])
         retptr = None
         if rtype:  # async results land at a retptr appended to the flat params
-            retptr = heap.realloc([0, 0, alignment(rtype[0], "i32"), elem_size(rtype[0], "i32")])[0]
+            retptr = heap.realloc([0, 0, alignment(lcx, rtype[0]), elem_size(lcx, rtype[0])])[0]
             args = args + [retptr]
         packed = core_lower(args)
         cap["packed"] = [int(x) for x in packed]
@@ -642,19 +650,20 @@ def emit_future_read(case):
     def outer_core(_flat):
         packed = canon_future_new(future_t)[0]
         ri, wi = packed & 0xffffffff, packed >> 32
-        dstptr = heap.realloc([0, 0, alignment(t, "i32"), elem_size(t, "i32")])[0]
+        tcx = mk_cx(heap)
+        dstptr = heap.realloc([0, 0, alignment(tcx, t), elem_size(tcx, t)])[0]
         cap["read_ret"] = [int(x) for x in canon_future_read(future_t, mk_opts(True), ri, dstptr)]
         if case["outcome"] == "completed":
             wset = canon_waitable_set_new()[0]
             canon_waitable_join(ri, wset)
-            srcptr = heap.realloc([0, 0, alignment(t, "i32"), elem_size(t, "i32")])[0]
+            srcptr = heap.realloc([0, 0, alignment(tcx, t), elem_size(tcx, t)])[0]
             store(mk_cx(heap), case["value"], t, srcptr)
             canon_future_write(future_t, mk_opts(True), wi, srcptr)
             evptr = heap.realloc([0, 0, 4, 8])[0]
             cap["event_code"] = int(canon_waitable_set_wait(mk_opts(True).memory, wset, evptr)[0])
             cap["event_p1"] = int.from_bytes(heap.memory[evptr:evptr + 4], "little")
             cap["payload"] = int.from_bytes(heap.memory[evptr + 4:evptr + 8], "little")
-            cap["dst_val"] = int.from_bytes(heap.memory[dstptr:dstptr + int(elem_size(t, "i32"))], "little")
+            cap["dst_val"] = int.from_bytes(heap.memory[dstptr:dstptr + int(elem_size(tcx, t))], "little")
         else:  # cancelled: cancel-read returns the CANCELLED payload directly (it consumes the event)
             cap["payload"] = int(canon_future_cancel_read(future_t, False, ri)[0])
         cap["ri"] = ri
@@ -1356,10 +1365,11 @@ FLAGS_BOUND_COUNTS = [0, 1, 8, 9, 16, 17, 32, 33, 64]
 
 def emit_flags_bounds():
     rows = []
+    cx = mk_cx(TracingHeap(64))  # flags read no context; the model's signature takes one since fcdecfa3
     for n in FLAGS_BOUND_COUNTS:
         t = FlagsType([f"f{i}" for i in range(n)])
         try:
-            rows.append({"labels": n, "refused": False, "size": elem_size(t, "i32"), "align": alignment(t, "i32")})
+            rows.append({"labels": n, "refused": False, "size": elem_size(cx, t), "align": alignment(cx, t)})
         except AssertionError:
             rows.append({"labels": n, "refused": True, "size": 0, "align": 0})
     return rows

@@ -2,7 +2,7 @@
 # Every canonical built-in in Binary.md's `canon` production, at the pin below. Spec facts only:
 # Burroughs' status for each is authored in canonbuiltins_test.go, so the equality witness that
 # compares the two is not comparing the engine to itself.
-pin	2e7895c76905cd3fb7e6be4ac632258972b1f688
+pin	fcdecfa312c904f46546ab9bc68a686a5c4157f9
 # opcodes	name	marker
 0x00 0x00	lift	
 0x01 0x00	lower	
