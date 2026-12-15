@@ -423,6 +423,9 @@ func (c *Component) validate(outers []enclosing) error {
 	if err := c.checkVisibility(outers); err != nil {
 		return err
 	}
+	if err := c.checkCanons(); err != nil {
+		return err
+	}
 	return c.checkAnnotatedNames()
 }
 
