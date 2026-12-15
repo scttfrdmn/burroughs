@@ -402,9 +402,48 @@ func checkCoreImportNames(m *bin.Module) error {
 
 // The pass (ADR 0177 choice 1) applies the rules that span definitions, once every definition is in.
 
-// validate runs the spanning rules over the decoded form, in stream order.
-func (c *Component) validate() error {
+// validate runs the spanning rules over the decoded form, in stream order. outers are the enclosing components'
+// index-space sizes at this component's position, innermost last (loadNested).
+func (c *Component) validate(outers []spaceCounts) error {
+	if err := c.checkOuterAliases(outers); err != nil {
+		return err
+	}
+	if err := c.checkCoreExportAliases(); err != nil {
+		return err
+	}
 	return c.checkAnnotatedNames()
+}
+
+// checkOuterAliases judges every outer alias's count and index (Binary.md's alias; outer-alias.wast's "acyclicity
+// and index bounds"): a count of 0 names this component's own space, which the index must be within at the alias's
+// position, and a count of n names the nth enclosing component, which must exist, and within whose space at this
+// component's position the index must be. A top-level component has no enclosing one, so any count but 0 is invalid.
+//
+// NEUTER, run: return nil here, and the lane's outer-alias rows 203 to 257 and binary rows 483 and 495 fail.
+func (c *Component) checkOuterAliases(outers []spaceCounts) error {
+	var count spaceCounts
+	for _, d := range c.Defs {
+		if d.Section == SectionAlias && d.Item < len(c.Aliases) && c.Aliases[d.Item].Kind == AliasOuter {
+			a := c.Aliases[d.Item]
+			s := a.space()
+			switch {
+			case a.Count == 0:
+				if a.Index >= count[s] {
+					return invalidf("index out of bounds: outer alias 0 %d, of %s, where %d are defined", a.Index,
+						spaceName(s), count[s])
+				}
+			case int(a.Count) > len(outers):
+				return invalidf("invalid outer alias count of %d: %d enclosing component(s)", a.Count, len(outers))
+			default:
+				if n := outers[len(outers)-int(a.Count)][s]; a.Index >= n {
+					return invalidf("index out of bounds: outer alias %d %d, of %s, where %d are defined", a.Count,
+						a.Index, spaceName(s), n)
+				}
+			}
+		}
+		count[d.Space]++
+	}
+	return nil
 }
 
 // isDecline reports whether a load error is a decline, a form this engine declines by name, rather than a

@@ -82,6 +82,27 @@ cut only on Scott's separate word.
     and 31 rows of `kebab.wast`, a file `nyi.txt` names, pass. The WASI 0.3 lane is unchanged at 53 pass.
   - **One semver grammar.** The host-track version class (`semverClass`) now judges validity through the validator's
     semver parse, rather than through a second parse of the same grammar.
+- **A component whose indices, kinds or core module types are invalid no longer loads**
+  ([ADR 0177](docs/decisions/0177-a-component-is-validated-at-load-each-rule-where-the-decoder-reads-its-data-or-in-one-pass-when-it-spans-definitions-and-every-rejection-is-errinvalid.md),
+  [#1692](https://github.com/scttfrdmn/burroughs/issues/1692), V2 of the v0.22.0 plan, for
+  [#1634](https://github.com/scttfrdmn/burroughs/issues/1634) and
+  [#1635](https://github.com/scttfrdmn/burroughs/issues/1635)).
+  - **What went wrong.** The loader resolved an index only when instantiation reached it. So a defined type naming a
+    type index past its space, an import typed by a value type where a function type belongs, a `canon lift` of a type
+    out of bounds, an outer alias past its enclosing components, an empty variant or enum, or a core module type
+    importing one name twice loaded, where the component-model suite rejects each.
+  - **The rules are the pinned spec's, at fcdecfa3.** Every type index a defined type, an import or export
+    descriptor, or a `canon lift` names is in bounds and of the kind its position requires. An instance type's
+    exports name its own local types. An outer alias counts no more enclosing components than there are, names an
+    index each defines, and is of a type, a component, a core type or a core module (any other sort is malformed). A
+    core export alias names an export its core instance has, of its sort, where that instance's exports are known
+    (it instantiates one of the component's own core modules, or is a bag of inline exports). A variant has a case
+    and an enum a label. A core module type's declarations are decoded where they are simple forms, and judged as
+    core-modules.wast says: type indices in bounds, no duplicate import or export, and memory and table limits within
+    the core spec's. A declaration it does not decode leaves the module type opaque, never invalid.
+  - **The board.** The component-model lane moves from 889 to 938 pass. 45 of its `fail` rows (38 of #1634's and
+    `binary.wast`'s 442, 451, 483, 495, 646, 673 and 724 of #1635's) and four declined rows (`binary.wast`'s 461, 473
+    and 520, and `instantiation.wast:637`, #1670) leave the map. The WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with

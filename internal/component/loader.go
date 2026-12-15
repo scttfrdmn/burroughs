@@ -240,8 +240,9 @@ type Component struct {
 
 	// nestedForms is each nested component's loaded form, or the error its load gave, in NestedComponents'
 	// order (ADR 0141). They are loaded once, at load, so every walk of this component shares them and none
-	// of them is written after load. The error is kept rather than returned, so the walk reports it where it
-	// always has: at that component's step (walker.componentStep).
+	// of them is written after load. A decline is kept rather than returned, so the walk reports it where it
+	// always has: at that component's step (walker.componentStep). Any other load error fails this component's
+	// load (ADR 0177 choice 4, checkNested); this said every error was kept until that choice.
 	nestedForms []nestedForm
 }
 
@@ -253,13 +254,25 @@ type nestedForm struct {
 
 // loadNested loads every nested component once (ADR 0141), with the default feature set, which is what the walk's
 // `Load` of each used, so nothing a walk reaches changes.
-func (c *Component) loadNested() {
+//
+// Each is loaded with its enclosing scopes' sizes (outers, innermost last), so its outer aliases are judged against
+// the definitions that precede it in each (ADR 0177's V2, checkOuterAliases): this component's own, counted to the
+// nested component's position, after the scopes enclosing this one.
+func (c *Component) loadNested(outers []spaceCounts) {
 	c.nestedForms = make([]nestedForm, len(c.NestedComponents))
-	for i, b := range c.NestedComponents {
-		nc, err := Load(b)
-		c.nestedForms[i] = nestedForm{c: nc, err: err}
+	var count spaceCounts
+	for _, d := range c.Defs {
+		if d.Section == SectionComponent && d.Item < len(c.NestedComponents) {
+			within := append(append([]spaceCounts(nil), outers...), count)
+			nc, err := loadComponent(c.NestedComponents[d.Item], bin.DefaultFeatures(), within)
+			c.nestedForms[d.Item] = nestedForm{c: nc, err: err}
+		}
+		count[d.Space]++
 	}
 }
+
+// spaceCounts is one component's index-space sizes at a point in its definition stream, indexed by Space.
+type spaceCounts [SpaceCoreTag + 1]uint32
 
 // nestedComponent is the i'th nested component's loaded form, or the error its load gave. A Component that
 // LoadWithFeatures did not make (a test's literal) has no forms, so its nested component is loaded here.
@@ -293,6 +306,12 @@ func Load(b []byte) (*Component, error) { return LoadWithFeatures(b, bin.Default
 // default. A capability the caller did NOT supply is still refused by name at decode — the refusal
 // becomes conditional on the set rather than disappearing.
 func LoadWithFeatures(b []byte, feats bin.Features) (*Component, error) {
+	return loadComponent(b, feats, nil)
+}
+
+// loadComponent is LoadWithFeatures for a component enclosed by the scopes outers sizes, innermost last: none for a
+// top-level component, and its parent's chain for a nested one (loadNested).
+func loadComponent(b []byte, feats bin.Features, outers []spaceCounts) (*Component, error) {
 	if len(b) < 8 || string(b[0:4]) != "\x00asm" {
 		return nil, fmt.Errorf("%w: bad magic", ErrNotComponent)
 	}
@@ -401,12 +420,12 @@ func LoadWithFeatures(b []byte, feats bin.Features) (*Component, error) {
 	// After the decode-time rules, so a component refused above loads none of its nested ones, and before the pass,
 	// since a nested component's invalidity is its parent's (ADR 0177 choice 4). This read "Last, once this component
 	// is accepted" until that choice, when the nested forms became something the parent's load judges.
-	c.loadNested()
+	c.loadNested(outers)
 	if err := c.checkNested(); err != nil {
 		return nil, err
 	}
 	// The rules that span definitions (ADR 0177 choice 1), once every definition and every nested form is in.
-	if err := c.validate(); err != nil {
+	if err := c.validate(outers); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -432,6 +451,9 @@ func (c *Component) parseImports(body []byte) error {
 		}
 		if err := scope.add("import", name); err != nil {
 			return fmt.Errorf("component: import %d: %w", i, err)
+		}
+		if err := c.checkExternDesc(kind, typeIdx, sub); err != nil {
+			return fmt.Errorf("component: import %d (%q): %w", i, name, err)
 		}
 		c.Imports = append(c.Imports, Import{Name: name, Kind: kind, TypeIndex: typeIdx, SubResource: sub})
 		c.def(externKindSpace(kind), SectionImport, len(c.Imports)-1)
@@ -481,7 +503,11 @@ func (c *Component) parseExports(body []byte) error {
 		case 0x00:
 			// no ascribed externtype
 		case 0x01:
-			if _, _, _, terr := r.externType(); terr != nil {
+			kind, typeIdx, sub, terr := r.externType()
+			if terr != nil {
+				return fmt.Errorf("component: export %d (%q) ascribed externtype: %w", i, name, terr)
+			}
+			if terr := c.checkExternDesc(kind, typeIdx, sub); terr != nil {
 				return fmt.Errorf("component: export %d (%q) ascribed externtype: %w", i, name, terr)
 			}
 		default:

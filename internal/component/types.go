@@ -186,6 +186,9 @@ func (c *Component) parseTypes(body []byte) error {
 		if err != nil {
 			return fmt.Errorf("component: type %d: %w", len(c.Types), err)
 		}
+		if err := checkTypeDefRefs(td, c.spaceLen(SpaceType), c.sectionTypeAt()); err != nil {
+			return fmt.Errorf("component: type %d: %w", len(c.Types), err)
+		}
 		// Resolved as it is defined (grave #1256), so every later reference to it shares the resolved form.
 		c.Types = append(c.Types, resolveDefined(td, c.sectionTypeAt(), c.spaceLen(SpaceType)))
 		c.def(SpaceType, SectionType, len(c.Types)-1)
@@ -325,6 +328,9 @@ func (r *reader) instanceType() (*InstanceType, error) {
 			td, err := r.typeDef()
 			r.outer = r.outer[:len(r.outer)-1]
 			if err != nil {
+				return nil, err
+			}
+			if err := checkTypeDefRefs(td, uint32(len(local)), sliceTypeAt(local)); err != nil {
 				return nil, err
 			}
 			// Resolved as it is defined (grave #1256): see resolveDefined.
@@ -1016,6 +1022,9 @@ func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isTyp
 		if err != nil {
 			return InstExport{}, false, err
 		}
+		if err := checkLocalExtern(*local, i, TDFunc); err != nil {
+			return InstExport{}, false, err
+		}
 		if int(i) < len(*local) && (*local)[i].Kind == TDFunc {
 			return InstExport{Name: name, Func: (*local)[i].Func}, false, nil
 		}
@@ -1028,7 +1037,11 @@ func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isTyp
 		*local = append(*local, exportedTypeDef(name, eq, idx, *local)) // the exported type joins the local space
 		return InstExport{Name: name}, true, nil
 	case 0x05: // instance (type i)
-		if _, err := r.u32(); err != nil {
+		i, err := r.u32()
+		if err != nil {
+			return InstExport{}, false, err
+		}
+		if err := checkLocalExtern(*local, i, TDInstance); err != nil {
 			return InstExport{}, false, err
 		}
 		return InstExport{Name: name}, false, nil
@@ -1174,12 +1187,12 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		// **Refused at decode, which is where this engine can refuse it.** When this was written the component
 		// path had no validation pass and its decode errors surfaced without the malformed/invalid split the
 		// core-module boundary draws, so the honest thing was to name the rule in the message. ADR 0177 gave it
-		// both, and this rule moves onto ErrComponentInvalid in its family's slice (V2, #1692), as that
+		// both, and this rule moved onto ErrComponentInvalid in its family's slice (V2, #1692), as that
 		// record's choice 2 has it. Reported as the *rule* being
 		// broken rather than as a short read, because the bytes are well-formed; this is grave #301's
 		// distinction, applied in the direction that engine has to be careful about.
 		if len(fields) == 0 {
-			return ValType{}, fmt.Errorf("record type must have at least one field")
+			return ValType{}, invalidf("record type must have at least one field")
 		}
 		return ValType{Kind: VRecord, Fields: fields}, nil
 	case 0x6f: // tuple
@@ -1192,7 +1205,7 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		// (definitions.py:despecialize:"case TupleType(ts) : return RecordType([ FieldType(str(i),"), so an empty one is an empty record and has no layout either — which is
 		// why these two arms refuse together rather than one of them being the general case.
 		if n == 0 {
-			return ValType{}, fmt.Errorf("tuple type must have at least one type")
+			return ValType{}, invalidf("tuple type must have at least one type")
 		}
 		elems := make([]ValType, n)
 		for i := range n {
@@ -1208,6 +1221,12 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		}
 		if err := checkLabels(roleCase, caseLabels(cases)); err != nil {
 			return ValType{}, err
+		}
+		// **The empty record's rule, for a variant** (ADR 0177's V2): the pin gives a variant no discriminant without a
+		// case (definitions.py:discriminant_type:"assert(0 < n < (1 << 32))"), and the suite rejects one with these
+		// words. NEUTER, run: drop this check, and the lane's defined-types row 85 and binary row 646 fail.
+		if len(cases) == 0 {
+			return ValType{}, invalidf("variant type must have at least one case")
 		}
 		return ValType{Kind: VVariant, Cases: cases}, nil
 	case 0x6e: // flags
@@ -1226,10 +1245,10 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		//
 		// NEUTER: drop both checks, and TestTheReferencesEmptyFormRejectionIsMatched's two flags rows load.
 		if len(labels) == 0 {
-			return ValType{}, fmt.Errorf("flags must have at least one entry")
+			return ValType{}, invalidf("flags must have at least one entry")
 		}
 		if len(labels) > 32 {
-			return ValType{}, fmt.Errorf("cannot have more than 32 flags")
+			return ValType{}, invalidf("cannot have more than 32 flags")
 		}
 		return ValType{Kind: VFlags, Labels: labels}, nil
 	case 0x6d: // enum
@@ -1239,6 +1258,11 @@ func valTypeFromOpcode(r *reader, op byte) (ValType, error) {
 		}
 		if err := checkLabels(roleTag, labels); err != nil {
 			return ValType{}, err
+		}
+		// An enum despecializes to a variant (definitions.py:despecialize), so the variant's rule is its rule.
+		// NEUTER, run: drop this check, and the lane's defined-types row 88 and binary row 673 fail.
+		if len(labels) == 0 {
+			return ValType{}, invalidf("enum type must have at least one variant")
 		}
 		return ValType{Kind: VEnum, Labels: labels}, nil
 	case 0x67, 0x63, 0x62: // 🔧 fixed-length list, 🗺️ map, 💍 union: in Binary.md, not modeled here (#1636)

@@ -428,6 +428,21 @@ func (r *reader) alias() (Alias, error) {
 		if err != nil {
 			return Alias{}, err
 		}
+		// **Only an `outeraliassort` may be aliased from outside** (Binary.md: *"(if s in outeraliassort)"*): a
+		// type, a component, a core type or a core module (Explainer.md's outer alias). Any other sort is a
+		// malformedness, worded as the reference words it. Until ADR 0177's V2 judged outer aliases' indices, a
+		// func's outer alias loaded; then the index rule rejected binary.wast 442, 451 and 473 as invalid, where the
+		// suite has them malformed.
+		//
+		// NEUTER, run: drop this check, and TestAnOuterAliasOfAFuncIsMalformed reads a validation rejection, and the
+		// lane's binary row 461 fails.
+		if sort != SortType && sort != SortComponent && (sort != SortCore || cs != CoreSortType && cs != CoreSortModule) {
+			b := byte(sort)
+			if sort == SortCore {
+				b = byte(cs)
+			}
+			return Alias{}, fmt.Errorf("invalid leading byte (%#x) for component outer alias kind", b)
+		}
 		return Alias{Sort: sort, CoreSort: cs, Kind: AliasOuter, Count: ct, Index: idx}, nil
 	default:
 		return Alias{}, fmt.Errorf("alias discriminant %#x is not 0x00/0x01/0x02", disc)

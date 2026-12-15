@@ -131,6 +131,19 @@ func TestANameThatIsNotUTF8IsMalformedAndNotInvalid(t *testing.T) {
 	}
 }
 
+// TestAnOuterAliasOfAFuncIsMalformed is binary.wast:473 read below the lane: an outer alias of a sort outside
+// `outeraliassort` is refused by the reader, before the outer-alias index rule could call it invalid.
+func TestAnOuterAliasOfAFuncIsMalformed(t *testing.T) {
+	b := []byte{
+		0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
+		0x06, 0x05, 0x01, 0x01, 0x02, 0x00, 0x00, // (alias outer 0 0 (func))
+	}
+	_, err := Load(b)
+	if err == nil || errors.Is(err, ErrComponentInvalid) || !strings.Contains(err.Error(), "invalid leading byte (0x1)") {
+		t.Errorf("an outer alias of a func: %v; want a malformedness naming the byte, not a validation rejection", err)
+	}
+}
+
 // componentWithNested is a component whose only section is one nested component, the bytes given.
 func componentWithNested(nested []byte) []byte {
 	b := []byte{0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, 0x04, byte(len(nested))}
@@ -163,5 +176,54 @@ func TestANestedComponentsInvalidityIsItsParents(t *testing.T) {
 	}
 	if _, err := Load(componentWithNested(declined)); err != nil {
 		t.Errorf("a parent defining a nested component that uses a declined form: %v; want it to load", err)
+	}
+}
+
+// TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead reads coreModuleType on the bodies after a module type's 0x50,
+// for the two rules no lane row witnesses (a limit whose minimum exceeds its maximum, and a tag's type index out of
+// bounds), and for its conservatism: a declaration it does not decode makes the module type opaque, not invalid.
+func TestAModuleTypesRulesAreJudgedOnlyWhereItWasRead(t *testing.T) {
+	imp := []byte{0x00, 0x01, 'a', 0x01, 'b'} // core:import "a" "b"
+	cat := func(parts ...[]byte) []byte {
+		var out []byte
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want string // "" for valid, "opaque" for errOpaque, else the invalidity's words
+	}{
+		{"a func import of its type", cat([]byte{0x02, 0x01, 0x60, 0x00, 0x00}, imp, []byte{0x00, 0x00}), ""},
+		{
+			"a memory of minimum 2 and maximum 1", cat([]byte{0x01}, imp, []byte{0x02, 0x01, 0x02, 0x01}),
+			"size minimum must not be greater than maximum",
+		},
+		{
+			"a table of minimum 2 and maximum 1", cat([]byte{0x01}, imp, []byte{0x01, 0x70, 0x01, 0x02, 0x01}),
+			"size minimum must not be greater than maximum",
+		},
+		{"a tag of type 0 with no types", cat([]byte{0x01}, imp, []byte{0x04, 0x00, 0x00}), "type index out of bounds"},
+		{"a declaration it does not decode", []byte{0x01, 0x07}, "opaque"},
+		{"a truncated body", []byte{0x01, 0x00, 0x01}, "opaque"},
+	} {
+		r := &reader{b: tc.body}
+		err := r.coreModuleType()
+		switch tc.want {
+		case "":
+			if err != nil {
+				t.Errorf("%s: %v; want it valid", tc.name, err)
+			}
+		case "opaque":
+			if !errors.Is(err, errOpaque) {
+				t.Errorf("%s: %v; want errOpaque", tc.name, err)
+			}
+		default:
+			if !errors.Is(err, ErrComponentInvalid) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: %v; want an invalidity naming %q", tc.name, err, tc.want)
+			}
+		}
 	}
 }
