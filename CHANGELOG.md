@@ -193,7 +193,7 @@ cut only on Scott's separate word.
   - **Judged where the types are read** (ADR 0177 rule 6). A lower of an aliased function, and a lift whose type is
     not one of this component's type section entries, are not judged. A lift's core signature is judged only where
     its core function and memory are exports of a module this component defines, and never for an async lift.
-  - **The board.** The component-model lane moves from 1058 to 1074 pass. #1634's 15 `fail` rows (12 in
+  - **The board.** The component-model lane moves from 1059 to 1075 pass. #1634's 15 `fail` rows (12 in
     `abi.wast`, 2 in `validate-task-return.wast` and 1 in `validate-no-stream-char.wast`) and #1635's
     `binary.wast:743` leave the map. The WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
