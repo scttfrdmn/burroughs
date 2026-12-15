@@ -142,6 +142,9 @@ type cmThread struct {
 	// Rust wasm32-wasip3 std guest's `run` is. Set once at creation, before the Thread is shared. The sync tail
 	// judges only a sync-typed one, as the pin's loop sits inside `if not ft.async_` (grave #1267, ADR 0121).
 	asyncTyped bool
+	// embedder says this is the implicit Thread of an embedder's call into the store, the one the call's entry
+	// reached first (ADR 0178's scope). Set once at creation, before the record is shared.
+	embedder bool
 	// agent says this is a spawned agent (agents.go, #1336, ADR 0130): an `interp` thread that is a thread of its
 	// spawner's task, never resumed by the scheduler. Set once at creation, before the record is shared.
 	agent bool

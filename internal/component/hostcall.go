@@ -61,7 +61,9 @@ func (in *Instantiated) callReturning(ctx context.Context, name string, held *ho
 		return err
 	}
 	startedLocked := in.w.lock.trap() != nil
+	ctx, end := in.w.lock.beginCall(ctx) // counted for the deadlock judgement (ADR 0178)
 	err := in.callReturningBody(ctx, name, held, onReturn, watch, args)
+	end()
 	if ferr := in.w.lock.finish(startedLocked, err); ferr != nil {
 		return reportExit(ferr)
 	}

@@ -414,6 +414,12 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		} else {
 			<-h.runSlot
 			h.fenceWriterLeave()
+			// The waiter is marked and the slot free, so the store may now be at rest (ADR 0178). With a scheduler,
+			// the scheduler asks once it frees the slot.
+			//
+			// NEUTER, run: drop this ask, and deadlock:73 hangs to the lane's bound and
+			// TestAnExclusiveCallThatCannotProgressTrapsDeadlock's empty arm misses its bound.
+			h.askDeadlock()
 		}
 		err := fn(abort)
 		tt.mu.Lock()
@@ -427,6 +433,14 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 			// **Ended while waiting: the slot is NOT taken back.** The Thread unwinds holding nothing, and
 			// its entry's `releaseRunFor` finds another holder and releases nothing.
 			return abortErr
+		}
+		// **Nor is it when the store's lock ended the wait** (ADR 0178): the Thread unwinds with the lock's error and
+		// runs no more guest code, and the re-take below can wait forever on a fence whose reader is a Thread the
+		// lock left parked, as switch-to-ready-callback:359's suspended callee is.
+		//
+		// NEUTER, run: re-take the slot as before, and switch-to-ready-callback:359 and :367 hang to the lane's bound.
+		if err != nil && h.lock.locked() != nil {
+			return err
 		}
 		// Taken back by contention, as the reference's waiting Thread is picked by a later `tick`: the reader
 		// first, then the writer's fence, then the slot.

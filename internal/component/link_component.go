@@ -227,7 +227,7 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 	// instance read 1, 2, 3 where the reference gives 1, 1, 1.
 	// No task: a sync lift has none. Its own owner, so the Threads it creates are scoped to it (#970).
 	// Its function's TYPE is recorded, since the sync tail judges a sync-typed function only (grave #1267).
-	implicit := &cmThread{implicit: true, asyncTyped: f.sig != nil && f.sig.Async}
+	implicit := &cmThread{implicit: true, asyncTyped: f.sig != nil && f.sig.Async, embedder: claimEmbedderCall(ctx)}
 	implicit.owner = implicit
 	tid := f.threads.add(implicit)
 	defer f.threads.remove(tid)
@@ -427,7 +427,7 @@ func (f *compFunc) newLiftTask(ctx context.Context) *liftTask {
 	// `canon_lift`'s callback arm calls **after** the loop ends on EXIT, i.e. after resolution. Freeing
 	// at resolution instead would unregister a Thread that is still running, and ADR 0100 records that
 	// resolution and a Thread's exit are separate events.
-	implicit := &cmThread{implicit: true, task: task}
+	implicit := &cmThread{implicit: true, task: task, embedder: claimEmbedderCall(ctx)}
 	implicit.owner = implicit // its own owner: the Threads it creates are scoped to it (#970)
 	task.threadIdx = f.threads.add(implicit)
 	f.h.mu.Lock()
@@ -462,6 +462,12 @@ func (f *compFunc) runLiftTask(task *liftTask, params []interp.Value, pend []pen
 	// here too would overwrite an OUTER task's slot in the nested case — the bug the fields were
 	// separated to make impossible.
 	defer func() {
+		// A cross-component callee's parent is resolved after this teardown, so the resolve is counted in
+		// transit before the task stops being visible (ADR 0178's G4). Lowered by `liftAsAsyncImpl`'s goroutine
+		// once the resolve has landed.
+		if task.resolveOwed {
+			f.h.lock.resolveBegin()
+		}
 		f.h.mu.Lock()
 		f.h.liftsInFlight--
 		delete(f.h.cancellable, task)
@@ -1673,12 +1679,14 @@ func (in *Instantiated) callResult(name string) (liftResult, *compFunc, error) {
 		return liftResult{}, nil, err
 	}
 	startedLocked := in.w.lock.trap() != nil
-	res, fn, err := in.call(name)
+	ctx, end := in.w.lock.beginCall(context.Background()) // counted for the deadlock judgement (ADR 0178)
+	res, fn, err := in.call(ctx, name)
+	end()
 	return res, fn, in.w.lock.finish(startedLocked, err)
 }
 
 // call is Call's body, outside the lockdown check.
-func (in *Instantiated) call(name string) (liftResult, *compFunc, error) {
+func (in *Instantiated) call(ctx context.Context, name string) (liftResult, *compFunc, error) {
 	cd, ok := in.export.exports[name]
 	if !ok {
 		return liftResult{}, nil, fmt.Errorf("%w: %q", ErrNoRun, name)
@@ -1704,7 +1712,7 @@ func (in *Instantiated) call(name string) (liftResult, *compFunc, error) {
 				ErrUnsupportedForm, name, valKindName(k))
 		}
 	}
-	res, err := fn.invokeWith(context.Background())
+	res, err := fn.invokeWith(ctx)
 	return res, fn, err
 }
 

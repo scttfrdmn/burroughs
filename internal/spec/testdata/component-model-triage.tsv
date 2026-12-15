@@ -40,7 +40,6 @@ async/cross-abi-calls:507	assert_return	declined	#1675
 async/cross-abi-calls:515	assert_return	declined	#1675
 async/cross-abi-calls:519	assert_return	fail	#1637
 async/cross-task-future:103	assert_return	declined	#1675
-async/deadlock:73	assert_trap	fail	#1637
 async/dont-block-start:24	assert_trap component	declined	#1675
 async/drop-cross-task-borrow:305	assert_return	declined	#1251
 async/drop-cross-task-borrow:307	assert_return	declined	#1251
@@ -91,8 +90,6 @@ async/reentrance:198	assert_return	declined	#1251
 async/reentrance:346	assert_return	fail	#1637
 async/reentrance:521	assert_return	fail	#1637
 async/reentrance:658	assert_return	fail	#1637
-async/switch-to-ready-callback:359	assert_trap	fail	#1637
-async/switch-to-ready-callback:367	assert_trap	fail	#1637
 async/sync-barges-in:322	component instance	declined	#1672
 async/sync-streams:7	component	declined	#1272
 async/trap-if-block-and-sync:315	component instance	declined	#1672

@@ -204,6 +204,11 @@ func (s *cmScheduler) acquireAndRun(replies []chan error) {
 			if s.drive(nil) {
 				s.tt.syncTail(s.h) // a blocked sync task with no candidate traps here (#1005)
 				s.free()
+				// The chain ended with nothing runnable and the slot free (ADR 0178).
+				//
+				// NEUTER, run: drop this ask, and nothing fails: `serve`'s, below, is the one the lane's rows reach. It is
+				// the same event, and a missing ask costs a hang, never a false verdict.
+				s.h.askDeadlock()
 			}
 			answer(nil)
 			return
@@ -270,6 +275,10 @@ func (s *cmScheduler) serve(hb handoff) {
 	}
 	s.tt.syncTail(s.h) // a blocked sync task with no candidate traps here (#1005)
 	s.free()
+	// The chain ended with nothing runnable and the slot free (ADR 0178).
+	//
+	// NEUTER, run: drop this ask, and switch-to-ready-callback:367 hangs to the lane's bound.
+	s.h.askDeadlock()
 }
 
 // drive runs one chain starting at `first`, or at the head of the ready queue when `first` is nil, and

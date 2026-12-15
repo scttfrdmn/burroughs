@@ -213,6 +213,11 @@ func (tt *threadTable) agentWait(h *asyncHandles, a *cmThread, ready func() bool
 	abort := a.waitAbort
 	tt.mu.Unlock()
 	tt.syncTail(h)
+	// The agent is marked and holds no slot, so the store may now be at rest (ADR 0178).
+	//
+	// NEUTER, run: drop this ask, and nothing fails. No witness has a spawned agent's wait as the store's last rest,
+	// and a missing ask costs a hang, never a false verdict.
+	h.askDeadlock()
 	err := fn(abort)
 	tt.mu.Lock()
 	aborted := a.state != threadWaiting

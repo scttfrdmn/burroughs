@@ -737,6 +737,17 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 		// `onCancel` below, which requests this task's cancellation. That is one route and it is
 		// witnessed by effect (`TestCancellingTheOuterCallReachesTheComposedChild`).
 		task := callee.newLiftTask(context.Background())
+		// A deadlock scan reads this subtask's progress from the callee's records, and the resolve after the
+		// callee's teardown is counted in transit (ADR 0178's G3 and G4).
+		//
+		// NEUTER, run: drop guestCallee, and deadlock:73 and switch-to-ready-callback:359 and :367 hang to the lane's
+		// bound, as does TestADeadlockWhoseLastRestIsACallbackParkTraps: the callee reads as host work. Drop the
+		// judgement's test of the transit count, and nothing fails. It guards a window between the callee's teardown
+		// and its parent's resolve that no witness reaches.
+		task.resolveOwed = true
+		caller.mu.Lock()
+		st.guestCallee = true
+		caller.mu.Unlock()
 		// Read only after onCancel, which arms the transfer (#726).
 		var armed *cancelTransfer
 		st.cancelTransfer = func() *cancelTransfer { return armed }
@@ -798,6 +809,9 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 		}
 
 		go func() {
+			// Last of the deferrals, so after every arm's resolve has landed: the end of the transit that
+			// runLiftTask's teardown began (resolveOwed).
+			defer callee.h.lock.resolveEnd()
 			// However the task ends, its first segment has ended by now. The deferral runs after
 			// `crossComponentResolve`, and after a trap has locked the store, so a resolution in the first
 			// segment is queued, and a trap in it is visible, before the lower wakes.

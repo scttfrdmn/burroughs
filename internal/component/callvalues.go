@@ -69,7 +69,9 @@ func (in *Instantiated) CallValuesCtx(ctx context.Context, name string, args ...
 		return nil, err
 	}
 	startedLocked := in.w.lock.trap() != nil
+	ctx, end := in.w.lock.beginCall(ctx) // counted for the deadlock judgement (ADR 0178)
 	res, callErr := in.callValues(ctx, name, args...)
+	end()
 	if err := in.w.lock.finish(startedLocked, callErr); err != nil {
 		// An exit is reported as an exit, not as the host trap the interpreter carried it in (#1265). After
 		// `finish`, so the lock is set from the call's own error.
