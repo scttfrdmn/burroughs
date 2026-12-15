@@ -103,6 +103,29 @@ cut only on Scott's separate word.
   - **The board.** The component-model lane moves from 889 to 938 pass. 45 of its `fail` rows (38 of #1634's and
     `binary.wast`'s 442, 451, 483, 495, 646, 673 and 724 of #1635's) and four declined rows (`binary.wast`'s 461, 473
     and 520, and `instantiation.wast:637`, #1670) leave the map. The WASI 0.3 lane is unchanged at 53 pass.
+- **An instantiation whose arguments do not match the imports they satisfy no longer loads**
+  ([ADR 0177](docs/decisions/0177-a-component-is-validated-at-load-each-rule-where-the-decoder-reads-its-data-or-in-one-pass-when-it-spans-definitions-and-every-rejection-is-errinvalid.md),
+  [#1693](https://github.com/scttfrdmn/burroughs/issues/1693), V3 of the v0.22.0 plan, for
+  [#1634](https://github.com/scttfrdmn/burroughs/issues/1634)).
+  - **What went wrong.** The loader judged no instantiation argument. A `(tuple string string)` given for an import
+    bound `(eq (tuple u32 u32))`, a function with a parameter `x` for one imported with `y`, or a core module importing
+    a global where the module type imports a function loaded and ran. So did an argument named twice, a core instance
+    exporting one name twice, and a `(core module $i "a")` projection of a function.
+  - **The rules are instantiation.wast's, at fcdecfa3, in wasmparser's words.** An argument is of its import's kind.
+    A type supplied for an `eq`-bounded type import matches it structurally: record fields, variant cases, tuple
+    elements, flags and enum labels, and option, list and result payloads, with labels compared ASCII
+    case-insensitively. A function matches its import's parameters by name and type, and its result. A core module
+    matches its import's module type by core subtyping: every import it has is one the type declares, with a type the
+    declared one is a subtype of, and every export the type declares is one it has, with a subtype of the declared
+    type. Limits compare by range, and a memory's shared flag must agree. An alias of an instance's export is of the
+    export's sort.
+  - **Judged only where both sides are read** (ADR 0177 rule 6). The instantiated component must be one the
+    component defines; an imported one's type is declined (#1636). A resource's identity is V4's, and an async
+    signature, a core type the decoder holds opaque and an export whose instance it cannot read are accepted as
+    before.
+  - **The board.** The component-model lane moves from 938 to 977 pass. 38 of its `fail` rows (#1634's 36 in
+    `instantiation.wast`, and `resources.wast`'s 102 and 180, an `own` where a `borrow` is supplied) and one declined
+    row (`instantiation.wast:483`, #1670) leave the map. The WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with

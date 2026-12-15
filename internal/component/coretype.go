@@ -38,9 +38,10 @@ import (
 // plain function type; everything else is opaque to this engine.
 type CoreTypeDef struct {
 	Func *CoreFuncSig
-	// Module reports an entry decoded, and validated, as a module type (coremodtype.go, ADR 0177's V2). Its
-	// declarations are not kept: nothing past validation reads them.
-	Module bool
+	// Module is an entry decoded, and validated, as a module type (coremodtype.go, ADR 0177's V2): its imports and
+	// exports, which an instantiation argument is judged against (V3). Nil for any other entry, and for a module
+	// type the decoder left opaque.
+	Module *CoreModuleType
 }
 
 // CoreFuncSig is a core function type held as its value types' single-byte encodings (`0x7F` i32, `0x7E`
@@ -81,11 +82,11 @@ func (c *Component) parseCoreTypes(body []byte) error {
 			// A module type (ADR 0177's V2): decoded and validated, or opaque from here on where it meets a form
 			// coremodtype.go does not decode. Until V2 it was opaque, with every entry after it.
 			r.pos++
-			verr := r.coreModuleType()
+			mt, verr := r.coreModuleType()
 			if verr != nil && !errors.Is(verr, errOpaque) {
 				return fmt.Errorf("component: core:type %d, a module type: %w", len(c.CoreTypes), verr)
 			}
-			d.Module, decoding = verr == nil, verr == nil
+			d.Module, decoding = mt, verr == nil
 		} else if decoding {
 			sig, ok, derr := r.coreFuncSig()
 			if derr != nil {
