@@ -201,6 +201,10 @@ type Export struct {
 	// `sortIdxFull` already existed and already returned the index, for instantiation args that must
 	// resolve a space. So this is the third field in this slice that was on the wire the whole time.
 	Index uint32
+	// FreshResource marks a type export ascribed `(type (sub resource))`, which exports a resource distinct from the
+	// one it names (resources.wast: "multiple exports of one resource with export ascription"). ADR 0177's V4
+	// reads it (instanceRID).
+	FreshResource bool
 }
 
 // Section records one top-level section's kind and byte size, in file order — the structural spine an
@@ -255,15 +259,15 @@ type nestedForm struct {
 // loadNested loads every nested component once (ADR 0141), with the default feature set, which is what the walk's
 // `Load` of each used, so nothing a walk reaches changes.
 //
-// Each is loaded with its enclosing scopes' sizes (outers, innermost last), so its outer aliases are judged against
-// the definitions that precede it in each (ADR 0177's V2, checkOuterAliases): this component's own, counted to the
+// Each is loaded with its enclosing scopes (outers, innermost last), so its outer aliases are judged against the
+// definitions that precede it in each (ADR 0177's V2 and V4, checkOuterAliases): this component, counted to the
 // nested component's position, after the scopes enclosing this one.
-func (c *Component) loadNested(outers []spaceCounts) {
+func (c *Component) loadNested(outers []enclosing) {
 	c.nestedForms = make([]nestedForm, len(c.NestedComponents))
 	var count spaceCounts
 	for _, d := range c.Defs {
 		if d.Section == SectionComponent && d.Item < len(c.NestedComponents) {
-			within := append(append([]spaceCounts(nil), outers...), count)
+			within := append(append([]enclosing(nil), outers...), enclosing{counts: count, c: c})
 			nc, err := loadComponent(c.NestedComponents[d.Item], bin.DefaultFeatures(), within)
 			c.nestedForms[d.Item] = nestedForm{c: nc, err: err}
 		}
@@ -273,6 +277,14 @@ func (c *Component) loadNested(outers []spaceCounts) {
 
 // spaceCounts is one component's index-space sizes at a point in its definition stream, indexed by Space.
 type spaceCounts [SpaceCoreTag + 1]uint32
+
+// enclosing is one scope enclosing a nested component: the enclosing component, and its index-space sizes at the
+// nested component's position. An outer alias may name only a definition those sizes count (V2), and a type it
+// names may not refer to a resource (V4), which is read from the component.
+type enclosing struct {
+	counts spaceCounts
+	c      *Component
+}
 
 // nestedComponent is the i'th nested component's loaded form, or the error its load gave. A Component that
 // LoadWithFeatures did not make (a test's literal) has no forms, so its nested component is loaded here.
@@ -311,7 +323,7 @@ func LoadWithFeatures(b []byte, feats bin.Features) (*Component, error) {
 
 // loadComponent is LoadWithFeatures for a component enclosed by the scopes outers sizes, innermost last: none for a
 // top-level component, and its parent's chain for a nested one (loadNested).
-func loadComponent(b []byte, feats bin.Features, outers []spaceCounts) (*Component, error) {
+func loadComponent(b []byte, feats bin.Features, outers []enclosing) (*Component, error) {
 	if len(b) < 8 || string(b[0:4]) != "\x00asm" {
 		return nil, fmt.Errorf("%w: bad magic", ErrNotComponent)
 	}
@@ -499,6 +511,7 @@ func (c *Component) parseExports(body []byte) error {
 		if err != nil {
 			return fmt.Errorf("component: export %d (%q) type-ascription flag: %w", i, name, err)
 		}
+		freshResource := false
 		switch present {
 		case 0x00:
 			// no ascribed externtype
@@ -510,13 +523,14 @@ func (c *Component) parseExports(body []byte) error {
 			if terr := c.checkExternDesc(kind, typeIdx, sub); terr != nil {
 				return fmt.Errorf("component: export %d (%q) ascribed externtype: %w", i, name, terr)
 			}
+			freshResource = kind == ExternType && sub
 		default:
 			return fmt.Errorf("component: export %d (%q): type-ascription flag %#x is not 0x00/0x01", i, name, present)
 		}
 		if err := scope.add("export", name); err != nil {
 			return fmt.Errorf("component: export %d: %w", i, err)
 		}
-		c.Exports = append(c.Exports, Export{Name: name, Kind: sort, Index: idx})
+		c.Exports = append(c.Exports, Export{Name: name, Kind: sort, Index: idx, FreshResource: freshResource})
 		// **An export introduces a new index in its sort** (#1258; Binary.md: *"All exports (of all `sort`s)
 		// introduce a new index that aliases the exported definition and can be used by all subsequent
 		// definitions just like an alias"*). It recorded none, so every ordinal of the sort after an export was

@@ -126,6 +126,29 @@ cut only on Scott's separate word.
   - **The board.** The component-model lane moves from 938 to 977 pass. 38 of its `fail` rows (#1634's 36 in
     `instantiation.wast`, and `resources.wast`'s 102 and 180, an `own` where a `borrow` is supplied) and one declined
     row (`instantiation.wast:483`, #1670) leave the map. The WASI 0.3 lane is unchanged at 53 pass.
+- **A component whose resources break the resource rules no longer loads**
+  ([ADR 0177](docs/decisions/0177-a-component-is-validated-at-load-each-rule-where-the-decoder-reads-its-data-or-in-one-pass-when-it-spans-definitions-and-every-rejection-is-errinvalid.md),
+  [#1694](https://github.com/scttfrdmn/burroughs/issues/1694), V4 of the v0.22.0 plan, for
+  [#1634](https://github.com/scttfrdmn/burroughs/issues/1634) and
+  [#1635](https://github.com/scttfrdmn/burroughs/issues/1635)).
+  - **What went wrong.** The loader judged no resource rule. An `own` of a record, a function returning a `borrow`, a
+    resource defined inside an instance type, a destructor with the wrong signature or out of bounds,
+    `resource.new` of an imported resource, and an outer alias of a type that refers to a resource all loaded. So did
+    an instantiation that supplied one resource for another, a record for a resource import, a resource for an
+    `eq`-bounded value type, or left an import unsupplied.
+  - **The rules are resources.wast's and outer-alias.wast's, at fcdecfa3.** A handle names a resource type, and no
+    function result holds a `borrow` at any depth. A resource is defined only in a concrete component. A destructor
+    is an in-bounds core function of type `[i32] -> []`. `resource.new`, `resource.drop` and `resource.rep` name an
+    in-bounds resource type, and `new` and `rep` a resource this component defines. An outer alias of a type is
+    invalid when the type refers to a resource, transitively.
+  - **A resource's identity is generative.** Each resource the validator reads gets an identity: the component's own
+    definition, an import, or an instance's export. An instantiated component's resource import takes the identity
+    of the argument that supplied it, and an export ascribed `(sub resource)` takes a fresh one. A type argument or
+    a handle in a supplied function matches only a resource of the same identity. Locality is judged by identity too,
+    so this component's own resource, passed to a child with `with` and aliased back from its export, stays local.
+  - **The board.** The component-model lane moves from 977 to 1021 pass. 45 of its `fail` rows leave the map:
+    #1634's 38 in `resources.wast` and 6 in `outer-alias.wast`, and #1635's `binary.wast:733`. The WASI 0.3 lane is
+    unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
