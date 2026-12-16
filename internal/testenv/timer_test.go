@@ -114,11 +114,13 @@ func TestEveryEngineTimerDeliversOutsideLinearMemory(t *testing.T) {
 				"the component's lock, then tears the instance down. It runs in no agent and writes no guest memory.",
 		},
 		{"internal/component/async_lift.go", "(*asyncHandles).awaitEvent", "NewTimer"}: {
-			count: 1, values: []string{"exempt", "f"},
+			count: 1, values: []string{"exempt", "f", "r"},
 			why: "the stackless park's bound (ADR 0121). Its expiry re-arms while a host wait is a waker, or ends the " +
 				"WAIT with an error; the event the park takes is returned to the lift loop, which writes nothing here. " +
 				"exempt is fenceReaderEnter's hand-back test, fenceAcquire's inHandBack, which reads the task's state " +
-				"under the instance's lock. f is liftParkBoundReached, a test seam that is nil in every non-test run.",
+				"under the instance's lock. f is liftParkBoundReached, a test seam that is nil in every non-test run. " +
+				"r is a waiting Thread's recorded readiness (waitReady), which the deadlock judgement reads (ADR 0178): " +
+				"a predicate over the instance's handles, which writes no guest memory.",
 		},
 		{"internal/component/async_lift.go", "(*asyncHandles).handBack", "After"}: {
 			count: 1,

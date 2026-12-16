@@ -165,6 +165,20 @@ type liftTask struct {
 	// by that point the packed return it came from is several entries behind.
 	waitSet uint32
 
+	// parked is the set this task's callback park waits on, while it is parked in `awaitEvent`, and nil otherwise
+	// (ADR 0178's mark). Guarded by asyncHandles.mu. A deadlock judgement reads the park's readiness from it,
+	// with the predicate the park itself uses.
+	parked *waitableSet
+
+	// entering says this task is waiting in `enterTask` for its instance's entry, which another task holds (ADR
+	// 0178's entry mark). Guarded by asyncHandles.mu.
+	entering bool
+
+	// resolveOwed says this task is a cross-component callee whose parent's subtask is resolved after its
+	// teardown (`liftAsAsyncImpl`'s goroutine), so the teardown raises the store's count of resolves in transit
+	// before it unregisters the task (ADR 0178's G4). Set once, before the task runs.
+	resolveOwed bool
+
 	// ctx is the call's context (#880, #858). It is the embedder's cancellation channel, and it reaches
 	// the two places this task can wait: `awaitEvent`'s park and `enterTask`'s entry semaphore.
 	//
@@ -1207,6 +1221,7 @@ func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration
 			"async-lift WAIT named handle %d, which is not a waitable set", si)}
 	}
 	set0.waiting++
+	task.parked = set0 // ADR 0178's mark: a deadlock scan reads this park's readiness through it
 	if task.watch != nil {
 		watched = true
 		task.watch.parking(true)
@@ -1215,8 +1230,15 @@ func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration
 	defer func() {
 		h.mu.Lock()
 		set0.waiting--
+		task.parked = nil
 		h.mu.Unlock()
 	}()
+	// The park has written its mark and holds no run slot (the WAIT arm released it), so the store may now be at
+	// rest (ADR 0178).
+	//
+	// NEUTER, run: drop this ask, and TestADeadlockWhoseLastRestIsACallbackParkTraps misses its bound, its last
+	// actor to come to rest this park. The lane's rows are silent, their last rest a stackful wait.
+	h.askDeadlock()
 
 	// **One context request per park, enforced by taking the channel out of the select afterwards.** A
 	// `Done()` channel stays closed, so a case that re-selected on it would spin: the ordinary path exits

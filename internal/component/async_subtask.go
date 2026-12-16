@@ -49,6 +49,9 @@ type subtask struct {
 	delivered             bool         // set when the SUBTASK event has been taken by a waitable-set.wait
 	set                   *waitableSet // the set it is joined to, if any (nil until waitable.join)
 	cancellationRequested bool         // set by subtask.cancel before it invokes onCancel
+	// guestCallee says the callee is a guest lift of this store (liftAsAsyncImpl), whose progress a deadlock scan
+	// reads from the callee's own records; any other unresolved subtask is host work to it (ADR 0178's G3).
+	guestCallee bool
 	// storeChain is the chain a cross-component callee's result store runs on: its last segment's, whose
 	// reader the fence admits as a writer (F1). nil for any other store. Written and read on the callee's
 	// goroutine, before and inside `onResolve`.
@@ -401,12 +404,27 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 		// caller's lower there. A cross-component caller waiting in F0 is released now, not when this entry
 		// is admitted.
 		t.endFirstSegment()
+		// ADR 0178's entry mark: a task waiting here is at rest while the entry's holder is, since only the holder's
+		// leaving admits it (switch-to-ready-callback.wast:359, where the holder is suspended).
+		//
+		// NEUTER, run: drop the mark, or the ask after it, and switch-to-ready-callback:359 and :367 hang to the lane's
+		// bound.
+		h.mu.Lock()
+		t.entering = true
+		h.mu.Unlock()
+		h.askDeadlock()
 		select {
 		case h.entrySem <- struct{}{}:
 		case <-ctxDone:
+			h.mu.Lock()
+			t.entering = false
+			h.mu.Unlock()
 			// Never acquired the slot, so there is nothing to release and `leaveTask` must not run.
 			return nil, false
 		}
+		h.mu.Lock()
+		t.entering = false
+		h.mu.Unlock()
 	}
 	h.mu.Lock()
 	prev = h.lift

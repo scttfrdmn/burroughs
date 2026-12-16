@@ -308,7 +308,8 @@ func (l *cmLane) call(inv node) ([]canon.Value, cmVerdict, string, error) {
 	in := l.cur
 	// The bound cancels the call's context too, which requests the task's cancellation, so a call
 	// that hangs is asked to end rather than left running.
-	ctx, cancel := context.WithTimeout(context.Background(), cmCallBound)
+	// The lane calls as the suite's driver does, one command at a time, so each call is exclusive (ADR 0178).
+	ctx, cancel := context.WithTimeout(component.WithExclusiveCall(context.Background()), cmCallBound)
 	defer cancel()
 	res, err := bounded(func() ([]canon.Value, error) { return in.CallValuesCtx(ctx, name, args...) })
 	if err != nil {
@@ -619,7 +620,7 @@ func TestComponentModelSuite(t *testing.T) {
 // component-model lane's board at the suite's pin (ADR 0172), each exact and re-based in the PR that
 // moves it. The fail column has no bound: the triage map pins it row by row.
 const (
-	componentLanePassFloor          = 1088
+	componentLanePassFloor          = 1091
 	componentLaneUnsupportedCeiling = 386
 	componentLaneBlockedCeiling     = 387
 )

@@ -5,6 +5,7 @@ package component
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	bin "github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/interp"
@@ -46,6 +47,16 @@ type storeLock struct {
 	mu   sync.Mutex
 	err  error         // the trap that locked the store, or nil
 	done chan struct{} // closed once, when err is set
+
+	// The deadlock judgement's state (ADR 0178, deadlock.go). insts is every instance of the store, in tree order,
+	// written by shareLock before any call and read-only after. gen moves at each event that can begin work
+	// without a waker; calls counts the embedder calls in flight, and exclusive those of them marked exclusive
+	// (WithExclusiveCall); resolving counts the cross-component resolves in transit.
+	insts     []*asyncHandles
+	gen       atomic.Uint64
+	calls     atomic.Int64
+	exclusive atomic.Int64
+	resolving atomic.Int64
 }
 
 func newStoreLock() *storeLock { return &storeLock{done: make(chan struct{})} }
@@ -152,6 +163,7 @@ func (w *walker) shareLock(l *storeLock) {
 	}
 	if w.async != nil {
 		w.async.lock = l
+		l.insts = append(l.insts, w.async)
 	}
 	for _, c := range w.children {
 		c.shareLock(l)

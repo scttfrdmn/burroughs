@@ -241,6 +241,21 @@ cut only on Scott's separate word.
     is now declined by name under #1675, a sync lower of an async lift. `handle-table.wast:265` passed only because
     its child's start function called #1251's refusing `resource.new`, and the refusal was dropped. It is now declined
     under #1251, and `:293` is blocked behind it. The WASI 0.3 lane is unchanged at 53 pass.
+- **An exclusive call whose store can make no further progress traps "deadlock detected" rather than hanging, as
+  wasmtime 49.0.3's `call_async` does, and a public call still hangs, as `wasmtime run` does**
+  ([ADR 0178](docs/decisions/0178-an-exclusive-call-whose-store-is-at-rest-with-nothing-ready-and-no-host-operation-pending-is-deadlocked-and-the-verdict-traps-as-wasmtimes-call-async-does.md),
+  [#1699](https://github.com/scttfrdmn/burroughs/issues/1699), A3 of the v0.22.0 plan, for
+  [#1637](https://github.com/scttfrdmn/burroughs/issues/1637)).
+  - **What went wrong.** A call whose every task waited on something no Thread and no host operation would ever make
+    ready was not judged. The suite's driver hung to the lane's bound on `deadlock.wast:73` and
+    `switch-to-ready-callback.wast:359` and `:367`, where wasmtime's `wast` traps.
+  - **The rule.** wasmtime traps on idle only under `Func::call_async`, which holds its store exclusively, and its
+    public `run_concurrent` hangs. A call marked exclusive is judged by reading every instance of its store twice for
+    positive evidence of rest. Anything the scan cannot classify withholds the verdict, so the cost of what it cannot
+    see is a hang, as before. The verdict locks the store, and a wait the lock ends no longer re-takes the run slot.
+    `Component.Call`, `ComponentConfig.Run` and `burroughs run` mark nothing, so ADR 0128's hang stands for them.
+  - **The board.** The component-model lane moves from 1089 to 1092 pass, and #1637's three rows leave the map. The
+    WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
