@@ -233,8 +233,14 @@ func (h *asyncHandles) atRest() (embedders int, ok bool) {
 			}
 		case task.entering:
 			// At rest behind the entry's holder, which is a task of this instance at rest by the records' rules. An
-			// entry not held now is about to be taken.
-			if len(h.entrySem) < cap(h.entrySem) {
+			// entry with no holder named is about to be taken, or about to be free (`entryHolder`, ADR 0182): the
+			// semaphore alone read a waiter that had just taken it, before it named itself, as at rest behind itself.
+			//
+			// NEUTER, run: test the semaphore's length again, and the lane's reentrance:346 traps "deadlock detected" in 9
+			// of 10 runs.
+			// Its root call parks and asks as its entry's release admits the waiting `b`, and both scans read `b` as
+			// waiting behind a held entry.
+			if h.entryHolder == nil || h.entryHolder == task {
 				return 0, false
 			}
 		default:

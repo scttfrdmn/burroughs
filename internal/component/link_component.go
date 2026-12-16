@@ -787,8 +787,7 @@ func (f *compFunc) enterInvokeLowering(task *liftTask, target coreDef, args []in
 	}
 	prev, ok := f.h.enterTask(task)
 	if !ok {
-		return nil, fmt.Errorf("%w: the call's context ended while waiting for this instance's execution "+
-			"slot", ErrCancelled)
+		return nil, entryRefusal(task)
 	}
 	// The run slot after the entry slot, never before (ADR 0101). Not abandonable by the call's context: once
 	// `enterTask` has admitted the task, its entries proceed (enterTask's rule), and the holder of the run slot
@@ -916,8 +915,7 @@ func (f *compFunc) enterAndInvoke(task *liftTask, target coreDef, args []interp.
 	// unpaired release here would admit a caller the semaphore never admitted.
 	prev, ok := f.h.enterTask(task)
 	if !ok {
-		return nil, fmt.Errorf("%w: the call's context ended while waiting for this instance's execution "+
-			"slot", ErrCancelled)
+		return nil, entryRefusal(task)
 	}
 	rec := f.threads.get(task.threadIdx)
 	ch := f.entryChain(task, rec)              // the reader before the slot (F1), and the chain the entry runs on

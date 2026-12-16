@@ -80,6 +80,68 @@ type subtask struct {
 	// seen by every waiter and cannot be missed by one that arrives late, and nilling it stops a
 	// re-select from spinning on an already-closed channel.
 	resolveWake chan struct{}
+	// words are the caller's flat parameters, set by the async lower before the impl runs. A cross-component callee
+	// crosses them in the lower and starts at its admission (ADR 0182), so it reads them here rather than from
+	// onStart, which is the move to STARTED. Read-only after the lower sets them.
+	words []interp.Value
+	// lateStart says the callee had to wait to enter, so its start comes after the lower returned (ADR 0182): the lower
+	// answers STARTING, and the start leaves a STARTED event pending. Written at the wait, before the first segment
+	// ends, so the lower always reads it; guarded by asyncHandles.mu.
+	lateStart bool
+	// startOwed says a late start has happened and its STARTED event is not yet published: the callee's segment that
+	// made it is still running (publishStartLocked). Guarded by asyncHandles.mu.
+	startOwed bool
+	// progressed says a late start's STARTED event is pending: the model's `maybe_on_progress` after the lower
+	// returned (def:canon_lower.on_start:"maybe_on_progress()"). Its event reads the state when it is taken, so a
+	// resolution before the take replaces it. Guarded by asyncHandles.mu.
+	progressed bool
+}
+
+// startLocked moves the subtask to STARTED, the model's `on_start` (def:canon_lower.on_start:"subtask.state =
+// Subtask.State.STARTED"). A late start owes a STARTED event, which publishStartLocked publishes when the segment that
+// made the start ends (ADR 0182). Caller holds asyncHandles.mu.
+func (st *subtask) startLocked() {
+	st.state = subtaskStarted
+	if st.lateStart {
+		st.startOwed = true
+	}
+}
+
+// publishStartLocked publishes a late start's STARTED event, unless the callee resolved first: the event its caller
+// takes then reads RETURNED (ADR 0182). It runs where the callee's implicit Thread releases its reader of the caller's
+// fence (`fenceRelease`), the end of the segment the start was made in. **Not at the start itself**: the caller's
+// wait takes an event outside its run slot, so a STARTED event published mid-segment could be taken before a callee
+// that returns in the same segment resolves, a reading the reference cannot make, since its caller runs only between
+// its callees' segments (def:Task.enter_implicit_thread, and the scheduler that resumes one thread at a time). Caller
+// holds asyncHandles.mu.
+//
+// NEUTER, run: publish nothing, and TestACalleeThatWaitsToEnterStartsWhenItEnters' progress row does not return
+// within its bound: its caller waits on a subtask that started and then parked, with nothing to wake it. Publish at
+// the start instead, and under -race, in 20 runs, its starting row reads 16 in 19 (the event taken at STARTED, before
+// the result store) and its progress row 3856 in 18 (the cancel answering BLOCKED, before the callee reached its WAIT
+// arm). The plain run passes 20 of 20, so `make race` is the gate that sees it.
+func (st *subtask) publishStartLocked() {
+	if !st.startOwed {
+		return
+	}
+	st.startOwed = false
+	if st.resolved {
+		return
+	}
+	st.progressed = true
+	if st.set != nil {
+		st.set.signalLocked(st)
+	}
+}
+
+// answerStateLocked is the state the async lower answers: STARTING for a callee that had to wait to enter, so the
+// lower answers the same whether its start landed before or after the lower registered the subtask (ADR 0182). The
+// guest learns of the start through its event. Caller holds asyncHandles.mu.
+func (st *subtask) answerStateLocked() subtaskState {
+	if st.lateStart {
+		return subtaskStarting
+	}
+	return st.state
 }
 
 // asyncHandles is a component instance's async handle table — subtasks and waitable-sets in one index
@@ -129,6 +191,10 @@ type asyncHandles struct {
 	// in this instance, which is what makes the single `lift` slot provably the entered task's. See
 	// enterTask for why entries wait rather than refuse.
 	entrySem chan struct{}
+	// entryHolder is the task holding entrySem, named under mu as it is admitted and cleared before it releases the
+	// semaphore. A deadlock scan reads a task waiting to enter as at rest only behind a holder other than itself
+	// (atRest, ADR 0182): a full semaphore with no holder named is an entry about to be taken or about to be free.
+	entryHolder *liftTask
 
 	// lock is the store lockdown (lockdown.go, #1040), which this instance's waits select on so a task
 	// parked when another call traps ends at that suspension point.
@@ -403,42 +469,97 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 	select {
 	case h.entrySem <- struct{}{}:
 	default:
-		// **An entry that must wait ends the first segment** (ADR 0095's amendment, F0). The reference's
-		// `enter_implicit_thread` waits under backpressure, which is a `block()`, so control returns to the
-		// caller's lower there. A cross-component caller waiting in F0 is released now, not when this entry
-		// is admitted.
-		t.endFirstSegment()
+		// **A callee that has not started starts late** (ADR 0182): the reference's `enter_implicit_thread` waits here,
+		// before `task.start()` calls the lower's `on_start`. Marked before the first segment ends, so the lower that end
+		// releases answers STARTING.
+		//
+		// NEUTER, run: skip the mark, and TestACalleeThatWaitsToEnterStartsWhenItEnters' progress row does not return
+		// within its bound, its caller waiting for a STARTED event no start owes. Its starting row and the lane's
+		// reentrance:346 still pass, because the lower reads the state before the wait ends. The mark makes that answer
+		// hold whichever lands first (answerStateLocked).
+		if t.start != nil && t.lateStart != nil {
+			t.lateStart()
+		}
 		// ADR 0178's entry mark: a task waiting here is at rest while the entry's holder is, since only the holder's
-		// leaving admits it (switch-to-ready-callback.wast:359, where the holder is suspended).
+		// leaving admits it (switch-to-ready-callback.wast:359, where the holder is suspended). Made before the first
+		// segment ends, so a canceller that end releases finds the task waiting to enter (ADR 0182).
 		//
 		// NEUTER, run: drop the mark, or the ask after it, and switch-to-ready-callback:359 and :367 hang to the lane's
 		// bound.
 		h.mu.Lock()
 		t.entering = true
+		var cancelled <-chan struct{}
+		if !everEntered {
+			cancelled = t.cancelWake // nil once a request has closed it, which the state then says
+		}
+		pending := !everEntered && t.state == liftPendingCancel
 		h.mu.Unlock()
+		// **An entry that must wait ends the first segment** (ADR 0095's amendment, F0). The reference's
+		// `enter_implicit_thread` waits under backpressure, which is a `block()`, so control returns to the
+		// caller's lower there. A cross-component caller waiting in F0 is released now, not when this entry
+		// is admitted.
+		t.endFirstSegment()
 		h.askDeadlock()
-		select {
-		case h.entrySem <- struct{}{}:
-		case <-ctxDone:
-			h.mu.Lock()
-			t.entering = false
-			h.mu.Unlock()
-			// Never acquired the slot, so there is nothing to release and `leaveTask` must not run.
-			return nil, false
+		if !pending {
+			select {
+			case h.entrySem <- struct{}{}:
+			case <-ctxDone:
+				h.mu.Lock()
+				t.entering = false
+				h.mu.Unlock()
+				// Never acquired the slot, so there is nothing to release and `leaveTask` must not run.
+				return nil, false
+			case <-cancelled:
+				pending = true
+			}
 		}
 		h.mu.Lock()
 		t.entering = false
+		// **A cancel ends a wait to enter** (ADR 0182). The reference's INITIAL arm resumes the waiting callee
+		// (def:Task.request_cancellation:"if self.state == Task.State.INITIAL:"), which delivers the cancel and cancels
+		// before it starts, so its subtask resolves CANCELLED_BEFORE_STARTED. The task never enters, and the adapter
+		// resolves the parent's subtask with nothing, which `onResolve`'s cancel arm reads as not started.
+		//
+		// NEUTER, run: drop this arm and the wake that leads to it, and neither of TestACalleeThatWaitsToEnterStartsWhenItEnters'
+		// cancel rows returns within its bound. Each cancel waits on a callee waiting to enter behind `blocked`, which waits
+		// for the `stop` the canceller calls only after its cancel returns: the async cancel for the hand-back
+		// `cancelTransfer.resumes` promised it, the sync one for the resolution.
+		if pending && t.deliverPendingCancelLocked() {
+			t.cancelledBeforeEntry = true
+			h.mu.Unlock()
+			return nil, false // never acquired the slot, as above
+		}
 		h.mu.Unlock()
+		if pending {
+			h.entrySem <- struct{}{} // unreachable: only a request closes cancelWake, and nothing else delivers before an entry
+		}
 	}
 	h.mu.Lock()
 	prev = h.lift
 	h.lift = t
+	h.entryHolder = t
 	// The entry leaves the arm (ADR 0181). No witness reaches this clear: while an entry is in progress h.lift names
 	// it, so `cancelTransfer.resumes` already reads false through its entry-holder test.
 	t.atArm = false
 	t.markEntered() // from here on, a cancelled context must not abort this task's entries
 	h.mu.Unlock()
+	// **A cross-component callee starts when it is admitted** (ADR 0182), the reference's `task.start()` after
+	// `enter_implicit_thread`. An entry that did not wait is admitted inside the first segment, so its caller's lower
+	// reads STARTED. A late start's event waits for the end of the segment it is made in (publishStartLocked).
+	if s := t.start; s != nil {
+		t.start = nil
+		s()
+	}
 	return prev, true
+}
+
+// entryRefusal is the error for an entry `enterTask` refused: a cancel that ended the wait (ADR 0182), or the call's
+// context.
+func entryRefusal(t *liftTask) error {
+	if t.cancelledBeforeEntry {
+		return fmt.Errorf("%w: cancelled while waiting to enter its instance, before it started", ErrCancelled)
+	}
+	return fmt.Errorf("%w: the call's context ended while waiting for this instance's execution slot", ErrCancelled)
 }
 
 // leaveTask restores the current lift task to prev — the value enterTask returned — and releases the
@@ -449,6 +570,7 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 func (h *asyncHandles) leaveTask(prev *liftTask) {
 	h.mu.Lock()
 	h.lift = prev
+	h.entryHolder = nil
 	h.mu.Unlock()
 	<-h.entrySem
 }
@@ -456,9 +578,17 @@ func (h *asyncHandles) leaveTask(prev *liftTask) {
 // pendingEventLocked delivers a resolved subtask's (SUBTASK, subtaski, state) event once, mirroring the
 // model's subtask_event closure (def:canon_lower) — the event carries the subtask's live index and state.
 // subtask satisfies the waitable interface (async_waitset.go). The caller holds asyncHandles.mu.
+//
+// A late start's STARTED event is taken the same way, with the state at the take (ADR 0182): RETURNED, and the
+// resolution delivered, if the callee resolved first.
 func (st *subtask) pendingEventLocked() (event, bool) {
 	if st.resolved && !st.delivered {
 		st.delivered = true
+		st.progressed = false
+		return event{code: eventSubtask, p1: uint32(st.index), p2: uint32(st.state)}, true
+	}
+	if st.progressed {
+		st.progressed = false
 		return event{code: eventSubtask, p1: uint32(st.index), p2: uint32(st.state)}, true
 	}
 	return event{}, false
@@ -491,7 +621,9 @@ func (st *subtask) resolveLocked(state subtaskState) {
 func (st *subtask) joinTo(s *waitableSet) { st.set = s }
 
 // hasPendingEventLocked is pendingEventLocked's test without the take (#1005).
-func (st *subtask) hasPendingEventLocked() bool { return st.resolved && !st.delivered }
+func (st *subtask) hasPendingEventLocked() bool {
+	return (st.resolved && !st.delivered) || st.progressed
+}
 
 // currentSet reports the set this subtask is joined to, so `waitable.join` can remove it before re-joining.
 func (st *subtask) currentSet() *waitableSet { return st.set }

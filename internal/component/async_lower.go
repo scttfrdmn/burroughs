@@ -158,10 +158,10 @@ func asyncLowerFuncWith(implFor func(*subtask) asyncLowerImpl, hasResult bool, s
 			params = loaded
 		}
 
-		st := &subtask{state: subtaskStarting}
+		st := &subtask{state: subtaskStarting, words: params}
 		onStart := func() []interp.Value {
 			h.mu.Lock()
-			st.state = subtaskStarted // lift the params (model-produced STARTING -> STARTED)
+			st.startLocked() // lift the params (model-produced STARTING -> STARTED)
 			h.mu.Unlock()
 			return params
 		}
@@ -387,7 +387,10 @@ func asyncLowerFuncWith(implFor func(*subtask) asyncLowerImpl, hasResult bool, s
 		h.mu.Lock()
 		rerr := resolveErr
 		lowered = true // a store failing from here on is routed as a trap (see `apply`)
-		resolved := st.resolved
+		// A callee that had to wait to enter is never answered inline, even if it resolved before this read: the
+		// model's lower returns at that wait, so it answers STARTING and the guest learns the rest through events
+		// (ADR 0182). No witness holds that window open: it is answerStateLocked's case, at the inline arm.
+		resolved := st.resolved && !st.lateStart
 		var packed int32
 		if !resolved {
 			// Blocking arm (2a-i-B): the callee started but did not resolve inline. Register the subtask
@@ -395,7 +398,7 @@ func asyncLowerFuncWith(implFor func(*subtask) asyncLowerImpl, hasResult bool, s
 			// via the waitable-set loop. Captured under the lock so a resolution racing on another
 			// goroutine cannot interleave with the index assignment.
 			st.index = h.addLocked(st)
-			packed = packSubtaskWait(st.state, st.index)
+			packed = packSubtaskWait(st.answerStateLocked(), st.index)
 		}
 		h.mu.Unlock()
 
