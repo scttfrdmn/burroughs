@@ -292,6 +292,12 @@ func componentWaitCensus() map[hostWaitKey]hostWaitRow {
 			class: waitCtx, why: "a cross-component async call's first segment: the excursion selects on the context",
 			sites: map[string]int{"select [<-task.firstSeg | <-c.Context().Done()]": 1},
 		},
+		cm("cross_component.go", "syncLiftAsAsyncImpl"): {
+			class: waitCtx,
+			why: "an async lower of an async-typed sync lift waits for its callee's first segment (ADR 0183): the " +
+				"excursion selects on the context, as liftAsAsyncImpl's does",
+			sites: map[string]int{"select [<-seg.firstSeg | <-c.Context().Done()]": 1},
+		},
 		cm("async_synclower.go", "(*asyncHandles).awaitSyncLower"): {
 			class: waitCtx, ends: []string{"call.wake"},
 			why: "a blocking sync lower: the Thread's abort, which Close closes (killParked), and call.wake, which " +
@@ -310,9 +316,11 @@ func componentWaitCensus() map[hostWaitKey]hostWaitRow {
 		},
 		cm("cmsched.go", "(*cmScheduler).giveBack"): {
 			class: waitCtx, ends: []string{"s.stop", "self.kill"},
-			why: "a Thread's handoff to the scheduler and its wait to be resumed: Close kills every parked Thread " +
-				"(killParked closes its kill) and then stops the scheduler (stopScheduler closes stop)",
-			sites: map[string]int{"select [s.back <- | <-s.stop]": 1, "select [<-self.resume | <-self.kill]": 1},
+			why: "a Thread's handoff to the scheduler and its wait to be resumed, and a suspension over a lent hold's " +
+				"wait with no handoff (ADR 0183): Close kills every parked Thread (killParked closes its kill) and " +
+				"then stops the scheduler (stopScheduler closes stop)",
+			sites:   map[string]int{"select [s.back <- | <-s.stop]": 1, "select [<-self.resume | <-self.kill]": 2},
+			witness: "TestCloseEndsASuspendedSyncCalleesGoroutine",
 		},
 		cm("host.go", "(*Host).blockingRead"): {
 			class: waitCtx, via: "(*ReadStream).Read", sites: map[string]int{"self.in.Read": 1},

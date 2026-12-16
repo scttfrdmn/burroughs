@@ -220,6 +220,17 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	if serr != nil {
 		return refuseHandles(aft, serr)
 	}
+	if !callee.async && callee.sig != nil && callee.sig.Async {
+		// An async-typed sync lift returns to its lower at its first suspension (ADR 0183's point 2).
+		//
+		// NEUTER, run: send it to the inline arm below, as before, and the lane's async/reentrance:658 traps "cannot
+		// block a synchronous task", as do TestAFirstSegmentThatSuspendsOverItsCallersHoldLeavesItThere's sync-lift row
+		// and the switch TestASwitchThatEndsAFirstSegmentOverItsCallersHoldIsRefused expects refused, and its wait row
+		// does not return within its bound, 3 of 3 each.
+		return w.lowerExtern(aft, mayLeaveGuard("cross-component async lower of an async-typed sync lift",
+			asyncLowerFuncWith(func(st *subtask) asyncLowerImpl { return syncLiftAsAsyncImpl(w, callee, st, args) },
+				hasResult, spill, w.async)), opts), true
+	}
 	if !callee.async {
 		// **An async lower of a SYNC lift runs the callee inline** (#1050). `liftAsAsyncImpl` drives a callback
 		// lift's loop, and it read a sync callee's return value as a packed callback code: 42 decoded to
@@ -259,6 +270,100 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	return w.lowerExtern(aft, mayLeaveGuard("cross-component async lower",
 		asyncLowerFuncWith(func(st *subtask) asyncLowerImpl { return liftAsAsyncImpl(callee, st, w.async, args) },
 			hasResult, spill, w.async)), opts), true
+}
+
+// syncLiftAsAsyncImpl is the async lower of an async-typed SYNC lift (ADR 0183's point 2). The reference's
+// `canon_lift` runs the callee inside the lower's `thread.resume()` until its first `block()` or its return, and only
+// a sync-typed function's lift drives it on from there (def:canon_lift:"if not ft.async_:"). So an async-typed callee
+// that suspends makes the lower answer STARTED, and its caller runs on while it is suspended. The inline arm ran it to
+// completion on the caller's goroutine, which cannot stop at a suspension, so here it runs on its own goroutine and
+// the lower waits for its first segment, as liftAsAsyncImpl does for a callback callee (F0):
+//   - a callee that returns within that segment is resolved by the lower, inline, and its failure is the lower's
+//     trap, as the inline arm's was;
+//   - one that suspends first is resolved from its goroutine when it returns, on the chain of its held reader of the
+//     caller's fence (F1), as a callback callee's exit is.
+//
+// Its on_cancel does nothing, so a cancel answers BLOCKED. The reference's request against a STARTED task resumes the
+// implicit Thread only where it is `cancellable` and ready, and a sync lift's suspended Thread is neither.
+func syncLiftAsAsyncImpl(w *walker, callee *compFunc, st *subtask, args asyncCrossArgs) asyncLowerImpl {
+	caller := w.async
+	return func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
+		params, pend, nerr := args.forCallee(c, onStart())
+		if nerr != nil {
+			return nil, nerr
+		}
+		seg := &liftTask{firstSeg: make(chan struct{}), fenceCaller: caller}
+		caller.mu.Lock()
+		st.guestCallee = true // its progress is the store's own, not the host's (ADR 0178's G3)
+		caller.mu.Unlock()
+		ctx := withSeg(w.callerChainContext(c), seg)
+		// The caller is resolved by invokeSync, inside the callee's slot, once the core func has returned. Its store's
+		// chain is the Thread's held reader (F1), and in the first segment it holds none, so the store is queued for
+		// this caller, which is in host code below.
+		var answered atomic.Bool
+		seg.onReturn = func(r liftResult, from *cmThread) {
+			answered.Store(true)
+			st.storeChain = from.fenceKey
+			crossComponentResolve(onResolve, callee.sig, r, nil)
+		}
+		// Written by the goroutine before the segment ends, and read by this lower after: a failure within the segment.
+		var inlineErr error
+		go func() {
+			// Last, after the store has landed: the end of the transit invokeSync's teardown began (ADR 0178's G4), or
+			// that this began here where invokeSync returned before counting it.
+			defer func() {
+				if seg.segThread == nil {
+					callee.h.lock.resolveBegin()
+				}
+				callee.h.lock.resolveEnd()
+			}()
+			defer seg.endFirstSegment()
+			defer func() { fenceRelease(seg.segThread) }() // after the store, which ran under the reader (F1)
+			// No caller mark: the caller waits below inside its own blocking excursion, and runs on past the segment.
+			_, err := callee.invokeWithPending(ctx, params, pend, nil)
+			if hook := afterSyncLiftReturn.Load(); hook != nil {
+				(*hook)()
+			}
+			switch {
+			case err == nil:
+			case !seg.firstSegEnded():
+				inlineErr = err // the lower's trap, as the inline arm's was
+			case isTrap(err):
+				callee.h.lock.set(err) // a callee's trap locks the store (ADR 0105), as a callback callee's does
+			case !answered.Load():
+				crossComponentResolve(onResolve, callee.sig, liftResult{}, err)
+			}
+		}()
+		if werr := c.Blocking(func() error {
+			select {
+			case <-seg.firstSeg:
+				return nil
+			case <-c.Context().Done():
+				return c.Context().Err()
+			}
+		}); werr != nil {
+			return nil, werr
+		}
+		if inlineErr != nil {
+			return nil, inlineErr
+		}
+		return func() {}, nil
+	}
+}
+
+// segKey carries a sync lift's first-segment record from its async lower into invokeSync (ADR 0183's point 2).
+type segKey struct{}
+
+func withSeg(ctx context.Context, seg *liftTask) context.Context {
+	return context.WithValue(ctx, segKey{}, seg)
+}
+
+// segFrom is the first-segment record ctx carries, or nil.
+func segFrom(ctx context.Context) *liftTask {
+	if seg, ok := ctx.Value(segKey{}).(*liftTask); ok {
+		return seg
+	}
+	return nil
 }
 
 // asyncCrossArgs is an async cross-component lower's plan for handing its arguments to the callee: flatNorm's
@@ -770,6 +875,12 @@ var cancelNeverResumes bool
 // segment parks and asks while the transit is still counted. TestAVerdictWithheldByATransitIsAskedAgainWhenItEnds
 // sets it. Atomic, because a goroutine left from an earlier test may read it.
 var beforeResolveEnd atomic.Pointer[func()]
+
+// afterSyncLiftReturn is a test seam, nil outside tests. syncLiftAsAsyncImpl's goroutine calls it once the callee's
+// call has returned, after invokeSync has released the callee's run slot. A caller that the release resumes runs on
+// inside that window, so the witness for ADR 0183's point 2 holds it open: a resolve made after the call would land
+// after the caller had polled its subtask, every run. Atomic, because a goroutine left from an earlier test may read it.
+var afterSyncLiftReturn atomic.Pointer[func()]
 
 // liftAsAsyncImpl adapts a component func whose definition is an async (callback) lift into the
 // `asyncLowerImpl` the lower side already consumes.

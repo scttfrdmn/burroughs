@@ -1,0 +1,16 @@
+# Committed readings for async-sync-lift.wasm (#1702, A6d, ADR 0183's point 1): an async lower of an async-typed sync
+# lift whose callee suspends with nothing of its instance ready and no hold lent beneath it. The lower answers STARTED,
+# which the caller returns (suspended). A second call into the same instance resumes the callee, which returns (kick).
+# Built:       wasm-tools parse async-sync-lift.wat -o async-sync-lift.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime wast -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y
+#              over the .wat followed by `(assert_return (invoke "suspended") (u32.const 1))` and
+#              `(assert_return (invoke "kick") (u32.const 1))`, in this order, on one instance. `wasmtime run --invoke`
+#              makes one call per instance, and this reading is of two.
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 pass. The same file with kick's 1 written as 2 fails, reading 1. Taken 2026-12-16.
+#
+# The pin agrees: at fcdecfa3 canon_lift's drive loop, the one place `trap_if(not candidates)` is, sits inside
+# `if not ft.async_`, so an async-typed callee's first block() returns to the async lower, which answers STARTED; and
+# kick's yield_then_resume switches to the callee, which is suspended.
+suspended: 1
+kick: 1

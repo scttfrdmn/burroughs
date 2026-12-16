@@ -76,7 +76,6 @@ async/partial-stream-copies:238	assert_return	declined	#1674
 async/passing-resources:175	assert_return	declined	#1674
 async/passing-resources:176	assert_trap	declined	#1674
 async/reentrance:198	assert_return	declined	#1251
-async/reentrance:658	assert_return	fail	#1637
 async/sync-barges-in:322	component instance	declined	#1672
 async/sync-streams:7	component	declined	#1272
 async/trap-if-block-and-sync:315	component instance	declined	#1672

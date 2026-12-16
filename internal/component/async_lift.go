@@ -87,6 +87,10 @@ type liftTask struct {
 	firstSeg   chan struct{}
 	firstOnce  sync.Once
 	firstChain *runChain
+	// segThread is set when this is a sync lift's first-segment record (ADR 0183's point 2): its implicit Thread,
+	// recorded by invokeSync once the Thread is registered and its resolve counted in transit. Read by the lower's
+	// goroutine after the call returns, on the same goroutine.
+	segThread *cmThread
 
 	// resolvedCh is closed when the task resolves, by task.return or task.cancel (resolveLocked), for a caller
 	// whose wait outlives the implicit Thread (A2, #1698): at fcdecfa3 a Thread's exit no longer resolves
@@ -394,7 +398,8 @@ func (t *liftTask) takeFirstChain() *runChain {
 }
 
 // liftTaskOf is the lift task a Thread belongs to: its own for an implicit Thread, its owner's for one the
-// task created. nil for a sync lift's implicit Thread.
+// task created. For a sync lift's it is the first-segment record an async lower made (ADR 0183's point 2), and
+// nil where there is none.
 func liftTaskOf(t *cmThread) *liftTask {
 	if t == nil {
 		return nil
@@ -402,8 +407,14 @@ func liftTaskOf(t *cmThread) *liftTask {
 	if t.task != nil {
 		return t.task
 	}
+	if t.seg != nil {
+		return t.seg
+	}
 	if t.owner != nil && t.owner != t {
-		return t.owner.task
+		if t.owner.task != nil {
+			return t.owner.task
+		}
+		return t.owner.seg
 	}
 	return nil
 }

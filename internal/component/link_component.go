@@ -230,10 +230,21 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 	// instance read 1, 2, 3 where the reference gives 1, 1, 1.
 	// No task: a sync lift has none. Its own owner, so the Threads it creates are scoped to it (#970).
 	// Its function's TYPE is recorded, since the sync tail judges a sync-typed function only (grave #1267).
-	implicit := &cmThread{implicit: true, asyncTyped: f.sig != nil && f.sig.Async, embedder: claimEmbedderCall(ctx)}
+	// An async lower's first-segment record travels in the context (ADR 0183's point 2).
+	implicit := &cmThread{
+		implicit: true, asyncTyped: f.sig != nil && f.sig.Async, embedder: claimEmbedderCall(ctx),
+		seg: segFrom(ctx),
+	}
 	implicit.owner = implicit
 	tid := f.threads.add(implicit)
 	defer f.threads.remove(tid)
+	// The parent's subtask is resolved after this teardown, by the lower's goroutine, so the resolve is counted in
+	// transit before the Thread stops being visible (ADR 0178's G4), as runLiftTask's teardown counts a callback
+	// callee's. `segThread` says the count began here.
+	if seg := implicit.seg; seg != nil {
+		seg.segThread = implicit
+		defer f.h.lock.resolveBegin()
+	}
 	// A sync-typed task in progress holds the store's tick under an exclusive call (ADR 0180's point 3). The end is
 	// deferred between the Thread's removal and the slot's release, so it runs after the release: the release's kick
 	// is held while this task is still counted, and the count's end delivers it.
@@ -272,6 +283,17 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 			"run slot", errThreadKilled)
 	}
 	defer f.h.releaseRunFor(ch)
+	if implicit.seg != nil {
+		// A first segment that re-entered its caller's hold (ADR 0183's point 3). A sync lift takes no task, so the
+		// task current under the slot is the lender's.
+		//
+		// NEUTER, run: drop this note, and the lane's async/reentrance:658 panics "park appended to the ready queue
+		// with the run slot not held".
+		f.h.mu.Lock()
+		lift := f.h.lift
+		f.h.mu.Unlock()
+		f.h.noteLent(implicit, ch, lift)
+	}
 	// The arguments whose bytes belong in this lift's memory are lowered here, inside the slot, through the
 	// lift's realloc: `def:canon_lift`'s `lower_flat_values` with the callee's options (ADR 0103). A sync
 	// cross-component caller's agent waits on this lowering and on the result's lift, so both poll it (ADR 0104).
@@ -307,6 +329,18 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 			}
 			lifted = &v
 		}
+	}
+	// **An async lower's caller is resolved here, inside the slot and before `post-return`** (ADR 0183's point 2), as
+	// the reference's `task.return_(result)` precedes `post_return` and the Thread's exit (def:canon_lift). Resolved
+	// after the release, a caller resumed by that release could read its subtask unresolved: the store landed under a
+	// reader keyed by the caller's own chain, which the caller's fence admits.
+	//
+	// NEUTER, run: resolve from the lower's goroutine after the call returns instead, and
+	// TestAnAsyncLowersCallerIsResolvedInsideTheCalleesSlot's sync-lift and wait rows trap `unreachable`, 3 of 3 plain
+	// and under -race: their checks poll the subtask before the store. Without the seam's window it showed in 2 of 50
+	// plain runs and none of 20 under -race.
+	if seg := implicit.seg; seg != nil && seg.onReturn != nil {
+		seg.onReturn(liftResult{flat: flat, lifted: lifted}, implicit)
 	}
 	// **`post-return`, after the lift** (`def:canon_lift`, #1058), with the core func's own flat results, and
 	// with `may_leave = False`, as the reference clears it around the call. It was decoded and never run.
@@ -801,7 +835,7 @@ func (f *compFunc) enterInvokeLowering(task *liftTask, target coreDef, args []in
 	// Normally unfenced: this is the first entry. It is fenced when it had to wait in `enterTask`, which
 	// ended the first segment before the entry ran (F0), so it is then a segment like any later one (F1).
 	ch := f.entryChain(task, rec)
-	if !f.h.acquireRunFor(ch, rec, nil, nil) {
+	if !f.takeEntrySlot(rec, ch, prev) {
 		return nil, f.entryEnded(prev, rec)
 	}
 	// **The entry slot is released BEFORE the run slot** (#1012). The run slot's release can kick the
@@ -841,6 +875,9 @@ func (f *compFunc) entryLeave(task, prev *liftTask, ch *runChain, rec *cmThread,
 	yield := err == nil && len(res) == 1 && uint32(res[0].Bits)&0xf == uint32(callbackYield)
 	f.h.mu.Lock()
 	task.yieldArm = yield
+	if rec != nil {
+		rec.lent = nil // the entry ends the segment's hold, at whatever depth it re-entered (ADR 0183's point 3)
+	}
 	f.h.mu.Unlock()
 	f.h.leaveTask(prev)
 	if !f.threads.yieldHandoff(f.h, task.threadIdx, ch, res) {
@@ -850,6 +887,20 @@ func (f *compFunc) entryLeave(task, prev *liftTask, ch *runChain, rec *cmThread,
 	if !yield {
 		f.h.judgeKick()
 	}
+}
+
+// takeEntrySlot takes the run slot for an admitted entry of a callback task on ch, the take both entry paths share,
+// and records the lender's part of a hold that a first segment re-entered (ADR 0183's point 3). False when Close's stop
+// ended the wait (ADR 0139), holding nothing.
+//
+// NEUTER, run: drop the note, and TestAFirstSegmentThatSuspendsOverItsCallersHoldLeavesItThere panics "park appended
+// to the ready queue with the run slot not held" at its callback-lift row.
+func (f *compFunc) takeEntrySlot(rec *cmThread, ch *runChain, prev *liftTask) bool {
+	if !f.h.acquireRunFor(ch, rec, nil, nil) {
+		return false
+	}
+	f.h.noteLent(rec, ch, prev)
+	return true
 }
 
 // entryEnded is an admitted entry's unwind when Close's stop ended its wait for the run slot (ADR 0139, #1398): the
@@ -918,8 +969,8 @@ func (f *compFunc) enterAndInvoke(task *liftTask, target coreDef, args []interp.
 		return nil, entryRefusal(task)
 	}
 	rec := f.threads.get(task.threadIdx)
-	ch := f.entryChain(task, rec)              // the reader before the slot (F1), and the chain the entry runs on
-	if !f.h.acquireRunFor(ch, rec, nil, nil) { // after the entry slot (ADR 0101); Close's stop ends it (ADR 0139)
+	ch := f.entryChain(task, rec)        // the reader before the slot (F1), and the chain the entry runs on
+	if !f.takeEntrySlot(rec, ch, prev) { // after the entry slot (ADR 0101); Close's stop ends it (ADR 0139)
 		return nil, f.entryEnded(prev, rec)
 	}
 	// The entry slot is released before the run slot, whose release can kick the scheduler (#1012; see
