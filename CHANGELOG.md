@@ -374,6 +374,31 @@ cut only on Scott's separate word.
   - **Witnesses.** `start-deferred.wasm` holds the callee's instance, then reads the lower's answer, the start's
     event, and both forms of cancel during the wait. wasmtime 49.0.3's readings are committed.
     `TestATakenParkIsNotAtRest` holds a park's delivery open with a seam. Each neuter run fails a witness or row 346.
+- **An async-typed callee lifted with the sync ABI returns to its caller's async lower at its first suspension, and a
+  callee that suspends over its caller's hold of the instance leaves that hold with the caller**
+  ([#1702](https://github.com/scttfrdmn/burroughs/issues/1702), A6d of the v0.22.0 plan, for
+  [#1637](https://github.com/scttfrdmn/burroughs/issues/1637);
+  [ADR 0183](docs/decisions/0183-an-async-lower-of-an-async-typed-sync-lift-returns-at-the-callees-first-suspension-and-a-first-segment-that-suspends-over-its-callers-hold-leaves-that-hold-with-the-caller.md)).
+  - **What went wrong.** An async lower of a sync-lifted callee ran the callee to the end inside the lower. In the
+    model only a sync-typed function's lift drives its callee past a suspension, so an async-typed callee that suspends
+    makes the lower answer STARTED. Burroughs could not stop there, and its scheduler trapped the suspension as a
+    synchronous task's (`async/reentrance.wast:658`). Under it, a callee that re-entered its caller's hold of the run
+    slot and then suspended gave the whole slot away, so the caller ran on in the instance with no hold. A
+    callback-lifted callee could already reach that on main, and it panicked.
+  - **The fix.** Such a callee runs on its own goroutine, and the lower waits for its first segment, as it does for a
+    callback callee. The caller is resolved inside the callee's slot, before `post-return`. A suspension that ends a
+    first segment over its caller's hold gives up only its own levels and hands nothing to the scheduler. It marks the
+    Thread first, and a Thread taking the slot back after its wait counts as a sync tail's candidate. A switch to a
+    named Thread there is refused by name ([#1723](https://github.com/scttfrdmn/burroughs/issues/1723)).
+  - **The board.** The component-model lane moves from 1111 to 1112 pass, and row 658 leaves the map. It was the
+    lane's last `fail` row. The WASI 0.3 lane is unchanged at 53 pass.
+  - **Witnesses.** `lent-hold.wasm` runs row 658's shape with a sync-lifted, a callback-lifted and a waiting callee.
+    `async-sync-lift.wasm`'s callee suspends with no hold beneath it, and `lent-switch.wasm` is the refusal's.
+    wasmtime 49.0.3's readings are committed. Two seams hold the order's windows open, and a Close witness ends a
+    suspended callee's goroutine. Each neuter run fails a witness or row 658.
+  - **Filed, not repaired:** a sync lift of an async-typed function takes no exclusive hold of its instance
+    ([#1724](https://github.com/scttfrdmn/burroughs/issues/1724)), and a lent wait's re-take takes no reader of its
+    caller's fence ([#1725](https://github.com/scttfrdmn/burroughs/issues/1725)).
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
