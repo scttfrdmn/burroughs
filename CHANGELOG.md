@@ -333,6 +333,25 @@ cut only on Scott's separate word.
     checks that taking the event, or draining the buffer, detaches it, and that a cancel takes the total. wasmtime
     49.0.3's readings are committed. Each of three neuter runs fails the witness, and two of them also fail the lane
     row.
+- **An async `subtask.cancel` resumes a callee parked at its WAIT or YIELD arm, as the sync form does, and answers what
+  that resumption made of the subtask** ([#1702](https://github.com/scttfrdmn/burroughs/issues/1702), A6a of the
+  v0.22.0 plan, for [#1637](https://github.com/scttfrdmn/burroughs/issues/1637);
+  [ADR 0181](docs/decisions/0181-a-subtask-cancel-resumes-a-callee-at-its-wait-or-yield-arm-in-either-form-on-the-cancellers-chain-and-the-async-form-answers-what-that-resumption-made-of-the-subtask.md)).
+  - **What went wrong.** The model's `request_cancellation` is the same call in both forms. It resumes a callee whose
+    callback is parked at a WAIT or YIELD arm, while no other task holds its instance. The async form released the
+    callee at once and answered BLOCKED, for a callee the model had already resolved (`async/cancel-subtask.wast:205`,
+    `async/reentrance.wast:521`). And the callee's TASK_CANCELLED callback ran on a run chain of its own, so a
+    canceller that held the callee's instance through a reentrant call deadlocked with it (`:521`).
+  - **The fix.** A cancel records whether its request resumes the callee. Where it does, the async form waits for the
+    hand-back, then answers CANCELLED_BEFORE_RETURNED or RETURNED inline, or BLOCKED for a callee still running. The
+    callee's TASK_CANCELLED callback runs on the canceller's chain. A callee the request does not resume is released
+    at once, as before.
+  - **The board.** The component-model lane moves from 1109 to 1110 pass. Row 521 leaves the map. Row 205 now runs to
+    its second call, which passes a `future` across components, and is remapped as #1674's decline, so the
+    unsupported ceiling rises from 383 to 384. The WASI 0.3 lane is unchanged at 53 pass.
+  - **Witnesses.** `cancel-resume.wasm` cancels a parked callee with each form, before and after its return, at a
+    YIELD, while it blocks inside its entry, and while a sibling task holds its instance. wasmtime 49.0.3's readings
+    are committed. Each of three neuter runs fails the witness or a lane row.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
