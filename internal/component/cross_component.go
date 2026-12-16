@@ -678,6 +678,12 @@ func crossFlat(label string, ct canon.Type, words []interp.Value) ([]interp.Valu
 // Close's end of that deadlock (ADR 0139) is driven rather than argued.
 var answerInsideHandBack bool
 
+// beforeResolveEnd is a test seam, nil outside tests. liftAsAsyncImpl's goroutine calls it just before the transit's
+// end (storeLock.resolveEnd), so a witness can hold open the window in which a parent woken at the callee's first
+// segment parks and asks while the transit is still counted. TestAVerdictWithheldByATransitIsAskedAgainWhenItEnds
+// sets it. Atomic, because a goroutine left from an earlier test may read it.
+var beforeResolveEnd atomic.Pointer[func()]
+
 // liftAsAsyncImpl adapts a component func whose definition is an async (callback) lift into the
 // `asyncLowerImpl` the lower side already consumes.
 //
@@ -744,7 +750,8 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 		// NEUTER, run: drop guestCallee, and deadlock:73 and switch-to-ready-callback:359 and :367 hang to the lane's
 		// bound, as does TestADeadlockWhoseLastRestIsACallbackParkTraps: the callee reads as host work. Drop the
 		// judgement's test of the transit count, and nothing fails. It guards a window between the callee's teardown
-		// and its parent's resolve that no witness reaches.
+		// and its parent's resolve that no witness reaches with a resolve in it. Since A2 the window itself is reached,
+		// by a callee that exits unresolved: a verdict asked inside it is withheld, and resolveEnd asks again.
 		task.resolveOwed = true
 		caller.mu.Lock()
 		st.guestCallee = true
@@ -811,8 +818,14 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 
 		go func() {
 			// Last of the deferrals, so after every arm's resolve has landed: the end of the transit that
-			// runLiftTask's teardown began (resolveOwed).
-			defer callee.h.lock.resolveEnd()
+			// runLiftTask's teardown began (resolveOwed). It runs after endFirstSegment, which may already have woken
+			// the parent, and so it asks the judgement again (resolveEnd).
+			defer func() {
+				if hook := beforeResolveEnd.Load(); hook != nil {
+					(*hook)()
+				}
+				callee.h.lock.resolveEnd()
+			}()
 			// However the task ends, its first segment has ended by now. The deferral runs after
 			// `crossComponentResolve`, and after a trap has locked the store, so a resolution in the first
 			// segment is queued, and a trap in it is visible, before the lower wakes.

@@ -173,3 +173,24 @@ func TestACalleeThatExitsUnresolvedLeavesItsParentWaiting(t *testing.T) {
 		}
 	}
 }
+
+// TestAVerdictWithheldByATransitIsAskedAgainWhenItEnds is the no-return row with the window between the callee's
+// first segment and the end of its transit held open (A2, #1698). The callee EXITs unresolved in its first segment, so
+// endFirstSegment wakes the parent, which WAITs, parks and asks while the transit is still counted, and that verdict
+// is withheld (ADR 0178's G4). The seam beforeResolveEnd holds the transit for 100 ms, so the parent has parked by
+// the time it ends, and the verdict must come from the transit's end.
+//
+// NEUTER, run: drop storeLock.resolveEnd's ask, and every read of both gate states is a hang. Without the seam the
+// same window was hit by chance, 1 of 10 reads on CI's linux/arm64.
+func TestAVerdictWithheldByATransitIsAskedAgainWhenItEnds(t *testing.T) {
+	hold := func() { time.Sleep(100 * time.Millisecond) }
+	beforeResolveEnd.Store(&hold)
+	t.Cleanup(func() { beforeResolveEnd.Store(nil) })
+	const want = "trap: " + errDeadlock
+	for _, gate := range []string{"0", "1"} {
+		got := readTaskReturnEarlyAs(t, WithExclusiveCall(context.Background()), 4, gate, 5)
+		if got[want] != 5 {
+			t.Errorf("gate=%q no-return, transit held: outcomes %v, want %q every time", gate, got, want)
+		}
+	}
+}
