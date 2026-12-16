@@ -981,7 +981,8 @@ func LoadVia(h ReadHeap, t Type, ptr int) (Value, error) {
 // def:lower_flat without the value between them (ADR 0123). It is a spilled parameter list's load
 // (def:lift_flat_values), for a host import that reads its parameters as flat words whether or not they
 // spilled, so the words come in def:flatten_type's order, a variant's payload coerced to the joined types
-// and padded with zeros.
+// and padded with zeros. Since #1701 it is also `task.return`'s spilled result and a cross-component call's
+// spilled parameters, each then lifted from the words as an unspilled one is.
 //
 // **The two traps def:lift_flat_values raises on the tuple come first**: ptr must be aligned to t, and the
 // whole of t must lie in memory (def:lift_flat_values:"trap_if(ptr != align_to(ptr, alignment(cx, tuple_type)))").
@@ -995,10 +996,10 @@ func LoadFlat(h ReadHeap, t Type, ptr int) (bits []uint64, types []string, err e
 		return nil, nil, fmt.Errorf("canon: LoadFlat: kind %s has no flat load here", k)
 	}
 	if ptr < 0 || ptr != alignTo(ptr, alignment(t)) {
-		return nil, nil, fmt.Errorf("canon: LoadFlat: pointer %d is not aligned to %d (def:lift_flat_values)", ptr, alignment(t))
+		return nil, nil, fmt.Errorf("canon: LoadFlat: unaligned pointer: %d is not aligned to %d (def:lift_flat_values)", ptr, alignment(t))
 	}
 	if rerr := h.CheckRange(ptr, size(t)); rerr != nil {
-		return nil, nil, fmt.Errorf("canon: LoadFlat: a %d-byte parameter tuple at %d: %w", size(t), ptr, rerr)
+		return nil, nil, fmt.Errorf("canon: LoadFlat: a %d-byte spilled tuple at %d: %w", size(t), ptr, rerr)
 	}
 	fv, err := loadFlatAt(h, t, ptr)
 	if err != nil {

@@ -1,0 +1,17 @@
+# Committed wasmtime readings for cross-spill.wasm (#1701): each side of a cross-component call spills at its own
+# flat limit, and task.return's result spills past MAX_FLAT_PARAMS.
+# Built:       wasm-tools parse cross-spill.wat -o cross-spill.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y --invoke '<export>(<args>)' cross-spill.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per line, each identical. Taken 2026-12-16.
+#
+# Each line is `<export>: <wasmtime's reading>`. A u32 is the export's result; `trap: …` is wasmtime's message,
+# exit 1. sync17 and async17 are called with 1..17.
+call-sync17-s: 1785
+call-sync17-a: 1785
+call-async17-a: 1785
+call-async5-a: 55
+call-ret17-a: 16932
+sync17: 1785
+async17: 1785
+ret17-bad: trap: return pointer not aligned

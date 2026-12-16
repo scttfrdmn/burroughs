@@ -94,12 +94,21 @@ func asyncLowerFuncFor(implFor func(*subtask) asyncLowerImpl, hasResult bool, h 
 // the one parameter word is a pointer to the tuple, which must be aligned and lie in memory, and the tuple is
 // loaded as the flat words it would have crossed as unspilled (canon.LoadFlat). A refusal is the guest's trap.
 func loadSpilledParams(c *interp.CanonCaller, spill canon.Type, params []interp.Value) ([]interp.Value, error) {
-	if len(params) != 1 {
-		return nil, fmt.Errorf("component: async lower: a spilled parameter list crosses as 1 pointer, got %d core args", len(params))
+	return loadSpilledFlat(guestHeap{c}, "async lower", "parameters", spill, params)
+}
+
+// loadSpilledFlat is def:lift_flat_values' spilled arm over any heap: `words` is the one pointer to a value of
+// type t, which must be aligned and lie in memory, and the value comes back as the flat words it would have
+// crossed as unspilled (canon.LoadFlat), for the caller to lift as it lifts unspilled words. label names the
+// built-in or call and what the value is, for the trap. Three callers since #1701: an async lower's spilled
+// parameters (ADR 0123), `task.return`'s spilled result, and a sync cross-component call's spilled parameters.
+func loadSpilledFlat(h canon.ReadHeap, label, what string, t canon.Type, words []interp.Value) ([]interp.Value, error) {
+	if len(words) != 1 {
+		return nil, fmt.Errorf("component: %s: spilled %s cross as 1 pointer, got %d core args", label, what, len(words))
 	}
-	bits, types, err := canon.LoadFlat(guestHeap{c}, spill, int(uint32(params[0].Bits)))
+	bits, types, err := canon.LoadFlat(h, t, int(uint32(words[0].Bits)))
 	if err != nil {
-		return nil, &interp.Trap{Reason: fmt.Sprintf("async lower: loading its spilled parameters: %v", err)}
+		return nil, &interp.Trap{Reason: fmt.Sprintf("%s: loading its spilled %s: %v", label, what, err)}
 	}
 	return flatValues(bits, types), nil
 }

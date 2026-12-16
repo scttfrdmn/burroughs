@@ -290,6 +290,34 @@ cut only on Scott's separate word.
   - **The board.** The component-model lane moves from 1095 to 1101 pass, over 20 runs. Rows 59, 102, 206 and 156
     leave the map, so the map holds no `flaky` row. The blocked ceiling falls from 387 to 384. #1640's row failed 14
     of 40 runs before and 0 of 40 after. The WASI 0.3 lane is unchanged at 53 pass.
+- **A cross-component call past a side's flat limit crosses behind a pointer on that side, and a `task.return` past
+  sixteen flat values loads its result** ([#1701](https://github.com/scttfrdmn/burroughs/issues/1701), A5 of the
+  v0.22.0 plan, for [#1637](https://github.com/scttfrdmn/burroughs/issues/1637) and
+  [#1664](https://github.com/scttfrdmn/burroughs/issues/1664)).
+  - **What went wrong.** Each side of a call has its own limit (`flatten_functype`): an async lower passes a pointer
+    to its list past four flat values, and a sync lower or any lift past sixteen. The engine took none of the three
+    spills on a cross-component call. A sync callee was handed one pointer where it takes five words
+    (`async/cross-abi-calls.wast:485`). A callee of seventeen read the caller's pointer in its own memory and trapped
+    (`:493`, `:495`). A sync call of seventeen was refused by name, as ADR 0103's unmodeled list (`:489`,
+    `values/alignment.wast:82` and `:111`). And a `task.return` of a 17-field tuple read one word as seventeen (`:519`).
+  - **The fix.** A lower's spilled list is loaded from the caller's memory before the callee starts, as ADR 0123
+    loads it for a host callee. A lift's list past sixteen values is lifted to values and stored as one tuple through
+    the callee's realloc, on its entry (`lower_flat_values`' spilled arm). That holds for a host call of an export too.
+    `task.return` loads a result past sixteen from the callee's memory (`canon_task_return`). Each load checks
+    alignment and bounds first.
+  - **A realloc's 0 is an address** ([#1661](https://github.com/scttfrdmn/burroughs/issues/1661)). It was the engine's
+    own stricter decline for a non-empty request. The reference admits 0, and so does wasmtime 49.0.3, which runs the
+    suite's realloc that answers 0 to every request.
+  - **A false pass, found and filed.** `:487` passed on main though its callee never ran: the callee's arity error is
+    no trap, so its caller read RETURNED with no value. Filed as
+    [#1717](https://github.com/scttfrdmn/burroughs/issues/1717). A census over the whole lane finds no other row of
+    that shape.
+  - **The board.** The component-model lane moves from 1101 to 1108 pass, and its unsupported ceiling from 386 to 383.
+    Four of #1637's `fail` rows and #1664's three declined rows leave the map. The WASI 0.3 lane is unchanged at 53
+    pass.
+  - **Witnesses.** `cross-spill.wasm` makes each spill on its own, and wasmtime 49.0.3's readings are committed. Its
+    two tests check every value, where the suite checks a status. Each of seven neuter runs fails a witness or a lane
+    row.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with

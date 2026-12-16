@@ -102,16 +102,8 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 					"would park an agent that is inside guest execution (§5 H-1)", ErrUnsupportedForm)
 			}, opts), true
 		}
-		// **A parameter list past MAX_FLAT_PARAMS stays refused by name** (ADR 0103's unmodelled list). It
-		// crosses as one pointer to a tuple in the caller's memory, and lowering it into the callee needs a
-		// spilled-parameter lowering `lowerFlatArgs` does not have.
-		if form, spills := paramSpill(callee.sig); spills {
-			return w.lowerExtern(ft, func(_ *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) {
-				return nil, fmt.Errorf("%w: a sync cross-component call whose %s is not carried yet: it crosses "+
-					"through a pointer into the caller's memory, and lowering it into the callee needs a "+
-					"spilled-parameter lowering (ADR 0103)", ErrUnsupportedForm, form)
-			}, opts), true
-		}
+		// A parameter list past MAX_FLAT_PARAMS crosses through the adapter (#1701), which loads it from the caller's
+		// memory and stores it into the callee's. It was refused by name here as ADR 0103's unmodelled list.
 		if herr != nil {
 			return refuseHandles(ft, herr)
 		}
@@ -213,7 +205,21 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	//
 	// NEUTER THIS by handing the callee `onStart()` unchanged in either arm, and that arm's row of
 	// TestAnAsyncCrossComponentLowerCrossesItsArgumentsAsTheModelDoes traps at the callee's `unreachable`.
-	norm := flatNormOf(callee.sig)
+	//
+	// **And each side's flat limit is its own** (#1701, def:flatten_functype). Past MAX_FLAT_ASYNC_PARAMS the
+	// caller's lower passes one pointer to its list, which is loaded before the callee starts (ADR 0123's load).
+	// Past MAX_FLAT_PARAMS the callee's lift takes one pointer too, to the list stored through its own realloc
+	// (asyncCrossArgs). The two limits differ, so five parameters spill on the caller's side only.
+	//
+	// NEUTER, run: no load, and async/cross-abi-calls.wast:485's sync callee is handed one word where it takes five,
+	// and :493 and :495 trap one word short, as do the witness's call-sync17-a and call-async17-a. :487 still passes:
+	// its async callee fails the same arity, which is no trap, so its caller reads RETURNED with no value (#1717).
+	// That is how :487 passed on main. The witness's call-async5-a reads 0 for the same reason, where wasmtime reads 55.
+	args := asyncCrossArgsOf(callee.sig)
+	spill, serr := w.paramSpillTuple(callee.sig, maxFlatAsyncParams)
+	if serr != nil {
+		return refuseHandles(aft, serr)
+	}
 	if !callee.async {
 		// **An async lower of a SYNC lift runs the callee inline** (#1050). `liftAsAsyncImpl` drives a callback
 		// lift's loop, and it read a sync callee's return value as a packed callback code: 42 decoded to
@@ -229,28 +235,68 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 		//
 		// NEUTER THIS by dropping the `!callee.async` arm, and `TestAnAsyncLowerOfASyncLiftStoresItsResult`
 		// reads 200.
+		impl := func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
+			params, pend, nerr := args.forCallee(c, onStart())
+			if nerr != nil {
+				return nil, nerr
+			}
+			// Under the caller's blocked mark, as the sync arm runs its callee (ADR 0104's amendment), with a
+			// spilled list stored into the callee inside its run slot (invokeSync).
+			res, cerr := callee.invokeWithPending(w.callerChainContext(c), params, pend, c)
+			if cerr != nil {
+				return nil, cerr
+			}
+			v, verr := crossComponentValue(callee.sig, res)
+			if verr != nil {
+				return nil, verr
+			}
+			onResolve(v)
+			return func() {}, nil // resolved before the lower returns, so nothing is left to cancel
+		}
 		return w.lowerExtern(aft, mayLeaveGuard("cross-component async lower of a sync lift",
-			asyncLowerFunc(func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
-				params, nerr := norm.crossParams("an async cross-component argument", onStart())
-				if nerr != nil {
-					return nil, nerr
-				}
-				// Under the caller's blocked mark, as the sync arm runs its callee (ADR 0104's amendment).
-				res, cerr := callee.invokeWithCaller(w.callerChainContext(c), params, c)
-				if cerr != nil {
-					return nil, cerr
-				}
-				v, verr := crossComponentValue(callee.sig, res)
-				if verr != nil {
-					return nil, verr
-				}
-				onResolve(v)
-				return func() {}, nil // resolved before the lower returns, so nothing is left to cancel
-			}, hasResult, w.async)), opts), true
+			asyncLowerFuncWith(func(*subtask) asyncLowerImpl { return impl }, hasResult, spill, w.async)), opts), true
 	}
 	return w.lowerExtern(aft, mayLeaveGuard("cross-component async lower",
-		asyncLowerFuncFor(func(st *subtask) asyncLowerImpl { return liftAsAsyncImpl(callee, st, w.async, norm) },
-			hasResult, w.async)), opts), true
+		asyncLowerFuncWith(func(st *subtask) asyncLowerImpl { return liftAsAsyncImpl(callee, st, w.async, args) },
+			hasResult, spill, w.async)), opts), true
+}
+
+// asyncCrossArgs is an async cross-component lower's plan for handing its arguments to the callee: flatNorm's
+// crossing of the words (#1644), or, when the callee's parameters spill past MAX_FLAT_PARAMS (#1701), a lift of the
+// caller's words into values and a pending store of them as one tuple through the callee's realloc
+// (lowerFlatArgs), which the callee's entry performs.
+type asyncCrossArgs struct {
+	norm flatNorm
+	// spilled is the callee's signature when its parameters spill, and nil otherwise.
+	spilled *FuncType
+}
+
+func asyncCrossArgsOf(sig *FuncType) asyncCrossArgs {
+	a := asyncCrossArgs{norm: flatNormOf(sig)}
+	if _, spills := paramSpill(sig); spills {
+		a.spilled = sig
+	}
+	return a
+}
+
+// forCallee is the callee's flat arguments, and any pending lowering its entry performs, from the caller's words
+// as `onStart` hands them over. It runs in the lower, on the caller's agent, so a string or list among a spilled
+// list's values is read from the caller's memory there.
+//
+// NEUTER, run: hand a spilled list over as the caller's seventeen words, and async/cross-abi-calls.wast:493's sync
+// callee and the witness's call-sync17-a fail the core arity, *"takes 1 arguments, got 17"*. :495 still passes, and
+// the witness's call-async17-a reads 0 where wasmtime reads 1785: an async callee's arity failure is no trap, so its
+// caller reads RETURNED with no value (#1717).
+func (a asyncCrossArgs) forCallee(c *interp.CanonCaller, words []interp.Value) ([]interp.Value, []pendingLower, error) {
+	if a.spilled == nil {
+		params, err := a.norm.crossParams("an async cross-component argument", words)
+		return params, nil, err
+	}
+	vals, err := liftCrossArgs(guestHeap{c}, "an async cross-component", a.spilled, words)
+	if err != nil {
+		return nil, nil, err
+	}
+	return lowerFlatArgs("the async cross-component callee", a.spilled, vals)
 }
 
 // callerChainContext is the context a guest-to-guest call made inline carries to its callee: the calling
@@ -283,13 +329,18 @@ const (
 //     caller's address. **That one was silent.** Measured on `sync-string-param.wasm`, where the callee returns
 //     its string argument's first byte: wasmtime reads 97 ('a', the caller's string) and Burroughs read 120
 //     ('x', the byte at that address in the child's memory). No spill is needed for it: a string is two words.
-//   - **a result past MAX_FLAT_RESULTS**, which crosses through a pointer whatever its types.
+//   - **a result past MAX_FLAT_RESULTS**, which crosses through a pointer whatever its types;
+//   - **parameters past MAX_FLAT_PARAMS** (`paramSpill`, #1701), which cross as a pointer into the caller's memory,
+//     and are stored into the callee's, behind a pointer too, by the adapter.
 //
-// Parameters past MAX_FLAT_PARAMS are `paramSpill`'s, and stay refused. This was `syncSpill`, which refused
-// all three by name as #995's interim.
+// This was `syncSpill`, which refused all three by name as #995's interim. The third stayed refused, as ADR 0103's
+// unmodelled list, until #1701.
 func syncNeedsAdapter(sig *FuncType) bool {
 	if sig == nil {
 		return false
+	}
+	if _, spills := paramSpill(sig); spills {
+		return true
 	}
 	for _, p := range sig.Params {
 		if carriesPointer(p.Type) {
@@ -306,9 +357,9 @@ func syncNeedsAdapter(sig *FuncType) bool {
 	return ok && n > maxFlatResults
 }
 
-// paramSpill reports whether a sync call's parameters spill past MAX_FLAT_PARAMS, and names the list for the
-// refusal. A signature whose width cannot be counted (an unresolved reference) is reported as not spilling.
-// That keeps the passthrough it had, so the refusal cannot regress a call that works.
+// paramSpill reports whether a call's parameters spill past MAX_FLAT_PARAMS, which is def:canon_lift's limit for
+// either sort of callee and a sync lower's, and names the list. A signature whose width cannot be counted (an
+// unresolved reference) is reported as not spilling, which keeps the passthrough it had.
 func paramSpill(sig *FuncType) (string, bool) {
 	if sig == nil {
 		return "", false
@@ -365,6 +416,8 @@ func (w *walker) syncAdapter(callee *compFunc) interp.CanonFunc {
 			resultSpills = true
 		}
 	}
+	// The parameter tuple when the list spills (#1701), a sync lower's MAX_FLAT_PARAMS (def:flatten_functype).
+	paramTuple, tupleErr := w.paramSpillTuple(sig, maxFlatParams)
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		words := args
 		var retptr int
@@ -375,23 +428,26 @@ func (w *walker) syncAdapter(callee *compFunc) interp.CanonFunc {
 			retptr = int(uint32(words[len(words)-1].Bits))
 			words = words[:len(words)-1]
 		}
-		vals := make([]canon.Value, len(sig.Params))
-		for i, p := range sig.Params {
-			ct, err := canonTypeOf(p.Type)
-			if err != nil {
-				return nil, fmt.Errorf("%w: a sync cross-component call's parameter %q: %w",
-					ErrUnsupportedForm, p.Name, err)
-			}
-			v, used, err := liftFlatValue(adapterHeap{c}, "a sync cross-component argument", ct, words, nil)
-			if err != nil {
-				return nil, err
-			}
-			vals[i] = v
-			words = words[used:]
+		// **A spilled list is loaded from the caller's memory first** (#1701), def:lift_flat_values' spilled arm in
+		// the lower's `on_start`, and its words are then lifted as unspilled ones are.
+		//
+		// NEUTER, run: skip the load, and async/cross-abi-calls.wast:489 and
+		// TestACrossComponentCallPastSixteenFlatParametersLowersThemIntoTheCallee's call-sync17-s trap at the lift, one
+		// word where seventeen are wanted. values/alignment.wast:111 still passes: it traps at that arity rather than
+		// at its misaligned pointer, and the lane's message check is informational.
+		if tupleErr != nil {
+			return nil, tupleErr
 		}
-		if len(words) != 0 {
-			return nil, &interp.Trap{Reason: fmt.Sprintf(
-				"a sync cross-component call's arguments left %d flat value(s) unconsumed", len(words))}
+		if paramTuple != nil {
+			loaded, lerr := loadSpilledFlat(adapterHeap{c}, "a sync cross-component call", "parameters", *paramTuple, words)
+			if lerr != nil {
+				return nil, lerr
+			}
+			words = loaded
+		}
+		vals, err := liftCrossArgs(adapterHeap{c}, "a sync cross-component", sig, words)
+		if err != nil {
+			return nil, err
 		}
 		flat, pend, err := lowerFlatArgs("the sync cross-component callee", sig, vals)
 		if err != nil {
@@ -423,6 +479,30 @@ func (w *walker) syncAdapter(callee *compFunc) interp.CanonFunc {
 		}
 		return nil, nil
 	}
+}
+
+// liftCrossArgs lifts a cross-component call's arguments from the caller's flat words, plus any bytes they point
+// at through h, into component values: def:canon_lower's `on_start`, for an adapter that then lowers them into the
+// callee (ADR 0103). label is the call's sort, for a refusal. The words must be consumed exactly.
+func liftCrossArgs(h canon.ReadHeap, label string, sig *FuncType, words []interp.Value) ([]canon.Value, error) {
+	vals := make([]canon.Value, len(sig.Params))
+	for i, p := range sig.Params {
+		ct, err := canonTypeOf(p.Type)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s call's parameter %q: %w", ErrUnsupportedForm, label, p.Name, err)
+		}
+		v, used, err := liftFlatValue(h, label+" argument", ct, words, nil)
+		if err != nil {
+			return nil, err
+		}
+		vals[i] = v
+		words = words[used:]
+	}
+	if len(words) != 0 {
+		return nil, &interp.Trap{Reason: fmt.Sprintf("%s call's arguments left %d flat value(s) unconsumed",
+			label, len(words))}
+	}
+	return vals, nil
 }
 
 // carriesPointer reports whether a value of this type flattens to words that include a pointer into linear
@@ -711,9 +791,9 @@ var beforeResolveEnd atomic.Pointer[func()]
 // the returned closure requests the child's lift-task cancellation through the child's own handle table.
 //
 // `st` is the parent's subtask for this call, given its `cancelTransfer`: after `onCancel`, the child task's
-// #726 hand-back, if the request armed one. `norm` is the call's argument plan (#1644), applied to `onStart`'s
-// params before the callee's task is made.
-func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm flatNorm) asyncLowerImpl {
+// #726 hand-back, if the request armed one. `args` is the call's argument plan (#1644, #1701), applied to
+// `onStart`'s params before the callee's task is made.
+func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args asyncCrossArgs) asyncLowerImpl {
 	return func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
 		// `onStart` lifts the caller's flat params and moves the subtask STARTING→STARTED. It must run
 		// **before** the goroutine, synchronously, because the model's `on_start` reads the caller's flat
@@ -722,7 +802,8 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 		// retptr is in the same argument list.
 		//
 		// The words are then crossed as the model crosses them (#1644): see the async arms in bindCrossComponent.
-		params, nerr := norm.crossParams("an async cross-component argument", onStart())
+		// A list that spills past the callee's limit is lifted here too, and stored on its entry (#1701).
+		params, pend, nerr := args.forCallee(c, onStart())
 		if nerr != nil {
 			return nil, nerr
 		}
@@ -834,10 +915,11 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 			// EXIT kept its reader (`fenceEntryEnd`), so the store below runs under it, on the segment's
 			// chain, which the fence admits as a writer on the caller's slot; the reader is dropped after it.
 			defer fenceRelease(implicit)
-			// No pending lowerings: a guest-to-guest call's arguments arrive already flat, lowered by the
-			// caller's own `canon lower` into the caller's memory and read across by the adapter. Nothing
-			// on this path builds a value the host must place in the callee's memory.
-			res, err := callee.runLiftTask(task, params, nil)
+			// A pending lowering only for a list past the callee's MAX_FLAT_PARAMS (#1701), which its entry stores
+			// through its realloc. Every other guest-to-guest call's arguments arrive flat, lowered by the caller's
+			// own `canon lower` and crossed by the plan, so nothing else is placed in the callee's memory. This read
+			// "no pending lowerings" until #1701.
+			res, err := callee.runLiftTask(task, params, pend)
 			switch {
 			case isTrap(err):
 				// **A child's trap locks the store** (def:trap:"current_instance().store.lock_down()", ADR 0105),

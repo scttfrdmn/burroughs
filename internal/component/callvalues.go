@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	bin "github.com/scttfrdmn/burroughs/internal/binary"
@@ -376,6 +377,38 @@ func lowerFlatArgsWith(name string, sig *FuncType, args []canon.Value, own ownAr
 		if err := lowerOneArg(name, p.Name, args[i], &flat, &pend); err != nil {
 			return nil, nil, err
 		}
+	}
+	// **Past MAX_FLAT_PARAMS flat values the list crosses as one pointer** (#1701): def:canon_lift lowers its
+	// arguments with `lower_flat_values(…, MAX_FLAT_PARAMS, …)`, whose spilled arm stores the list as a tuple through
+	// the callee's realloc and hands the callee the tuple's pointer, so its core function takes one i32. The walk
+	// above has checked every value and counted the words, so the count is def:flatten_types' own. Its words are
+	// discarded, and the tuple is stored on the callee's entry, as a string argument is. A moved own is refused by
+	// name, since the store would write the host's index without moving the handle.
+	//
+	// NEUTER, run: never spill, and every callee of seventeen fails the core arity, *"takes 1 arguments, got 17"*:
+	// async/cross-abi-calls.wast:489 and :493, values/alignment.wast:82, and four rows of
+	// TestACrossComponentCallPastSixteenFlatParametersLowersThemIntoTheCallee, the host calls among them. Its
+	// call-async17-a reads 0 and :495 still passes, an async callee's arity failure being no trap (#1717).
+	if len(flat) > maxFlatParams {
+		elems := make([]canon.Type, len(args))
+		fields := make(map[string]canon.Value, len(args))
+		for i := range args {
+			elems[i] = args[i].Type
+			fields[strconv.Itoa(i)] = args[i]
+		}
+		for _, p := range pend {
+			if p.own != nil {
+				return nil, nil, fmt.Errorf("%w: export %q: an own parameter in a list past MAX_FLAT_PARAMS "+
+					"(%d flat values) is not carried: the spilled store would write the handle without moving it",
+					ErrUnsupportedForm, name, len(flat))
+			}
+		}
+		tuple, err := canon.Record(canon.TupleType(elems...), fields)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: export %q: its %d parameters as a spilled tuple: %w",
+				ErrUnsupportedForm, name, len(args), err)
+		}
+		return []interp.Value{interp.I32(0)}, []pendingLower{{param: "(spilled parameters)", val: tuple, spill: true}}, nil
 	}
 	return flat, pend, nil
 }
