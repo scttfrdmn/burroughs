@@ -352,6 +352,28 @@ cut only on Scott's separate word.
   - **Witnesses.** `cancel-resume.wasm` cancels a parked callee with each form, before and after its return, at a
     YIELD, while it blocks inside its entry, and while a sibling task holds its instance. wasmtime 49.0.3's readings
     are committed. Each of three neuter runs fails the witness or a lane row.
+- **A cross-component callee that has to wait to enter its instance starts when it enters: its caller's async lower
+  answers STARTING, the start is a later STARTED event, and a cancel during the wait resolves it
+  CANCELLED_BEFORE_STARTED** ([#1702](https://github.com/scttfrdmn/burroughs/issues/1702), A6c of the v0.22.0 plan,
+  for [#1637](https://github.com/scttfrdmn/burroughs/issues/1637);
+  [ADR 0182](docs/decisions/0182-a-cross-component-callee-starts-when-it-is-admitted-a-waited-entrys-lower-answers-starting-its-start-is-a-started-event-published-at-its-segments-end-and-a-cancel-ends-the-wait.md)).
+  - **What went wrong.** The adapter moved the subtask to STARTED in the lower, before the callee had entered. So a
+    lower whose callee waited behind another task's hold on the instance answered STARTED, where the model answers
+    STARTING (`async/reentrance.wast:346`). A subtask had no event but its resolution, so nothing could report a later
+    start. And a cancel did not end the wait: the callee entered and ran, where the model cancels it before it starts.
+  - **The fix.** The callee starts when its first entry is admitted. A callee that waited answers STARTING, and its
+    STARTED event is published when the segment that started it ends, so a callee that returned in that segment reads
+    RETURNED. A cancel ends the wait, and either form of `subtask.cancel` answers CANCELLED_BEFORE_STARTED inline. The
+    caller's arguments are still read in the lower.
+  - **Two deadlock-scan marks repaired** (ADR 0178's). A task waiting to enter is at rest only behind a holder other
+    than itself, now named. And a callback park that takes its event clears its mark under the same lock. Row 346
+    reached both: through the first it trapped "deadlock detected" in 9 of 10 runs, and through the second about once
+    in a few hundred runs under `-race`.
+  - **The board.** The component-model lane moves from 1110 to 1111 pass, and row 346 leaves the map. The WASI 0.3
+    lane is unchanged at 53 pass.
+  - **Witnesses.** `start-deferred.wasm` holds the callee's instance, then reads the lower's answer, the start's
+    event, and both forms of cancel during the wait. wasmtime 49.0.3's readings are committed.
+    `TestATakenParkIsNotAtRest` holds a park's delivery open with a seam. Each neuter run fails a witness or row 346.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
