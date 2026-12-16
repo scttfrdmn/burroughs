@@ -28,6 +28,19 @@ func TestACancelTakesACompletedCopysEvent(t *testing.T) {
 	runKindRows(t, "stream-cancel-pending", 12, map[string]string{"cancel-write-idle": "no write in flight"})
 }
 
+// TestAPartlyCopiedStreamBufferStaysAttached is #1702's partial-stream-copies:366 at the built-ins, and its mirror: a
+// write of 3 that a read of 1 drained part of stays attached, so a second read takes the rest, and the writer's one
+// event carries the total; a read of 3 that a write of 1 filled part of takes a second write the same way. Taking the
+// event detaches the buffer, as draining it does, so a copy after either parks, and a cancel takes the total as
+// CANCELLED. Every row of stream-partial-copy.reading is wasmtime 49.0.3's (10 of 10), and the pin's End.copy at
+// fcdecfa3 reads the same on each. Both gate states.
+//
+// **Neuters, run** (each named at its site): writableStreamEnd.bufferAttachedLocked reading a resolved write as
+// detached, readableStreamEnd.bufferAttachedLocked a resolved read, and driveStreamCopyLocked copying from offset 0.
+func TestAPartlyCopiedStreamBufferStaysAttached(t *testing.T) {
+	runKindRows(t, "stream-partial-copy", 12, nil)
+}
+
 // wrongKindNeedles names, for each row of wrong-kind-traps.reading, the phrase Burroughs' trap carries: the built-in
 // and the kind it takes, so each row is held to its own site rather than to any trap.
 var wrongKindNeedles = map[string]string{
