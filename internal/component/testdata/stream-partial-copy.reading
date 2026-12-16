@@ -1,0 +1,22 @@
+# Committed readings for stream-partial-copy.wasm (#1702, A6b): a stream buffer a copy drained only part of stays
+# attached to its end until its remain is 0 or its event is taken, and the next copy continues from where it stopped.
+# Built:       wasm-tools parse stream-partial-copy.wat -o stream-partial-copy.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y -S p3=y --invoke '<export>()' stream-partial-copy.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per line, each identical. Taken 2026-12-16.
+#
+# Each line is `<export>: <wasmtime's reading>`. The pin agrees on every row: its End.copy at fcdecfa3 notifies the
+# other end with its buffer's cumulative progress and detaches that buffer only when its remain is 0, and its
+# stream_event detaches it when the event is taken.
+w-first-read: 16
+w-second-read: 32
+w-event-after-two-reads: 12291
+w-bytes-after-two-reads: 197121
+w-read-after-take: 4294967295
+w-read-after-drain: 4294967295
+w-cancel-after-two-reads: 34
+r-first-write: 16
+r-second-write: 32
+r-event-after-two-writes: 12290
+r-bytes-after-two-writes: 197121
+r-write-after-take: 4294967295

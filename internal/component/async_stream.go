@@ -117,6 +117,37 @@ func (e *writableStreamEnd) completeWriteLocked(progress uint32, r copyResult) {
 	}
 }
 
+// bufferAttachedLocked reports whether a reader that arrives now copies from this end's parked write: from the write
+// until its buffer's remain is 0 or its event is taken. **A copy that drained part of the buffer leaves it attached**
+// (#1702): the pin's second arriver notifies the other end with its cumulative progress and detaches its buffer only
+// when nothing remains (def:End.copy:"if self.other.buffer.remain() == 0:"), and the take detaches it
+// (def:StreamEnd.notify.stream_event:"self.buffer = None"). A completed write read as detached, so a second read before
+// the writer took its event parked BLOCKED, and the writer's event carried the first read's progress alone.
+//
+// Only a guest's read drains it (streamRead): a host consumer reads a parked write while it is unresolved, as before.
+// Caller holds asyncHandles.mu.
+//
+// NEUTER, run: return `e.hasWrite && !e.resolved`, and TestAPartlyCopiedStreamBufferStaysAttached's w-second-read,
+// w-event-after-two-reads, w-bytes-after-two-reads, w-read-after-drain and w-cancel-after-two-reads fail, as does the
+// lane's partial-stream-copies:366.
+func (e *writableStreamEnd) bufferAttachedLocked() bool {
+	return e.hasWrite && (!e.resolved || e.partlyCopiedLocked())
+}
+
+// partlyCopiedLocked reports whether a copy drained part of this end's parked write and its event is not yet taken.
+func (e *writableStreamEnd) partlyCopiedLocked() bool {
+	return e.hasWrite && e.resolved && !e.delivered && e.result == copyCompleted && e.progress < e.n && e.producer == nil
+}
+
+// drainedLocked is how many of the parked write's elements earlier copies took, where its buffer stays attached
+// (partlyCopiedLocked), and 0 otherwise: the offset the next copy reads from, and what its progress adds to.
+func (e *writableStreamEnd) drainedLocked() uint32 {
+	if e.partlyCopiedLocked() {
+		return e.progress
+	}
+	return 0
+}
+
 // streamWrite implements `canon stream.write` (0x10, definitions.py:canon_stream_write) on the async path. Two orderings,
 // pinned by the oracle (fixtures.json stream_writes and stream_hostfirst):
 //
@@ -206,10 +237,13 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 			ev, _ := e.pendingEventLocked()
 			return []interp.Value{interp.I32(int32(ev.p2))}, nil
 		}
+		// A pending read whose buffer is still attached, a partly filled one included (bufferAttachedLocked, #1702).
+		r := e.conn
+		attached := r != nil && r.bufferAttachedLocked()
 		// The second arriver's same-instance rule comes before any of its arms, the zero-length ones included
 		// (sameInstanceCopyTrap, #1697).
-		if e.conn != nil && e.conn.hasRead && !e.conn.resolved {
-			if err := sameInstanceCopyTrap(e.conn, e); err != nil {
+		if attached {
+			if err := sameInstanceCopyTrap(r, e); err != nil {
 				return nil, err
 			}
 		}
@@ -219,8 +253,8 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 		// host's, whose reads are never of 0.
 		//
 		// NEUTER: drop this arm, and TestAGuestStreamReadFollowsEndCopysArms's write of 3 completes inline.
-		if e.conn != nil && e.conn.hasRead && !e.conn.resolved && e.conn.readN == 0 && n > 0 {
-			e.conn.armLocked(0, copyCompleted)
+		if attached && r.readN == 0 && n > 0 {
+			r.armLocked(0, copyCompleted)
 			e.hasWrite = true
 			return blockedResult(), nil
 		}
@@ -233,23 +267,26 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 		//
 		// NEUTER: drop this arm, and TestAStreamWriteEndIsIdleOnceItsEventIsTaken's write of 0 arms the parked
 		// reader.
-		if e.conn != nil && e.conn.hasRead && !e.conn.resolved && n == 0 {
+		if attached && n == 0 {
 			e.completeWriteLocked(0, copyCompleted)
 			ev, _ := e.pendingEventLocked()
 			return []interp.Value{interp.I32(int32(ev.p2))}, nil
 		}
-		if e.conn != nil && e.conn.hasRead && !e.conn.resolved {
-			progress, err := driveStreamCopyLocked(e.conn, e)
+		if attached {
+			filled := r.drainedLocked()
+			progress, err := driveStreamCopyLocked(r, e)
 			if err != nil {
 				return nil, err
 			}
 			// Arm the READ end's event (so the host consumer that issued the read learns the copy completed
 			// and can wake a waiter joined to it); it stays COPYING until that wait consumes it. The WRITE end
 			// consumes its own event inline and returns the packed payload — the guest gets no waitable event.
-			e.conn.armLocked(progress, copyCompleted)
+			// The reader's event carries every element copied into its buffer (def:End.copy:
+			// "self.other.notify(self.other.buffer.progress)", #1702), the writer's this copy's.
+			r.armLocked(filled+progress, copyCompleted)
 			e.completeWriteLocked(progress, copyCompleted)
 			ev, _ := e.pendingEventLocked()
-			*owed = e.conn.owesLocked()
+			*owed = r.owesLocked()
 			return []interp.Value{interp.I32(int32(ev.p2))}, nil
 		}
 		// Guest-first: no reader yet. Park the write and return BLOCKED.
@@ -386,6 +423,32 @@ func (e *readableStreamEnd) armLocked(progress uint32, r copyResult) {
 	}
 }
 
+// bufferAttachedLocked is writableStreamEnd.bufferAttachedLocked's mirror: a writer that arrives now copies into this
+// end's parked read, from the read until its buffer is full or its event is taken (#1702). Only a guest's read stays
+// attached once a copy has filled part of it; a host consumer's read is completed by each copy, as before. Caller
+// holds asyncHandles.mu.
+//
+// NEUTER, run: return `e.hasRead && !e.resolved`, and TestAPartlyCopiedStreamBufferStaysAttached's r-second-write,
+// r-event-after-two-writes and r-bytes-after-two-writes fail.
+func (e *readableStreamEnd) bufferAttachedLocked() bool {
+	return e.hasRead && (!e.resolved || e.partlyCopiedLocked())
+}
+
+// partlyCopiedLocked reports whether a copy filled part of this end's parked guest read and its event is not yet taken.
+func (e *readableStreamEnd) partlyCopiedLocked() bool {
+	return e.hasRead && e.resolved && !e.delivered && e.result == copyCompleted && e.progress < e.readN &&
+		e.hostSink == nil && e.onHostComplete == nil && e.state == copyStateCopying
+}
+
+// drainedLocked is how many of the parked read's elements earlier copies filled, where its buffer stays attached, and
+// 0 otherwise.
+func (e *readableStreamEnd) drainedLocked() uint32 {
+	if e.partlyCopiedLocked() {
+		return e.progress
+	}
+	return 0
+}
+
 // driveStreamCopyLocked copies min(read_n, write_n) elements from the writable end's source buffer into the
 // readable end's destination buffer, returning the count (the shared progress both ends report). This is
 // SharedStreamImpl's copy (def:End.copy:"if buffer.remain() > 0 and self.other.buffer.remain() > 0:"): the second arriver moves the bytes; each side supplies
@@ -410,7 +473,15 @@ func driveStreamCopyLocked(r *readableStreamEnd, w *writableStreamEnd) (uint32, 
 	if w.producer != nil {
 		return w.producer.copyIntoLocked(r)
 	}
-	n := min(w.n, r.readN)
+	// **A buffer an earlier copy drained part of is copied from where that copy stopped** (#1702): the pin's buffer
+	// advances its pointer by what it read or wrote (def:ReadableGuestBuffer.read:"self.ptr += n * elem_size(self.cx,
+	// self.t)"), and min is of the two remains (def:End.copy:"n = min(buffer.remain(), self.other.buffer.remain())").
+	// Both offsets are 0 but on an end left attached after a partial copy (bufferAttachedLocked).
+	//
+	// NEUTER, run: copy from offset 0, and TestAPartlyCopiedStreamBufferStaysAttached's w-bytes-after-two-reads reads
+	// 0x00020101 and r-bytes-after-two-writes 0x00000302, and the lane's partial-stream-copies:366 fails.
+	wOff, rOff := w.drainedLocked(), r.drainedLocked()
+	n := min(w.n-wOff, r.readN-rOff)
 	if n == 0 {
 		return 0, nil
 	}
@@ -440,9 +511,11 @@ func driveStreamCopyLocked(r *readableStreamEnd, w *writableStreamEnd) (uint32, 
 	// Both buffers live in the one guest memory, and the src is read through the READER's caller, which is
 	// memory-bound in both cases: write-via-stream's lower, or a guest `stream.read`, whose canonopts the decoder
 	// keeps (ADR 0122). stream.write's are kept too since grave #1270, and its buffer was checked through them.
-	src, err := r.caller.Read(uint64(w.srcPtr), nb)
+	srcAt := uint64(w.srcPtr) + uint64(wOff)*uint64(el.size)
+	dstAt := uint64(r.dstPtr) + uint64(rOff)*uint64(el.size)
+	src, err := r.caller.Read(srcAt, nb)
 	if err != nil {
-		return 0, fmt.Errorf("component: stream copy: reading %d elements from writer at %#x: %w", n, w.srcPtr, err)
+		return 0, fmt.Errorf("component: stream copy: reading %d elements from writer at %#x: %w", n, srcAt, err)
 	}
 	if r.hostSink != nil { // a host consumer: hand the bytes to its sink (stdout), not guest memory
 		if err := r.hostSink(src); err != nil {
@@ -456,8 +529,8 @@ func driveStreamCopyLocked(r *readableStreamEnd, w *writableStreamEnd) (uint32, 
 	// NEUTER: skip this, and TestTypedStreamElementsMatchTheOracle's f32-wf-w0, f32-rf-w0 and f64-wf-lo read
 	// wasmtime's preserved payload.
 	canonicalizeFloats(src, el.float)
-	if err := r.caller.Write(uint64(r.dstPtr), src); err != nil {
-		return 0, fmt.Errorf("component: stream copy: writing %d elements to reader at %#x: %w", n, r.dstPtr, err)
+	if err := r.caller.Write(dstAt, src); err != nil {
+		return 0, fmt.Errorf("component: stream copy: writing %d elements to reader at %#x: %w", n, dstAt, err)
 	}
 	return n, nil
 }
@@ -915,7 +988,8 @@ func streamRead(h *asyncHandles, elem *elemType) interp.CanonFunc {
 		if w != nil && w.producer != nil {
 			return w.producer.readLocked(e)
 		}
-		if w != nil && w.hasWrite && !w.resolved {
+		// A parked write whose buffer is still attached, a partly drained one included (bufferAttachedLocked, #1702).
+		if w != nil && w.bufferAttachedLocked() {
 			// The second arriver's same-instance rule comes first (sameInstanceCopyTrap, #1697).
 			if err := sameInstanceCopyTrap(e, w); err != nil {
 				return nil, err
@@ -935,11 +1009,14 @@ func streamRead(h *asyncHandles, elem *elemType) interp.CanonFunc {
 				ev, _ := e.pendingEventLocked()
 				return []interp.Value{interp.I32(int32(ev.p2))}, nil
 			}
+			drained := w.drainedLocked()
 			progress, err := driveStreamCopyLocked(e, w)
 			if err != nil {
 				return nil, err
 			}
-			w.completeWriteLocked(progress, copyCompleted)
+			// The writer's event carries every element read from its buffer, and replaces an untaken one a copy
+			// before this left (def:End.copy:"self.other.notify(self.other.buffer.progress)", #1702).
+			w.completeWriteLocked(drained+progress, copyCompleted)
 			e.armLocked(progress, copyCompleted)
 			ev, _ := e.pendingEventLocked()
 			return []interp.Value{interp.I32(int32(ev.p2))}, nil
