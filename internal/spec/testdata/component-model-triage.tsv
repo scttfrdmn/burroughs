@@ -41,8 +41,7 @@ async/cross-abi-calls:515	assert_return	declined	#1675
 async/cross-abi-calls:519	assert_return	fail	#1637
 async/cross-task-future:103	assert_return	declined	#1675
 async/deadlock:73	assert_trap	fail	#1637
-async/dont-block-start:3	assert_trap component	fail	#1637
-async/dont-block-start:24	assert_trap component	fail	#1637
+async/dont-block-start:24	assert_trap component	declined	#1675
 async/drop-cross-task-borrow:305	assert_return	declined	#1251
 async/drop-cross-task-borrow:307	assert_return	declined	#1251
 async/drop-cross-task-borrow:309	assert_trap	declined	#1251
@@ -242,6 +241,7 @@ resources/handle-table:211	assert_trap	declined	#1251
 resources/handle-table:213	assert_trap	declined	#1666
 resources/handle-table:260	assert_return	declined	#1251
 resources/handle-table:261	assert_trap	declined	#1251
+resources/handle-table:265	component	declined	#1251
 resources/handle-table:322	assert_trap	declined	#1251
 resources/handle-table:324	assert_trap	declined	#1251
 resources/multiple-resources:170	assert_return	declined	#1251

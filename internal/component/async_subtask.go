@@ -166,6 +166,9 @@ type asyncHandles struct {
 	// canonMemories counts the walk's canonical memory options, shared and unshared, from which
 	// agentsRunFree is derived. Written by the walk alone.
 	canonMemories struct{ shared, unshared int }
+	// starting is set while the walk instantiates one of this instance's core modules, so a wait made then with no
+	// Thread is a start function's, which the sync tail judges (startWaitTrap). Written by the walk alone.
+	starting atomic.Bool
 	// fence orders this instance's guest execution against its cross-component callees' segments (ADR
 	// 0095's amendment, F1; fence.go). Guarded by mu.
 	fence fence

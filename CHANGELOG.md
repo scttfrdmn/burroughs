@@ -227,6 +227,20 @@ cut only on Scott's separate word.
     leave the map. The tree's own `stream-typed-traps` fixture gains four exports, one per order of a zero-length
     copy, and its `misaligned-read-zero`, a control at the old pin, now traps. The WASI 0.3 lane is unchanged at 53
     pass.
+- **A core start function that waits, or whose call is refused, no longer leaves its component instantiated as though
+  it had run** ([#1699](https://github.com/scttfrdmn/burroughs/issues/1699), A3 of the v0.22.0 plan, for
+  [#1637](https://github.com/scttfrdmn/burroughs/issues/1637)).
+  - **What went wrong.** A start function's `waitable-set.wait` had no task's Thread to judge, so it waited forever on
+    a set nothing could wake. A failure that a start function met and that was not a trap, such as a lowered import's
+    refusal, went to the core instance's deferred record, which the component walk never read, so the component
+    instantiated without its start having run.
+  - **The rules.** A start function's wait is judged by the sync tail as a sync-typed task's is: with no candidate in
+    its instance and nothing ready in its own set, it traps "cannot block a synchronous task before returning", as
+    wasmtime 49.0.3 does. A failure recorded rather than trapped fails the instantiation.
+  - **The board.** The component-model lane moves from 1090 to 1089 pass. `dont-block-start.wast:3` passes, and `:24`
+    is now declined by name under #1675, a sync lower of an async lift. `handle-table.wast:265` passed only because
+    its child's start function called #1251's refusing `resource.new`, and the refusal was dropped. It is now declined
+    under #1251, and `:293` is blocked behind it. The WASI 0.3 lane is unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
