@@ -145,6 +145,17 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"woken and the core instances closed, and waits for it " +
 				"(`TestCloseEndsAThreadParkedInsideAHandoff` exercises that path).",
 		},
+		{"internal/component/synccall.go", "(*compFunc).runLiftTaskAnsweredAtReturn"}: {
+			count: 1,
+			by: "ADR 0180's point 1 — an exclusive call of an async export (ADR 0178's mark, the suite's driver), one " +
+				"goroutine per call running the loop the calling goroutine ran before, `runLiftTaskToResolution`, so " +
+				"the call can be answered at the task's resolution. It adds NO boundary crossing: its guest code runs " +
+				"only inside the loop's entries, each under the instance's run slot (ADR 0101), and the call reads the " +
+				"result under `asyncHandles.mu`, where `resolveLocked` wrote it. #662's table twin is not newly " +
+				"reachable: it starts no agent, so no second image is held. It ends when the loop returns at the " +
+				"task's exit, when a trap ends it and locks the store, or when Close ends it as it ends an entry " +
+				"waiting for the run slot (ADR 0139); `TestAnExclusiveCallIsAnsweredAtItsTasksResolution` runs it.",
+		},
 		{"internal/component/hostproducer.go", "(*streamProducer).startReadLocked"}: {
 			count: 1,
 			by: "ADR 0122 — a host stream producer's Read (WASI 0.3 stdin's read-via-stream), one " +

@@ -98,6 +98,11 @@ type liftTask struct {
 	// and from then on every execution of the task's Threads holds a reader (fence.go).
 	fenceCaller *asyncHandles
 	fenced      atomic.Bool
+	// yieldArm is true from the entry whose callee or callback returned YIELD to the next entry's return: the task's
+	// implicit Thread is at the reference's YIELD arm, ready while no task holds `exclusive_thread`, so it is a sync
+	// task's candidate (ADR 0180's point 2). Written by `entryLeave` and read by `liftCandidate`, under
+	// asyncHandles.mu.
+	yieldArm bool
 
 	// onReturn is the caller's **on-return hook** (ADR 0136, E2-in-a): called once, by the `task.return` that
 	// resolves this task, with the result it lifted and the Thread record of the agent that called it, after the

@@ -57,6 +57,11 @@ type storeLock struct {
 	calls     atomic.Int64
 	exclusive atomic.Int64
 	resolving atomic.Int64
+
+	// ADR 0180's tick (synccall.go): syncTasks counts the sync-typed tasks in progress, and heldKick records a kick
+	// held meanwhile, delivered when the count returns to zero.
+	syncTasks atomic.Int64
+	heldKick  atomic.Bool
 }
 
 func newStoreLock() *storeLock { return &storeLock{done: make(chan struct{})} }

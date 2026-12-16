@@ -37,8 +37,21 @@ type exclusiveCallKey struct{}
 // WithExclusiveCall marks a call's context as exclusive: its caller makes no other call into the store until this
 // one returns, as wasmtime's `Func::call_async` holds its store. A store whose every call in flight is exclusive is
 // the only one the deadlock judgement may trap, because no call still to come can be the waker it lacks.
+//
+// **It also makes the call as `call_async` makes it in the two ways ADR 0180 takes** (synccall.go): an async
+// export's call is answered at its task's resolution, and while a sync-typed task is in progress no other
+// instance's ready Thread runs.
 func WithExclusiveCall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, exclusiveCallKey{}, true)
+}
+
+// isExclusiveCall reports whether ctx carries WithExclusiveCall's mark.
+func isExclusiveCall(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, ok := ctx.Value(exclusiveCallKey{}).(bool)
+	return ok && v
 }
 
 // beginCall counts an embedder call into the store, from its entry's lock check to its finish, and returns the
@@ -52,8 +65,7 @@ func (l *storeLock) beginCall(ctx context.Context) (callCtx context.Context, end
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	excl, ok := ctx.Value(exclusiveCallKey{}).(bool)
-	excl = ok && excl
+	excl := isExclusiveCall(ctx)
 	l.gen.Add(1)
 	l.calls.Add(1)
 	if excl {

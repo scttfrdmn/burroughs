@@ -276,6 +276,11 @@ func (h *asyncHandles) releaseRunFor(ch *runChain) {
 // **A spawned agent of a free instance holds no slot, and that leaves the argument intact** (#1336, ADR 0130):
 // the 🧵 forms that append or hand off are refused from any spawned agent (`refuseFromAgent`), so every
 // append is still made by a slot holder. `threadTable.assertSlotHeld` is the instrument, unchanged.
+//
+// **Under an exclusive call, a sync-typed task in progress holds the kick of every instance it is not blocked in**
+// (`holdKick`, ADR 0180's point 3): the reference's `Store.tick` runs at nesting depth 0 only, and the one runner of
+// ready Threads while a sync call executes is the blocked task's own sync tail. The held kicks are delivered when
+// the store's last sync-typed task ends.
 func (h *asyncHandles) kick() {
 	tt := h.threads
 	if tt == nil {
@@ -284,7 +289,7 @@ func (h *asyncHandles) kick() {
 	tt.mu.Lock()
 	s, n := tt.sched, len(tt.ready)
 	tt.mu.Unlock()
-	if s == nil || n == 0 {
+	if s == nil || n == 0 || h.holdKick() {
 		return
 	}
 	select {

@@ -154,6 +154,9 @@ func (f *compFunc) invokeWithPending(ctx context.Context, params []interp.Value,
 	caller *interp.CanonCaller,
 ) (liftResult, error) {
 	if f.async {
+		if isExclusiveCall(ctx) { // answered at the resolution, as `call_async` is (ADR 0180)
+			return f.runLiftTaskAnsweredAtReturn(f.newLiftTask(ctx), params, pend)
+		}
 		return f.runLiftTaskToResolution(f.newLiftTask(ctx), params, pend)
 	}
 	return f.invokeSync(ctx, params, pend, caller)
@@ -231,6 +234,13 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 	implicit.owner = implicit
 	tid := f.threads.add(implicit)
 	defer f.threads.remove(tid)
+	// A sync-typed task in progress holds the store's tick under an exclusive call (ADR 0180's point 3). The end is
+	// deferred between the Thread's removal and the slot's release, so it runs after the release: the release's kick
+	// is held while this task is still counted, and the count's end delivers it.
+	if l := f.h.lock; l != nil && !implicit.asyncTyped {
+		l.syncTaskBegin()
+		defer l.syncTaskEnd()
+	}
 	// **The run slot, which this path did not take until #975** (ADR 0101): one task of the instance
 	// executes at a time, as the reference's store runs one thread at a time. Without it two callers of a
 	// sync export executed guest code in parallel over one unshared memory. The wait may be abandoned on
@@ -802,13 +812,7 @@ func (f *compFunc) enterInvokeLowering(task *liftTask, target coreDef, args []in
 	// `exclusive_thread`.
 	var res []interp.Value
 	var err error
-	defer func() {
-		f.h.leaveTask(prev)
-		if !f.threads.yieldHandoff(f.h, task.threadIdx, ch, res) {
-			f.h.releaseRunFor(ch)
-		}
-		fenceEntryEnd(rec, res, err)
-	}()
+	defer func() { f.entryLeave(task, prev, ch, rec, res, err) }()
 
 	// Allocate and write, then call — all three inside the one acquisition above. `lowerPending` does not
 	// take the entry itself, precisely so it cannot be called from somewhere that does not hold it.
@@ -823,6 +827,28 @@ func (f *compFunc) enterInvokeLowering(task *liftTask, target coreDef, args []in
 	f.threads.entering(task.threadIdx)
 	res, err = target.inst.InvokeCMThread(target.name, task.threadIdx, args...)
 	return res, err
+}
+
+// entryLeave is an admitted entry's release, shared by both entry paths: the entry slot before the run slot, which
+// a YIELD with Threads ready hands to the scheduler instead (`yieldHandoff`, #1012), then the fence reader of an
+// entry that failed.
+//
+// **It records whether the task is at its YIELD arm** (`liftTask.yieldArm`, ADR 0180's point 2), before the entry
+// slot is released, so a sync branch judged under the run slot reads it as it is. An entry that returns anything
+// else leaves the arm, and asks the scheduler to judge a blocked sync task again (`judgeKick`).
+func (f *compFunc) entryLeave(task, prev *liftTask, ch *runChain, rec *cmThread, res []interp.Value, err error) {
+	yield := err == nil && len(res) == 1 && uint32(res[0].Bits)&0xf == uint32(callbackYield)
+	f.h.mu.Lock()
+	task.yieldArm = yield
+	f.h.mu.Unlock()
+	f.h.leaveTask(prev)
+	if !f.threads.yieldHandoff(f.h, task.threadIdx, ch, res) {
+		f.h.releaseRunFor(ch)
+	}
+	fenceEntryEnd(rec, res, err)
+	if !yield {
+		f.h.judgeKick()
+	}
 }
 
 // entryEnded is an admitted entry's unwind when Close's stop ended its wait for the run slot (ADR 0139, #1398): the
@@ -892,13 +918,7 @@ func (f *compFunc) enterAndInvoke(task *liftTask, target coreDef, args []interp.
 	// (`yieldHandoff`).
 	var res []interp.Value
 	var err error
-	defer func() {
-		f.h.leaveTask(prev)
-		if !f.threads.yieldHandoff(f.h, task.threadIdx, ch, res) {
-			f.h.releaseRunFor(ch)
-		}
-		fenceEntryEnd(rec, res, err)
-	}()
+	defer func() { f.entryLeave(task, prev, ch, rec, res, err) }()
 	// The task's implicit Thread index travels into every entry — the callee's and each callback
 	// re-entry's — so `thread.index` answers the same number across the loop, which is what makes it
 	// the TASK's Thread rather than one per stack.

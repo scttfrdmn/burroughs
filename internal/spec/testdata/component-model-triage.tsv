@@ -49,10 +49,6 @@ async/drop-waitable-set:84	assert_trap	declined	#1675
 async/dtor-context-is-zero:53	assert_return	declined	#1251
 async/dtor-context-is-zero:158	assert_return	declined	#1251
 async/during-sync-call-blocking-ops:6	component	declined	#1272
-async/during-sync-call-exclusive-resume:59	assert_return	fail	#1637
-async/during-sync-call-exclusive-resume:102	assert_return	fail	#1637
-async/during-sync-call-may-block-if-other-ready-threads:206	assert_return	fail	#1637
-async/during-sync-call-no-sibling-resume:156	assert_return	flaky	#1640
 async/during-sync-scheduling-candidates:19	component	declined	#1672
 async/during-sync-scheduling-candidates:78	component	declined	#1672
 async/during-sync-scheduling-candidates:144	component	declined	#1672

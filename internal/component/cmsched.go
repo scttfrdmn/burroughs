@@ -202,6 +202,15 @@ func (s *cmScheduler) acquireAndRun(replies []chan error) {
 				return
 			}
 			if s.drive(nil) {
+				// The sync branch, re-entered (ADR 0180's point 2): a tick from `judgeKick` after the last candidate
+				// left its YIELD arm finds a suspended sync task with nothing of its instance able to run. The slot
+				// goes with the trap, as in `serve`'s branch.
+				if t := s.suspendedSyncWithoutCandidate(); t != nil {
+					s.giveTo(t)
+					t.resume <- &interp.Trap{Reason: errSyncBranch}
+					answer(nil)
+					return
+				}
 				s.tt.syncTail(s.h) // a blocked sync task with no candidate traps here (#1005)
 				s.free()
 				// The chain ended with nothing runnable and the slot free (ADR 0178).
@@ -253,7 +262,8 @@ func (s *cmScheduler) serve(hb handoff) {
 	}
 	// Not when the chain ended on a closed fence: a Thread is still ready then, so the sync tail has a
 	// candidate (F1), and it will run when the fence opens.
-	if !s.fenceSkipped && !hb.detach && !hb.exited && hb.from.implicit && hb.from.task == nil && s.tt.claim(hb.from) {
+	if !s.fenceSkipped && !hb.detach && !hb.exited && hb.from.implicit && hb.from.task == nil && !s.liftCandidate() &&
+		s.tt.claim(hb.from) {
 		// **The sync branch (#970).** A SYNC lift's implicit Thread suspended, and the chain ended with
 		// nothing runnable while it is still parked. The reference's sync tail is
 		//
@@ -266,11 +276,14 @@ func (s *cmScheduler) serve(hb handoff) {
 		// exclusive: whichever moves the Thread to running first wins. The slot goes with the trap, and the
 		// Thread unwinds through its entry's release.
 		//
+		// **A callback task at its YIELD arm is a candidate** (`liftCandidate`, ADR 0180's point 2), as the
+		// reference's arm is ready while no task holds `exclusive_thread`. It is in no queue, so the chain ending
+		// idle does not show it, and this branch trapped a sync task its next callback was about to wake. With
+		// one, the sync task parks, and the entry that leaves the arm judges it again (`judgeKick`).
+		//
 		// NEUTER THIS to see `sync-trap.wasm` hang instead of trapping, as an async callee would.
 		s.giveTo(hb.from)
-		hb.from.resume <- &interp.Trap{Reason: "cannot block a synchronous task before returning: " +
-			"it suspended with no other Thread ready to run (the reference's sync branch, " +
-			"trap_if(not candidates))"}
+		hb.from.resume <- &interp.Trap{Reason: errSyncBranch}
 		return
 	}
 	s.tt.syncTail(s.h) // a blocked sync task with no candidate traps here (#1005)
