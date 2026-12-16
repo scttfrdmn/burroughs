@@ -4,6 +4,7 @@ package component
 
 import (
 	"errors"
+	"sync/atomic"
 
 	"github.com/scttfrdmn/burroughs/internal/interp"
 )
@@ -102,6 +103,12 @@ type handoff struct {
 // guest unwinds through the canon call, and a created Thread's goroutine exits without reporting back,
 // because nothing is waiting for it.
 var errThreadKilled = errors.New("component: the component-model Thread was ended while parked, by a trap in its task or by Close")
+
+// afterSegmentEnd is a test seam, nil outside tests. `park` and `suspending` call it once a suspension may have ended
+// its task's first segment, before the Thread is marked suspended, ready or waiting where it is not over a lent hold.
+// The witness for ADR 0183's order holds that window open, so a lender that runs on at the segment's end finds the
+// Thread unmarked every run where the order is reversed, not once in a hundred.
+var afterSegmentEnd atomic.Pointer[func()]
 
 // fenceSkipWindow is a test seam, nil outside tests. `drive` calls it between a fenced Thread's refused
 // reader and its requeue, which is #1106's window. The witness for #1106 holds that window open, so the
@@ -262,8 +269,8 @@ func (s *cmScheduler) serve(hb handoff) {
 	}
 	// Not when the chain ended on a closed fence: a Thread is still ready then, so the sync tail has a
 	// candidate (F1), and it will run when the fence opens.
-	if !s.fenceSkipped && !hb.detach && !hb.exited && hb.from.implicit && hb.from.task == nil && !s.liftCandidate() &&
-		s.tt.claim(hb.from) {
+	if !s.fenceSkipped && !hb.detach && !hb.exited && hb.from.implicit && hb.from.task == nil && hb.from.seg == nil &&
+		!s.liftCandidate() && s.tt.claim(hb.from) {
 		// **The sync branch (#970).** A SYNC lift's implicit Thread suspended, and the chain ended with
 		// nothing runnable while it is still parked. The reference's sync tail is
 		//
@@ -280,6 +287,16 @@ func (s *cmScheduler) serve(hb handoff) {
 		// reference's arm is ready while no task holds `exclusive_thread`. It is in no queue, so the chain ending
 		// idle does not show it, and this branch trapped a sync task its next callback was about to wake. With
 		// one, the sync task parks, and the entry that leaves the arm judges it again (`judgeKick`).
+		//
+		// **Not a sync lift an async lower started** (`seg`, ADR 0183's point 1). Its function is async-typed, and the
+		// reference's loop sits inside `if not ft.async_`, so `canon_lift` returns to that lower at the first `block()`
+		// and the lower's caller runs on: nothing waits on the callee. Under a SYNC lower the caller does wait
+		// (def:canon_lower:"thread.wait_until(subtask.resolved)"), and this branch's trap stands for that caller's
+		// judgement, so it stays there whatever the callee's type.
+		//
+		// NEUTER, run: drop the `seg` test, and TestAnAsyncLowersSyncCalleeThatSuspendsIsNotJudged's kick finds the store
+		// locked by "cannot block a synchronous task", 10 of 10. The lane does not see it: async/reentrance:658's callee
+		// suspends over a lent hold, which sends no handoff (giveBack).
 		//
 		// NEUTER THIS to see `sync-trap.wasm` hang instead of trapping, as an async callee would.
 		s.giveTo(hb.from)
@@ -437,6 +454,27 @@ func (s *cmScheduler) free() {
 // would wait forever on a caller that is neither at a safepoint nor counted blocked. `waitable-set.wait`
 // parks the same way.
 func (s *cmScheduler) giveBack(c *interp.CanonCaller, self, next *cmThread, state threadState) error {
+	// **A suspension that ends a first segment over its lender's hold gives up only its own levels** (ADR 0183's
+	// point 3), and sends no handoff: the reference's `block()` returns control to the lower waiting on the segment,
+	// with nothing else run, and the lender runs on under the rest. A suspension there that names a Thread to switch to
+	// is refused by name, since the reference runs that Thread before the lower returns, under the lender's hold.
+	if next != nil && s.h.hasLent(self) {
+		return &interp.Trap{Reason: errLentSwitch}
+	}
+	if next == nil && s.h.splitLent(self) {
+		// Marked before the segment ends, since the lender runs on at the end and may name this Thread at once: a
+		// `yield-then-resume` of it requires it suspended (def:canon_thread_yield_then_resume:"trap_if(not
+		// other_thread.suspended())"). A yield's append is under the lender's slot.
+		s.tt.parkLent(self, state)
+		return c.Blocking(func() error {
+			select {
+			case err := <-self.resume:
+				return err
+			case <-self.kill:
+				return errThreadKilled
+			}
+		})
+	}
 	s.tt.park(self, state)
 	// **The handoff carries the run slot** (ADR 0101's Option A, point 2): `self` saves the chain, depth
 	// and task it holds, and the scheduler holds the slot from the receive until it gives it on. That
@@ -471,6 +509,9 @@ func (tt *threadTable) park(self *cmThread, state threadState) {
 	// which returns control to a cross-component caller's lower. And a fenced task's Thread stops executing
 	// here, so its reader on the caller's fence is dropped (F1); whoever resumes it takes one again.
 	liftTaskOf(self).endFirstSegment()
+	if hook := afterSegmentEnd.Load(); hook != nil {
+		(*hook)()
+	}
 	fenceRelease(self)
 	tt.mu.Lock()
 	defer tt.mu.Unlock()
@@ -485,6 +526,30 @@ func (tt *threadTable) park(self *cmThread, state threadState) {
 		tt.mu.Lock()
 		tt.ready = append(tt.ready, self)
 	}
+}
+
+// parkLent is park for a suspension that ends a first segment over its lender's hold (ADR 0183's point 3): the
+// Thread is marked first, and the segment ends after, so the lender, which runs on at the end, finds it suspended or
+// ready. Such a segment holds no reader, so there is none to drop.
+//
+// NEUTER, run: park as any Thread does, and TestALentSuspensionIsMarkedBeforeItsSegmentEnds's sync-lift and
+// callback-lift rows trap "thread.yield-then-resume: Thread 2 is not suspended", 3 of 3. Without the seam's window it
+// showed in none of 100 runs under -race.
+func (tt *threadTable) parkLent(self *cmThread, state threadState) {
+	tt.mu.Lock()
+	if self.resume == nil {
+		self.resume = make(chan error, 1)
+		self.kill = make(chan struct{})
+	}
+	self.state = state
+	if state == threadReady {
+		tt.mu.Unlock()
+		tt.assertSlotHeld("parkLent") // the lender's hold
+		tt.mu.Lock()
+		tt.ready = append(tt.ready, self)
+	}
+	tt.mu.Unlock()
+	liftTaskOf(self).endFirstSegment()
 }
 
 // fenceAdmit takes the reader a fenced task's Thread needs before it runs, if it needs one (F1). False when

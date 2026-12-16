@@ -183,6 +183,15 @@ type cmThread struct {
 		depth int
 		lift  *liftTask
 	}
+	// seg is the first-segment record of a sync lift's implicit Thread that an async cross-component lower started
+	// (ADR 0183's point 2): the lower waits on its `firstSeg`, and the Thread's later segments are readers of the
+	// caller's fence. Set once at creation, before the record is shared, and nil for every other Thread, whose task
+	// carries its own (`liftTaskOf`).
+	seg *liftTask
+	// lent is the hold beneath this Thread's first segment, when that segment re-entered its lender's hold of the run
+	// slot on the lender's chain (F0's corollary, ADR 0183's point 3). Guarded by asyncHandles.mu, set by the first
+	// entry's take, and cleared when the segment ends: at the entry's release, or at the suspension that ends it.
+	lent *lentHold
 	// waitAbort is closed to end a WAITING Thread (threadWaiting), with abortErr set first, both guarded by
 	// threadTable.mu: errThreadKilled from the wake, or its own task's trap when it is the owner (point 7).
 	waitAbort chan struct{}
@@ -194,6 +203,10 @@ type cmThread struct {
 	// `waitable-set.wait` and by a sync `subtask.cancel` of a guest callee that is still unresolved after
 	// its #726 hand-back (see syncTail).
 	waitJudged bool
+	// retaking says the Thread's wait has ended and it is taking the run slot back by contention (`suspending`),
+	// guarded by threadTable.mu. It is then the reference's waiting Thread whose `ready_func` is true, which the sync
+	// tail counts as a candidate, though its state already reads running (ADR 0183's point 3).
+	retaking bool
 	// fault and faulted are an OWNER's: the first trap routed to it, and a channel closed when it is set,
 	// made lazily by `faultChan`, both guarded by threadTable.mu (point 7).
 	fault   error
@@ -220,6 +233,13 @@ type cmThread struct {
 	kill   chan struct{} // closed by the wake to end it while parked
 	done   chan struct{} // a created Thread's: closed when its goroutine has exited, AFTER err is written
 	err    error         // the entry's error, if any; read only after done closes
+}
+
+// lentHold is the lender's part of a run slot a first segment re-entered (ADR 0183's point 3): the depth the lender's
+// chain held before the entry, and the task current under it.
+type lentHold struct {
+	depth int
+	lift  *liftTask
 }
 
 func newThreadTable() *threadTable {
@@ -561,6 +581,15 @@ func (tt *threadTable) judge(h *asyncHandles, own func() bool) (syncWaiters []*c
 	agentRunning := false
 	for _, t := range tt.array {
 		if t != nil && t.agent && t.state == threadRunning {
+			agentRunning = true
+		}
+		// **A Thread taking the slot back after its wait is a candidate** (ADR 0183's point 3): its wait is over, so it
+		// is ready, and it runs once the slot is free. Its state reads running from the wait's end.
+		//
+		// NEUTER, run: drop this term, and TestAFirstSegmentThatSuspendsOverItsCallersHoldLeavesItThere's wait row traps
+		// "cannot block a synchronous task" in 96 of 100 runs under -race: its caller writes the future the callee
+		// waits on, and then waits itself while the callee is still taking the slot back.
+		if t != nil && t.retaking {
 			agentRunning = true
 		}
 		if t == nil || t.state != threadWaiting {

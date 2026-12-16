@@ -298,6 +298,56 @@ func (h *asyncHandles) kick() {
 	}
 }
 
+// noteLent records the lender's part of a hold that a first segment's take has just re-entered (ADR 0183's point
+// 3). The segment runs on its caller's chain (F0's corollary). Where that chain already held this slot, the levels
+// below the entry are the lender's, and the lender runs on under them once the segment ends and its lower returns.
+// `lift` is the task current before the entry. A no-op for a Thread no lower waits on, or a take that re-entered
+// nothing.
+func (h *asyncHandles) noteLent(rec *cmThread, ch *runChain, lift *liftTask) {
+	if t := liftTaskOf(rec); t == nil || t.firstSegEnded() {
+		return
+	}
+	h.mu.Lock()
+	if h.runChain == ch && h.runDepth > 1 {
+		rec.lent = &lentHold{depth: h.runDepth - 1, lift: lift}
+	}
+	h.mu.Unlock()
+}
+
+// hasLent reports whether rec's first segment still holds levels of its lender's hold.
+func (h *asyncHandles) hasLent(rec *cmThread) bool {
+	if rec == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return rec.lent != nil
+}
+
+// splitLent gives up only the suspending Thread's own levels of a hold its first segment re-entered (ADR 0183's
+// point 3), and reports whether it split one. The Thread saves its levels on the same chain, and the lender keeps the
+// depth and task it held before the entry, so it runs on under them once the segment's end has released its lower.
+// It is called before the segment ends, so nothing of the lender's runs before the split.
+//
+// In the reference the segment is the lower's `thread.resume()`, and its `block()` returns control to that lower
+// with nothing else run: the lender's code goes on, and the suspended Thread is resumed later by whoever names it.
+// Handing the whole slot to the scheduler, as a suspension does, left the lender executing with no hold.
+func (h *asyncHandles) splitLent(rec *cmThread) bool {
+	if rec == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := rec.lent
+	rec.lent = nil
+	if l == nil || rec.chain == nil || h.runChain != rec.chain || h.runDepth <= l.depth {
+		return false
+	}
+	rec.saved.chain, rec.saved.depth, rec.saved.lift = h.runChain, h.runDepth-l.depth, h.lift
+	h.runDepth, h.lift = l.depth, l.lift
+	return true
+}
+
 // suspending wraps the body of a `c.Blocking` excursion at a point where the reference SUSPENDS the calling
 // thread: `waitable-set.wait` and a sync `subtask.cancel`, both `wait_until`, which is a `block()`. The run
 // slot is given up for `fn`'s duration and taken back before the excursion ends. Used as
@@ -326,7 +376,9 @@ func (h *asyncHandles) kick() {
 //
 // **The whole slot is given up, whatever the re-entry depth**, and the depth is restored on the re-take.
 // A nested entry suspending means the chain suspends: the outer entries of the same chain are blocked in
-// host code (the synchronous cross-component arm), not executing.
+// host code (the synchronous cross-component arm), not executing. **Except where a first segment re-entered its
+// lender's hold** (ADR 0183's point 3): an async lower waits on that segment, and returns when it ends, so the
+// lender runs on. There the wait gives up only its own levels (`splitLent`), and hands nothing to the scheduler.
 //
 // **The re-take is by contention**, as the reference's waiting Thread is picked by a later `tick`. It is
 // inside the excursion, so the agent is counted blocked (at a safepoint, SP-2) while it waits.
@@ -351,16 +403,31 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		return func() error { return tt.agentWait(h, a, ready, judged, fn) }
 	}
 	return func() error {
-		// The wait is a `block()` in the reference, so it ends this task's first segment (F0).
-		liftTaskOf(rec).endFirstSegment()
+		// **A wait that ends a first segment over its lender's hold gives up only its own levels** (ADR 0183's point
+		// 3), before the segment ends: the lender runs on under the rest once its lower returns, and nothing is handed
+		// to the scheduler, as the reference's `block()` returns control to that lower with nothing else run.
+		lent := h.splitLent(rec)
+		// The wait is a `block()` in the reference, so it ends this task's first segment (F0). Over a lent hold, only
+		// once the Thread is marked waiting, below: the lender runs on at the end, and its own wait's sync tail must
+		// find this one's `ready_func`.
+		//
+		// NEUTER, run: end it here for a lent hold too, and TestALentSuspensionIsMarkedBeforeItsSegmentEnds's wait row
+		// traps "cannot block a synchronous task", 3 of 3. Without the seam's window it showed in none of 100 runs under
+		// -race.
+		if !lent {
+			liftTaskOf(rec).endFirstSegment()
+		}
+		if hook := afterSegmentEnd.Load(); hook != nil {
+			(*hook)()
+		}
 		h.mu.Lock()
-		held := rec != nil && rec.chain != nil && h.runChain == rec.chain
+		held := !lent && rec != nil && rec.chain != nil && h.runChain == rec.chain
 		if held {
 			rec.saved.chain, rec.saved.depth, rec.saved.lift = h.runChain, h.runDepth, h.lift
 			h.runChain, h.runDepth = nil, 0
 		}
 		h.mu.Unlock()
-		if !held {
+		if !held && !lent {
 			// A judged wait outside any task while the walk runs a core start function is the start function's, and
 			// the sync tail's too (startWaitTrap).
 			//
@@ -386,10 +453,14 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		rec.waitJudged = judged
 		abort, s := rec.waitAbort, tt.sched
 		tt.mu.Unlock()
+		if lent {
+			liftTaskOf(rec).endFirstSegment()
+		}
 		// **The sync tail with no scheduler (#1005):** no Thread exists, so nothing can be a candidate except
 		// the waiter's own event or another task of the instance; `syncTail` decides, and a trapped waiter
-		// never gave the slot up, so it is restored as it was.
-		if s == nil {
+		// never gave the slot up, so it is restored as it was. Not over a lent hold: its waiter is an async-typed
+		// task's, which no sync tail judges, and the slot is the lender's.
+		if s == nil && !lent {
 			for _, w := range tt.syncTail(h) {
 				if w != rec {
 					continue
@@ -408,7 +479,10 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		// A fenced task's Thread stops executing here, so its reader on the caller's fence is dropped and
 		// taken back before the slot is (F1: the fence first, then the slot).
 		fenceKey := fenceRelease(rec)
-		if s != nil {
+		switch {
+		case lent:
+			// The slot stays with the lender, whose release frees it and kicks the scheduler.
+		case s != nil:
 			h.mu.Lock()
 			h.schedHolds = true
 			h.mu.Unlock()
@@ -416,7 +490,7 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 			case s.back <- handoff{from: rec, detach: true}:
 			case <-s.stop:
 			}
-		} else {
+		default:
 			<-h.runSlot
 			h.fenceWriterLeave()
 			// The waiter is marked and the slot free, so the store may now be at rest (ADR 0178). With a scheduler,
@@ -431,9 +505,15 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		aborted := rec.state != threadWaiting
 		if !aborted {
 			rec.state = threadRunning
+			rec.retaking = true // a candidate until it holds the slot again (judge)
 		}
 		abortErr := rec.abortErr
 		tt.mu.Unlock()
+		retaken := func() {
+			tt.mu.Lock()
+			rec.retaking = false
+			tt.mu.Unlock()
+		}
 		if aborted {
 			// **Ended while waiting: the slot is NOT taken back.** The Thread unwinds holding nothing, and
 			// its entry's `releaseRunFor` finds another holder and releases nothing.
@@ -445,10 +525,13 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		//
 		// NEUTER, run: re-take the slot as before, and switch-to-ready-callback:359 and :367 hang to the lane's bound.
 		if err != nil && h.lock.locked() != nil {
+			retaken()
 			return err
 		}
 		// Taken back by contention, as the reference's waiting Thread is picked by a later `tick`: the reader
-		// first, then the writer's fence, then the slot.
+		// first, then the writer's fence, then the slot. A wait that ended a first segment over its lender's hold held
+		// no reader, so it takes none here, though what follows is a later segment: a reader keyed by the lender's
+		// chain was built, and no row or witness read it (ADR 0183, #1725).
 		if fenceKey != nil {
 			fenceAcquire(h, rec, fenceKey)
 		}
@@ -461,6 +544,7 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		h.runChain, h.runDepth, h.lift = rec.saved.chain, rec.saved.depth, rec.saved.lift
 		rec.saved.chain, rec.saved.depth, rec.saved.lift = nil, 0, nil
 		h.mu.Unlock()
+		retaken()
 		return err
 	}
 }

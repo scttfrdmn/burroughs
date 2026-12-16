@@ -1,0 +1,15 @@
+# Committed readings for lent-hold.wasm (#1702, A6d, ADR 0183): an async lower re-enters its caller's caller's
+# instance on that caller's chain, and the callee's first segment ends at a suspension or a wait while the caller's
+# hold of the instance's run slot is beneath it. The lower answers STARTED, the caller executes again while the callee
+# is suspended, and the callee's result is RETURNED by the time the caller's check polls it.
+# Built:       wasm-tools parse lent-hold.wat -o lent-hold.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke '<export>()' lent-hold.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per line, each identical. Taken 2026-12-16.
+#
+# Each line is `<export>: <wasmtime's reading>`. The pin agrees on every row: at fcdecfa3 canon_lift's first
+# thread.resume() returns at the callee's first block(), only a sync-typed function's lift drives it on from there
+# (`if not ft.async_`), and the async lower answers STARTED for an unresolved subtask.
+sync-lift: 42
+callback-lift: 43
+wait: 50

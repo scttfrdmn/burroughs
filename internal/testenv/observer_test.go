@@ -122,6 +122,18 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				"code runs only on this goroutine, serialized by the child's own `entrySem`. The " +
 				"goroutine ends when the child's task resolves, traps, or its park's bound expires.",
 		},
+		{"internal/component/cross_component.go", "syncLiftAsAsyncImpl"}: {
+			count: 1,
+			by: "ADR 0183's point 2 — an async cross-component call of an async-typed sync lift, one goroutine per " +
+				"call running the callee's lift that the calling goroutine ran before, so the lower can return at the " +
+				"callee's first suspension. It adds NO boundary crossing: the callee's guest code runs only under its " +
+				"instance's run slot (ADR 0101), and the caller's subtask is resolved through the same `onResolve` " +
+				"under `asyncHandles.mu`. #662's table twin is not newly reachable: it starts no agent, since the " +
+				"call runs as the core instance's host thread, as every Invoke does, so no second image is held. It " +
+				"ends when the callee's call returns, resolved or trapped, or when Close kills the callee's parked " +
+				"Thread or ends its wait for the run slot (ADR 0139); `TestCloseEndsASuspendedSyncCalleesGoroutine` " +
+				"runs the Close path.",
+		},
 		{"internal/component/cmthreads.go", "threadNewIndirect"}: {
 			count: 1,
 			by: "ADR 0100 — a component-model Thread is \"a new pairing of the shared core `thread` " +
