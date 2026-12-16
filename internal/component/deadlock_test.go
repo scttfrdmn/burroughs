@@ -148,3 +148,70 @@ func TestADeadlockWhoseLastRestIsACallbackParkTraps(t *testing.T) {
 		t.Errorf("got %v, want the %q trap", err, errDeadlock)
 	}
 }
+
+// takenParkWAT is reentrance.wast:346's last step at its smallest: $D's callback task f calls $C's c, which YIELDs
+// first, so the lower answers STARTED, and f WAITs on the subtask. c's callback then returns, which wakes f's park,
+// and its teardown's resolveEnd asks the judgement while f's park is delivering.
+const takenParkWAT = `(component
+  (component $C
+    (canon task.return (core func $task.return))
+    (core module $CM
+      (import "" "task.return" (func $task.return))
+      (func (export "c") (result i32) (i32.const 1 (; YIELD ;)))
+      (func (export "cb") (param i32 i32 i32) (result i32)
+        (call $task.return)
+        (i32.const 0 (; EXIT ;))))
+    (core instance $cm (instantiate $CM (with "" (instance (export "task.return" (func $task.return))))))
+    (func (export "c") async (canon lift (core func $cm "c") async (callback (core func $cm "cb")))))
+  (component $D
+    (import "c" (func $c async))
+    (canon lower (func $c) async (core func $c'))
+    (canon task.return (core func $task.return))
+    (canon waitable-set.new (core func $wsnew))
+    (canon waitable.join (core func $wsjoin))
+    (canon subtask.drop (core func $sdrop))
+    (core module $DM
+      (import "" "c" (func $c (result i32)))
+      (import "" "task.return" (func $task.return))
+      (import "" "wsnew" (func $wsnew (result i32)))
+      (import "" "wsjoin" (func $wsjoin (param i32 i32)))
+      (import "" "sdrop" (func $sdrop (param i32)))
+      (func (export "f") (result i32) (local $r i32) (local $ws i32)
+        (local.set $r (call $c))
+        (if (i32.ne (i32.and (local.get $r) (i32.const 0xf)) (i32.const 1 (; STARTED ;))) (then unreachable))
+        (local.set $ws (call $wsnew))
+        (call $wsjoin (i32.shr_u (local.get $r) (i32.const 4)) (local.get $ws))
+        (i32.or (i32.const 2 (; WAIT ;)) (i32.shl (local.get $ws) (i32.const 4))))
+      (func (export "cb") (param $code i32) (param $i i32) (param $p i32) (result i32)
+        (if (i32.ne (local.get $code) (i32.const 1 (; SUBTASK ;))) (then unreachable))
+        (if (i32.ne (local.get $p) (i32.const 2 (; RETURNED ;))) (then unreachable))
+        (call $sdrop (local.get $i))
+        (call $task.return)
+        (i32.const 0 (; EXIT ;))))
+    (core instance $dm (instantiate $DM (with "" (instance
+      (export "c" (func $c')) (export "task.return" (func $task.return))
+      (export "wsnew" (func $wsnew)) (export "wsjoin" (func $wsjoin)) (export "sdrop" (func $sdrop))))))
+    (func (export "f") async (canon lift (core func $dm "f") async (callback (core func $dm "cb")))))
+  (instance $c (instantiate $C))
+  (instance $d (instantiate $D (with "c" (func $c "c"))))
+  (func (export "f") (alias export $d "f")))`
+
+// TestATakenParkIsNotAtRest is #1702's A6c repair of ADR 0178's park mark: a callback park that has taken its event
+// is about to run, so a judgement asked before its deferred cleanup must not read it as at rest. The seam
+// afterParkTake holds that window open, and beforeResolveEnd delays c's ask into it: unheld, the ask comes first,
+// while the event is still pending. The call returns.
+func TestATakenParkIsNotAtRest(t *testing.T) {
+	window := func() { time.Sleep(300 * time.Millisecond) }
+	ask := func() { time.Sleep(100 * time.Millisecond) }
+	afterParkTake.Store(&window)
+	beforeResolveEnd.Store(&ask)
+	t.Cleanup(func() {
+		afterParkTake.Store(nil)
+		beforeResolveEnd.Store(nil)
+	})
+	for i := range 5 {
+		if err := callExclusiveWithin(t, "taken park", takenParkWAT); err != nil {
+			t.Errorf("run %d: got %v, want the call to return", i, err)
+		}
+	}
+}

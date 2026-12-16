@@ -1,0 +1,16 @@
+# Committed readings for start-deferred.wasm (#1702, A6c, ADR 0182): a call whose callee's instance entry is held
+# waits to enter before it starts, so its async lower answers STARTING, its start is a later STARTED event, and a
+# cancel during the wait resolves it CANCELLED_BEFORE_STARTED.
+# Built:       wasm-tools parse start-deferred.wat -o start-deferred.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y -S p3=y --invoke '<export>()' start-deferred.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per line, each identical. Taken 2026-12-16.
+#
+# Each line is `<export>: <wasmtime's reading>`. The pin agrees on every row: at fcdecfa3 a callee waits in
+# enter_implicit_thread before task.start() calls the lower's on_start, on_start after the lower returned sets the
+# subtask's pending event, and request_cancellation's INITIAL arm resumes a waiting callee, which cancels before it
+# starts.
+starting: 800
+progress: 1040
+cancel-starting: 560
+sync-cancel-starting: 560

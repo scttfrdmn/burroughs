@@ -57,6 +57,17 @@ func TestAnAsyncCancelResumesAnArmedCallee(t *testing.T) {
 	runKindRows(t, "cancel-resume", 7, nil)
 }
 
+// TestACalleeThatWaitsToEnterStartsWhenItEnters is ADR 0182's witness (#1702's reentrance:346, at a fixture): a
+// cross-component call into an async-typed callback lift whose instance's entry a sibling task holds waits to enter
+// before it starts, so the async lower answers STARTING (starting). Its start once it enters is a STARTED event
+// (progress), and a cancel while it waits ends the wait: the callee never runs, and either form of subtask.cancel
+// answers CANCELLED_BEFORE_STARTED inline (cancel-starting, sync-cancel-starting). Every row of start-deferred.reading
+// is wasmtime 49.0.3's (10 of 10), and the pin's enter_implicit_thread, on_start and request_cancellation at fcdecfa3
+// read the same. Both gate states.
+func TestACalleeThatWaitsToEnterStartsWhenItEnters(t *testing.T) {
+	runKindRows(t, "start-deferred", 4, nil)
+}
+
 // wrongKindNeedles names, for each row of wrong-kind-traps.reading, the phrase Burroughs' trap carries: the built-in
 // and the kind it takes, so each row is held to its own site rather than to any trap.
 var wrongKindNeedles = map[string]string{

@@ -199,6 +199,21 @@ type liftTask struct {
 	// Guarded by asyncHandles.mu.
 	handBackChain *runChain
 
+	// start is a cross-component callee's move to STARTED, its caller's lower's `onStart`, which `enterTask` makes once,
+	// when the first entry is admitted (ADR 0182): the model's `task.start()` after `enter_implicit_thread`. lateStart
+	// marks that start late when the entry must wait first, before the wait ends the first segment. Both nil for any
+	// other task. Set before the task's goroutine starts, and read and cleared only on it.
+	start     func()
+	lateStart func()
+	// publishStart publishes a late start's STARTED event when the Thread passed is the one whose segment made the start
+	// and it is releasing its fence reader (`fenceRelease`, ADR 0182). It takes the caller's lock itself, and does
+	// nothing for any other Thread, for a start that was not late, or a second time. nil for any other task. Set
+	// before the task's goroutine starts, and only read after.
+	publishStart func(*cmThread)
+	// cancelledBeforeEntry says a cancel ended this task's wait to enter, so it never entered (ADR 0182). Read on the
+	// task's goroutine after enterTask refused the entry.
+	cancelledBeforeEntry bool
+
 	// resolveOwed says this task is a cross-component callee whose parent's subtask is resolved after its
 	// teardown (`liftAsAsyncImpl`'s goroutine), so the teardown raises the store's count of resolves in transit
 	// before it unregisters the task (ADR 0178's G4). Set once, before the task runs.
@@ -359,7 +374,11 @@ func fenceRelease(th *cmThread) *runChain {
 	}
 	ch := th.fenceKey
 	th.fenceKey = nil
-	liftTaskOf(th).fenceCaller.fenceReaderLeave(ch)
+	t := liftTaskOf(th)
+	if p := t.publishStart; p != nil {
+		p(th) // the segment's end, before the caller may resume past it (ADR 0182)
+	}
+	t.fenceCaller.fenceReaderLeave(ch)
 	return ch
 }
 
@@ -592,9 +611,16 @@ func (h *asyncHandles) markArm(task *liftTask) {
 // `h` is the task's instance, whose entry a task other than this one may hold: then the callee is not ready, and the
 // transfer does not resume it (`resumes`). A transfer that resumes lends the callee's next entry `chain`, the
 // canceller's (`handBackChain`).
+//
+// **A task waiting to enter, which has never entered, is resumed too** (ADR 0182): the pin's INITIAL arm resumes it
+// whatever holds the entry (def:Task.request_cancellation:"if self.state == Task.State.INITIAL:"), and `enterTask`'s
+// wait ends on the request, so the task ends without entering and an async canceller answers its resolution inline.
+//
+// NEUTER, run: drop the second case, and TestACalleeThatWaitsToEnterStartsWhenItEnters' cancel-starting row reads 752,
+// the async cancel answering BLOCKED.
 func (t *liftTask) armTransferLocked(h *asyncHandles, chain *runChain) *cancelTransfer {
 	if t.transfer == nil && t.state == liftPendingCancel {
-		resumes := t.atArm && h.lift == nil && !cancelNeverResumes
+		resumes := ((t.atArm && h.lift == nil) || (t.entering && !t.everEntered)) && !cancelNeverResumes
 		t.transfer = &cancelTransfer{done: make(chan struct{}), ack: make(chan struct{}), resumes: resumes}
 		if resumes {
 			t.handBackChain = chain
@@ -1253,6 +1279,12 @@ var liftParkBoundReached func(rearmed bool)
 // resolved the thing it waited for"*, and only the second is this.
 var ErrLiftParkExpired = errors.New("component: async-lift park expired with no event")
 
+// afterParkTake is a test seam, nil outside tests. awaitEvent calls it after a park has taken its event and released
+// the instance's lock, before it returns, so a witness can hold open the window in which the park's deferred cleanup
+// has not yet run. TestATakenParkIsNotAtRest sets it. Atomic, because a goroutine left from an earlier test may read
+// it.
+var afterParkTake atomic.Pointer[func()]
+
 // awaitEvent parks until a member of waitable set `si` has a pending event, then delivers it (#871).
 //
 // # This is the stackless park, and it is not waitableSetWait
@@ -1371,7 +1403,16 @@ func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration
 			fenceAcquire(h, owner, &runChain{})
 			continue
 		}
+		// **A delivery takes the park's mark off with it**, under the same lock (ADR 0178's mark, #1702's A6c). The
+		// deferred clear runs after the unlock, and a scan between the two read a task about to run as parked with
+		// nothing pending, so at rest: reentrance:346 trapped "deadlock detected" once in about a hundred runs under
+		// -race, its callee's resolveEnd asking in that window.
+		//
+		// NEUTER, run: leave the mark to the deferred clear, and TestATakenParkIsNotAtRest traps "deadlock detected"
+		// in 5 of 5 runs, the seam afterParkTake holding the window open and beforeResolveEnd delaying the ask into it.
+		// The cancel arm's clear is the same repair, and no witness reaches it.
 		if task.deliverPendingCancelLocked() {
+			task.parked = nil
 			if watched {
 				watched = false
 				task.watch.parking(false)
@@ -1380,11 +1421,15 @@ func (h *asyncHandles) awaitEvent(task *liftTask, si uint32, bound time.Duration
 			return event{code: eventTaskCancelled}, nil
 		}
 		if e, ready := set.pendingEventLocked(); ready {
+			task.parked = nil
 			if watched {
 				watched = false
 				task.watch.parking(false)
 			}
 			h.mu.Unlock()
+			if hook := afterParkTake.Load(); hook != nil {
+				(*hook)()
+			}
 			return e, nil
 		}
 		// Nothing to deliver, so the task waits: the arm's `wait_until`, which ends a segment (F0 for the

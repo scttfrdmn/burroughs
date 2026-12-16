@@ -802,15 +802,17 @@ var beforeResolveEnd atomic.Pointer[func()]
 // `onStart`'s params before the callee's task is made.
 func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args asyncCrossArgs) asyncLowerImpl {
 	return func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
-		// `onStart` lifts the caller's flat params and moves the subtask STARTING→STARTED. It must run
-		// **before** the goroutine, synchronously, because the model's `on_start` reads the caller's flat
-		// args (`CoreValueIter(flat_args)`, def:canon_lower:"CoreValueIter(flat_args)" and def:canon_lower.on_start) and those belong to the calling frame — reading
-		// them from another goroutine would be a race against the caller's own continuation, and the
-		// retptr is in the same argument list.
+		// **The caller's words are read here, in the lower, and the subtask starts when the callee is admitted**
+		// (ADR 0182). The model's `on_start` reads the caller's flat args (def:canon_lower:"CoreValueIter(flat_args)" and
+		// def:canon_lower.on_start), and those belong to the calling frame: reading them from another goroutine would be
+		// a race against the caller's own continuation, and a bad pointer among them would fail the callee rather than
+		// trap the caller. So they are crossed here, from the words the lower set (`subtask.words`), and `onStart`, the
+		// move to STARTED, is the task's to make (`liftTask.start`). The model reads them at that start instead, which
+		// differs only for a caller that writes its argument memory after a STARTING answer.
 		//
-		// The words are then crossed as the model crosses them (#1644): see the async arms in bindCrossComponent.
-		// A list that spills past the callee's limit is lifted here too, and stored on its entry (#1701).
-		params, pend, nerr := args.forCallee(c, onStart())
+		// The words are crossed as the model crosses them (#1644): see the async arms in bindCrossComponent. A list that
+		// spills past the callee's limit is lifted here too, and stored on its entry (#1701).
+		params, pend, nerr := args.forCallee(c, st.words)
 		if nerr != nil {
 			return nil, nerr
 		}
@@ -866,6 +868,28 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 		// F1: the task's segments past its first are readers of the caller instance's fence (fence.go).
 		task.fenceCaller = caller
 		implicit := callee.threads.get(task.threadIdx)
+		// The start is the task's (ADR 0182): `enterTask` makes it at the first entry's admission, and marks it late
+		// first when that entry must wait, so this lower answers STARTING.
+		//
+		// NEUTER, run: call onStart here, as before, and every row of TestACalleeThatWaitsToEnterStartsWhenItEnters
+		// fails in both gate states: starting reads 801 (the lower answering STARTED), progress does not return within
+		// its bound, and both cancel rows read 577 (the lower answering STARTED, and the cancel
+		// CANCELLED_BEFORE_RETURNED). The lane's reentrance:346 traps `unreachable`.
+		task.start = func() { onStart() }
+		task.lateStart = func() {
+			caller.mu.Lock()
+			st.lateStart = true
+			caller.mu.Unlock()
+		}
+		// A late start's event is published at the end of the segment that made it, the implicit Thread's (ADR 0182).
+		task.publishStart = func(th *cmThread) {
+			if th != implicit {
+				return
+			}
+			caller.mu.Lock()
+			st.publishStartLocked()
+			caller.mu.Unlock()
+		}
 
 		// **The parent is resolved at the child's `task.return`, not at its exit** (ADR 0136, E2-in-a). The pin's
 		// `Task.return_` calls the lower's `on_resolve` there (def:Task.return_:"self.on_resolve(result)"), and the
@@ -1019,9 +1043,10 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 			//
 			//   1. the task is created and registered **above, synchronously**, so a prompt parent cannot
 			//      find nothing to cancel (`newLiftTask`);
-			//   2. a cancel landing while the task is still `liftInitial` is **recorded** and delivered
-			//      when it starts (ADR 0094 amendment 2), because this adapter's own early `onStart`
-			//      makes status 3 unreachable here — so honouring it claims nothing unmeasured.
+			//   2. a cancel landing while the task is still `liftInitial` is **recorded** (ADR 0094 amendment 2). Since
+			//      ADR 0182 a task waiting to enter is ended by it, before it starts, so its subtask resolves
+			//      CANCELLED_BEFORE_STARTED (status 3), which this adapter's early `onStart` had made unreachable here.
+			//      One that has not reached the wait is delivered the cancel when it starts, as before.
 			//
 			// What remains unreported is a request against a task already **past** running, which
 			// `ErrCancelNotRunning` names and which genuinely is the lost race: the subtask has resolved

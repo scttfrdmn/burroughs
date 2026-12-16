@@ -114,18 +114,21 @@ func TestEveryEngineTimerDeliversOutsideLinearMemory(t *testing.T) {
 				"the component's lock, then tears the instance down. It runs in no agent and writes no guest memory.",
 		},
 		{"internal/component/async_lift.go", "(*asyncHandles).awaitEvent", "NewTimer"}: {
-			count: 1, values: []string{"exempt", "f", "r"},
+			count: 1, values: []string{"exempt", "f", "p", "r"},
 			why: "the stackless park's bound (ADR 0121). Its expiry re-arms while a host wait is a waker, or ends the " +
 				"WAIT with an error; the event the park takes is returned to the lift loop, which writes nothing here. " +
 				"exempt is fenceReaderEnter's hand-back test, fenceAcquire's inHandBack, which reads the task's state " +
 				"under the instance's lock. f is liftParkBoundReached, a test seam that is nil in every non-test run. " +
+				"p is fenceRelease's liftTask.publishStart (ADR 0182), which publishes a late start's STARTED event: " +
+				"a subtask's flags and its set's wake, under the caller instance's lock, and no guest memory. " +
 				"r is a waiting Thread's recorded readiness (waitReady), which the deadlock judgement reads (ADR 0178): " +
 				"a predicate over the instance's handles, which writes no guest memory.",
 		},
 		{"internal/component/async_lift.go", "(*asyncHandles).handBack", "After"}: {
-			count: 1,
+			count: 1, values: []string{"p"},
 			why: "the bound on a hand-back's wait for its canceller's acknowledgement (#726): its expiry returns, and " +
-				"the hand-back writes no guest memory.",
+				"the hand-back writes no guest memory. p is fenceRelease's liftTask.publishStart (ADR 0182), as in " +
+				"awaitEvent's row: a subtask's flags and its set's wake, and no guest memory.",
 		},
 		{"internal/component/async_subtask.go", "subtaskCancel", "After"}: {
 			count: 2, values: []string{"Err"},
