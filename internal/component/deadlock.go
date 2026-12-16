@@ -85,10 +85,21 @@ func (l *storeLock) resolveBegin() {
 	}
 }
 
+// resolveEnd ends the transit, and asks the judgement, because the callee's goroutine has now come to rest: its
+// teardown is done and its last store has landed. **A verdict the transit withheld is asked again here, or by no
+// one** (A2, #1698). A callee whose implicit Thread exits before its task resolves (ADR 0179) wakes its parent at
+// the end of its first segment, before this runs, so the parent can WAIT, park and ask while the count is still
+// held, and that ask withholds. No other actor of the store is left to ask.
+//
+// NEUTER, run: drop the ask, and TestAVerdictWithheldByATransitIsAskedAgainWhenItEnds reads hang in 5 of 5 reads in
+// each gate state, with the seam beforeResolveEnd holding the window open. Without the seam,
+// TestACalleeThatExitsUnresolvedLeavesItsParentWaiting's no-return row hung in 1 of 10 reads on CI's linux/arm64
+// (#1715's first run) and once in 30 local runs.
 func (l *storeLock) resolveEnd() {
 	if l != nil {
 		l.resolving.Add(-1)
 		l.gen.Add(1)
+		l.judgeDeadlock()
 	}
 }
 

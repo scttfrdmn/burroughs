@@ -87,6 +87,12 @@ type liftTask struct {
 	firstSeg   chan struct{}
 	firstOnce  sync.Once
 	firstChain *runChain
+
+	// resolvedCh is closed when the task resolves, by task.return or task.cancel (resolveLocked), for a caller
+	// whose wait outlives the implicit Thread (A2, #1698): at fcdecfa3 a Thread's exit no longer resolves
+	// or traps, so an explicit Thread may resolve the task after the implicit one has gone. nil for a task
+	// not made by newLiftTask.
+	resolvedCh chan struct{}
 	// fenceCaller is the caller instance whose fence this task's segments past the first are readers of
 	// (F1); nil for a task no cross-component caller started. fenced turns true when the first segment ends,
 	// and from then on every execution of the task's Threads holds a reader (fence.go).
@@ -620,9 +626,26 @@ func (t *liftTask) cancelLocked() error {
 	}
 	t.result = nil
 	t.cancelledResolution = true
-	t.state = liftResolved
+	t.resolveLocked()
 	return nil
 }
+
+// resolveLocked is Task.State.RESOLVED's entry, by task.return or task.cancel: the state, and the close of the
+// channel a caller past the implicit Thread's exit waits on (resolvedCh). Called under asyncHandles.mu, once,
+// since both callers trap on a task already resolved.
+func (t *liftTask) resolveLocked() {
+	t.state = liftResolved
+	if t.resolvedCh != nil {
+		close(t.resolvedCh)
+	}
+}
+
+// errExitedUnresolved is a callback task's implicit Thread returning EXIT before its task resolved (A2, #1698).
+// It is not a trap. At fcdecfa3 a Thread's exit traps nothing (upstream 9ff90fd removed `Task.unregister_thread`'s
+// `trap_if`), and the task stays unresolved until an explicit Thread of it resolves it, or for ever. So the
+// caller's wait decides: runLiftTask returns this, and each caller of it waits in its own way
+// (runLiftTaskToResolution, liftAsAsyncImpl).
+var errExitedUnresolved = errors.New("component: the task's implicit thread exited before the task resolved")
 
 // taskCancel implements `canon task.cancel` (0x05, definitions.py canon_task_cancel def:canon_task_cancel).
 //
@@ -738,7 +761,7 @@ func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt fun
 		task.result = append([]interp.Value(nil), args...)
 		task.lifted = lifted
 		task.cancelledResolution = false
-		task.state = liftResolved
+		task.resolveLocked()
 		hook, resolved := task.onReturn, liftResult{flat: task.result, lifted: lifted}
 		h.mu.Unlock()
 		// **The caller is answered here, at the return, not at the task's exit** (ADR 0136): `Task.return_`

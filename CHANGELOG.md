@@ -256,6 +256,20 @@ cut only on Scott's separate word.
     `Component.Call`, `ComponentConfig.Run` and `burroughs run` mark nothing, so ADR 0128's hang stands for them.
   - **The board.** The component-model lane moves from 1089 to 1092 pass, and #1637's three rows leave the map. The
     WASI 0.3 lane is unchanged at 53 pass.
+- **A callback task's implicit Thread may exit before its task resolves, and the exit no longer traps**
+  ([ADR 0179](docs/decisions/0179-a-callback-tasks-implicit-thread-may-exit-before-its-task-resolves-the-exit-traps-nothing-a-guest-callers-subtask-stays-unresolved-and-an-embedders-call-waits-for-the-resolution.md),
+  [#1698](https://github.com/scttfrdmn/burroughs/issues/1698), A2 of the v0.22.0 plan, for
+  [#1637](https://github.com/scttfrdmn/burroughs/issues/1637)).
+  - **What went wrong.** An implicit Thread that returned EXIT before its task resolved trapped and locked the store,
+    even while an explicit Thread of the task was still live and would resolve it. At fcdecfa3 a Thread's exit traps
+    nothing (upstream 9ff90fd): a task whose Threads have all gone stays unresolved, and its waiter decides.
+  - **The rule.** A guest caller's subtask stays unresolved until an explicit Thread of the task calls
+    `task.return`, which answers it. An embedder's call, and a host call of an export, wait for the task to resolve,
+    for the store's lock, or for the call's context. A task that can never be answered is ADR 0128's hang where
+    it had trapped. A guest's WAIT on such a subtask, under an exclusive call, is ADR 0178's deadlock.
+  - **The board.** The component-model lane moves from 1092 to 1095 pass. `cancel-targeted-resume.wast:97` leaves the
+    map, and `exit-without-resolving.wast`'s rows 91 and 92, in `nyi.txt`'s files, pass. The WASI 0.3 lane is
+    unchanged at 53 pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with

@@ -4,6 +4,7 @@ package component
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -677,6 +678,12 @@ func crossFlat(label string, ct canon.Type, words []interp.Value) ([]interp.Valu
 // Close's end of that deadlock (ADR 0139) is driven rather than argued.
 var answerInsideHandBack bool
 
+// beforeResolveEnd is a test seam, nil outside tests. liftAsAsyncImpl's goroutine calls it just before the transit's
+// end (storeLock.resolveEnd), so a witness can hold open the window in which a parent woken at the callee's first
+// segment parks and asks while the transit is still counted. TestAVerdictWithheldByATransitIsAskedAgainWhenItEnds
+// sets it. Atomic, because a goroutine left from an earlier test may read it.
+var beforeResolveEnd atomic.Pointer[func()]
+
 // liftAsAsyncImpl adapts a component func whose definition is an async (callback) lift into the
 // `asyncLowerImpl` the lower side already consumes.
 //
@@ -743,7 +750,8 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 		// NEUTER, run: drop guestCallee, and deadlock:73 and switch-to-ready-callback:359 and :367 hang to the lane's
 		// bound, as does TestADeadlockWhoseLastRestIsACallbackParkTraps: the callee reads as host work. Drop the
 		// judgement's test of the transit count, and nothing fails. It guards a window between the callee's teardown
-		// and its parent's resolve that no witness reaches.
+		// and its parent's resolve that no witness reaches with a resolve in it. Since A2 the window itself is reached,
+		// by a callee that exits unresolved: a verdict asked inside it is withheld, and resolveEnd asks again.
 		task.resolveOwed = true
 		caller.mu.Lock()
 		st.guestCallee = true
@@ -810,8 +818,14 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 
 		go func() {
 			// Last of the deferrals, so after every arm's resolve has landed: the end of the transit that
-			// runLiftTask's teardown began (resolveOwed).
-			defer callee.h.lock.resolveEnd()
+			// runLiftTask's teardown began (resolveOwed). It runs after endFirstSegment, which may already have woken
+			// the parent, and so it asks the judgement again (resolveEnd).
+			defer func() {
+				if hook := beforeResolveEnd.Load(); hook != nil {
+					(*hook)()
+				}
+				callee.h.lock.resolveEnd()
+			}()
 			// However the task ends, its first segment has ended by now. The deferral runs after
 			// `crossComponentResolve`, and after a trap has locked the store, so a resolution in the first
 			// segment is queued, and a trap in it is visible, before the lower wakes.
@@ -840,6 +854,18 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, norm f
 			case answered.Load():
 				// Answered at its task.return; the exit adds nothing, and a cancellation request after it is
 				// answered by the resolved subtask (beginSubtaskCancel's inline arm).
+				return
+			case errors.Is(err, errExitedUnresolved):
+				// **The implicit Thread exited before the task resolved, so the parent's subtask stays unresolved**
+				// (A2, #1698, fcdecfa3's rule). An explicit Thread of the task may still resolve it, through the hook
+				// above, as cancel-targeted-resume.wast:97's keeper does. If none does, the parent's wait decides:
+				// exit-without-resolving.wast's async-typed WAIT is ADR 0178's deadlock, and its no-wait caller
+				// returns.
+				//
+				// NEUTER, run: drop this arm, so the arm below resolves the parent as a failure, and
+				// cancel-targeted-resume:97 and exit-without-resolving:91 trap `unreachable`, the parent reading a
+				// status it asserts against, and :92 is locked behind :91's trap.
+				// TestACalleeThatExitsUnresolvedLeavesItsParentWaiting reads 70144, a result of 0.
 				return
 			}
 			// The store's chain is the held reader's, so the caller's fence admits it (nil when unfenced).
