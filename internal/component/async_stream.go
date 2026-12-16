@@ -128,8 +128,8 @@ func (e *writableStreamEnd) completeWriteLocked(progress uint32, r copyResult) {
 // Caller holds asyncHandles.mu.
 //
 // NEUTER, run: return `e.hasWrite && !e.resolved`, and TestAPartlyCopiedStreamBufferStaysAttached's w-second-read,
-// w-event-after-two-reads, w-bytes-after-two-reads and w-cancel-after-two-reads fail, as does the lane's
-// partial-stream-copies:366.
+// w-event-after-two-reads, w-bytes-after-two-reads, w-read-after-drain and w-cancel-after-two-reads fail, as does the
+// lane's partial-stream-copies:366.
 func (e *writableStreamEnd) bufferAttachedLocked() bool {
 	return e.hasWrite && (!e.resolved || e.partlyCopiedLocked())
 }
