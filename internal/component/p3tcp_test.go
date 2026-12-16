@@ -1060,7 +1060,7 @@ func TestAnAsyncLowerLoadsItsSpilledParameters(t *testing.T) {
 	for _, c := range []struct {
 		ptr   uint32
 		names string
-	}{{4, "not aligned"}, {65520, "parameter tuple"}} {
+	}{{4, "not aligned"}, {65520, "spilled tuple"}} {
 		tin, err := InstantiateWithHost(b, h)
 		if err != nil {
 			t.Fatalf("instantiate: %v", err)

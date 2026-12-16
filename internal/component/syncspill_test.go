@@ -81,10 +81,11 @@ func TestASyncLiftsPostReturnRunsAfterItsResult(t *testing.T) {
 	}
 }
 
-// TestASpilledParameterListStaysRefusedByName holds ADR 0103's unmodelled list to its word for the one shape
-// the adapter does not carry: parameters past MAX_FLAT_PARAMS. They are refused by name with ErrUnsupportedForm,
-// not passed through.
-func TestASpilledParameterListStaysRefusedByName(t *testing.T) {
+// TestParamSpillNamesAListPastMaxFlatParams holds paramSpill to the list it names: parameters past MAX_FLAT_PARAMS,
+// counted in flat values. Such a list crosses through the adapter since #1701, which carries it behind a pointer on
+// each side (TestACrossComponentCallPastSixteenFlatParametersLowersThemIntoTheCallee). Until then it was ADR 0103's
+// unmodelled list, refused by name, and this was TestASpilledParameterListStaysRefusedByName.
+func TestParamSpillNamesAListPastMaxFlatParams(t *testing.T) {
 	u32 := ValType{Kind: VU32}
 	seventeen := make([]NamedVal, 17)
 	for i := range seventeen {
@@ -154,7 +155,7 @@ func TestFlatWordsCountsTheCanonicalABIsFlattening(t *testing.T) {
 		{"() -> tuple<u32,u32>", &FuncType{Result: &ValType{Kind: VTuple, Elems: []ValType{u32, u32}}}, true, false},
 		{"(h: own) -> u32", &FuncType{Params: []NamedVal{{Name: "h", Type: ValType{Kind: VOwn}}}, Result: &u32}, false, false},
 		{"16 x u32 params", &FuncType{Params: sixteen}, false, false},
-		{"17 x u32 params", &FuncType{Params: seventeen}, false, true},
+		{"17 x u32 params", &FuncType{Params: seventeen}, true, true},
 		{"nil signature", nil, false, false},
 	} {
 		if got := syncNeedsAdapter(tc.sig); got != tc.adapter {

@@ -722,11 +722,22 @@ func callerTask(h *asyncHandles, c *interp.CanonCaller) *liftTask {
 // NEUTER, run (2026-11-30, darwin/arm64): resolve it inside the closure again, and
 // TestTaskReturnLiftsByTheTypeItWasBoundWith lifts by the type the declaration was changed to after the bind, trapping
 // "task.return for a string value has 1 flat value(s) left, want 2".
+//
+// **A result past MAX_FLAT_PARAMS flat values arrives as one pointer into the callee's memory** (#1701): the pin lifts
+// it with `lift_flat_values(cx, MAX_FLAT_PARAMS, …)` (def:canon_task_return), whose spilled arm loads the result's
+// tuple from there, after the alignment and bounds traps. Both are decided here at bind, from the result's type.
+//
+// NEUTER, run: never spill, and async/cross-abi-calls.wast:519's `task.return` of a 17-field tuple traps *"task.return
+// for a u64 value has 0 flat value(s) left, want 1"*, and TestATaskReturnPastSixteenFlatValuesLoadsItsResult with it.
 func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt func(uint32) *hostResource) interp.CanonFunc {
 	var resultCT canon.Type
 	var resultErr error
+	resultSpills := false
 	if resultT != nil {
 		resultCT, resultErr = canonTypeOf(*resultT)
+		if n, ok := flatWords(*resultT); ok && n > maxFlatParams {
+			resultSpills = true
+		}
 	}
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		// The CALLER's task, the reference's `current_task()` (#1013), looked up before h.mu. **Before the lift
@@ -747,7 +758,15 @@ func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt fun
 		// guest's heap. Here it could not lift its own argument.
 		var lifted *canon.Value
 		if resultT != nil {
-			v, err := liftTaskReturnAs(c, resultCT, resultErr, args, ownsInto(task.held, res, resAt))
+			words := args
+			if resultSpills && resultErr == nil {
+				loaded, lerr := loadSpilledFlat(guestHeap{c}, "task.return", "result", resultCT, args)
+				if lerr != nil {
+					return nil, lerr
+				}
+				words = loaded
+			}
+			v, err := liftTaskReturnAs(c, resultCT, resultErr, words, ownsInto(task.held, res, resAt))
 			if err != nil {
 				return nil, err
 			}

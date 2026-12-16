@@ -210,6 +210,10 @@ type pendingLower struct {
 	// host's table, def:add_own into the callee's), and the callee's index lands at ptrSlot. lenSlot is unused.
 	own  *hostResource
 	held *hostResources
+	// spill, when set, makes val the whole parameter list as a tuple, past MAX_FLAT_PARAMS flat values (#1701): it
+	// is stored at one allocation through the callee's realloc, whose pointer lands at ptrSlot, the one flat word
+	// the callee takes (def:lower_flat_values' spilled arm). lenSlot is unused.
+	spill bool
 }
 
 // lowerPending performs the pending lowerings and patches `flat` in place.
@@ -255,6 +259,30 @@ func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller
 		// belongs to the argument rather than by one guessed per realloc.
 		h := argHeap{f: f, param: p.param, kind: p.val.Type.Kind, caller: caller}
 
+		// **A spilled parameter list is one allocation and one store** (#1701), def:lower_flat_values' spilled arm
+		// with no out-param: `cx.allocate(alignment, elem_size)` of the tuple, whose two traps guestAlloc makes,
+		// then `store` of the tuple there, each string or list inside it allocated through the same realloc.
+		//
+		// NEUTER, run: skip this arm, so nothing is allocated or stored and the callee reads its list at 0, and
+		// values/alignment.wast:82 returns where the callee's realloc hands back a misaligned pointer,
+		// async/cross-abi-calls.wast:489, :493 and :495's callees trap `unreachable`, and five rows of
+		// TestACrossComponentCallPastSixteenFlatParametersLowersThemIntoTheCallee read 0, a zeroed list.
+		if p.spill {
+			if p.ptrSlot >= len(flat) {
+				return fmt.Errorf("%w: the spilled parameter list names flat slot %d of %d",
+					ErrUnsupportedForm, p.ptrSlot, len(flat))
+			}
+			ptr, err := h.Realloc(0, 0, canon.Alignment(p.val.Type), canon.ElemSize(p.val.Type))
+			if err == nil {
+				err = canon.StoreVia(h, p.val, ptr)
+			}
+			if err != nil {
+				return argLowerErr(p.param, err)
+			}
+			flat[p.ptrSlot] = interp.I32(int32(uint32(ptr)))
+			continue
+		}
+
 		// **The codec does the lowering.** Both arms are the model's `*_into_range` forms: they allocate
 		// through the guest's realloc, write through the boundary accessor (which takes ADR 0073's growth
 		// lock and resolves the image *inside* it — load-bearing, because the realloc may have grown the
@@ -283,18 +311,7 @@ func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller
 				"have been deferred to the entry", ErrUnsupportedForm, p.param, p.val.Type.Kind)
 		}
 		if err != nil {
-			// **A trap is the answer, and passes through as itself** (#1660): the realloc's own, the
-			// def:LiftLowerContext.reallocate checks `guestAlloc` makes, and a write past the end of memory.
-			// Wrapped in `ErrUnsupportedForm`, as every error here was, the engine declined by name a call the
-			// reference traps.
-			//
-			// NEUTER THIS (wrap a trap like any other error), and values/realloc.wast's five rows read
-			// `unsupported` on the component-model lane again.
-			var tr *interp.Trap
-			if errors.As(err, &tr) {
-				return fmt.Errorf("lowering argument %q: %w", p.param, err)
-			}
-			return fmt.Errorf("%w: lowering argument %q: %w", ErrUnsupportedForm, p.param, err)
+			return argLowerErr(p.param, err)
 		}
 
 		if p.ptrSlot >= len(flat) || p.lenSlot >= len(flat) {
@@ -305,6 +322,22 @@ func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller
 		flat[p.lenSlot] = patchWord(flat[p.lenSlot], uint32(length))
 	}
 	return nil
+}
+
+// argLowerErr is a pending lowering's failure as the call's answer.
+//
+// **A trap is the answer, and passes through as itself** (#1660): the realloc's own, the
+// def:LiftLowerContext.reallocate checks `guestAlloc` makes, and a write past the end of memory. Wrapped in
+// `ErrUnsupportedForm`, as every error here was, the engine declined by name a call the reference traps.
+//
+// NEUTER THIS (wrap a trap like any other error), and values/realloc.wast's five rows read `unsupported` on the
+// component-model lane again.
+func argLowerErr(param string, err error) error {
+	var tr *interp.Trap
+	if errors.As(err, &tr) {
+		return fmt.Errorf("lowering argument %q: %w", param, err)
+	}
+	return fmt.Errorf("%w: lowering argument %q: %w", ErrUnsupportedForm, param, err)
 }
 
 // patchWord is a deferred pointer or length written into its placeholder slot **in the slot's own core type**
@@ -445,14 +478,14 @@ func (f *compFunc) guestAlloc(p allocRequest) (int, error) {
 			"realloc returned %#x for %d byte(s), past the end of memory (def:LiftLowerContext.reallocate)",
 			p.param, ptr, p.byteLen)}
 	}
-	// A realloc that answers 0 for a non-empty request has not allocated anything, and writing at 0
-	// would corrupt whatever the guest keeps at the bottom of its memory. An empty request legitimately
-	// gets any pointer, including 0, and writes nothing. **The reference admits it**, so this is the
-	// engine's own stricter decline, after the reference's traps (#1661).
-	if ptr == 0 && p.byteLen > 0 {
-		return 0, fmt.Errorf("%w: argument %q: the guest's realloc returned a null pointer for %d byte(s)",
-			ErrUnsupportedForm, p.param, p.byteLen)
-	}
+	// **A realloc's 0 is an address like any other** (#1661), as def:LiftLowerContext.reallocate reads it: its two
+	// traps above are the whole check. This refused 0 for a non-empty request by name, as the engine's own stricter
+	// decline, until a suite row's realloc answered 0 for every request (async/cross-abi-calls.wast's `$Memory`,
+	// *"cheat -- there's never more than 1 allocation alive"*), which wasmtime 49.0.3 runs to its asserted answers.
+	//
+	// NEUTER, run: refuse it again, and async/cross-abi-calls.wast:489 and :493 read `unsupported`, and :495 reads a
+	// pass, its callee's decline resolving the caller with no value (#1717).
+	//
 	// Returned as an `int` because that is the codec's offset type, converted here at the one edge where
 	// the guest's i32 becomes a host offset.
 	return int(ptr), nil
