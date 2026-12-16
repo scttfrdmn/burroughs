@@ -98,18 +98,38 @@ func (r *reader) coreModuleType() (*CoreModuleType, error) {
 			}
 			imports[k] = true
 			mt.Imports = append(mt.Imports, CoreModuleImport{Module: mod, Name: name, Desc: desc})
-		case 0x01: // core:type
+		case 0x01: // core:type, a core:rectype
+			if err := r.checkRecTypeLead(); err != nil {
+				return nil, err
+			}
 			sig, ok, err := r.coreFuncSig()
 			if !ok || err != nil {
 				return nil, errOpaque
 			}
 			types = append(types, sig)
 		case 0x02: // core:alias, an outer alias of a type
-			sort, err1 := r.byte()
-			target, err2 := r.byte()
+			// **The alias is `0x10 0x01 ct idx`** (Binary.md's `core:alias`): a type, outer. Any other sort or target
+			// byte is a malformedness (binary.wast's *"for outer alias kind"* and *"for outer alias target"*), and
+			// until B1 it made the module type opaque.
+			//
+			// NEUTER, run: make both opaque again, and the lane's binary rows 925 and 935 fail.
+			sort, err := r.byte()
+			if err != nil {
+				return nil, errOpaque
+			}
+			if CoreSort(sort) != CoreSortType {
+				return nil, fmt.Errorf("invalid leading byte (%#x) for outer alias kind", sort)
+			}
+			target, err := r.byte()
+			if err != nil {
+				return nil, errOpaque
+			}
+			if target != 0x01 {
+				return nil, fmt.Errorf("invalid leading byte (%#x) for outer alias target", target)
+			}
 			_, err3 := r.u32()
 			_, err4 := r.u32()
-			if err1 != nil || err2 != nil || err3 != nil || err4 != nil || CoreSort(sort) != CoreSortType || target != 0x01 {
+			if err3 != nil || err4 != nil {
 				return nil, errOpaque
 			}
 			types = append(types, nil)
@@ -129,10 +149,67 @@ func (r *reader) coreModuleType() (*CoreModuleType, error) {
 			exports[name] = true
 			mt.Exports = append(mt.Exports, CoreModuleExport{Name: name, Desc: desc})
 		default:
-			return nil, errOpaque
+			// **A declaration is 0x00 to 0x03** (Binary.md's `core:moduledecl`), so any other byte is a malformedness
+			// (binary.wast's *"invalid leading byte (0x4)"*), where until B1 it made the module type opaque.
+			//
+			// NEUTER, run: make it opaque again, and the lane's binary row 915 fails.
+			return nil, fmt.Errorf("invalid leading byte (%#x) for module type declaration", disc)
 		}
 	}
 	return mt, nil
+}
+
+// checkRecTypeLead judges, without consuming anything, the leading bytes of a module type's `core:rectype` that the
+// core spec's grammar fixes: `rec` (0x4E), a subtype (0x50 or 0x4F, whose composite type after its supertypes is
+// judged too), or a composite type. The composite types are the core decoder's (internal/binary's
+// decodeCompType): func, struct, array, stack switching's `cont` and shared-everything-threads' `shared` prefix. A
+// form the grammar allows is left to the decode, which reads a function type and leaves the rest opaque.
+//
+// NEUTER, run: return nil here, and the lane's binary rows 956 and 966 fail.
+func (r *reader) checkRecTypeLead() error {
+	save := r.pos
+	defer func() { r.pos = save }()
+	b, err := r.byte()
+	if err != nil {
+		return nil
+	}
+	switch b {
+	case 0x4E:
+		return nil
+	case 0x50, 0x4F:
+		n, err := r.u32()
+		if err != nil {
+			return nil
+		}
+		for range n {
+			if _, err = r.u32(); err != nil {
+				return nil
+			}
+		}
+		if b, err = r.byte(); err != nil {
+			return nil
+		}
+		if !isCompTypeLead(b) {
+			return fmt.Errorf("invalid leading byte (%#x) for composite type", b)
+		}
+		return nil
+	default:
+		if !isCompTypeLead(b) {
+			return fmt.Errorf("invalid leading byte (%#x) for core type", b)
+		}
+		return nil
+	}
+}
+
+// isCompTypeLead reports whether b begins a core composite type: func (0x60), struct (0x5F), array (0x5E), `cont`
+// (0x5D) or `shared` (0x65).
+func isCompTypeLead(b byte) bool {
+	switch b {
+	case 0x60, 0x5F, 0x5E, 0x5D, 0x65:
+		return true
+	default:
+		return false
+	}
 }
 
 // coreExternDesc reads a module type's import or export descriptor (a `core:externtype`) and validates it against

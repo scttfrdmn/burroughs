@@ -426,9 +426,19 @@ func loadComponent(b []byte, feats bin.Features, outers []enclosing) (*Component
 			// instantiation, and it adds one entry to the component index space.
 			c.NestedComponents = append(c.NestedComponents, append([]byte(nil), body...))
 			c.def(SpaceComponent, SectionComponent, len(c.NestedComponents)-1)
+		case SectionCustom:
+			// **A custom section's name is read** (Binary.md reuses `core:custom`, which is `name byte*`): in
+			// bounds of the section and UTF-8, as the core spec's grammar requires of it. Its contents are not
+			// read. Until B1 the whole section was skipped, so a name past its section's end, or not UTF-8,
+			// loaded (binary.wast's *"unexpected end-of-file"* and *"malformed UTF-8 encoding"*).
+			//
+			// NEUTER, run: skip the read, and the lane's binary rows 44 and 52 fail.
+			if _, perr := (&reader{b: body}).coreName(); perr != nil {
+				return nil, fmt.Errorf("component: custom section name: %w", perr)
+			}
 		default:
-			// Framed and recorded; the type sections (parsed to canon's depth) and the custom/start/value
-			// sections are not this increment's subject.
+			// Framed and recorded; the type sections (parsed to canon's depth) and the start/value sections are not
+			// this increment's subject.
 		}
 	}
 	// The ordering rule runs across sorts on the definition stream (the B.1 finding): a reference must

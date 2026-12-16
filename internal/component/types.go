@@ -1380,8 +1380,17 @@ func (r *reader) variantCases() ([]VarCase, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := r.byte(); err != nil { // trailing 0x00 (refinement slot)
+		// **The trailing byte is 0x00** (Binary.md's `case ::= l:<label'> t?:<valtype>? 0x00`), the slot a case's
+		// refinement once held. Any other byte is a malformedness (binary.wast's *"zero byte required"*), and until
+		// B1 it was skipped.
+		//
+		// NEUTER, run: skip the check, and the lane's binary row 624 fails.
+		b, err := r.byte()
+		if err != nil {
 			return nil, err
+		}
+		if b != 0x00 {
+			return nil, fmt.Errorf("invalid leading byte (%#x) for zero byte required", b)
 		}
 		out[i] = VarCase{Name: name, Type: payload}
 	}
