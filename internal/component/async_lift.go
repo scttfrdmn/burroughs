@@ -185,6 +185,20 @@ type liftTask struct {
 	// 0178's entry mark). Guarded by asyncHandles.mu.
 	entering bool
 
+	// atArm says this callback task's implicit Thread is at its WAIT or YIELD arm: an entry returned the code, and the
+	// next entry has not been admitted. It is the pin's `thread.cancellable` (def:canon_lift.thread_func:"thread.cancellable
+	// = True"), which `request_cancellation` reads to decide whether the cancel resumes the callee (ADR 0181). Set by the
+	// arm before its segment ends, so a caller released by that end reads it set, and cleared by `enterTask` as the next
+	// entry is admitted. A stackful task never sets it. Guarded by asyncHandles.mu.
+	atArm bool
+
+	// handBackChain is the canceller's run chain, which this task's next entry runs on when a `subtask.cancel` resumes
+	// it (ADR 0181): the pin's `request_cancellation` resumes the callee on the canceller's own thread, so a canceller
+	// whose chain holds this instance's run slot (a reentrant cancel, reentrance.wast:521) re-enters it rather than
+	// waiting for itself. Set at the arming when the transfer resumes, taken by the entry, cleared at the hand-back.
+	// Guarded by asyncHandles.mu.
+	handBackChain *runChain
+
 	// resolveOwed says this task is a cross-component callee whose parent's subtask is resolved after its
 	// teardown (`liftAsAsyncImpl`'s goroutine), so the teardown raises the store's count of resolves in transit
 	// before it unregisters the task (ADR 0178's G4). Set once, before the task runs.
@@ -522,7 +536,7 @@ type taskWatch interface {
 
 // cancelTransfer is upstream #726's hand-back of control from a cancelled callee to its canceller.
 //
-// At the pin (`2e7895c`, after #726), `request_cancellation` resumes a cancellable, ready implicit callback
+// At the pin (fcdecfa3, as since `2e7895c`, after #726), `request_cancellation` resumes a cancellable, ready implicit callback
 // Thread synchronously. In #726's words, *"control flow deterministically transfers back as soon as the
 // `callback` exits or blocks"*. wasmtime 49.0.2 does the same: `subtask_cancel` queues a `DeliverEvent` to a
 // Thread in a cancellable wait and yields to it. A sync canceller then waits only if the subtask is still
@@ -546,6 +560,18 @@ type cancelTransfer struct {
 	handed   bool // guarded by asyncHandles.mu
 	resolved bool // written before done is closed, read after
 	ackOnce  sync.Once
+	// resumes says the request resumes the callee now (ADR 0181): its implicit Thread was at its WAIT or YIELD arm
+	// (`liftTask.atArm`) and no task held its instance's entry, the pin's `self.implicit_thread.cancellable and
+	// self.implicit_thread.ready()` (def:Task.request_cancellation). An async canceller waits for the hand-back only
+	// then. Written at the arming, under asyncHandles.mu, before the canceller reads it.
+	resumes bool
+}
+
+// markArm records that task's implicit Thread is at its WAIT or YIELD arm (`liftTask.atArm`, ADR 0181).
+func (h *asyncHandles) markArm(task *liftTask) {
+	h.mu.Lock()
+	task.atArm = true
+	h.mu.Unlock()
 }
 
 // armTransferLocked arms t's hand-back for a `subtask.cancel` that has just requested its cancellation, in
@@ -562,11 +588,28 @@ type cancelTransfer struct {
 // canceller wait for that callback, bounded by subtaskCancelBound, where the pin goes straight to the sync
 // tail. Other requesters (an embedder's context, ADR 0094's instance-wide request) never arm one: nothing
 // would release the callee.
-func (t *liftTask) armTransferLocked() *cancelTransfer {
+//
+// `h` is the task's instance, whose entry a task other than this one may hold: then the callee is not ready, and the
+// transfer does not resume it (`resumes`). A transfer that resumes lends the callee's next entry `chain`, the
+// canceller's (`handBackChain`).
+func (t *liftTask) armTransferLocked(h *asyncHandles, chain *runChain) *cancelTransfer {
 	if t.transfer == nil && t.state == liftPendingCancel {
-		t.transfer = &cancelTransfer{done: make(chan struct{}), ack: make(chan struct{})}
+		resumes := t.atArm && h.lift == nil && !cancelNeverResumes
+		t.transfer = &cancelTransfer{done: make(chan struct{}), ack: make(chan struct{}), resumes: resumes}
+		if resumes {
+			t.handBackChain = chain
+		}
 	}
 	return t.transfer
+}
+
+// takeHandBackChain is the chain a resumed task's TASK_CANCELLED entry runs on (`handBackChain`), once, or nil.
+func (h *asyncHandles) takeHandBackChain(t *liftTask) *runChain {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ch := t.handBackChain
+	t.handBackChain = nil
+	return ch
 }
 
 // release lets the callee's loop continue. Idempotent, so every exit path of the canceller may call it.
@@ -584,6 +627,7 @@ func (h *asyncHandles) handBack(task *liftTask, ending bool) {
 	}
 	x.handed = true
 	x.resolved = ending || task.state == liftResolved
+	task.handBackChain = nil // lent for the TASK_CANCELLED entry alone (ADR 0181)
 	h.mu.Unlock()
 	// **Control goes back to the canceller, so the callee's segment ends here** (F1), in #726's words *"as
 	// soon as the callback exits or blocks"*. Its reader is dropped before the canceller is released: the

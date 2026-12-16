@@ -1,0 +1,17 @@
+# Committed readings for cancel-resume.wasm (#1702, A6a, ADR 0181): a subtask.cancel resumes a callee at its WAIT arm,
+# in either form, and resumes none that is not cancellable.
+# Built:       wasm-tools parse cancel-resume.wat -o cancel-resume.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y -S p3=y --invoke '<export>()' cancel-resume.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per line, each identical. Taken 2026-12-16.
+#
+# Each line is `<export>: <wasmtime's reading>`. The pin agrees on every row: its request_cancellation at fcdecfa3
+# resumes a cancellable, ready implicit Thread, which only a callback's WAIT or YIELD arm makes cancellable, and its
+# async subtask.cancel answers the subtask's state if that resolved it, and BLOCKED otherwise.
+cancel-cancel: 4
+sync-cancel-cancel: 4
+cancel-return: 1794
+sync-cancel-return: 1794
+cancel-yield: 2337
+cancel-blocked: 1313
+cancel-held: 65

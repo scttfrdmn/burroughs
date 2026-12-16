@@ -698,6 +698,7 @@ func (f *compFunc) runLiftTask(task *liftTask, params []interp.Value, pend []pen
 			// re-YIELDs until its spawned body has run, the loop would never end. `yieldPoint` is the
 			// reference's `wait_until(...)` taking its blocking branch; see it for the citation.
 			task.waitSet = 0
+			f.h.markArm(task)
 			// The YIELD arm's `wait_until` is where a segment ends (F0 for the first, F1 for a fenced
 			// task's): the caller's lower is released, and a fenced task's reader is dropped across the yield.
 			task.endFirstSegment()
@@ -729,6 +730,7 @@ func (f *compFunc) runLiftTask(task *liftTask, params []interp.Value, pend []pen
 			// goroutine — the guest's agent was released when it returned WAIT, which is the whole
 			// difference from waitableSetWait's blocking excursion.
 			task.waitSet = si
+			f.h.markArm(task)
 			// **The WAIT arm always ends the segment** (F0 for the first, F1 for a fenced task's), as the
 			// reference's deterministic profile does: `wait_until` blocks even when its condition already
 			// holds. That is an outcome the reference allows, and it is the one that does not depend on when
@@ -871,6 +873,15 @@ func (f *compFunc) entryEnded(prev *liftTask, rec *cmThread) error {
 func (f *compFunc) entryChain(task *liftTask, rec *cmThread) *runChain {
 	if rec != nil && rec.fenceKey != nil {
 		return rec.fenceKey
+	}
+	// A `subtask.cancel` that resumes the task lends its TASK_CANCELLED entry the canceller's chain (ADR 0181). The
+	// entry is in the hand-back window, so it takes no reader.
+	//
+	// NEUTER, run: drop this arm, and the lane's reentrance:521 hangs to its bound, the callee waiting in
+	// takeRunSlot for the run slot its canceller's chain holds. No row of TestAnAsyncCancelResumesAnArmedCallee
+	// reaches it: none of them cancels from inside a call that holds the callee's slot.
+	if ch := f.h.takeHandBackChain(task); ch != nil {
+		return ch
 	}
 	ch := task.takeFirstChain()
 	fenceAcquire(f.h, rec, ch)

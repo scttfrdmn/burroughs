@@ -105,15 +105,17 @@ func TestACrossComponentCallerIsResolvedAtTaskReturn(t *testing.T) {
 // cancels g's subtask with the async subtask.cancel and, without suspending, polls g's sync `exited`; g's callback
 // is handed TASK_CANCELLED, calls task.return(7) and EXITs. The pin reads 4615, resuming g inside the cancel, and so
 // did main. wasmtime 49.0.3 runs g only when the canceller suspends, so its canceller spins: no result in 10s, 3 of
-// 3. Burroughs runs that callback beside its canceller, inside upstream #726's hand-back window (#999), which is the
-// one place the on-return hook leaves the resolution to the exit (ADR 0136).
+// 3. Burroughs runs that callback inside upstream #726's hand-back window, which is the one place the on-return hook
+// leaves the resolution to the exit (ADR 0136). Since ADR 0181 the async canceller waits for that hand-back, as the
+// pin's request resumes g inside the cancel. Before it, the canceller ran on beside the callback (#999).
 //
-// **NEUTER, run:** resolve inside the window too (drop liftAsAsyncImpl's hand-back test), and the first run, gate off,
-// deadlocks, and Close did not end it, so the test binary timed out. Its goroutine dump is the cycle: g's taskReturn
-// in onResolve's acquireRun, holding g's run slot and waiting for the parent's, and the parent's invokeSync of
-// `exited` in acquireRun, holding the parent's and waiting for g's. **Since ADR 0139 (#1398) Close ends it**: the same
-// neuter, through the seam `answerInsideHandBack`, reads hang in 20 of 20 runs in both gate states, each ended by the
-// read's Close. TestCloseEndsACrossInstanceRunSlotDeadlock is that witness.
+// **NEUTER, run:** resolve inside the window too (drop liftAsAsyncImpl's hand-back test). Before ADR 0181 the first
+// run, gate off, deadlocked, and Close did not end it, so the test binary timed out. Its goroutine dump is the cycle:
+// g's taskReturn in onResolve's acquireRun, holding g's run slot and waiting for the parent's, and the parent's
+// invokeSync of `exited` in acquireRun, holding the parent's and waiting for g's. **Since ADR 0139 (#1398) Close ends
+// it**, and TestCloseEndsACrossInstanceRunSlotDeadlock is that witness, through the seams `answerInsideHandBack` and
+// `cancelNeverResumes`. **Since ADR 0181 the cycle does not form**: the neuter alone, through `answerInsideHandBack`,
+// reads 4615 in 20 of 20 runs in both gate states, because the canceller waits for the hand-back.
 func TestAReturnInsideTheCancelHandBackIsResolvedAtTheExit(t *testing.T) {
 	for _, gate := range []string{"0", "1"} {
 		got := readTaskReturnEarly(t, 6, gate, 20)
