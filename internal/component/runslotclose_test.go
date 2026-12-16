@@ -147,8 +147,8 @@ func (r *runSlotCycle) finish(t *testing.T, ended string) error {
 // state in which no run reached the cycle, since that run witnessed nothing.
 func eachRunSlotCycle(t *testing.T, body func(t *testing.T, run int, r *runSlotCycle)) {
 	t.Helper()
-	answerInsideHandBack = true
-	defer func() { answerInsideHandBack = false }()
+	answerInsideHandBack, cancelNeverResumes = true, true
+	defer func() { answerInsideHandBack, cancelNeverResumes = false, false }()
 	b, err := os.ReadFile("testdata/task-return-early.wasm")
 	if err != nil {
 		t.Fatalf("the committed fixture is missing: %v", err)

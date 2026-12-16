@@ -758,6 +758,13 @@ func crossFlat(label string, ct canon.Type, words []interp.Value) ([]interp.Valu
 // Close's end of that deadlock (ADR 0139) is driven rather than argued.
 var answerInsideHandBack bool
 
+// cancelNeverResumes is a test seam, false outside tests. It makes a cancellation request resume no callee
+// (`cancelTransfer.resumes`), as before ADR 0181, so an async canceller is released at once and runs on beside its
+// callee's TASK_CANCELLED callback. That is the other half of the path to #1398's deadlock: since ADR 0181 the cancel
+// in task-return-early's cancel-poll row waits for the hand-back, and the cycle does not form.
+// TestCloseEndsACrossInstanceRunSlotDeadlock sets it with answerInsideHandBack.
+var cancelNeverResumes bool
+
 // beforeResolveEnd is a test seam, nil outside tests. liftAsAsyncImpl's goroutine calls it just before the transit's
 // end (storeLock.resolveEnd), so a witness can hold open the window in which a parent woken at the callee's first
 // segment parks and asks while the transit is still counted. TestAVerdictWithheldByATransitIsAskedAgainWhenItEnds
@@ -872,15 +879,21 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 		// this lower. `answered` is read after `runLiftTask` returns, which the hook's call happens before.
 		//
 		// **Except inside upstream #726's hand-back window**, where the child runs a TASK_CANCELLED callback outside
-		// the caller's fence: an async canceller is released at once and runs on (#999's divergence), so a store
-		// waiting there for the caller's slot, inside the child's entry, could wait on a caller that calls back
-		// into the child. There the hook answers nothing, and the exit resolves the parent as before, which is
-		// also what a sync canceller's judgement after the hand-back already reads (`subtaskCancel`).
+		// the caller's fence. Where the request does not resume the child (`cancelTransfer.resumes`), an async
+		// canceller is released at once and runs on (#999's divergence), so a store waiting there for the caller's
+		// slot, inside the child's entry, could wait on a caller that calls back into the child. There the hook
+		// answers nothing, and the exit resolves the parent as before, which is also what a sync canceller's
+		// judgement after the hand-back already reads (`subtaskCancel`). Since ADR 0181 an async canceller whose
+		// request resumes the child waits for the hand-back, as a sync one does, and the exception stays for the
+		// case it does not.
 		//
-		// NEUTER, run: answer inside the window too, and TestAReturnInsideTheCancelHandBackIsResolvedAtTheExit's
-		// first run deadlocks: the child's taskReturn waits in onResolve's acquireRun for the parent's slot, holding
-		// its own, while the parent's sync call of `exited` waits in invokeSync's for the child's. Close did not end
-		// it until ADR 0139 (#1398), and the seam answerInsideHandBack is that neuter, for the witness that it does.
+		// NEUTER, run: answer inside the window too, with a canceller released at once, and the store deadlocks:
+		// the child's taskReturn waits in onResolve's acquireRun for the parent's slot, holding its own, while the
+		// parent's sync call of `exited` waits in invokeSync's for the child's. That was
+		// TestAReturnInsideTheCancelHandBackIsResolvedAtTheExit's first run until ADR 0181. Since then its canceller
+		// waits, and the same neuter reads 4615 in 20 of 20 runs per gate state. Close did not end the deadlock
+		// until ADR 0139 (#1398). The seams answerInsideHandBack and cancelNeverResumes together are that neuter,
+		// for the witness that it does.
 		var answered atomic.Bool
 		task.onReturn = func(r liftResult, from *cmThread) {
 			callee.h.mu.Lock()
@@ -1016,12 +1029,16 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 			//
 			// **The request and the #726 hand-back are armed in one critical section**, so the child cannot
 			// take the delivery between them and leave the canceller with nothing to wait for.
+			// The canceller's chain, which a callee the request resumes runs its TASK_CANCELLED entry on (ADR 0181).
+			caller.mu.Lock()
+			chain := st.cancelChain
+			caller.mu.Unlock()
 			callee.h.mu.Lock()
 			//nolint:errcheck // No slot in the model's OnCancel signature (`OnCancel = Callable[[], None]`,
 			// def:OnCancel). The only refusal left is ErrCancelNotRunning — a task already past running, whose
 			// resolved status the parent reads anyway — so there is nothing here a caller could act on.
 			_ = callee.h.requestCancelAllLocked()
-			armed = task.armTransferLocked()
+			armed = task.armTransferLocked(callee.h, chain)
 			callee.h.mu.Unlock()
 			// A hand-back window opening exempts the callee from this caller's fence (F1), so a callee
 			// reader waiting on it re-checks, and a callee scheduler that skipped its Thread on the fence

@@ -41,6 +41,22 @@ func TestAPartlyCopiedStreamBufferStaysAttached(t *testing.T) {
 	runKindRows(t, "stream-partial-copy", 12, nil)
 }
 
+// TestAnAsyncCancelResumesAnArmedCallee is ADR 0181's witness (#1702's cancel-subtask:205 and reentrance:521, at a
+// fixture): a subtask.cancel of a cross-component callee parked at its WAIT arm resumes it, in either form, so its
+// TASK_CANCELLED callback runs before the built-in returns. The async form then answers what that callback made of
+// the subtask: CANCELLED_BEFORE_RETURNED (cancel-cancel), RETURNED with the result stored (cancel-return), or BLOCKED
+// for a callback that YIELDs (cancel-yield). A callee blocked in a sync wait inside its entry is not at an arm, so it
+// is not cancellable, and the async form answers BLOCKED (cancel-blocked). A callee at its arm while a sibling task
+// holds its instance's entry is not ready, so it answers BLOCKED too (cancel-held). The sync form's two rows are its
+// control. Every row of cancel-resume.reading is wasmtime 49.0.3's (10 of 10), and the pin's request_cancellation at
+// fcdecfa3 reads the same. Both gate states.
+//
+// **Neuters, run** (each named at its site): subtaskCancel releasing the hand-back at once for the async form, and
+// the arming's `resumes` ignoring the entry's holder.
+func TestAnAsyncCancelResumesAnArmedCallee(t *testing.T) {
+	runKindRows(t, "cancel-resume", 7, nil)
+}
+
 // wrongKindNeedles names, for each row of wrong-kind-traps.reading, the phrase Burroughs' trap carries: the built-in
 // and the kind it takes, so each row is held to its own site rather than to any trap.
 var wrongKindNeedles = map[string]string{

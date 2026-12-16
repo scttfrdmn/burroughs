@@ -61,6 +61,10 @@ type subtask struct {
 	// a host impl, or a callee executing when the request landed. Set by the cross-component adapter
 	// before the lower returns, and read only after onCancel.
 	cancelTransfer func() *cancelTransfer
+	// cancelChain is the run chain of the `subtask.cancel` now requesting this subtask's cancellation, which a
+	// callee the request resumes runs its TASK_CANCELLED entry on (ADR 0181). Written by subtaskCancel before
+	// onCancel and read by the cross-component adapter's onCancel, under asyncHandles.mu; nil without Threads.
+	cancelChain *runChain
 	// resolveWake is closed by `onResolve` when this subtask resolves, so a **sync** `subtask.cancel`
 	// can wait for the resolution the model makes it wait for (grave #892, `definitions.py` def:canon_subtask_cancel:"thread.wait_until(subtask.resolved)":
 	// `thread.wait_until(subtask.resolved)`).
@@ -429,6 +433,9 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 	h.mu.Lock()
 	prev = h.lift
 	h.lift = t
+	// The entry leaves the arm (ADR 0181). No witness reaches this clear: while an entry is in progress h.lift names
+	// it, so `cancelTransfer.resumes` already reads false through its entry-holder test.
+	t.atArm = false
 	t.markEntered() // from here on, a cancelled context must not abort this task's entries
 	h.mu.Unlock()
 	return prev, true
@@ -578,7 +585,7 @@ func packSubtaskWait(state subtaskState, subtaski int) int32 {
 //
 // The second return is the **inline** answer: non-nil when the subtask had already resolved before the
 // cancel, in which case its state is the result and there is nothing to wait for (`get_pending_event`).
-func (h *asyncHandles) beginSubtaskCancel(i uint32, asyncForm bool) (
+func (h *asyncHandles) beginSubtaskCancel(i uint32) (
 	st *subtask, inlineState *subtaskState, wake chan struct{}, onCancel func(), err error,
 ) {
 	h.mu.Lock()
@@ -615,10 +622,8 @@ func (h *asyncHandles) beginSubtaskCancel(i uint32, asyncForm bool) (
 	// Arm the resolution wake BEFORE the lock is released and before `onCancel` runs. An impl that
 	// resolves on another goroutine the instant it is asked would otherwise close a channel that did not
 	// exist yet, and the wait would then wait for a resolution that had already happened — the
-	// lost-wakeup shape. Only the sync form waits, so only it needs the channel.
-	if !asyncForm {
-		st.resolveWake = make(chan struct{})
-	}
+	// lost-wakeup shape. Both forms may wait: the async form too, for a callee its delivery resolved (ADR 0181).
+	st.resolveWake = make(chan struct{})
 	return st, nil, st.resolveWake, st.onCancel, nil
 }
 
@@ -628,13 +633,18 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 			return nil, fmt.Errorf("component: subtask.cancel: got %d args, want (i)", len(args))
 		}
 		i := uint32(args[0].Bits)
-		st, inlineState, wake, onCancel, err := h.beginSubtaskCancel(i, asyncForm)
+		st, inlineState, wake, onCancel, err := h.beginSubtaskCancel(i)
 		if err != nil {
 			return nil, err
 		}
 		if inlineState != nil {
 			// Already resolved before the cancel — deliver its state (`get_pending_event`).
 			return []interp.Value{interp.I32(int32(*inlineState))}, nil
+		}
+		if ch := h.chainOf(c); ch != nil {
+			h.mu.Lock()
+			st.cancelChain = ch
+			h.mu.Unlock()
 		}
 		if onCancel != nil {
 			// onCancel is host code on this agent's goroutine, under the run slot it holds, so a resolution
@@ -652,18 +662,29 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 		// That wait is not a sync-tail wait (`false`): in the pin it is the callee running, not the
 		// canceller waiting. The callee then holds until `release`, which comes after the judgement.
 		//
-		// **The async form does not wait for it**, and releases it at once. That is Burroughs' behaviour
-		// before #726 and differs from the pin, where the async form is resumed synchronously too. It is
-		// the same in both gate states, and it is recorded on #999 rather than changed here.
+		// **The async form waits for it too, where the request resumes the callee** (ADR 0181, #1702). The pin's
+		// `request_cancellation` is the same call in both forms, and it resumes a callee whose implicit Thread is
+		// cancellable and ready (def:Task.request_cancellation:"if self.implicit_thread.cancellable and
+		// self.implicit_thread.ready():"), which `resumes` records. A callee resolved by that delivery answers the
+		// async form inline, CANCELLED_BEFORE_RETURNED or RETURNED, and one that is not answers BLOCKED. The async
+		// form released the hand-back at once, as before #726, so it answered BLOCKED for a callee the pin had
+		// already resolved (cancel-subtask.wast:205, reentrance.wast:521). A callee the request does not resume, a
+		// stackful one or one blocked inside a callback, is released at once, and the async form answers BLOCKED.
+		//
+		// NEUTER, run: release at once for the async form again, and the lane's cancel-subtask:205 and reentrance:521
+		// fail, and TestAnAsyncCancelResumesAnArmedCallee's cancel-cancel and cancel-return rows answer BLOCKED.
 		guest := st.cancelTransfer != nil
 		var x *cancelTransfer
 		if guest {
 			x = st.cancelTransfer()
 		}
-		if x != nil && asyncForm {
+		if x != nil && asyncForm && !x.resumes {
 			x.release()
 			x = nil
 		}
+		// certain says the delivery resolved the callee, so the resolution's store is all that remains: the async
+		// form waits for it as the sync form does, unjudged.
+		certain := false
 		if x != nil {
 			delivered := func() bool { return true }
 			if werr := c.Blocking(h.suspending(c, delivered, false, func(abort <-chan struct{}) error {
@@ -690,6 +711,7 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 				x.release()
 				x = nil
 				guest = false
+				certain = true
 			}
 		}
 
@@ -715,7 +737,7 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 		// … do not add a name to a list, because an exemption inherits none of this control's lessons."*
 		// So the code was restructured to make the premise visibly hold, rather than exempted. It is also
 		// simpler — one read, one wait, one re-lock, instead of a lock/unlock/lock dance.
-		if !resolvedNow && !asyncForm {
+		if !resolvedNow && (!asyncForm || certain) {
 			// **The SYNC form waits** (grave #892, `definitions.py` def:canon_subtask_cancel, as at pin 2e7895c):
 			//
 			//	if not subtask.resolved():
