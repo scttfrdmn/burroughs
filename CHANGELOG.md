@@ -212,6 +212,21 @@ cut only on Scott's separate word.
   - **The board.** The component-model lane moves from 1075 to 1086 pass. #1635's last 9 `fail` rows leave the map,
     and so do `instantiation.wast:619` and `:631`, declined under #1670, which the export-alias rule answers. The
     WASI 0.3 lane is unchanged at 53 pass.
+- **A stream copy of no elements is judged as the model judges it since 36b9b95**
+  ([#1697](https://github.com/scttfrdmn/burroughs/issues/1697), A1 of the v0.22.0 plan, for
+  [#1637](https://github.com/scttfrdmn/burroughs/issues/1637)).
+  - **What went wrong.** A0 moved the reference model's pin to fcdecfa3, and two of its checks stopped skipping a
+    buffer of no elements, but the engine still skipped them. A `stream.read` or `stream.write` of 0 elements at a
+    misaligned pointer, or at one past the end of memory, returned where the model traps. A zero-length copy between
+    two ends of one instance, of an element that is not a number, completed or parked where the model traps.
+  - **The rules are the model's at fcdecfa3.** def:GuestBuffer judges a buffer's alignment and range whenever it has
+    an element type, whatever its length. def:End.copy judges the same-instance rule first in the second arriver's
+    arm, before either length is read. wasmtime 49.0.3 predates the first change and returns there; it already traps
+    the second, in all four orders, so only the first rule's rows diverge from it, and the model is the oracle.
+  - **The board.** The component-model lane moves from 1086 to 1090 pass: `zero-length.wast` 611, 613, 615 and 617
+    leave the map. The tree's own `stream-typed-traps` fixture gains four exports, one per order of a zero-length
+    copy, and its `misaligned-read-zero`, a control at the old pin, now traps. The WASI 0.3 lane is unchanged at 53
+    pass.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with

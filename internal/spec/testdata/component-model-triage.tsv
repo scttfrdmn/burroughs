@@ -152,10 +152,6 @@ async/trap-if-sync-and-waitable-set:326	component instance	declined	#1272
 async/trap-if-transfer-in-waitable-set:49	assert_trap	declined	#1673
 async/trap-if-transfer-in-waitable-set:51	assert_trap	declined	#1673
 async/zero-length:223	assert_return	declined	#1675
-async/zero-length:611	assert_trap	fail	#1637
-async/zero-length:613	assert_trap	fail	#1637
-async/zero-length:615	assert_trap	fail	#1637
-async/zero-length:617	assert_trap	fail	#1637
 binary/binary:404	component	declined	#1669
 binary/binary:596	assert_malformed	declined	#1670
 binary/binary:827	component	declined	#1667

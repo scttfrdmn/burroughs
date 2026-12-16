@@ -3,11 +3,12 @@
 ;; stream-typed-traps (ADR 0124, #1275): the pin's traps on a typed stream, one export each, with the control that
 ;; does not trap beside each. Every export makes its stream with `stream.new` and returns the last built-in's u32, or
 ;; 7 after a drop.
-;;   - def:GuestBuffer: a buffer not aligned to its element, or past the end of memory, traps when its length is
-;;     not 0; one longer than MAX_LENGTH traps whatever its element.
+;;   - def:GuestBuffer: a buffer not aligned to its element, or past the end of memory, traps whatever its length
+;;     since the pin moved to fcdecfa3 (36b9b95; it was "when its length is not 0" before); one longer than
+;;     MAX_LENGTH traps whatever its element.
 ;;   - def:copy: an end used through a built-in naming another element type traps (`end.t != stream_or_future_t.t`).
 ;;   - def:End.copy: a copy between two ends of one instance traps unless the element is a number, at the copy and
-;;     not at the write that parks before it.
+;;     not at the write that parks before it, and since 36b9b95 whatever either buffer's length.
 ;; Memory is one page (65536 bytes). Assembled with `wasm-tools parse stream-typed-traps.wat -o
 ;; stream-typed-traps.wasm` (wasm-tools 1.258.0).
 (component
@@ -125,6 +126,30 @@
       (call $split (call $newstr))
       (drop (call $readstr (global.get $r) (i32.const 128) (i32.const 1)))
       (call $writestr (global.get $w) (i32.const 64) (i32.const 1)))
+    ;; The same rule for a copy of no elements (#1697): since 36b9b95 the trap heads End.copy's arm for a second
+    ;; arriver, before either buffer's length is read, so each of the four ways a zero-length copy meets a parked
+    ;; end traps. A read of 0 at a parked write of 1, a write of 0 at a parked read of 1, a write of 1 at a parked
+    ;; read of 0, and a read of 1 at a parked write of 0.
+    (func (export "string-zero-read") (result i32)
+      (i32.store (i32.const 64) (i32.const 256))
+      (i32.store (i32.const 68) (i32.const 0))
+      (call $split (call $newstr))
+      (drop (call $writestr (global.get $w) (i32.const 64) (i32.const 1)))
+      (call $readstr (global.get $r) (i32.const 128) (i32.const 0)))
+    (func (export "string-zero-write") (result i32)
+      (call $split (call $newstr))
+      (drop (call $readstr (global.get $r) (i32.const 128) (i32.const 1)))
+      (call $writestr (global.get $w) (i32.const 64) (i32.const 0)))
+    (func (export "string-write-at-zero-read") (result i32)
+      (i32.store (i32.const 64) (i32.const 256))
+      (i32.store (i32.const 68) (i32.const 0))
+      (call $split (call $newstr))
+      (drop (call $readstr (global.get $r) (i32.const 128) (i32.const 0)))
+      (call $writestr (global.get $w) (i32.const 64) (i32.const 1)))
+    (func (export "string-read-at-zero-write") (result i32)
+      (call $split (call $newstr))
+      (drop (call $writestr (global.get $w) (i32.const 64) (i32.const 0)))
+      (call $readstr (global.get $r) (i32.const 128) (i32.const 1)))
     (func (export "own-write") (result i32)
       (i32.store (i32.const 64) (i32.const 1))
       (call $split (call $newown))
@@ -158,5 +183,9 @@
   (func (export "string-write") (result u32) (canon lift (core func $gi "string-write")))
   (func (export "string-copy") (result u32) (canon lift (core func $gi "string-copy")))
   (func (export "string-copy-read-first") (result u32) (canon lift (core func $gi "string-copy-read-first")))
+  (func (export "string-zero-read") (result u32) (canon lift (core func $gi "string-zero-read")))
+  (func (export "string-zero-write") (result u32) (canon lift (core func $gi "string-zero-write")))
+  (func (export "string-write-at-zero-read") (result u32) (canon lift (core func $gi "string-write-at-zero-read")))
+  (func (export "string-read-at-zero-write") (result u32) (canon lift (core func $gi "string-read-at-zero-write")))
   (func (export "own-write") (result u32) (canon lift (core func $gi "own-write")))
   (func (export "own-copy") (result u32) (canon lift (core func $gi "own-copy"))))
