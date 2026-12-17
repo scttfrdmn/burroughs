@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -213,5 +214,28 @@ func TestATakenParkIsNotAtRest(t *testing.T) {
 		if err := callExclusiveWithin(t, "taken park", takenParkWAT); err != nil {
 			t.Errorf("run %d: got %v, want the call to return", i, err)
 		}
+	}
+}
+
+// TestAJudgementWhoseLastCallEndsInsideItIsWithheld is grave #1728: a call that ends inside a judgement leaves a store
+// with no call in flight, which the judgement must not lock. The seam afterDeadlockGate ends an exclusive call there,
+// once the gate has passed it. The store has no instance, so both scans find it at rest, and only the generation and
+// the count can withhold the verdict.
+//
+// What #1727's Windows job reached was a non-exclusive call ending between the gate's two reads of the count, a
+// window no seam can hold open. The gate now reads the count once, and after the generation, which closes both.
+func TestAJudgementWhoseLastCallEndsInsideItIsWithheld(t *testing.T) {
+	l := newStoreLock()
+	_, end := l.beginCall(WithExclusiveCall(context.Background()))
+	var once sync.Once
+	hook := func() { once.Do(end) }
+	afterDeadlockGate.Store(&hook)
+	t.Cleanup(func() { afterDeadlockGate.Store(nil) })
+	l.judgeDeadlock()
+	if err := l.locked(); err != nil {
+		t.Fatalf("the store was locked with no call in flight: %v", err)
+	}
+	if n := l.calls.Load(); n != 0 {
+		t.Fatalf("the seam did not end the call: %d in flight", n)
 	}
 }

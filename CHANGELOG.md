@@ -399,6 +399,19 @@ cut only on Scott's separate word.
   - **Filed, not repaired:** a sync lift of an async-typed function takes no exclusive hold of its instance
     ([#1724](https://github.com/scttfrdmn/burroughs/issues/1724)), and a lent wait's re-take takes no reader of its
     caller's fence ([#1725](https://github.com/scttfrdmn/burroughs/issues/1725)).
+- **The deadlock judgement no longer locks a store with no call in flight** (grave
+  [#1728](https://github.com/scttfrdmn/burroughs/issues/1728), `type:grave`, found by the v0.22.0 release PR's Windows
+  job).
+  - **What went wrong.** ADR 0178's judgement gated on the call count by reading it twice, and read its generation
+    only after the gate. A store's last call that ended between the two reads passed the gate at zero calls, with the
+    generation's move already behind it, so a store at rest was locked with the `deadlock detected` trap. That reaches a
+    public call, which ADR 0178 says never traps: on #1727's Windows job under `-race`, A6d's witness made two
+    `CallValues`, and the second was refused by the trap.
+  - **The fix.** The judgement reads the generation first, and then the count once, and it gates on that snapshot. A
+    call that begins or ends after that moves the generation, so the verdict is withheld.
+  - **The board.** Unchanged: the component-model lane at 1112 pass, and the WASI 0.3 lane at 53.
+  - **Witness.** `TestAJudgementWhoseLastCallEndsInsideItIsWithheld` ends an exclusive call inside the judgement,
+    through the seam `afterDeadlockGate`. With the gate read as before, it locks the store 5 of 5.
 - **A descriptor `open-at` makes holds wasmtime 49.0.3's flags: with neither `read` nor `write` it reads, and a create
   implies `write`** ([#1622](https://github.com/scttfrdmn/burroughs/issues/1622), found by the WASI 0.3 lane, W1).
   - **What went wrong.** `open-at` recorded the flags exactly as the guest gave them. A directory or file opened with
