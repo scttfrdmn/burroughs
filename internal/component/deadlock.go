@@ -149,7 +149,7 @@ func (h *asyncHandles) askDeadlock() {
 // NEUTER, run: read g0 after the gate and the count again after it, as before, and
 // TestAJudgementWhoseLastCallEndsInsideItIsWithheld locks the store, 5 of 5.
 func (l *storeLock) judgeDeadlock() {
-	if l == nil || l.locked() != nil {
+	if l == nil {
 		return
 	}
 	g0 := l.gen.Load()
@@ -159,7 +159,13 @@ func (l *storeLock) judgeDeadlock() {
 	// would wake. #1303's unwakeable-wait traps through `ComponentConfig.Run` and `burroughs run`, where ADR 0128's
 	// witnesses read a hang. TestComponentCloseEndsACallBlockedInAWaitableSetWait never sees its call park, and
 	// TestASyncFutureCopyBlocksAsThePinDoes's sync-write-no-reader and sync-read-no-writer never see theirs block.
-	if calls == 0 || l.exclusive.Load() != calls {
+	//
+	// **The atomic tests come before `locked`,** which takes the store's mutex. Every park and every freed slot asks,
+	// on every agent, so the gate costs what it did before #1728: three atomic loads, and the mutex only for an
+	// exclusive call. A first draft put `locked` first. Under -race on a loaded box, the cross-agent payload witness's
+	// future-poll row then missed its 60s join in 2 of 2 runs, against 0 of 3 on main and 1 of 3 in this order. That is
+	// #1620's shape, and those samples are too small to attribute, so the order is kept for its cost alone.
+	if calls == 0 || l.exclusive.Load() != calls || l.locked() != nil {
 		return
 	}
 	if hook := afterDeadlockGate.Load(); hook != nil {
