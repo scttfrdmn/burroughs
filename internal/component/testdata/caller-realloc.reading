@@ -1,0 +1,16 @@
+# Committed wasmtime readings for caller-realloc.wasm (#1662): a sync cross-component call's result is lowered into
+# the caller through the caller's realloc, whose pointer def:LiftLowerContext.reallocate checks for alignment, then
+# for bounds, a zero-byte request included.
+# Built:       wasm-tools parse caller-realloc.wat -o caller-realloc.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run --invoke '<export>()' caller-realloc.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per line, each identical. Taken 2026-12-17.
+#
+# Each line is `<export>: <wasmtime's reading>`. A u32 is the stored list's pointer plus its elements' sum; `trap: …`
+# is wasmtime's message, exit 134.
+aligned: 80
+misaligned: trap: unaligned pointer
+past-end: trap: list content out-of-bounds
+misaligned-past-end: trap: unaligned pointer
+empty-at-end: 65536
+empty-past-end: trap: list content out-of-bounds

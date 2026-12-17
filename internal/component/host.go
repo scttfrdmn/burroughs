@@ -23,9 +23,20 @@ import (
 // 0083's implement-once). Offsets are guest byte positions.
 type guestHeap struct{ c *interp.CanonCaller }
 
+// Realloc is the caller's side of def:LiftLowerContext.reallocate: the canon lower's realloc, then the reference's
+// two traps on what it returned (#1662, `checkReallocated`). Every lowering into a caller reaches it: a host-produced
+// value such as a WASI result, a sync cross-component result through `adapterHeap` (ADR 0103), and an async lower's
+// result store. Until #1662 it returned the realloc's word as it was, so a misaligned pointer was written at, and an
+// empty list, which writes nothing, lowered at any pointer.
 func (g guestHeap) Realloc(origPtr, origSize, align, newSize int) (int, error) {
 	p, err := g.c.Realloc(uint32(origPtr), uint32(origSize), uint32(align), uint32(newSize))
-	return int(p), err
+	if err != nil {
+		return 0, err
+	}
+	if err := checkReallocated("a lowering into the caller", p, align, newSize, g.c.CheckRange); err != nil {
+		return 0, err
+	}
+	return int(p), nil
 }
 
 func (g guestHeap) WriteBytes(ptr int, data []byte) error {

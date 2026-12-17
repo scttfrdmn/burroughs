@@ -418,6 +418,46 @@ func checkLowerSize(param string, kind canon.Kind, n int) error {
 	return nil
 }
 
+// checkReallocated is def:LiftLowerContext.reallocate's two traps on the pointer a realloc returned, **whichever
+// side's realloc it was**: the callee's, for an argument (`guestAlloc`, #1660), and the caller's, for a result or a
+// host-produced value lowered into it (`guestHeap.Realloc`, #1662). The reference has one allocation path and checks
+// it there, so this is one check with two callers rather than two copies. what names the lowering, for the message;
+// inBounds is the memory's own range check, which takes the growth lock, so a realloc that grew the memory to answer
+// is judged against the grown one.
+//
+// **The two traps, in the reference's order** (#1660): alignment, then bounds, so -1 for a `list<u32>` is the
+// misalignment trap and not the bounds one (values/realloc.wast:124). Both were refused by name before #1660, and the
+// bounds check was not made at all: a write past the end failed later, and a zero-byte request asked nothing, so an
+// empty list lowered at any pointer. The caller's side made neither until #1662.
+func checkReallocated(what string, ptr uint32, align, n int, inBounds func(off, n uint64) error) error {
+	// **The misalignment trap** (definitions.py:LiftLowerContext.reallocate:"trap_if(ptr != align_to(ptr, alignment))";
+	// at the previous pin, 2bed77e, the same check sat at each call site as `align_to(ptr, dst_alignment)`).
+	// **Vacuous for a `string`**, whose alignment is 1, and stated unconditionally because the model states it so.
+	//
+	// NEUTER THIS check, run: values/realloc.wast:94 and values/alignment.wast:82 return on the component-model lane,
+	// and TestACallerSideReallocsPointerIsCheckedAsTheCalleesIs' `misaligned` reads 82 where wasmtime traps, and
+	// `misaligned-past-end` traps at the bounds rule below rather than at this one.
+	if align > 0 && ptr%uint32(align) != 0 {
+		return &interp.Trap{Reason: fmt.Sprintf("unaligned pointer: %s: the guest's realloc returned %#x, which is "+
+			"not aligned to %d (def:LiftLowerContext.reallocate)", what, ptr, align)}
+	}
+	// **The bounds trap** (definitions.py:LiftLowerContext.reallocate:"trap_if(ptr + new_byte_length > len(self.opts.memory))"),
+	// made for a zero-byte request too, as the model makes it.
+	//
+	// NEUTER THIS check, run: values/realloc.wast:67 and :111, each an empty list, return on the lane, and
+	// TestACallerSideReallocsPointerIsCheckedAsTheCalleesIs' `empty-past-end` reads 65540 where wasmtime traps, and
+	// `past-end` traps at the write rather than at this rule.
+	if err := inBounds(uint64(ptr), uint64(n)); err != nil {
+		var tr *interp.Trap
+		if !errors.As(err, &tr) {
+			return err
+		}
+		return &interp.Trap{Reason: fmt.Sprintf("out of bounds memory access: %s: the guest's realloc returned %#x "+
+			"for %d byte(s), past the end of memory (def:LiftLowerContext.reallocate)", what, ptr, n)}
+	}
+	return nil
+}
+
 func (f *compFunc) guestAlloc(p allocRequest) (int, error) {
 	// **Before the realloc**, so the guest is never asked for an allocation this engine would refuse to
 	// use. The order is the point: checking after would mean a guest had already grown its memory by a
@@ -451,32 +491,9 @@ func (f *compFunc) guestAlloc(p allocRequest) (int, error) {
 	// **Unsigned**, as the reference reads it: its `ptrt` is `U32Type()` for a 32-bit memory, so -4 is
 	// 0xfffffffc, aligned to 4 and past the end, and not "a negative address".
 	ptr := uint32(res[0].Int32())
-	// **The two traps, in the reference's order** (#1660): alignment, then bounds, so -1 for a `list<u32>`
-	// is the misalignment trap and not the bounds one (values/realloc.wast:124). Both were refused by name
-	// before #1660, and the bounds check was not made at all: a write past the end failed later, and a
-	// zero-byte request asked nothing, so an empty list lowered at any pointer.
-	//
-	// **The misalignment trap** (definitions.py:LiftLowerContext.reallocate:"trap_if(ptr != align_to(ptr, alignment))";
-	// at the previous pin, 2bed77e, the same check sat at each call site as `align_to(ptr, dst_alignment)`).
-	// **Vacuous for a `string`**, whose alignment is 1, and stated unconditionally because the model states it so.
-	//
-	// NEUTER THIS check, and values/realloc.wast:94's cross-component call returns on the component-model lane.
-	if p.align > 0 && ptr%uint32(p.align) != 0 {
-		return 0, &interp.Trap{Reason: fmt.Sprintf("unaligned pointer: argument %q: the guest's realloc returned "+
-			"%#x, which is not aligned to %d (def:LiftLowerContext.reallocate)", p.param, ptr, p.align)}
-	}
-	// **The bounds trap** (definitions.py:LiftLowerContext.reallocate:"trap_if(ptr + new_byte_length > len(self.opts.memory))"),
-	// made for a zero-byte request too, as the model makes it.
-	//
-	// NEUTER THIS check, and values/realloc.wast:67 and :111, each an empty list, return on the lane.
-	if err := interp.CheckBoundaryRange(f.mem, uint64(ptr), uint64(p.byteLen)); err != nil {
-		var tr *interp.Trap
-		if !errors.As(err, &tr) {
-			return 0, err
-		}
-		return 0, &interp.Trap{Reason: fmt.Sprintf("out of bounds memory access: argument %q: the guest's "+
-			"realloc returned %#x for %d byte(s), past the end of memory (def:LiftLowerContext.reallocate)",
-			p.param, ptr, p.byteLen)}
+	if err := checkReallocated(fmt.Sprintf("argument %q", p.param), ptr, p.align, p.byteLen,
+		func(off, n uint64) error { return interp.CheckBoundaryRange(f.mem, off, n) }); err != nil {
+		return 0, err
 	}
 	// **A realloc's 0 is an address like any other** (#1661), as def:LiftLowerContext.reallocate reads it: its two
 	// traps above are the whole check. This refused 0 for a non-empty request by name, as the engine's own stricter
