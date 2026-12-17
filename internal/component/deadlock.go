@@ -26,6 +26,11 @@ import (
 // errDeadlock is wasmtime 49.0.3's text for the verdict, which the suite's rows assert.
 const errDeadlock = "deadlock detected: event loop cannot make further progress"
 
+// afterDeadlockGate is a test seam, nil outside tests. judgeDeadlock calls it once its gate has passed, before the
+// scans, so a witness can end a call inside the judgement (grave #1728). Atomic, because a goroutine left from an
+// earlier test may ask.
+var afterDeadlockGate atomic.Pointer[func()]
+
 // embedderCall is one embedder call's claim on the first implicit Thread its entry registers, carried on the call's
 // context. A cross-component callee that inherits the context finds the claim taken.
 type embedderCall struct{ claimed atomic.Bool }
@@ -134,17 +139,32 @@ func (h *asyncHandles) askDeadlock() {
 // or the other: a Thread running, a host operation pending, or a resolve in transit, each of which voids the verdict.
 // Or the wake had landed before the second scan read the woken instance, which then is not at rest. The one actor
 // that needs no waker to begin is an embedder call, and its entry moves the generation.
+//
+// **The generation is read before the count, and the count once** (grave #1728). The gate read the count twice, and
+// the generation after it, so a last call ending between the two reads passed it at 0 == 0 with its move already
+// inside g0. Both scans then counted 0 embedders, and a store with no call in flight was locked: A6d's witness, on
+// #1727's Windows job under -race, made two public calls and found the second refused by the trap. Read first, g0
+// holds every call's entry and end after it, so the final check withholds the verdict.
+//
+// NEUTER, run: read g0 after the gate and the count again after it, as before, and
+// TestAJudgementWhoseLastCallEndsInsideItIsWithheld locks the store, 5 of 5.
 func (l *storeLock) judgeDeadlock() {
+	if l == nil || l.locked() != nil {
+		return
+	}
+	g0 := l.gen.Load()
+	calls := l.calls.Load()
 	// NEUTER, run: drop the exclusive tests (here and below), and five tests of public or non-exclusive calls fail.
 	// TestAHostCallIsAnsweredAtTaskReturnWhileTheTaskRuns traps "deadlock detected" on a wait its later `release` call
 	// would wake. #1303's unwakeable-wait traps through `ComponentConfig.Run` and `burroughs run`, where ADR 0128's
 	// witnesses read a hang. TestComponentCloseEndsACallBlockedInAWaitableSetWait never sees its call park, and
 	// TestASyncFutureCopyBlocksAsThePinDoes's sync-write-no-reader and sync-read-no-writer never see theirs block.
-	if l == nil || l.calls.Load() == 0 || l.exclusive.Load() != l.calls.Load() || l.locked() != nil {
+	if calls == 0 || l.exclusive.Load() != calls {
 		return
 	}
-	g0 := l.gen.Load()
-	calls := l.calls.Load()
+	if hook := afterDeadlockGate.Load(); hook != nil {
+		(*hook)()
+	}
 	for range 2 {
 		embedders := 0
 		for _, h := range l.insts {
