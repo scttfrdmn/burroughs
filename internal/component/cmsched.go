@@ -530,13 +530,18 @@ func (tt *threadTable) park(self *cmThread, state threadState) {
 	//
 	// NEUTER, run: drop this, and TestACloseInsideASuspensionsSegmentEndEndsItsThread's `suspend` row finds Close taking
 	// the core instance's 10s quiesce interval and the callee's goroutine not returned 5s after.
-	if late := tt.lateKillLocked(self); late != nil {
-		tt.mu.Unlock()
+	//
+	// The `close` is after the body-level unlock, and the ready append's relock has its own unlock in its branch, which
+	// TestNoEngineLockIsHeldAcrossAChannelOperation requires: it reads a section as open to the end of the depth it was
+	// opened at.
+	late := tt.lateKillLocked(self)
+	ready := late == nil && state == threadReady
+	tt.mu.Unlock()
+	if late != nil {
 		close(late)
 		return
 	}
-	if state == threadReady {
-		tt.mu.Unlock()
+	if ready {
 		tt.assertSlotHeld("park") // the giver still holds the slot: park runs before the handoff
 		tt.mu.Lock()
 		// Only if nothing killed it in that gap: killParked takes a ready Thread out of the queue, and appending it after
@@ -544,8 +549,8 @@ func (tt *threadTable) park(self *cmThread, state threadState) {
 		if self.state == threadReady {
 			tt.ready = append(tt.ready, self)
 		}
+		tt.mu.Unlock()
 	}
-	tt.mu.Unlock()
 }
 
 // parkLent is park for a suspension that ends a first segment over its lender's hold (ADR 0183's point 3): the
@@ -567,21 +572,19 @@ func (tt *threadTable) parkLent(self *cmThread, state threadState) {
 	//
 	// NEUTER, run: drop this, and TestAMarkMadeAfterClosesSweepIsKilled's `parkLent` row finds the Thread suspended and
 	// its kill channel open.
-	if late := tt.lateKillLocked(self); late != nil {
-		tt.mu.Unlock()
-		close(late)
-		liftTaskOf(self).endFirstSegment()
-		return
-	}
-	if state == threadReady {
-		tt.mu.Unlock()
+	late := tt.lateKillLocked(self)
+	ready := late == nil && state == threadReady
+	tt.mu.Unlock()
+	if late != nil {
+		close(late) // after the body-level unlock, park's reason
+	} else if ready {
 		tt.assertSlotHeld("parkLent") // the lender's hold
 		tt.mu.Lock()
 		if self.state == threadReady { // park's reason
 			tt.ready = append(tt.ready, self)
 		}
+		tt.mu.Unlock()
 	}
-	tt.mu.Unlock()
 	liftTaskOf(self).endFirstSegment()
 }
 
