@@ -47,6 +47,18 @@ cut only on Scott's separate word.
         removed.
     - `TestAMarkMadeAfterClosesSweepIsKilled` reads each park on a closed table and an open one. Each closed row fails
       under its own neuter.
+- **A value lowered into a caller traps where the caller's realloc returns a misaligned or out-of-bounds pointer**
+  ([#1662](https://github.com/scttfrdmn/burroughs/issues/1662), found beside #1660).
+  - **What went wrong.** `def:LiftLowerContext.reallocate` is the reference's one allocation path, and it traps on a
+    misaligned pointer, then on one past the end of memory, whichever side's realloc it calls. #1660 made the two
+    checks on the callee's side. `guestHeap.Realloc`, the caller's side, returned the realloc's word as it was. So a
+    misaligned pointer was written at, and an empty list, which writes nothing, lowered at any pointer. Its users are
+    a host-produced value such as a WASI result, a sync cross-component result, and an async lower's result store.
+  - **The fix.** One check, `checkReallocated`, makes both traps in the reference's order, and `guestAlloc` and
+    `guestHeap.Realloc` both call it.
+  - **Witness.** `TestACallerSideReallocsPointerIsCheckedAsTheCalleesIs` runs `caller-realloc.wasm`'s six rows
+    against wasmtime 49.0.3's committed reading. Before the fix, `misaligned` read 82 and `empty-past-end` read 65540,
+    where wasmtime traps. Each check fails the witness and two lane rows under its neuter.
 
 ## [0.22.0] - 2026-12-16
 *Implements contract v0.1.*
