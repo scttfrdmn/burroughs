@@ -31,12 +31,16 @@ import (
 // **Core wasm is untouched.** An `interp.Instance` keeps the core spec's semantics, where an instance stays
 // callable after a trap; the spec suite's `assert_trap` followed by further use depends on it.
 
-// ErrInstanceLocked reports a call refused, or ended, because an earlier trap locked the component instance. The
-// error carrying it also wraps that trap, so errors.As reaches it.
-var ErrInstanceLocked = errors.New("component instance is locked: an earlier trap ended it, and the reference " +
-	"refuses every later call")
+// ErrInstanceLocked reports a call refused, or ended, because an earlier trap or decline locked the component
+// instance. The error carrying it also wraps that cause, so errors.As reaches it.
+//
+// **A decline locks it too** (ADR 0186): a cross-component callee's failure that is not a lawful end, a decline by
+// name or an engine error, ends its caller as a trap would, rather than resolving it with no value. The reference has
+// no declines, so this is the engine's honest outcome where it cannot go on, not the reference's.
+var ErrInstanceLocked = errors.New("component instance is locked: an earlier trap or decline ended it, and every " +
+	"later call is refused")
 
-// lockedError is ErrInstanceLocked joined with the trap that set the lock.
+// lockedError is ErrInstanceLocked joined with the cause that set the lock: a trap, or a decline (ADR 0186).
 type lockedError struct{ trap error }
 
 func (e *lockedError) Error() string   { return ErrInstanceLocked.Error() + ": " + e.trap.Error() }

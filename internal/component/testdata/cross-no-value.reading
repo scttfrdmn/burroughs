@@ -1,0 +1,8 @@
+# Committed reading for cross-no-value.wasm (ADR 0186, #1717): an async lower of an async-typed sync lift whose char
+# result is a surrogate. The model traps lifting it (def:convert_i32_to_char). Burroughs resolved the caller RETURNED
+# with nothing stored until ADR 0186, so run read 21.
+# Built:       wasm-tools parse cross-no-value.wat -o cross-no-value.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke 'bad-char()' cross-no-value.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-18.
+bad-char: trap: invalid `char` bit pattern

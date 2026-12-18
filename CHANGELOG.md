@@ -26,7 +26,33 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Changed
+
+- **`ErrInstanceLocked` names a trap or a decline, and a lock a decline set is `ErrUnsupported` too**
+  ([#1717](https://github.com/scttfrdmn/burroughs/issues/1717), ADR 0186, on Scott's *"Lock, widen the text"*).
+  - Its message reads *"burroughs: the component instance is locked by an earlier trap or decline"*, and its doc says
+    a decline locks it. Its identity is unchanged, so `errors.Is` holds as before.
+  - A lockdown whose cause is no engine trap wraps its cause, and a decline's also wraps `ErrUnsupported`, from both
+    `Component.Call` and `ComponentConfig.Run`. A run's such lockdown reached the host as the engine's own sentinel
+    before.
+  - `burroughs run` exits with `exitUnsupported` for a lock a decline set, by its `ErrUnsupported` arm. A lock a trap
+    set still exits `exitTrap`.
+
 ### Fixed
+
+- **A cross-component callee's decline, engine error or result trap locks the store, rather than resolving its
+  caller with no value** ([#1717](https://github.com/scttfrdmn/burroughs/issues/1717), ADR 0186).
+  - **What went wrong.** Two arms of the adapter's resolve handed the caller RETURNED with nothing stored, for which the
+    reference has no status. One was a callee's failure that was not a trap. A5's arity defect passed
+    `async/cross-abi-calls:487` that way. The other was a result that did not lift, and it read a trap as a refusal: an
+    async-typed sync lift's invalid `char` result read 21 where wasmtime 49.0.3 traps.
+  - **The fix.** A lawful end still resolves with no value: a cancellation, a Close at a safepoint, an instance closed
+    before its callback, a parked Thread the wake ended, or a store already locked. Every other failure, and a
+    result that does not lift, locks the store with it, as a trap does (ADR 0105).
+  - **Witnesses.** `TestACrossComponentResultThatDoesNotLiftLocksTheStore` runs `cross-no-value.wasm` against
+    wasmtime's reading. `TestACrossComponentCalleesDeclineLocksTheStore` hands the resolve each lawful end and two
+    failures. With A5's load neutered, the lane's `async/cross-abi-calls:487` now fails, where it
+    passed.
 
 - **A switch in a callee's first segment runs the Thread it names before the caller's lower answers, under the
   caller's hold where there is one** ([#1739](https://github.com/scttfrdmn/burroughs/issues/1739),

@@ -500,8 +500,9 @@ func (f *compFunc) guestAlloc(p allocRequest) (int, error) {
 	// decline, until a suite row's realloc answered 0 for every request (async/cross-abi-calls.wast's `$Memory`,
 	// *"cheat -- there's never more than 1 allocation alive"*), which wasmtime 49.0.3 runs to its asserted answers.
 	//
-	// NEUTER, run: refuse it again, and async/cross-abi-calls.wast:489 and :493 read `unsupported`, and :495 reads a
-	// pass, its callee's decline resolving the caller with no value (#1717).
+	// NEUTER, run: refuse it again, and async/cross-abi-calls.wast:489, :493 and :495 read `unsupported`, the last with
+	// the lock its callee's decline sets (ADR 0186). Before that, :495 read a pass, the decline resolving its caller with
+	// no value (#1717).
 	//
 	// Returned as an `int` because that is the codec's offset type, converted here at the one edge where
 	// the guest's i32 becomes a host offset.

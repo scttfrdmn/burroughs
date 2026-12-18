@@ -212,9 +212,10 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	// (asyncCrossArgs). The two limits differ, so five parameters spill on the caller's side only.
 	//
 	// NEUTER, run: no load, and async/cross-abi-calls.wast:485's sync callee is handed one word where it takes five,
-	// and :493 and :495 trap one word short, as do the witness's call-sync17-a and call-async17-a. :487 still passes:
-	// its async callee fails the same arity, which is no trap, so its caller reads RETURNED with no value (#1717).
-	// That is how :487 passed on main. The witness's call-async5-a reads 0 for the same reason, where wasmtime reads 55.
+	// and :493 and :495 trap one word short, as do the witness's call-sync17-a and call-async17-a. :487's async callee
+	// fails the same arity, which is no trap. That once resolved its caller RETURNED with no value, and :487 passed
+	// (#1717). Since ADR 0186 the failure locks the store, so :487 fails on the lock, and the witness's call-async5-a
+	// ends with it, where wasmtime reads 55.
 	args := asyncCrossArgsOf(callee.sig)
 	spill, serr := w.paramSpillTuple(callee.sig, maxFlatAsyncParams)
 	if serr != nil {
@@ -324,7 +325,7 @@ func syncLiftAsAsyncImpl(w *walker, callee *compFunc, st *subtask, args asyncCro
 		seg.onReturn = func(r liftResult, from *cmThread) {
 			answered.Store(true)
 			st.storeChain = from.fenceKey
-			crossComponentResolve(onResolve, callee.sig, r, nil)
+			crossComponentResolve(callee.h.lock, onResolve, callee.sig, r, nil)
 		}
 		// Written by the goroutine before the segment ends, and read by this lower after: a failure within the segment.
 		var inlineErr error
@@ -351,7 +352,7 @@ func syncLiftAsAsyncImpl(w *walker, callee *compFunc, st *subtask, args asyncCro
 			case isTrap(err):
 				callee.h.lock.set(err) // a callee's trap locks the store (ADR 0105), as a callback callee's does
 			case !answered.Load():
-				crossComponentResolve(onResolve, callee.sig, liftResult{}, err)
+				crossComponentResolve(callee.h.lock, onResolve, callee.sig, liftResult{}, err)
 			}
 		}()
 		if werr := c.Blocking(func() error {
@@ -411,9 +412,9 @@ func asyncCrossArgsOf(sig *FuncType) asyncCrossArgs {
 // list's values is read from the caller's memory there.
 //
 // NEUTER, run: hand a spilled list over as the caller's seventeen words, and async/cross-abi-calls.wast:493's sync
-// callee and the witness's call-sync17-a fail the core arity, *"takes 1 arguments, got 17"*. :495 still passes, and
-// the witness's call-async17-a reads 0 where wasmtime reads 1785: an async callee's arity failure is no trap, so its
-// caller reads RETURNED with no value (#1717).
+// callee and the witness's call-sync17-a fail the core arity, *"takes 1 arguments, got 17"*. :495's async callee and
+// the witness's call-async17-a fail the same arity, which is no trap, and since ADR 0186 that locks the store, so each
+// ends with the lock where wasmtime reads 1785. Before it, :495 passed and call-async17-a read 0 (#1717).
 func (a asyncCrossArgs) forCallee(c *interp.CanonCaller, words []interp.Value) ([]interp.Value, []pendingLower, error) {
 	if a.spilled == nil {
 		params, err := a.norm.crossParams("an async cross-component argument", words)
@@ -1064,7 +1065,7 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 				from = implicit
 			}
 			st.storeChain = from.fenceKey
-			crossComponentResolve(onResolve, callee.sig, r, nil)
+			crossComponentResolve(callee.h.lock, onResolve, callee.sig, r, nil)
 		}
 
 		go func() {
@@ -1123,18 +1124,18 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 			// The store's chain is the held reader's, so the caller's fence admits it (nil when unfenced).
 			st.storeChain = implicit.fenceKey
 			if err != nil {
-				// A child that was cancelled, or that failed with no trap of its own (a park's bound, a refusal),
-				// resolves the parent's subtask as a cancellation rather than a result. **The parent gets a
-				// terminal state either way**: leaving the subtask unresolved would park the parent forever on a
-				// child that is already gone, which is the one outcome worse than a wrong status.
+				// A child that was cancelled, or that ended at one of the other lawful ends, resolves the parent's
+				// subtask with no value. **The parent gets a terminal state either way**: leaving the subtask
+				// unresolved would park the parent forever on a child that is already gone. Any other failure, a
+				// decline or an engine error, locks the store instead (ADR 0186), which ends the parent's waits.
 				//
 				// `onResolve`'s cancel arm is reached only when `cancellationRequested` is set, so a
 				// child that failed WITHOUT the parent asking is a different case — see the note in
 				// `crossComponentResolve`.
-				crossComponentResolve(onResolve, callee.sig, liftResult{}, err)
+				crossComponentResolve(callee.h.lock, onResolve, callee.sig, liftResult{}, err)
 				return
 			}
-			crossComponentResolve(onResolve, callee.sig, res, nil)
+			crossComponentResolve(callee.h.lock, onResolve, callee.sig, res, nil)
 		}()
 
 		// The wait is a blocking excursion, counted as at a safepoint, and it ends with the instance's close.
@@ -1216,13 +1217,25 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 // `res` is the whole resolution, not just its flat words, because a child whose `task.return` lifted
 // eagerly has the authoritative value there — the same precedence rule `liftFlatResult` applies for a
 // host caller. A sibling guest must not be handed the stale words when the host would not be.
-func crossComponentResolve(onResolve func(canon.Value), sig *FuncType, res liftResult, callErr error) {
+//
+// **A failure that is not one of the lawful ends locks the store** (ADR 0186), with the failure as its cause, as a
+// trap does (ADR 0105), and resolves nothing: the caller's lower, waits and built-ins then end with the lock's error.
+// It resolved the caller RETURNED with nothing stored (#1717), so a caller that read no result passed over a decline
+// or an engine error in its callee, and an invalid `char` result read as a return.
+func crossComponentResolve(lock *storeLock, onResolve func(canon.Value), sig *FuncType, res liftResult, callErr error) {
 	if callErr != nil {
+		// NEUTER, run: resolve every failure as a lawful end, as before, and TestACrossComponentCalleesDeclineLocksTheStore's
+		// decline and engine-error rows resolve with no value and leave the store unlocked. With A5's caller-side load
+		// neutered as well (the "no load" NEUTER in bindCrossComponent), the lane's async/cross-abi-calls:487 then
+		// passes over its callee's arity error, as it did before ADR 0186.
+		if !endsWithNoValue(callErr) {
+			lock.set(callErr)
+			return
+		}
 		// The model's `on_resolve(None)` (def:canon_lower.on_resolve:"if result is None:") — no result. Burroughs' `onResolve` reads
 		// `cancellationRequested` to choose the terminal state, so this is the cancel arm when the parent
-		// asked. When it did not ask, this is a RETURNED carrying nothing. **A child's trap no longer reaches
-		// here** (ADR 0136): it locks the store, as the model's trap does, so what remains is a failure that is no
-		// trap of the guest's, such as a park's bound expiring, for which there is no ABI status at all.
+		// asked. When it did not ask, this is a RETURNED carrying nothing. **A child's trap does not reach
+		// here** (ADR 0136): it locks the store, as the model's trap does, and so does any failure but a lawful end.
 		//
 		// **`NoResolution`, the model's `on_resolve(None)`, named** (#1009). This was the zero Value, which is
 		// `bool` false, so the store could not tell "no result" from a result and chose by the cancel request
@@ -1232,12 +1245,26 @@ func crossComponentResolve(onResolve func(canon.Value), sig *FuncType, res liftR
 	}
 	v, err := crossComponentValue(sig, res)
 	if err != nil {
-		// Refused rather than guessed. Reaching here means the child returned a shape this slice does
-		// not lift, and resolving with a fabricated value would hand the parent a plausible wrong answer.
-		onResolve(canon.NoResolution())
+		// A result that does not lift: a trap the model makes there, such as a `char` outside the Unicode scalar
+		// values, or a shape this engine declines by name. Either locks the store (ADR 0186), so the caller is not
+		// handed a return with no value.
+		//
+		// NEUTER, run: resolve with NoResolution here, as before, and TestACrossComponentResultThatDoesNotLiftLocksTheStore's
+		// `char` row reads 21, where wasmtime 49.0.3 traps.
+		lock.set(err)
 		return
 	}
 	onResolve(v)
+}
+
+// endsWithNoValue reports whether a cross-component callee's failure is a lawful end, which resolves its caller with
+// no value (ADR 0186): a cancellation, a Close that ended the callee at a safepoint (contract §2 T-5.4), an instance
+// closed before a callback was called (contract §5 H-3), a parked Thread the wake ended, or a store already locked,
+// whose first cause stands. The first three are every class the lane's census found here. Any other failure is a
+// decline or an engine error, and locks the store.
+func endsWithNoValue(err error) bool {
+	return errors.Is(err, ErrCancelled) || errors.Is(err, interp.ErrTerminated) || errors.Is(err, interp.ErrClosed) ||
+		errors.Is(err, errThreadKilled) || errors.Is(err, ErrInstanceLocked)
 }
 
 // ErrCrossComponentResult refuses a cross-component result this slice cannot carry.

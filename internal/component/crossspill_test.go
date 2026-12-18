@@ -111,13 +111,15 @@ func runCrossSpillRows(t *testing.T, exports []string, trapWant string) {
 // and async17 are host calls, whose list the host stores (lowerFlatArgsWith). Every answer is wasmtime 49.0.3's.
 //
 // **It checks every answer's value, which the suite's rows of the same shape do not**: an async callee's failure that
-// is no trap resolves its caller RETURNED with no value (#1717), so a row asserting only the status passes. In three
-// of the neuters below, an async/cross-abi-calls.wast row with an async callee passed while this witness read 0.
+// is no trap resolved its caller RETURNED with no value until ADR 0186 (#1717), so a row asserting only the status
+// passed. In three of the neuters below, an async/cross-abi-calls.wast row with an async callee passed while this
+// witness read 0. Since ADR 0186 such a failure locks the store, and each of those rows fails on the lane too.
 //
-// Neutered, run, at each site's NEUTER comment: the async arms' caller-side load (call-async5-a reads 0, and the
-// call-*17-a rows trap one word short); asyncCrossArgs.forCallee's lift (call-sync17-a fails the core arity and
-// call-async17-a reads 0); the sync adapter's load (call-sync17-s traps one word short); lowerFlatArgsWith's spill
-// (four rows fail the core arity and call-async17-a reads 0); lowerPending's spill arm (five rows read 0).
+// Neutered, run, at each site's NEUTER comment: the async arms' caller-side load (call-async5-a ends with the lock
+// over the callee's arity error, and the call-*17-a rows trap one word short); asyncCrossArgs.forCallee's lift
+// (call-sync17-a fails the core arity and call-async17-a ends with the lock over it); the sync adapter's load
+// (call-sync17-s traps one word short); lowerFlatArgsWith's spill (four rows fail the core arity and call-async17-a
+// ends with the lock over it); lowerPending's spill arm (five rows read 0, a zeroed list).
 func TestACrossComponentCallPastSixteenFlatParametersLowersThemIntoTheCallee(t *testing.T) {
 	runCrossSpillRows(t, []string{"call-sync17-s", "call-sync17-a", "call-async17-a", "call-async5-a", "sync17", "async17"}, "")
 }
