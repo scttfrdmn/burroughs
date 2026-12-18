@@ -1,0 +1,14 @@
+# Committed readings for early-wake.wasm (#1720, D5): a cross-component callee whose first entry waits to enter takes a
+# fresh chain when it enters, so its caller resumes only between the callee's segments.
+# Built:       wasm-tools parse early-wake.wat -o early-wake.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke '<export>()' early-wake.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per line, each identical. Taken 2026-12-18.
+#
+# Each line is `<export>: <wasmtime's reading>`, pack(STARTING, RETURNED, 3) = 0 | 2 << 4 | 3 << 8. The pin agrees. The
+# callee waits in enter_implicit_thread while `blocked` holds the exclusive hold (def:Task.enter_implicit_thread), so
+# its lower answers STARTING. Once `blocked` exits, a tick resumes one ready Thread (def:Store.tick), and a resume runs
+# it until it blocks or exits (def:Thread.resume). Whichever of the caller and `drain` it picks first, `drain`'s read,
+# task.return and exit run in one resume, so the caller takes its write's event only after `drain` has RETURNED.
+early-wake: 800
+early-wake-sync: 800

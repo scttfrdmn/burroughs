@@ -508,6 +508,15 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 		// bound.
 		h.mu.Lock()
 		t.entering = true
+		// **The entry after a wait takes a fresh chain** (#1720). The wait ends the first segment below, so the entry is a
+		// later segment (F1), and its reader of the caller's fence must not be on the caller's own chain: F1 admits a
+		// writer whose chain is an in-flight segment's (writerAdmittedLocked), so the caller would resume in the middle
+		// of this entry's segment, which the reference never does. Only this task's goroutine reads firstChain
+		// (takeFirstChain), after this returns.
+		//
+		// NEUTER, run: keep the caller's chain, and TestALateEntryRunsOnAFreshChain's held early-wake rows read 240 where
+		// wasmtime reads 800, 6 of 6: the caller's cancel answers BLOCKED inside the entry's segment.
+		t.firstChain = nil
 		var cancelled <-chan struct{}
 		if !everEntered {
 			cancelled = t.cancelWake // nil once a request has closed it, which the state then says
