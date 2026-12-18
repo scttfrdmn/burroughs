@@ -110,6 +110,11 @@ var errThreadKilled = errors.New("component: the component-model Thread was ende
 // Thread unmarked every run where the order is reversed, not once in a hundred.
 var afterSegmentEnd atomic.Pointer[func()]
 
+// afterCloseSweep is a test seam, nil outside tests. `walker.close` calls it once every table's parked Threads are
+// killed and the tables closed. Grave #1734's witness holds a suspension's mark, through afterSegmentEnd, until this
+// has run, so the mark is made after the sweep every run, as a loaded runner made it once.
+var afterCloseSweep atomic.Pointer[func()]
+
 // fenceSkipWindow is a test seam, nil outside tests. `drive` calls it between a fenced Thread's refused
 // reader and its requeue, which is #1106's window. The witness for #1106 holds that window open, so the
 // caller's last writer leaves inside it every run, not one run in thousands.
@@ -514,17 +519,37 @@ func (tt *threadTable) park(self *cmThread, state threadState) {
 	}
 	fenceRelease(self)
 	tt.mu.Lock()
-	defer tt.mu.Unlock()
 	if self.resume == nil {
 		self.resume = make(chan error, 1)
 		self.kill = make(chan struct{})
 	}
 	self.state = state
-	if state == threadReady {
-		tt.mu.Unlock()
+	// **A park after Close's sweep is a kill** (grave #1734). The segment ended above, so the caller may already have
+	// run on and called Close, whose sweep found this Thread running and skipped it. `giveBack`'s select then reads the
+	// closed `kill` at once, rather than wait for a kill nothing will send.
+	//
+	// NEUTER, run: drop this, and TestACloseInsideASuspensionsSegmentEndEndsItsThread's `suspend` row finds Close taking
+	// the core instance's 10s quiesce interval and the callee's goroutine not returned 5s after.
+	//
+	// The `close` is after the body-level unlock, and the ready append's relock has its own unlock in its branch, which
+	// TestNoEngineLockIsHeldAcrossAChannelOperation requires: it reads a section as open to the end of the depth it was
+	// opened at.
+	late := tt.lateKillLocked(self)
+	ready := late == nil && state == threadReady
+	tt.mu.Unlock()
+	if late != nil {
+		close(late)
+		return
+	}
+	if ready {
 		tt.assertSlotHeld("park") // the giver still holds the slot: park runs before the handoff
 		tt.mu.Lock()
-		tt.ready = append(tt.ready, self)
+		// Only if nothing killed it in that gap: killParked takes a ready Thread out of the queue, and appending it after
+		// would leave a killed Thread there for a chain to pop.
+		if self.state == threadReady {
+			tt.ready = append(tt.ready, self)
+		}
+		tt.mu.Unlock()
 	}
 }
 
@@ -542,13 +567,24 @@ func (tt *threadTable) parkLent(self *cmThread, state threadState) {
 		self.kill = make(chan struct{})
 	}
 	self.state = state
-	if state == threadReady {
-		tt.mu.Unlock()
+	// After Close's sweep, a kill, as in `park` (grave #1734). The mark precedes the segment's end here, so a Close the
+	// caller makes is after it, but one made from another goroutine while the call runs is not.
+	//
+	// NEUTER, run: drop this, and TestAMarkMadeAfterClosesSweepIsKilled's `parkLent` row finds the Thread suspended and
+	// its kill channel open.
+	late := tt.lateKillLocked(self)
+	ready := late == nil && state == threadReady
+	tt.mu.Unlock()
+	if late != nil {
+		close(late) // after the body-level unlock, park's reason
+	} else if ready {
 		tt.assertSlotHeld("parkLent") // the lender's hold
 		tt.mu.Lock()
-		tt.ready = append(tt.ready, self)
+		if self.state == threadReady { // park's reason
+			tt.ready = append(tt.ready, self)
+		}
+		tt.mu.Unlock()
 	}
-	tt.mu.Unlock()
 	liftTaskOf(self).endFirstSegment()
 }
 

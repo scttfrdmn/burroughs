@@ -28,6 +28,25 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **`Close` ends a component-model Thread that parks after its sweep**
+  ([#1734](https://github.com/scttfrdmn/burroughs/issues/1734), `type:grave`, found by #1620's local gate).
+  - **What went wrong.** `Close` kills parked Threads first, and a Thread running at the sweep was skipped. `park`
+    ends a task's first segment before it marks the Thread. So an async lower of an async-typed sync lift (ADR 0183)
+    returned to its caller while the callee was between the two, and a `Close` the caller made then missed it. The
+    Thread parked in a `select` nothing would close. `Close` took the core instance's 10 s quiesce interval, and the
+    callee's goroutine never returned.
+  - **The fix.** `Close`'s sweep marks each Thread table closed under the lock it takes (`closeParked`). A park made
+    after it is a kill at its mark (`lateKillLocked`), at each place a Thread parks in a bare `select`: `park`,
+    `parkLent`, and a Thread `thread.new-indirect` creates. A wait needs none, since its select already ends on the
+    agent's context, which the core instance's `Close` cancels.
+  - **Witnesses.**
+    - `TestACloseInsideASuspensionsSegmentEndEndsItsThread` holds the window open through two seams,
+      `afterSegmentEnd` and the new `afterCloseSweep`, so `Close`'s sweep comes before the mark every run.
+      - The `suspend` row fails under the repair's neuter: `Close` takes 10 s, and the goroutine has not returned.
+      - The `wait` row, over the new `async-sync-lift-wait.wasm`, fails only when the wait's context case is
+        removed.
+    - `TestAMarkMadeAfterClosesSweepIsKilled` reads each park on a closed table and an open one. Each closed row fails
+      under its own neuter.
 - **A value lowered into a caller traps where the caller's realloc returns a misaligned or out-of-bounds pointer**
   ([#1662](https://github.com/scttfrdmn/burroughs/issues/1662), found beside #1660).
   - **What went wrong.** `def:LiftLowerContext.reallocate` is the reference's one allocation path, and it traps on a
