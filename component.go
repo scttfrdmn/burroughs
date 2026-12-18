@@ -641,10 +641,14 @@ func (c *Component) publicTrap(err error) error {
 	return p
 }
 
-// publicRunTrap is publicTrap for a one-shot run, which has no Component to remember the conversion on.
+// publicRunTrap is publicTrap for a one-shot run, which has no Component to remember the conversion on. A lockdown
+// refusal whose cause is no engine trap is mapped as [Component.Call] maps it (publicLocked).
 func publicRunTrap(err error) error {
 	var t *interp.Trap
 	if !errors.As(err, &t) {
+		if errors.Is(err, component.ErrInstanceLocked) {
+			return publicLocked(err)
+		}
 		return err
 	}
 	p := &Trap{Reason: t.Reason}
@@ -652,6 +656,19 @@ func publicRunTrap(err error) error {
 		return fmt.Errorf("%w: %w", ErrInstanceLocked, p)
 	}
 	return p
+}
+
+// publicLocked maps a lockdown refusal whose cause is no engine trap: a host function's failure, or a cross-component
+// callee's decline or engine error (ADR 0186). It keeps the sentinel and wraps the cause. A decline's cause is
+// [ErrUnsupported] too, so a reader of the CLI's code acts on the cause, as its lockdown arm says.
+//
+// NEUTER, run: wrap ErrInstanceLocked alone, as before, and TestADeclineLockIsUnsupportedAtTheBoundary's two decline
+// rows find no ErrUnsupported.
+func publicLocked(err error) error {
+	if errors.Is(err, component.ErrUnsupportedForm) {
+		return fmt.Errorf("%w: %w: %w", ErrInstanceLocked, ErrUnsupported, err)
+	}
+	return fmt.Errorf("%w: %w", ErrInstanceLocked, err)
 }
 
 // componentCloseBound is how long [Component.Close] waits for in-flight calls to finish cancelling
@@ -850,9 +867,10 @@ func (c *Component) Call(ctx context.Context, name string, args ...ComponentValu
 		if pe := c.publicTrap(err); pe != nil {
 			return nil, pe
 		}
-		// A lockdown refusal whose cause is no engine trap (a host function's failure) keeps its sentinel.
+		// A lockdown refusal whose cause is no engine trap (a host function's failure, or a callee's decline or
+		// engine error, ADR 0186) keeps its sentinel.
 		if errors.Is(err, component.ErrInstanceLocked) {
-			return nil, fmt.Errorf("%w: %w", ErrInstanceLocked, err)
+			return nil, publicLocked(err)
 		}
 		// The engine's cancellation sentinel becomes the public one. Wrapped rather than replaced so the
 		// engine's own message — which names the park or the entry wait it ended at — survives for a

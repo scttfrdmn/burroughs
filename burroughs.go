@@ -107,7 +107,7 @@ var (
 	// that matters.
 	ErrComponentClosed = errors.New("burroughs: the component is closed")
 
-	// ErrInstanceLocked is a [Component.Call] refused, or ended, because an earlier call trapped. A trap
+	// ErrInstanceLocked is a [Component.Call] refused, or ended, because an earlier call trapped or declined. A trap
 	// locks the whole component instance, as it does in the component model's reference and in wasmtime,
 	// and every later call is refused, so no call runs on the state a trap left behind (#1040).
 	//
@@ -118,10 +118,15 @@ var (
 	// A call already in flight on another goroutine when the trap happened ends with this error at its next
 	// suspension point or canon built-in.
 	//
+	// **A decline locks it too** (ADR 0186). Where a call between two components inside the instance fails
+	// with something other than a trap or one of its lawful ends, such as a construct this engine declines
+	// by name, the instance is locked with that failure, rather than the caller being handed a return with
+	// no value. The error then wraps the failure, and a decline's also wraps [ErrUnsupported].
+	//
 	// **It is not [ErrComponentClosed].** The component is still open, and Close is still owed. Its state
 	// is just no longer callable. Core wasm modules are unaffected: under the core spec an instance stays
 	// callable after a trap.
-	ErrInstanceLocked = errors.New("burroughs: the component instance is locked by an earlier trap")
+	ErrInstanceLocked = errors.New("burroughs: the component instance is locked by an earlier trap or decline")
 
 	// ErrCloseIncomplete is a [Component.Close], an [Instance.Close] or a [WASIP1Process.Close] that reached
 	// its bound with work still in flight: the cancellations were requested and did not finish, and the

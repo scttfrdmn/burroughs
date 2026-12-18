@@ -766,8 +766,9 @@ func exitCode(err error) int {
 		return exitStopDeadline
 	case errors.Is(err, burroughs.ErrStopInProgress), errors.Is(err, burroughs.ErrUnknownThread):
 		return exitRequestRefused
-	// A call refused or ended because an earlier trap locked the component (#1040). Its cause is a trap, so it
-	// is the program going wrong, exitTrap. No new code: the lockdown's cause is what a script acts on.
+	// A call refused or ended because an earlier trap locked the component (#1040), the program going wrong,
+	// exitTrap. No new code: the lockdown's cause is what a script acts on. So a lock a decline set (ADR 0186)
+	// is exitUnsupported, by the ErrUnsupported arm above, which its error also wraps.
 	//
 	// A spawned thread's trap is a trap too, named here rather than left to the *Trap arm below: the sentinel
 	// can wrap an engine error that is not a trap (a host function's failure on that thread), and it is still
