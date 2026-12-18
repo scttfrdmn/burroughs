@@ -10,7 +10,8 @@
 ;; `wasm-tools parse cross-agent-payload.wat -o cross-agent-payload.wasm` (wasm-tools 1.258.0).
 ;;
 ;; Each row export runs $iters iterations between one A and one B, then joins them through memory.atomic.wait32
-;; (bounded at 60s, so a lost event is a verdict and not a hang) and returns the join verdict. In every iteration A
+;; (bounded at 60s with neither agent completing an iteration, so a lost event is a verdict and not a hang, and a
+;; slow row is not a lost event, #1620) and returns the join verdict. In every iteration A
 ;; arms its read first and only then publishes the iteration at 4 (an atomic store, so the only edge it buys runs
 ;; from A to B); B spins on 4, writes, and its write is the copy's second arriver, so the copy runs on B's goroutine
 ;; and A learns of it only from the event.
@@ -102,14 +103,25 @@
       (drop (i32.atomic.rmw.add (i32.const 0) (i32.const 1)))
       (drop (memory.atomic.notify (i32.const 0) (i32.const -1))))
 
-    ;; run's join: wait until $n agents have finished, bounded at 60s; 1 if they did
-    (func $join (param $n i32) (result i32) (local $dl i64) (local $d i32)
+    ;; run's join: wait until $n agents have finished, in 1s steps; 1 if they did. **The bound is a stall bound**
+    ;; (#1620): it restarts whenever A's or B's last completed iteration (24, 28) advances, so 0 means 60s passed with
+    ;; neither agent completing an iteration. It was 60s from the join's start, which a loaded box under -race reached
+    ;; with both agents still progressing.
+    (func $join (param $n i32) (result i32) (local $dl i64) (local $d i32) (local $pa i32) (local $pb i32) (local $w i32)
+      (local.set $pa (i32.atomic.load (i32.const 24)))
+      (local.set $pb (i32.atomic.load (i32.const 28)))
       (local.set $dl (i64.add (call $now) (i64.const 60000000000)))
       (block $b (loop $l
         (local.set $d (i32.atomic.load (i32.const 0)))
         (if (i32.ge_u (local.get $d) (local.get $n)) (then (return (i32.const 1))))
+        (local.set $w (i32.atomic.load (i32.const 24)))
+        (if (i32.ne (local.get $w) (local.get $pa))
+          (then (local.set $pa (local.get $w)) (local.set $dl (i64.add (call $now) (i64.const 60000000000)))))
+        (local.set $w (i32.atomic.load (i32.const 28)))
+        (if (i32.ne (local.get $w) (local.get $pb))
+          (then (local.set $pb (local.get $w)) (local.set $dl (i64.add (call $now) (i64.const 60000000000)))))
         (br_if $b (i64.gt_u (call $now) (local.get $dl)))
-        (drop (memory.atomic.wait32 (i32.const 0) (local.get $d) (i64.const 50000000)))
+        (drop (memory.atomic.wait32 (i32.const 0) (local.get $d) (i64.const 1000000000)))
         (br $l)))
       (i32.const 0))
 

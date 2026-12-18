@@ -31,9 +31,12 @@ func TestComponentAnEventOnOneAgentCarriesThePayloadAnotherAgentWrote(t *testing
 				if err != nil {
 					t.Fatalf("LoadComponent: %v", err)
 				}
-				call := func(name string, args ...ComponentValue) uint32 {
+				// A short call is bounded at 120s. A row is bounded at ten minutes, far from its run time, because its
+				// liveness verdict is the fixture's join, a stall bound (#1620), and internal/component's
+				// payloadRowBound states why.
+				callWithin := func(bound time.Duration, name string, args ...ComponentValue) uint32 {
 					t.Helper()
-					ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+					ctx, cancel := context.WithTimeout(context.Background(), bound)
 					defer cancel()
 					res, err := comp.Call(ctx, name, args...)
 					v, ok := firstU32(res)
@@ -44,11 +47,16 @@ func TestComponentAnEventOnOneAgentCarriesThePayloadAnotherAgentWrote(t *testing
 					}
 					return v
 				}
+				call := func(name string, args ...ComponentValue) uint32 {
+					t.Helper()
+					return callWithin(120*time.Second, name, args...)
+				}
 				iters := call("iters")
-				if joined := call(row); joined != 1 {
+				if joined := callWithin(10*time.Minute, row); joined != 1 {
 					place := enginePlaces()
 					_ = comp.Close()
-					t.Fatalf("run %d: %s: an agent did not finish within the fixture's 60s join. %s", i, row, place)
+					t.Fatalf("run %d: %s: the fixture's join saw neither agent complete an iteration for 60s, and "+
+						"they had not both finished. %s", i, row, place)
 				}
 				word := func(off uint32) uint32 { return call("word", ComponentU32(off)) }
 				// The fixture's places: 24 and 28 each agent's last completed iteration, 64 A's fault count and its

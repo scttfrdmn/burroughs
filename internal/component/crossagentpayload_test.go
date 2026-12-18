@@ -68,8 +68,19 @@ import (
 // Measured on darwin/arm64, 20 runs a row took 1.7s to 3.5s plain and 21s to 53s under `-race`.
 const payloadRuns = 20 / min(raceCountScale, 5) // raceCountScale is 1, or 20 under -race
 
-// payloadCallBound converts a run that never returns into a reported place. The fixture's own join is bounded at 60s.
+// payloadCallBound converts a short call (`iters`, `word`) that never returns into a reported place.
 const payloadCallBound = 120 * time.Second
+
+// payloadRowBound converts a row whose join never returns into a reported place. **It is not the row's liveness
+// verdict, which is the fixture's** (#1620): the join's stall bound returns 0 once 60s pass with neither agent
+// completing an iteration, so a row that stops progressing returns within 60s of its last iteration however long it
+// ran. A wall-clock bound here cannot see progress, because a `word` call waits behind the running row, so it is put
+// far from what it bounds: one run took 1s to 2.7s under `-race` (payloadRuns' figures), and this is ten minutes. A red
+// here means the join itself did not return, not that the row was slow.
+//
+// It was payloadCallBound, 120s, and the join was 60s from its start. #1620's red was that join, with both agents
+// runnable at a load average of 39. A 120s bound over a stall-bounded join would have reached it next.
+const payloadRowBound = 10 * time.Minute
 
 // The fixture's places (its header's layout).
 const (
@@ -123,6 +134,12 @@ func (r payloadRun) describe() string {
 // the call does not return within payloadCallBound.
 func payloadCall(t *testing.T, in *Instantiated, name string, args ...canon.Value) uint32 {
 	t.Helper()
+	return payloadCallWithin(t, in, payloadCallBound, name, args...)
+}
+
+// payloadCallWithin is payloadCall with its bound named, for a row (payloadRowBound).
+func payloadCallWithin(t *testing.T, in *Instantiated, bound time.Duration, name string, args ...canon.Value) uint32 {
+	t.Helper()
 	type out struct {
 		res []canon.Value
 		err error
@@ -145,8 +162,8 @@ func payloadCall(t *testing.T, in *Instantiated, name string, args ...canon.Valu
 			t.Fatalf("%s returned %v, want one u32", name, o.res)
 		}
 		return v
-	case <-time.After(payloadCallBound):
-		t.Fatalf("%s did not return within %v. %s", name, payloadCallBound, agentsPlace(goroutineStacks()))
+	case <-time.After(bound):
+		t.Fatalf("%s did not return within %v. %s", name, bound, agentsPlace(goroutineStacks()))
 		return 0
 	}
 }
@@ -158,11 +175,12 @@ func runPayloadRow(t *testing.T, row string) (payloadRun, uint32) {
 	defer in.Close()
 	iters := payloadCall(t, in, "iters")
 	var r payloadRun
-	r.joined = payloadCall(t, in, row)
+	r.joined = payloadCallWithin(t, in, payloadRowBound, row)
 	if r.joined != 1 {
 		// Read before the places, which are calls on an instance whose agents may still be running.
 		st := agentsPlace(goroutineStacks())
-		t.Fatalf("%s: an agent did not finish within the fixture's 60s join. %s", row, st)
+		t.Fatalf("%s: the fixture's join saw neither agent complete an iteration for 60s, and they had not both "+
+			"finished. %s", row, st)
 	}
 	word := func(off uint32) uint32 { return payloadCall(t, in, "word", canon.U32(off)) }
 	r.aDone, r.bDone, r.nonePolls = word(plADone), word(plBDone), word(plNonePolls)
