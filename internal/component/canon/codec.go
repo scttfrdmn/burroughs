@@ -1580,6 +1580,14 @@ type HandleTable struct {
 // NewHandleTable returns an empty table, its slot 0 reserved.
 func NewHandleTable() *HandleTable { return &HandleTable{array: []*ResourceHandle{nil}} }
 
+// MaxHandleTableLength is the reference's bound on a table's index, def:Table.MAX_LENGTH.
+const MaxHandleTableLength = 1<<28 - 1
+
+// Full reports whether an Add would pass the reference's bound: no slot is free to reuse, and the next index would
+// exceed MaxHandleTableLength (def:Table.add:"trap_if(i > Table.MAX_LENGTH)"). A caller that must trap there asks
+// first, since Add itself does not refuse.
+func (tb *HandleTable) Full() bool { return len(tb.free) == 0 && len(tb.array) > MaxHandleTableLength }
+
 // Add places a new handle in the table and returns its index (def:Table.add), reusing the most recently
 // freed slot first.
 func (tb *HandleTable) Add(rt int, rep uint32, own bool) int {

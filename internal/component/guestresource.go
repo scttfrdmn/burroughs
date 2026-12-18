@@ -1,0 +1,154 @@
+// Copyright 2026 Scott Friedman. SPDX-License-Identifier: Apache-2.0
+
+package component
+
+import (
+	"fmt"
+
+	"github.com/scttfrdmn/burroughs/internal/interp"
+)
+
+// Guest-defined resources (#1251, ADR 0188).
+//
+// A component that defines `(type $R (resource (rep i32) (dtor $f)))` mints a resource type each time it is
+// instantiated (def:ResourceType: an object compared by identity, with the instance that implements it and its
+// destructor). Its handles live in the same per-instance table as a host type's (ADR 0117), as an `rt` minted for
+// the type and the guest's own rep, with no Go object beside them.
+//
+//   - `canon resource.new $R` adds an own over the guest's rep (def:canon_resource_new), after the may_leave check.
+//   - `canon resource.rep $R` reads the rep of a handle of $R (def:canon_resource_rep), with no may_leave check.
+//   - `canon resource.drop $R` removes the handle with the reference's traps, and for an own runs $R's destructor
+//     as a sync lift into the instance that defined $R, lowered into the dropping instance (def:canon_resource_drop).
+//   - An own of $R crosses a sync cross-component call as a host type's does (`hostResources.give`): its rep moves
+//     from one table to the other (def:lift_own, def:add_own).
+//
+// What this does not do yet, each kept as a named refusal: a borrow of a guest type crossing a call (def:lift_borrow's
+// `add_borrow` and the borrow scope), and a guest type's own crossing an async call.
+
+// guestResource is what a guest-defined resource type carries beyond its number: its destructor, a sync lift of the
+// defining instance's core function, or nil when the type declares none.
+type guestResource struct {
+	dtor *compFunc
+}
+
+// guestResourceName is the name a guest-defined type's traps and refusals use: the reference compares the type by
+// identity and gives it no name.
+const guestResourceName = "guest-defined resource"
+
+// defineGuestResource mints the resource type one definition introduces in this instance (def:ResourceType). Its
+// destructor is the core function the definition names, resolved now because the walk defines index spaces in
+// order; the validator has judged its type `(i32) -> ()` (validator_res.go). It runs as a sync lift of the defining
+// instance (def:canon_resource_drop:"callee = inst.store.lift(dtor, ft, opts, rt.impl_inst)"), so it carries this
+// instance's tables and run slot as a canon lift's compFunc does.
+func (w *walker) defineGuestResource(td TypeDef) *hostResource {
+	g := &guestResource{}
+	if td.HasDtor && int(td.Dtor) < len(w.coreSpace[SpaceCoreFunc]) {
+		g.dtor = &compFunc{
+			core: w.coreSpace[SpaceCoreFunc][td.Dtor], sig: &FuncType{},
+			threads: w.threads, h: w.async, res: w.hostRes, resAt: w.hostResourceAt,
+		}
+	}
+	return &hostResource{rt: int(hostResourceNext.Add(1)), name: guestResourceName, guest: g}
+}
+
+// resourceBuiltinName names resource.new or resource.rep for a refusal.
+func resourceBuiltinName(isNew bool) string {
+	if isNew {
+		return "resource.new"
+	}
+	return "resource.rep"
+}
+
+// guestHandleLocked is the rep and ownership of the handle at idx when it is live and of type t: def:Table.get's trap
+// for an index the table does not hold, then the built-in's `trap_if(h.rt is not rt)`. r.mu must be held.
+func (r *hostResources) guestHandleLocked(op string, t *hostResource, idx uint32) (rep uint32, own bool, err error) {
+	h, gerr := r.table.Get(int(idx))
+	if gerr != nil {
+		return 0, false, &interp.Trap{Reason: fmt.Sprintf("%s: unknown handle index %d: this instance's table holds "+
+			"no handle there (def:Table.get)", op, idx)}
+	}
+	if h.RT() != t.rt {
+		return 0, false, &interp.Trap{Reason: fmt.Sprintf("%s: handle index %d used with the wrong type: it holds "+
+			"another resource type than the %s its operand names", op, idx, t.name)}
+	}
+	return h.Rep(), h.Own(), nil
+}
+
+// addGuestOwnLocked adds an own of guest type t over rep (def:Table.add), trapping when the table is full. It does
+// not record the type in `types`, which closeAll reads for a host type's destructor. r.mu must be held.
+func (r *hostResources) addGuestOwnLocked(op string, t *hostResource, rep uint32) (int32, error) {
+	if r.table.Full() {
+		return 0, &interp.Trap{Reason: op + ": this instance's handle table is full (def:Table.add)"}
+	}
+	return int32(r.table.Add(t.rt, rep, true)), nil //nolint:gosec // an index is below the table's maximum, 2^28-1
+}
+
+// guestNewFunc is `canon resource.new` of guest type t (def:canon_resource_new): an own over the guest's rep, at the
+// index the table's free list gives. The may_leave check is the binding's (mayLeaveGuard).
+func (r *hostResources) guestNewFunc(t *hostResource) interp.CanonFunc {
+	return func(_ *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
+		if len(args) != 1 {
+			return nil, fmt.Errorf("component: resource.new: got %d core args, want 1 (rep)", len(args))
+		}
+		r.mu.Lock()
+		idx, err := r.addGuestOwnLocked("resource.new", t, uint32(args[0].Int32()))
+		r.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return []interp.Value{interp.I32(idx)}, nil
+	}
+}
+
+// guestRepFunc is `canon resource.rep` of guest type t (def:canon_resource_rep): the rep of a live handle of t.
+func (r *hostResources) guestRepFunc(t *hostResource) interp.CanonFunc {
+	return func(_ *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
+		if len(args) != 1 {
+			return nil, fmt.Errorf("component: resource.rep: got %d core args, want 1 (handle)", len(args))
+		}
+		r.mu.Lock()
+		rep, _, err := r.guestHandleLocked("resource.rep", t, uint32(args[0].Int32()))
+		r.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return []interp.Value{interp.I32(int32(rep))}, nil //nolint:gosec // the rep is the guest's i32, carried as its bits
+	}
+}
+
+// guestDropFunc is `canon resource.drop` of guest type t (def:canon_resource_drop), bound in this walker's instance.
+// The handle leaves the table with the reference's traps, an unknown index, the wrong type, and a lend outstanding;
+// then an own's destructor runs, outside the table's lock, as a sync call into the instance that defined t. The call
+// carries the dropping Thread's run chain, as a sync cross-component lower does (`callerChainContext`), so a
+// destructor in the dropping instance re-enters the slot its caller holds rather than waiting on it.
+//
+// NEUTER, run: return before the destructor, and the component-model lane's linking/unit:727 reads 0 where the suite
+// asserts 10, with 18 more rows of linking/unit and async/reentrance:198. And call the destructor under
+// context.Background() rather than callerChainContext, and TestADropRunsItsDestructorInTheDefiningInstance's
+// self-drop() does not return within 10s.
+func (w *walker) guestDropFunc(t *hostResource) interp.CanonFunc {
+	r := w.hostRes
+	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
+		if len(args) != 1 {
+			return nil, fmt.Errorf("component: resource.drop: got %d core args, want 1 (handle)", len(args))
+		}
+		idx := uint32(args[0].Int32())
+		r.mu.Lock()
+		rep, own, err := r.guestHandleLocked("resource.drop", t, idx)
+		if err == nil {
+			if _, derr := r.table.Drop(int(idx), t.rt); derr != nil {
+				err = &interp.Trap{Reason: fmt.Sprintf("resource.drop: handle index %d is lent to a call in progress "+
+					"(def:canon_resource_drop:\"trap_if(h.num_lends != 0)\"): %v", idx, derr)}
+			}
+		}
+		r.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		if !own || t.guest.dtor == nil {
+			return nil, nil
+		}
+		_, err = t.guest.dtor.invokeWithCaller(w.callerChainContext(c), []interp.Value{interp.I32(int32(rep))}, c) //nolint:gosec // the rep's bits
+		return nil, err
+	}
+}

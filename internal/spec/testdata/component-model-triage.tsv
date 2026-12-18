@@ -60,7 +60,6 @@ async/idle-drop:571	component instance	declined	#1272
 async/partial-stream-copies:238	assert_return	declined	#1746
 async/passing-resources:175	assert_return	declined	#1747
 async/passing-resources:176	assert_trap	declined	#1747
-async/reentrance:198	assert_return	declined	#1251
 async/sync-barges-in:322	component instance	declined	#1672
 async/sync-streams:7	component	declined	#1272
 async/trap-if-block-and-sync:315	component instance	declined	#1672
@@ -140,47 +139,10 @@ linking/tags:36	component	refused	ADR 0008
 linking/tags:64	component	refused	ADR 0008
 linking/tags:93	component	refused	ADR 0008
 linking/unit:588	component	declined	#1667
-linking/unit:725	assert_return	declined	#1251
-linking/unit:726	assert_return	declined	#1251
-linking/unit:727	assert_return	declined	#1251
-linking/unit:728	assert_return	declined	#1251
-linking/unit:729	assert_return	declined	#1251
-linking/unit:730	assert_return	declined	#1251
-linking/unit:788	assert_return	declined	#1251
-linking/unit:789	assert_return	declined	#1251
-linking/unit:790	assert_return	declined	#1251
-linking/unit:791	assert_return	declined	#1251
-linking/unit:792	assert_return	declined	#1251
-linking/unit:793	assert_return	declined	#1251
-linking/unit:864	assert_return	declined	#1251
-linking/unit:865	assert_return	declined	#1251
-linking/unit:866	assert_return	declined	#1251
-linking/unit:867	assert_return	declined	#1251
 linking/unit:931	assert_return	declined	#1251
 linking/unit:932	assert_return	declined	#1251
 linking/unit:933	assert_return	declined	#1251
 linking/unit:934	assert_return	declined	#1251
-linking/unit:995	assert_return	declined	#1251
-linking/unit:996	assert_return	declined	#1251
-linking/unit:997	assert_return	declined	#1251
-linking/unit:998	assert_return	declined	#1251
-linking/unit:1019	assert_return	declined	#1251
-linking/unit:1020	assert_return	declined	#1251
-linking/unit:1021	assert_return	declined	#1251
-linking/unit:1022	assert_return	declined	#1251
-linking/unit:1023	assert_return	declined	#1251
-linking/unit:1094	assert_return	declined	#1251
-linking/unit:1095	assert_return	declined	#1251
-linking/unit:1096	assert_return	declined	#1251
-linking/unit:1097	assert_return	declined	#1251
-linking/unit:1161	assert_return	declined	#1251
-linking/unit:1162	assert_return	declined	#1251
-linking/unit:1163	assert_return	declined	#1251
-linking/unit:1164	assert_return	declined	#1251
-linking/unit:1165	assert_return	declined	#1251
-linking/unit:1166	assert_return	declined	#1251
-linking/unit:1167	assert_return	declined	#1251
-linking/unit:1168	assert_return	declined	#1251
 linking/unit:1173	component	declined	#1668
 linking/unit:1192	component	declined	#1667
 linking/unit:1230	component	declined	#1668
@@ -196,16 +158,7 @@ linking/unit:2050	component	declined	#1668
 linking/unit:2076	component	declined	#1667
 resources/borrows:159	assert_return	declined	#1251
 resources/borrows:162	assert_trap	declined	#1251
-resources/handle-table:49	assert_return	declined	#1251
-resources/handle-table:106	assert_return	declined	#1251
-resources/handle-table:203	assert_trap	declined	#1251
-resources/handle-table:205	assert_trap	declined	#1251
-resources/handle-table:211	assert_trap	declined	#1251
 resources/handle-table:213	assert_trap	declined	#1666
-resources/handle-table:260	assert_return	declined	#1251
-resources/handle-table:261	assert_trap	declined	#1251
-resources/handle-table:265	component	declined	#1251
-resources/handle-table:322	assert_trap	declined	#1251
 resources/handle-table:324	assert_trap	declined	#1251
 resources/multiple-resources:170	assert_return	declined	#1251
 validation/annotated-names:164	component	declined	#1667

@@ -32,8 +32,9 @@ import (
 //
 // # What this does not do (ADR 0117's out-of-scope list)
 //
-//   - Guest-defined resources: `resource.new` and `resource.rep` still bind the refusing stub. A drop of a
-//     type the host does not implement traps on an index the table does not hold, and otherwise returns
+//   - Guest-defined resources were on this list until ADR 0188, which builds `resource.new`, `resource.rep` and a
+//     guest type's `resource.drop` over this same table (guestresource.go). A drop of a type the walk resolves to
+//     neither a host type nor a guest one traps on an index the table does not hold, and otherwise returns
 //     (dropUnnamedFunc, #1639).
 //   - One table for everything: the reference keeps resources and waitables in one per-instance table
 //     (def:ComponentInstance), and this engine keeps `asyncHandles` separate, so a guest's resource handle
@@ -48,6 +49,9 @@ type hostResource struct {
 	// dtor runs once when the guest drops an own of this type. Nil means: close the object if it is an
 	// io.Closer, and otherwise release nothing.
 	dtor func(obj any) error
+	// guest is set for a resource type a guest defines (ADR 0188, guestresource.go), and nil for a host type. Its
+	// handles carry the guest's rep and no Go object.
+	guest *guestResource
 }
 
 // hostResourceNext mints resource-type numbers. Atomic because a test can declare a type while another
@@ -141,7 +145,11 @@ func (r *hostResources) closeAll() {
 	r.table.Each(func(i int, h *canon.ResourceHandle) {
 		// NEUTER THIS lend test, and TestCloseLeavesAnOwnLentToACallInProgress runs the destructor inside the
 		// call that borrows the object.
-		if h.Own() && h.Lends() == 0 {
+		//
+		// **Only a host type's own is destroyed** (ADR 0188). A guest type's own is left in the table: its rep is the
+		// guest's number, so `objs` has no entry for it, and deleting `objs[rep]` would drop a host object minted
+		// under the same number. Its destructor is not run either, since the instance that would run it is closing.
+		if h.Own() && h.Lends() == 0 && r.types[h.RT()] != nil {
 			held = append(held, i)
 		}
 	})
@@ -157,7 +165,7 @@ func (r *hostResources) closeAll() {
 	r.mu.Unlock()
 	for _, d := range ds {
 		if d.t == nil {
-			continue // an RT no mint recorded; mint is the only way an own enters this table
+			continue // an RT no mint recorded; mint is the only way a host own enters this table
 		}
 		_ = d.t.destroy(d.obj) //nolint:errcheck // no reader: Close returns no error, and the guest that could be told is gone (ADR 0118)
 	}
@@ -258,22 +266,22 @@ func (r *hostResources) dropFunc(t *hostResource) interp.CanonFunc {
 	}
 }
 
-// dropUnnamedFunc is the `canon resource.drop` built-in for a type operand that names no host type: a resource
-// type a guest defines, or one the walk cannot resolve to a host type (#1639).
+// dropUnnamedFunc is the `canon resource.drop` built-in for a type operand the walk resolves to no type: neither a
+// host type nor, since ADR 0188, one a guest defines (#1639).
 //
 // **An index this instance's table does not hold traps**, as def:canon_resource_drop's `remove` does. That is the
 // model's answer whatever the operand names, so it needs no type. It was a no-op, which returned: the
 // component-model suite's resources/handle-table.wast drops index 5, 0 and 0xffffffff of a guest-defined type,
 // and a parent drops an index only its child's table holds, and each of the four returned where the model traps.
+// Those four reach guestDropFunc since ADR 0188, which traps on them by the same rule.
 //
-// **A live index is left alone, as the no-op that preceded this left every index.** The table holds only host types' handles, because nothing here
-// mints a guest-defined one (resource.new and resource.rep bind the refusing stub). So a live index under an
-// operand naming no host type is either a guest's mistake, which the model traps on as a type mismatch, or a
-// host handle whose type the walk failed to name. This cannot tell those apart, and trapping on the second
-// would break a guest that runs today.
+// **A live index is left alone, as the no-op that preceded this left every index.** A live index under an operand
+// the walk resolved to no type is either a guest's mistake, which the model traps on as a type mismatch, or a
+// handle whose type the walk failed to name. This cannot tell those apart, and trapping on the second would break a
+// guest that runs today.
 //
-// NEUTER THIS by returning nil for every index, and the lane's resources/handle-table.wast:201, 207, 209 and
-// 293 return.
+// NEUTER THIS by returning nil for every index, and TestADropOfATypeResolvedToNoneTrapsOnADeadIndex's run() returns 1.
+// The lane's resources/handle-table.wast:201, 207, 209 and 293 witnessed it until ADR 0188 moved them to guestDropFunc.
 func (r *hostResources) dropUnnamedFunc() interp.CanonFunc {
 	return func(_ *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		if len(args) != 1 {
@@ -347,37 +355,56 @@ type hostResourceSource struct {
 // the import `wasi:io/streams@0.2.3` is `wasi:io/streams@0.2.3::output-stream`. Every other entry records
 // "", which keeps today's handling wherever the type is used. A nested instance reaches the same identity,
 // because its instance argument is the parent's host-filled instance.
+//
+// **It records a guest-defined resource type too** (ADR 0188), in `typeRes` beside the identity: a resource type
+// definition mints a fresh type, once per instantiation of the component that defines it, and an alias of a type
+// export, an export and a type import carry the type they name, so every instance that names the type by any
+// route names the one its defining instance minted.
 func (w *walker) typeStep(d Def) {
 	ident := ""
+	var res *hostResource
 	switch d.Section {
+	case SectionType:
+		if d.Item < len(w.c.Types) && w.c.Types[d.Item].Kind == TDResource {
+			res = w.defineGuestResource(w.c.Types[d.Item])
+		}
 	case SectionAlias:
 		a := w.c.Aliases[d.Item]
 		if a.Kind == AliasExport && a.Sort == SortType && int(a.InstanceIdx) < len(w.compInstances) {
 			if ci := w.compInstances[a.InstanceIdx].inst; ci != nil && ci.stub && ci.name != "" {
 				ident = ci.name + "::" + a.Name
+			} else if ci != nil {
+				// A guest instance's type export (ADR 0188): its exports carry the types they name (exportRef).
+				if cd, ok := ci.exports[a.Name]; ok {
+					ident, res = cd.typeIdent, cd.typeRes
+				}
 			}
 		}
 	case SectionExport:
 		// An exported type's new index aliases the type it exports (#1258), so it is that type's identity.
 		if idx := w.c.Exports[d.Item].Index; int(idx) < len(w.typeIdents) {
-			ident = w.typeIdents[idx]
+			ident, res = w.typeIdents[idx], w.typeRes[idx]
 		}
 	case SectionImport:
 		// A nested component's type import is the parent's type its instantiation binds it to (#1257). The
 		// outermost component's host answers with no type, so its type imports keep "".
 		if cd, ok := w.host(w.c.Imports[d.Item].Name); ok {
-			ident = cd.typeIdent
+			ident, res = cd.typeIdent, cd.typeRes
 		}
 	default:
 	}
 	w.typeIdents = append(w.typeIdents, ident)
+	w.typeRes = append(w.typeRes, res)
 }
 
-// hostResourceAt resolves a type-space ordinal to the host resource type it names, or nil when it names
-// none the host implements for the guest's track.
+// hostResourceAt resolves a type-space ordinal to the resource type it names: a guest-defined one (ADR 0188), or
+// the host resource type serving its identity for the guest's track, or nil when it names neither.
 func (w *walker) hostResourceAt(typeIdx uint32) *hostResource {
 	if int(typeIdx) >= len(w.typeIdents) {
 		return nil
+	}
+	if t := w.typeRes[typeIdx]; t != nil {
+		return t
 	}
 	return w.hostResourceNamed(w.typeIdents[typeIdx])
 }
@@ -410,7 +437,8 @@ func (w *walker) hostRT(identity string) (int, bool) {
 //
 //   - **Every own and borrow must name a resource the host implements.** The host's handlers read a handle
 //     as an index into the instance's table of host resources; a handle the host does not implement is not
-//     in it, and one with no identity is a resource this engine did not resolve (a guest-defined one, #1251).
+//     in it, and one with no identity is a resource this engine did not resolve to a host type (a guest-defined
+//     one, which no host handler serves).
 //   - **A `[method]R.m` lends its self as `borrow<R>`.** The host's adapter lends self at R's type (method
 //     in hostresource.go), so a self of another type would trap at every call.
 //

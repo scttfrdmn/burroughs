@@ -29,18 +29,18 @@ import (
 //
 //   - **A top-level `own<R>` of a host resource, as a parameter or as the result of a sync call, moves.** The
 //     object leaves the caller's table and is minted into the callee's (`hostResources.give`), which is the
-//     whole of def:lift_own and def:add_own for a resource whose implementation is the host.
+//     whole of def:lift_own and def:add_own for a resource whose implementation is the host. An own of a
+//     guest-defined resource moves the same way, carrying the guest's rep (ADR 0188).
 //   - **A `borrow` is refused.** The pin lends it for the subtask (def:lift_borrow:"cx.borrow_scope.add_lender(h)"),
 //     releases the lend at def:Subtask.deliver_resolve, and counts it against the callee's task, which traps
 //     if a borrow outlives it (def:Task.return_:"trap_if(self.num_borrows > 0)"). This engine models no borrow
 //     scope, so moving the handle without that accounting would admit what the pin traps.
-//   - **A `stream` or `future` is refused.** Moving an end is def:lift_async_value and def:lower_async_value,
-//     but a stream's two ends share copy state that is guarded by the mutex of the one table both live in
-//     (`readableStreamEnd`, `writableStreamEnd`), and a copy wakes the reader through that table. With the
-//     ends in two instances' tables, each side would touch the other's state under a different lock.
-//   - **An `error-context`, an `own` of a resource that is not the host's (a guest-defined one, #1251), and
-//     any handle inside a record, tuple, option, result, variant or list are refused**, as is a handle in a
-//     signature that crosses through the adapter or through an async lower: none of those paths moves one.
+//   - **A top-level `stream` or `future` of a number element moves** (ADR 0187): the end leaves the caller's
+//     async table and enters the callee's, and its copy state stays under the store's one lock. This bullet read
+//     *"A `stream` or `future` is refused"* from #1281 until ADR 0188's slice, a release after ADR 0187 built it.
+//   - **An `error-context`, an `own` of a resource this engine resolved to no type, and any handle inside a
+//     record, tuple, option, result, variant or list are refused**, as is a handle in a signature that crosses
+//     through the adapter or through an async lower: none of those paths moves one.
 //
 // A signature with no handle in it is untouched, so every cross-component call that worked still does.
 
@@ -173,18 +173,18 @@ func crossHandlesOf(callee *compFunc) (crossHandles, error) {
 	return plan, nil
 }
 
-// crossOwnType resolves a top-level own's resource to the host type whose table entries it moves, through the
-// callee's type index space. `vt.Resource` is not asked: in a nested component it is the identity spelled by
-// the nested component's own import name (`streams::output-stream`), which names no host type.
+// crossOwnType resolves a top-level own's resource to the host type, or the guest-defined one (ADR 0188), whose
+// table entries it moves, through the callee's type index space. `vt.Resource` is not asked: in a nested component
+// it is the identity spelled by the nested component's own import name (`streams::output-stream`), which names no
+// host type.
 func (f *compFunc) crossOwnType(where string, vt ValType) (*hostResource, error) {
 	if f.resAt != nil {
 		if t := f.resAt(vt.Ref); t != nil {
 			return t, nil
 		}
 	}
-	return nil, crossHandleRefusal(where, VOwn, fmt.Sprintf("its resource %q is not one the host implements, "+
-		"and only a host resource's own is moved between tables (a guest-defined resource is #1251's)",
-		vt.Resource))
+	return nil, crossHandleRefusal(where, VOwn, fmt.Sprintf("its resource %q is neither one the host implements "+
+		"nor one a guest defines, as this engine resolved the callee's types", vt.Resource))
 }
 
 // handleIn reports the first handle kind anywhere in vt, itself included.
@@ -411,12 +411,24 @@ func (h *asyncHandles) giveEndLocked(end any) int {
 // give moves an own<t> from this table into another (def:lift_own here, def:add_own there): the handle
 // leaves this table, refused as the pin refuses it if it is not held, names another type, is lent or is a
 // borrow, and its object is minted into `to` under a rep of `to`'s. The two locks are never held together.
+//
+// **A guest-defined type's own keeps its rep** (ADR 0188): the rep is the guest's number, carried from one table to
+// the other as def:lift_own returns it and def:add_own adds it, with no object beside it.
+//
+// NEUTER, run: mint a guest type's own as a host type's, and the component-model lane's linking/unit:790 reads 2 where
+// the suite asserts 9: the destructor receives the receiving table's rep rather than the guest's.
 func (r *hostResources) give(t *hostResource, idx int32, to *hostResources) (int32, error) {
 	r.mu.Lock()
 	rep, err := r.table.LiftOwn(int(idx), t.rt)
 	if err != nil {
 		r.mu.Unlock()
 		return 0, resourceTrap("own transfer", t, idx, err)
+	}
+	if t.guest != nil {
+		r.mu.Unlock()
+		to.mu.Lock()
+		defer to.mu.Unlock()
+		return to.addGuestOwnLocked("own transfer", t, rep)
 	}
 	obj := r.objs[rep]
 	delete(r.objs, rep)

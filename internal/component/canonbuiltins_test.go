@@ -46,15 +46,16 @@ const (
 	// gate:components (on by default). They had one status, `resources`, glossed *"modeled since ADR 0084"*,
 	// which overstated all three: until ADR 0117 every drop was a no-op and new/rep refused when called.
 	//
-	// statusResourceDropHostTypes is resource.drop: real for a resource type the host implements (it removes
-	// the handle, traps on an outstanding lend and runs the destructor, ADR 0117). For any other type, which no
-	// guest can mint while resource.new refuses, it traps on an index the table does not hold and otherwise
-	// returns (#1639; it was a no-op for every index).
-	statusResourceDropHostTypes canonBuiltinStatus = "resource-drop-host-types"
-	// statusResourceRefusedAtCall is resource.new and resource.rep: decoded and bound to the refusing stub,
-	// so a guest instantiates and refuses by name if it calls one. Guest-defined resources are out of ADR
-	// 0117's scope.
-	statusResourceRefusedAtCall canonBuiltinStatus = "resource-refused-at-call"
+	//
+	// They had two after ADR 0117: resource.drop was real for a host type only, and resource.new and resource.rep
+	// bound the refusing stub. ADR 0188 builds all three for a type a guest defines, so they share one again.
+	//
+	// statusResources is the three: resource.drop is real for a host type (it removes the handle, traps on an
+	// outstanding lend and runs the destructor, ADR 0117) and for a guest-defined one, whose destructor runs as a
+	// sync call into the defining instance; resource.new and resource.rep are real for a guest-defined type, the
+	// only kind the validator admits them for (ADR 0188). A drop of a type the walk resolves to neither traps on an
+	// index the table does not hold and otherwise returns (#1639).
+	statusResources canonBuiltinStatus = "resources"
 	// statusAsyncDemandedBuilt: an async built-in the committed suspending guest imports, and which this
 	// engine executes.
 	statusAsyncDemandedBuilt canonBuiltinStatus = "async-demanded-built"
@@ -98,9 +99,9 @@ const (
 var canonStatus = map[string]canonBuiltinStatus{
 	"lift":          statusLifting,
 	"lower":         statusLifting,
-	"resource.new":  statusResourceRefusedAtCall,
-	"resource.drop": statusResourceDropHostTypes,
-	"resource.rep":  statusResourceRefusedAtCall,
+	"resource.new":  statusResources,
+	"resource.drop": statusResources,
+	"resource.rep":  statusResources,
 
 	"backpressure.inc": statusAsyncRefusedByName,
 	"backpressure.dec": statusAsyncRefusedByName,
@@ -184,7 +185,7 @@ func (s canonBuiltinStatus) isAsyncFamily() bool {
 	case statusAsyncDemandedBuilt, statusAsyncDemandedAbsent, statusAsyncBuiltUndemanded,
 		statusAsyncRefusedByName:
 		return true
-	case statusLifting, statusResourceDropHostTypes, statusResourceRefusedAtCall, statusErrorContext,
+	case statusLifting, statusResources, statusErrorContext,
 		statusThreads, statusThreadsPhase2, statusForward:
 		return false
 	}
@@ -316,8 +317,7 @@ func TestEveryCanonProductionHasExactlyOneStatus(t *testing.T) {
 
 	// --- the status values themselves are a closed set ---
 	for name, st := range canonStatus {
-		if !st.isAsyncFamily() && st != statusLifting && st != statusResourceDropHostTypes &&
-			st != statusResourceRefusedAtCall && st != statusErrorContext &&
+		if !st.isAsyncFamily() && st != statusLifting && st != statusResources && st != statusErrorContext &&
 			st != statusThreads && st != statusThreadsPhase2 && st != statusForward {
 			t.Errorf("%s carries status %q, which is outside the closed set", name, st)
 		}
@@ -547,7 +547,7 @@ func TestTheDemandedAbsentSetIsSliceTwosWorkList(t *testing.T) {
 				t.Errorf("%s is classified demanded-BUILT but the engine does not execute it", r.name)
 			}
 			built = append(built, fmt.Sprintf("%#x %s", r.ops[0], r.name))
-		case statusLifting, statusResourceDropHostTypes, statusResourceRefusedAtCall,
+		case statusLifting, statusResources,
 			statusAsyncBuiltUndemanded, statusAsyncRefusedByName,
 			statusErrorContext, statusThreads, statusThreadsPhase2,
 			statusForward: // ➡️: no committed guest imports them, and no toolchain emits them yet

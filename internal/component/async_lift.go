@@ -911,8 +911,14 @@ func ownsInto(to, from *hostResources, resAt func(uint32) *hostResource) ownLift
 		t := resAt(uint32(ct.RT))
 		if t == nil {
 			return canon.Value{}, fmt.Errorf("%w: task.return's result carries an own of type %d, which this "+
-				"engine did not resolve to a host resource type; only a host resource's own crosses to the host "+
-				"(a guest-defined resource is #1251's)", ErrUnsupportedForm, ct.RT)
+				"engine did not resolve to a host resource type; only a host resource's own crosses to the host",
+				ErrUnsupportedForm, ct.RT)
+		}
+		// A guest-defined type resolves since ADR 0188, and its own moves on a sync call's arm only: the async arm
+		// stays refused by name until it is witnessed there.
+		if t.guest != nil {
+			return canon.Value{}, fmt.Errorf("%w: task.return's result carries an own of a guest-defined resource, "+
+				"which an async call does not move yet (#1251)", ErrUnsupportedForm)
 		}
 		moved, err := from.give(t, idx, to)
 		if err != nil {
