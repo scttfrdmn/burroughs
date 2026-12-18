@@ -139,10 +139,6 @@ linking/tags:36	component	refused	ADR 0008
 linking/tags:64	component	refused	ADR 0008
 linking/tags:93	component	refused	ADR 0008
 linking/unit:588	component	declined	#1667
-linking/unit:931	assert_return	declined	#1251
-linking/unit:932	assert_return	declined	#1251
-linking/unit:933	assert_return	declined	#1251
-linking/unit:934	assert_return	declined	#1251
 linking/unit:1173	component	declined	#1668
 linking/unit:1192	component	declined	#1667
 linking/unit:1230	component	declined	#1668
@@ -156,11 +152,7 @@ linking/unit:1595	component	declined	#1667
 linking/unit:1733	component	declined	#1668
 linking/unit:2050	component	declined	#1668
 linking/unit:2076	component	declined	#1667
-resources/borrows:159	assert_return	declined	#1251
-resources/borrows:162	assert_trap	declined	#1251
-resources/handle-table:213	assert_trap	declined	#1666
 resources/handle-table:324	assert_trap	declined	#1251
-resources/multiple-resources:170	assert_return	declined	#1251
 validation/annotated-names:164	component	declined	#1667
 validation/annotated-names:170	assert_invalid	declined	#1667
 validation/annotated-names:176	assert_invalid	declined	#1669

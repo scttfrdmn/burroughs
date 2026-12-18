@@ -41,12 +41,14 @@ cut only on Scott's separate word.
     - A drop traps on an unknown index, on the wrong type, and on a lend outstanding. For an own, it then runs the
       type's destructor as a sync call into the instance that defined the type.
     - An own of a guest type crosses a sync cross-component call, carrying its rep.
+    - A borrow of a guest type crossing a sync call is lent for it. The callee receives the rep if it defined the
+      type, and otherwise a borrow handle it must drop before it returns. The caller's handle stays lent until then.
+      This answers [#1666](https://github.com/scttfrdmn/burroughs/issues/1666)'s row too.
   - **What is still refused by name**, its rows mapped to #1251:
-    - a borrow of a guest type crossing a call;
-    - a guest type's own on an async call's arms;
+    - a guest type's own or borrow on an async call's arms;
     - an own returned to the embedder.
-  - **The lane:** 47 of the 60 rows answer, with 3 more rows that were unsupported or blocked. It reads 1182 pass,
-    0 fail, 315 unsupported and 383 blocked.
+  - **The lane:** 54 of the 60 rows answer, with #1666's row and 3 more that were unsupported or blocked. It reads
+    1190 pass, 0 fail, 307 unsupported and 383 blocked.
 
 ### Changed
 

@@ -54,26 +54,37 @@ A guest type's handle is an entry in the same `canon.HandleTable` as a host type
 
 `crossOwnType` resolves a guest type through the callee's walk, and `give` moves its own with the rep unchanged (def:lift_own, def:add_own). A host type's own is re-minted under the receiving table's rep, with its object.
 
-### 5. Kept refused, by name
+### 5. A borrow crossing a sync call is lent for it
 
-- **A borrow of a guest type crossing a call.** It needs `add_borrow`, the borrow scope, and the rep passed into the defining instance (def:lift_borrow). Its 7 rows are B2b's.
-- **A guest type's own in `task.return`'s result** (`ownsInto`), and the destructor's task context on an async call. Their 5 rows are B2c's.
+A top-level `borrow<R>` parameter of a guest type is lent for the call (`crossLends`):
+- the caller's handle is lent (def:lift_borrow), so its drop or its move as an own traps until the callee returns;
+- the callee receives the rep itself when it defined R (def:pass_rep_not_handle). Otherwise it receives a borrow handle in its own table (def:add_borrow), counted in the call's scope (`canon.BorrowScope`), and its drop lowers the count;
+- when the callee returns, a count above zero traps (def:Task.return_:"trap_if(self.num_borrows > 0)"), and the caller's lends end (def:Subtask.deliver_resolve).
+
+**The return check runs after the callee's post-return**, where the reference's runs before it. A post-return runs with `may_leave` false, so it cannot drop a borrow handle, and the count it leaves is the count it found. The trap locks the instance either way.
+
+A host type's borrow stays refused. Its object is keyed by the caller's rep in the caller's table, and the callee's host methods read the callee's table.
+
+### 6. Kept refused, by name
+
+- **The async arms.** A guest type's own in `task.return`'s result is refused (`ownsInto`), as is any handle on an async lower. `async/drop-cross-task-borrow`'s three rows lend a borrow across an async call, and `async/dtor-context-is-zero`'s two read a destructor's context; each still reaches a binding this engine leaves to the refusing stub. Their 5 rows stay mapped to #1251.
 - **An own returned to the embedder.** `resources/handle-table:324` asserts the lift's wrong-type trap, and the export refuses the own before it lifts it.
 - **A type in an inline instance's exports** ([#1669](https://github.com/scttfrdmn/burroughs/issues/1669)). `compExportRef` refuses it, as before. Answering it moves `validation/annotated-names:176` from declined to a wrong answer. The suite asserts that component invalid, by a rule this engine's validator does not check.
 
 ## Consequences
 
-- **The lane.** 47 of #1251's rows answer. So do `values/post-return:346` and `:347`, whose post-return reads a rep while its instance may not leave, and `resources/handle-table:293`, which a declined row had blocked. The 13 rows of point 5 stay mapped to #1251.
+- **The lane.** 54 of #1251's rows answer: 47 by points 1 to 4, and 7 by point 5. So do three unmapped rows: `values/post-return:346` and `:347`, whose post-return reads a rep while its instance may not leave, and `resources/handle-table:293`, which a declined row had blocked. [#1666](https://github.com/scttfrdmn/burroughs/issues/1666)'s one row, `resources/handle-table:213`, answers too: it is a borrow of index 3, which the lend traps on. The 6 rows of point 6 stay mapped to #1251.
 - **`canonbuiltins_test.go`'s statuses merge.** ADR 0117 split them, as `resource-drop-host-types` and `resource-refused-at-call`. All three are `resources` again.
 - **The witnesses:**
   - `TestADropRunsItsDestructorInTheDefiningInstance` runs `guest-resource.wasm` against wasmtime 49.0.3's committed 37. The lane's destructor rows each drop in another instance than the definer's, and this one drops in the definer, under the run slot its export holds.
+  - `TestALentBorrowIsCheckedAtTheCalleesReturn` runs `guest-borrow.wasm` against wasmtime 49.0.3's committed `release: 11` and its trap for `keep`. The lane's borrow rows each lend to the definer, so none adds a borrow handle.
   - `TestCloseAllLeavesAGuestOwnAndClosesTheHostObjectBesideIt` reads point 2's teardown rule.
   - `TestADropOfATypeResolvedToNoneTrapsOnADeadIndex` runs `drop-unresolved.wasm`. It is `dropUnnamedFunc`'s witness, since the lane rows that witnessed it now reach `guestDropFunc`.
 
 ## The build, as measured
 
 On darwin/arm64 at go1.26.12:
-- **The component-model lane:** 1182 pass, 0 fail, 315 unsupported, 383 blocked and 1 nyi-fail. It read 1132, 364 and 384 before, and the bounds move with it.
+- **The component-model lane:** 1190 pass, 0 fail, 307 unsupported, 383 blocked and 1 nyi-fail. It read 1132, 364 and 384 before, and the bounds move with it.
 - **The WASI 0.3 lane** is unchanged.
 - **The packages:** `internal/component`, `internal/spec` and the root package pass.
 - **Neuters, each named at its site:**
@@ -81,8 +92,12 @@ On darwin/arm64 at go1.26.12:
   - choice (a), call the destructor without the dropping Thread's chain: `self-drop()` does not return within 10 s;
   - point 4, re-mint a guest own as a host own: `linking/unit:790` reads 2 where the suite asserts 9;
   - point 2, destroy every own at teardown: the host object is closed 0 times;
+  - point 5, skip the return check: `keep()` returns 1 where wasmtime traps;
+  - point 5, keep the lends: `release()` traps at the caller's drop, its handle lent twice;
+  - point 5, a borrow handle's drop leaves its count: `release()` traps as `keep()` does;
+  - point 5, add a borrow handle in the definer too: `resources/borrows:159` traps where the suite asserts 42, with `linking/unit:931` to `:934` and `resources/multiple-resources:170`;
   - `dropUnnamedFunc` returning for every index: `drop-unresolved`'s run returns 1.
 
 ## Rollback
 
-Revert the slice. `resource.new` and `resource.rep` bind the refusing stub again, and a guest type's drop traps on a dead index only. The 47 rows decline again, and the other three return to unsupported and blocked.
+Revert the slice. `resource.new` and `resource.rep` bind the refusing stub again, a guest type's drop traps on a dead index only, and a borrow crossing a call is refused by name. The 55 mapped rows decline again, and the other three return to unsupported and blocked.

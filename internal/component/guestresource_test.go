@@ -3,9 +3,12 @@
 package component
 
 import (
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/scttfrdmn/burroughs/internal/interp"
 )
 
 // countingCloser counts its Close calls.
@@ -84,6 +87,31 @@ func TestADropRunsItsDestructorInTheDefiningInstance(t *testing.T) {
 		res, err := runTypedStreamRow(t, b, "self-drop")
 		if got := readingOf(res, err); got != want["self-drop"] {
 			t.Errorf("self-drop() = %s; wasmtime 49.0.3 reads %s", got, want["self-drop"])
+		}
+	}
+}
+
+// TestALentBorrowIsCheckedAtTheCalleesReturn is the borrow arm's witness (ADR 0188), over guest-borrow.wasm, against
+// wasmtime 49.0.3's committed reading. The lane's borrow rows each lend to the instance that defined the type, which
+// receives the rep and holds no handle. Here the callee did not define it, so it receives a borrow handle, counted in its
+// call's scope: `release` drops it, and the caller's own is dropped after the lends end, and `keep` returns holding it.
+//
+// NEUTER, run: skip `lends.returned()` in bindCrossComponent's sync arm, and keep() returns 1. Skip `lends.release()`,
+// and release() traps at the caller's drop, its handle still lent. Skip a borrow handle's EndBorrow in guestDropFunc,
+// and release() traps as keep() does.
+func TestALentBorrowIsCheckedAtTheCalleesReturn(t *testing.T) {
+	_, want := typedStreamRows(t, "guest-borrow")
+	b := readFixture(t, "guest-borrow.wasm")
+	for range 3 {
+		res, err := runTypedStreamRow(t, b, "release")
+		if got := readingOf(res, err); got != want["release"] {
+			t.Errorf("release() = %s; wasmtime 49.0.3 reads %s", got, want["release"])
+		}
+		res, err = runTypedStreamRow(t, b, "keep")
+		text := strings.TrimPrefix(want["keep"], "trap: ")
+		var trap *interp.Trap
+		if !errors.As(err, &trap) || !strings.Contains(trap.Reason, text) {
+			t.Errorf("keep() = %s; wasmtime 49.0.3 traps %q", readingOf(res, err), text)
 		}
 	}
 }

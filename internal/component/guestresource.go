@@ -21,14 +21,18 @@ import (
 //     as a sync lift into the instance that defined $R, lowered into the dropping instance (def:canon_resource_drop).
 //   - An own of $R crosses a sync cross-component call as a host type's does (`hostResources.give`): its rep moves
 //     from one table to the other (def:lift_own, def:add_own).
+//   - A borrow of $R crossing a sync cross-component call is lent for it (`crossLends`): the caller's handle is lent
+//     until the callee returns, and the callee receives the rep when it defined $R, or a borrow handle counted in the
+//     call's scope, which must be empty when the callee returns (def:lift_borrow, def:lower_flat_borrow).
 //
-// What this does not do yet, each kept as a named refusal: a borrow of a guest type crossing a call (def:lift_borrow's
-// `add_borrow` and the borrow scope), and a guest type's own crossing an async call.
+// What this does not do yet, kept as a named refusal: a guest type's own or borrow crossing an async call.
 
 // guestResource is what a guest-defined resource type carries beyond its number: its destructor, a sync lift of the
-// defining instance's core function, or nil when the type declares none.
+// defining instance's core function, or nil when the type declares none; and the defining instance's table, which a
+// borrow lowered into that instance passes the rep to rather than a handle (def:pass_rep_not_handle).
 type guestResource struct {
 	dtor *compFunc
+	impl *hostResources
 }
 
 // guestResourceName is the name a guest-defined type's traps and refusals use: the reference compares the type by
@@ -41,7 +45,7 @@ const guestResourceName = "guest-defined resource"
 // instance (def:canon_resource_drop:"callee = inst.store.lift(dtor, ft, opts, rt.impl_inst)"), so it carries this
 // instance's tables and run slot as a canon lift's compFunc does.
 func (w *walker) defineGuestResource(td TypeDef) *hostResource {
-	g := &guestResource{}
+	g := &guestResource{impl: w.hostRes}
 	if td.HasDtor && int(td.Dtor) < len(w.coreSpace[SpaceCoreFunc]) {
 		g.dtor = &compFunc{
 			core: w.coreSpace[SpaceCoreFunc][td.Dtor], sig: &FuncType{},
@@ -136,9 +140,13 @@ func (w *walker) guestDropFunc(t *hostResource) interp.CanonFunc {
 		r.mu.Lock()
 		rep, own, err := r.guestHandleLocked("resource.drop", t, idx)
 		if err == nil {
-			if _, derr := r.table.Drop(int(idx), t.rt); derr != nil {
+			h, derr := r.table.Drop(int(idx), t.rt)
+			if derr != nil {
 				err = &interp.Trap{Reason: fmt.Sprintf("resource.drop: handle index %d is lent to a call in progress "+
 					"(def:canon_resource_drop:\"trap_if(h.num_lends != 0)\"): %v", idx, derr)}
+			} else {
+				// A borrow handle's drop lowers its task's count (def:canon_resource_drop:"h.borrow_scope.num_borrows -= 1").
+				h.EndBorrow()
 			}
 		}
 		r.mu.Unlock()

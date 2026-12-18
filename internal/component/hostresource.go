@@ -235,7 +235,8 @@ func takeAs[T any](r *hostResources, t *hostResource, idx int32) (T, error) {
 
 // drop is `canon resource.drop` of a host resource type (def:canon_resource_drop): the handle is removed,
 // refused if it is not held, names another type, or is lent to a call in progress, and an own's destructor
-// runs once, outside the lock. A borrow handle needs nothing more, since no borrow scope is modeled.
+// runs once, outside the lock. No borrow handle of a host type is ever added (a host type's borrow is refused at a
+// cross-component call, and a host lowers none), so a borrow arm here needs nothing more.
 func (r *hostResources) drop(t *hostResource, idx int32) error {
 	r.mu.Lock()
 	h, err := r.table.Drop(int(idx), t.rt)
