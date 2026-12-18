@@ -237,23 +237,42 @@ func TestTheLastDeclaredBytesAreCutWhenTheirFlushFails(t *testing.T) {
 // err(connection-terminated), and its instance is closed rather than reused. **wasmtime 49.0.3 resolves this future
 // ok and takes the trailers** (a scratch driver over the fixture's sent-cut path, 10 of 10; ADR 0137's postscript of
 // 2026-11-29), so this is a named divergence and no row of p3serve.reading.
+//
+// **Both ends' buffers are bounded** (cutBuffer, #1762): the server's send buffer at the connection's StateNew, and
+// the client's receive buffer in disconnect. Each gate also runs held, its client closing 1 s after its read. On main,
+// unbounded, the test went red on CI's arm64 runner, reading the body as written whole.
+//
+// NEUTER, run (2026-12-18, Linux arm64 under OrbStack, `tcp_wmem` max 4 MiB): drop both bounds, and the held subtests
+// read the body as written whole in 7 of 20, the unheld in 0 of 20. Bounded, all 40 pass. Each bound alone held 10 of
+// 10 with a 3 s hold, so the two are kept together: together they bound the kernels' share by construction.
 func TestAFixedLengthResponseItsClientCutsIsNotDelivered(t *testing.T) {
 	const want = "guest: sent-cut: the body was written whole false, its trailers taken false, and the transmission " +
 		"future resolved err ErrorCode::ConnectionTerminated"
 	for _, gate := range []string{"0", "1"} {
-		t.Run("cm-threads="+gate, func(t *testing.T) {
-			a := startBurroughsServe(t, gate)
-			ls, err := a.disconnect("GET /sent-cut HTTP/1.1\r\nHost: p3serve.test\r\n\r\n", "", 256<<10, "", "sent-cut: ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			waitNoneServing(t, a.srv)
-			live, idle := a.srv.instances()
-			if got := ls[len(ls)-1]; got != want || live != 0 || idle != 0 {
-				t.Fatalf("a fixed-length body its client cut:\n  %s\n  and the server holds %d instances, %d idle\nwant:\n"+
-					"  %s\n  and none", got, live, idle, want)
-			}
-		})
+		for _, late := range []time.Duration{0, time.Second} {
+			t.Run(fmt.Sprintf("cm-threads=%s/close-late=%s", gate, late), func(t *testing.T) {
+				a := startServed(t, gate, servedFixture{wasm: p3serveWasm, connState: boundSendBuffer})
+				a.closeLate = late
+				ls, err := a.disconnect("GET /sent-cut HTTP/1.1\r\nHost: p3serve.test\r\n\r\n", "", 256<<10, "", "sent-cut: ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitNoneServing(t, a.srv)
+				live, idle := a.srv.instances()
+				if got := ls[len(ls)-1]; got != want || live != 0 || idle != 0 {
+					t.Fatalf("a fixed-length body its client cut:\n  %s\n  and the server holds %d instances, %d idle\n"+
+						"want:\n  %s\n  and none", got, live, idle, want)
+				}
+			})
+		}
+	}
+}
+
+// boundSendBuffer is a served fixture's connState that bounds each accepted connection's send buffer to cutBuffer,
+// before the server writes to it (#1762).
+func boundSendBuffer(c net.Conn, s http.ConnState) {
+	if tc, ok := c.(*net.TCPConn); ok && s == http.StateNew {
+		_ = tc.SetWriteBuffer(cutBuffer)
 	}
 }
 

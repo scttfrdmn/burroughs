@@ -201,6 +201,8 @@ func (l *storeLock) judgeDeadlock() {
 //
 // The instance, under its own lock:
 //   - the run slot free and no scheduler holding it, and no fence writer counted;
+//   - no kick pending (kickPending): a sync task's re-judgement asked for and not yet taken up, whose answer is the sync
+//     tail's trap (#1765);
 //   - no host operation pending (hostWaitPendingLocked), and no store queued in an in-host window;
 //   - each callback task the records named parked in awaitEvent, with no pending event or cancellation;
 //   - no unresolved subtask whose callee is not a guest lift (G3), and no stream or future end with a host peer (G1,
@@ -242,7 +244,7 @@ func (h *asyncHandles) atRest() (embedders int, ok bool) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.runChain != nil || h.schedHolds || h.fence.writers > 0 || h.hostWaitPendingLocked() ||
+	if h.runChain != nil || h.schedHolds || h.kickPending || h.fence.writers > 0 || h.hostWaitPendingLocked() ||
 		h.window.inHost > 0 || len(h.window.hostStores) > 0 {
 		return 0, false
 	}

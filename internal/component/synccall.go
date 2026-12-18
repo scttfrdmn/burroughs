@@ -133,6 +133,16 @@ func (h *asyncHandles) judgeKick() {
 	if s == nil || !blocked {
 		return
 	}
+	// **The kick is marked before it is sent** (#1765). From here until a scheduler takes the slot for it, the
+	// instance is not at rest, so a deadlock judgement asked meanwhile is withheld and the sync tail traps. A
+	// coalesced send leaves the mark for the tick already queued, which clears it the same way.
+	//
+	// NEUTER, run: drop the mark, and TestASyncTailIsJudgedBeforeTheDeadlock locks the store with "deadlock detected",
+	// 10 of 10, with the seam afterDeadlockGate holding every judgement open across the candidate's exit. Without the
+	// seam, TestASyncTaskIsWokenByACallbackTaskAtItsYieldArm's exit row did so on #1764's linux/arm64 race job.
+	h.mu.Lock()
+	h.kickPending = true
+	h.mu.Unlock()
 	select {
 	case s.tick <- struct{}{}:
 	default:
