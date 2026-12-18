@@ -41,6 +41,37 @@ cut only on Scott's separate word.
   - **Neuters, run.** With B slowed to 70 ms an iteration, the old join returned 0 at 60 s with the agents at 845 and
     844 iterations. The new one returned 1 at 71 s. With B stalled at iteration 500, both return 0, the new one 60 s
     after the last iteration.
+- **`Close` ends a component-model Thread that parks after its sweep**
+  ([#1734](https://github.com/scttfrdmn/burroughs/issues/1734), `type:grave`, found by #1620's local gate).
+  - **What went wrong.** `Close` kills parked Threads first, and a Thread running at the sweep was skipped. `park`
+    ends a task's first segment before it marks the Thread. So an async lower of an async-typed sync lift (ADR 0183)
+    returned to its caller while the callee was between the two, and a `Close` the caller made then missed it. The
+    Thread parked in a `select` nothing would close. `Close` took the core instance's 10 s quiesce interval, and the
+    callee's goroutine never returned.
+  - **The fix.** `Close`'s sweep marks each Thread table closed under the lock it takes (`closeParked`). A park made
+    after it is a kill at its mark (`lateKillLocked`), at each place a Thread parks in a bare `select`: `park`,
+    `parkLent`, and a Thread `thread.new-indirect` creates. A wait needs none, since its select already ends on the
+    agent's context, which the core instance's `Close` cancels.
+  - **Witnesses.**
+    - `TestACloseInsideASuspensionsSegmentEndEndsItsThread` holds the window open through two seams,
+      `afterSegmentEnd` and the new `afterCloseSweep`, so `Close`'s sweep comes before the mark every run.
+      - The `suspend` row fails under the repair's neuter: `Close` takes 10 s, and the goroutine has not returned.
+      - The `wait` row, over the new `async-sync-lift-wait.wasm`, fails only when the wait's context case is
+        removed.
+    - `TestAMarkMadeAfterClosesSweepIsKilled` reads each park on a closed table and an open one. Each closed row fails
+      under its own neuter.
+- **A value lowered into a caller traps where the caller's realloc returns a misaligned or out-of-bounds pointer**
+  ([#1662](https://github.com/scttfrdmn/burroughs/issues/1662), found beside #1660).
+  - **What went wrong.** `def:LiftLowerContext.reallocate` is the reference's one allocation path, and it traps on a
+    misaligned pointer, then on one past the end of memory, whichever side's realloc it calls. #1660 made the two
+    checks on the callee's side. `guestHeap.Realloc`, the caller's side, returned the realloc's word as it was. So a
+    misaligned pointer was written at, and an empty list, which writes nothing, lowered at any pointer. Its users are
+    a host-produced value such as a WASI result, a sync cross-component result, and an async lower's result store.
+  - **The fix.** One check, `checkReallocated`, makes both traps in the reference's order, and `guestAlloc` and
+    `guestHeap.Realloc` both call it.
+  - **Witness.** `TestACallerSideReallocsPointerIsCheckedAsTheCalleesIs` runs `caller-realloc.wasm`'s six rows
+    against wasmtime 49.0.3's committed reading. Before the fix, `misaligned` read 82 and `empty-past-end` read 65540,
+    where wasmtime traps. Each check fails the witness and two lane rows under its neuter.
 
 ## [0.22.0] - 2026-12-16
 *Implements contract v0.1.*

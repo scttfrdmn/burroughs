@@ -101,6 +101,9 @@ type threadTable struct {
 	// orphanTraps holds the traps routed to an owner whose lift had already returned, so no call could
 	// surface them (ADR 0101's Option A, point 7). Internal only, read by a test (#999's item 2).
 	orphanTraps []error
+	// closed is set by Close's sweep (`closeParked`) and never cleared. Every place a Thread becomes parked or
+	// created reads it under mu (`lateKillLocked`), so a park made after the sweep is killed there (grave #1734).
+	closed bool
 }
 
 // threadState is where a component-model Thread is in its life, mirroring the reference's predicates.
@@ -249,18 +252,65 @@ func newThreadTable() *threadTable {
 // add registers a Thread and returns its index, reusing the most recently freed slot when there is one.
 func (tt *threadTable) add(t *cmThread) uint32 {
 	tt.mu.Lock()
-	defer tt.mu.Unlock()
+	var i uint32
 	if n := len(tt.free); n > 0 {
-		i := tt.free[n-1]
+		i = tt.free[n-1]
 		tt.free = tt.free[:n-1]
 		tt.array[i] = t
-		t.index = i
-		return i
+	} else {
+		i = uint32(len(tt.array))
+		tt.array = append(tt.array, t)
 	}
-	i := uint32(len(tt.array))
-	tt.array = append(tt.array, t)
 	t.index = i
+	// **A created Thread is parked from birth** (`cmThread.run`'s first select), so one created after Close's sweep is
+	// killed here, and its goroutine exits without running (grave #1734). An implicit Thread has no `kill` yet: it is
+	// running, and its first park reads the mark.
+	//
+	// NEUTER, run: drop this, and TestAMarkMadeAfterClosesSweepIsKilled's `add` row finds the created Thread suspended
+	// and its kill channel open.
+	var late chan struct{}
+	if t.kill != nil {
+		late = tt.lateKillLocked(t)
+	}
+	tt.mu.Unlock()
+	if late != nil {
+		close(late)
+	}
 	return i
+}
+
+// closeParked is Close's kill (`walker.killAllParked`): the table is marked closed, then every parked Thread is
+// killed (`killParked(nil)`). **The mark is what reaches a Thread the sweep cannot** (grave #1734). The sweep kills a
+// Thread that is suspended, ready or waiting when it runs, and skips one that is running. A running Thread can still
+// park after it: `park` ends its task's first segment before it marks the Thread, so an async lower returns to its
+// caller, and the caller can call Close, while the callee is between the two. Closed under the lock the sweep takes,
+// the table makes every later park a kill (`lateKillLocked`).
+//
+// Not `killParked(nil)`'s own, since a trap with no owner calls that too (`cmScheduler.trap`), and the table stays
+// open after a trap.
+func (tt *threadTable) closeParked() []*cmThread {
+	tt.mu.Lock()
+	tt.closed = true
+	tt.mu.Unlock()
+	return tt.killParked(nil)
+}
+
+// lateKillLocked is Close's kill for a park made after Close's sweep (grave #1734), with tt.mu held. On an open table
+// it does nothing and returns nil. On a closed one, the Thread just marked parked or created becomes threadKilled, as
+// `killParked` makes it, and its `kill` is returned for the caller to close **after the unlock**, as `killParked`
+// closes its (`TestNoEngineLockIsHeldAcrossAChannelOperation`).
+//
+// **Its callers are the parks, whose selects read only `resume` and `kill`:** `park`, `parkLent`, and a created
+// Thread's first select (`add`). A wait needs none. Each wait's fn also ends on the agent's context, which the core
+// instance's Close cancels, or on a channel Close's stop closes (`awaitSyncLower`'s `call.wake`). So a wait marked
+// after the sweep still ends. Built first at the two wait marks too, its neuter there failed nothing:
+// TestACloseInsideASuspensionsSegmentEndEndsItsThread's `wait` row passed without it.
+func (tt *threadTable) lateKillLocked(t *cmThread) chan struct{} {
+	if !tt.closed {
+		return nil
+	}
+	t.state = threadKilled
+	return t.kill
 }
 
 // remove frees the slot at i, pushing it onto the free list. A no-op for the reserved slot and for an
