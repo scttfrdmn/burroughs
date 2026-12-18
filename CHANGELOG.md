@@ -40,6 +40,16 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A lent first segment's wait is followed by a fenced later segment, so its caller instance never sees the callee's
+  effects between two of its own steps** ([#1725](https://github.com/scttfrdmn/burroughs/issues/1725)).
+  - **What went wrong.** ADR 0183 lets a first segment end with a wait over its lender's hold of the run slot. What
+    follows the wait is a later segment (F1), but its re-take took no reader of its caller's fence, because the first
+    segment held none. A Thread of the caller instance could then see the callee complete a write between two of its
+    own polls, which the reference's one runner never shows.
+  - **The fix.** The re-take after a lent wait takes a reader keyed by the lender's chain (`suspending`).
+  - **Witness.** `TestALentWaitsLaterSegmentHoldsItsCallersFence` runs `lent-later.wasm` against wasmtime 49.0.3's 1,
+    with a seam holding each segment open. Held, the build without the repair read 0 in 15 of 15 runs.
+
 - **A cross-component callee that waits to enter runs its entry on a fresh chain, so its caller resumes only between
   the callee's segments** ([#1720](https://github.com/scttfrdmn/burroughs/issues/1720)).
   - **What went wrong.** A callee whose first entry had to wait for its instance ran that entry on its caller's chain.

@@ -1,0 +1,12 @@
+# Committed reading for lent-later.wasm (#1725, D6): a lent first segment's wait is followed by a later segment, which
+# holds a reader of its caller's fence, so a Thread of the caller instance never sees the callee's effects between two
+# of its own steps.
+# Built:       wasm-tools parse lent-later.wat -o lent-later.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke 'run()' lent-later.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-18.
+#
+# The pin agrees. After run's wait a tick resumes one ready Thread (def:Store.tick), and a resume runs it until it
+# blocks or exits (def:Thread.resume). inner's later segment and t are each one resume, so whichever runs first, mid's
+# parked write completes before t's first poll or after its second, and t's verdict is 1 in both orders.
+run: 1
