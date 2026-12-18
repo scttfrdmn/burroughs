@@ -24,8 +24,8 @@ import (
 //
 // The impl resolves inline with 42, so `run()` reads status*100 + the stored result: 242.
 //
-// **Neuter, run, which is the pre-fix code:** `instanceAlias` appending the placeholder instead of the
-// resolved type. The aliased arm reads 200, status RETURNED with nothing stored, and fails. The inline arm
+// **Neuter, run, which is the pre-fix code:** `instanceAlias` (`outerTypeAlias` since #1667) appending the
+// placeholder instead of the resolved type. The aliased arm reads 200, status RETURNED with nothing stored, and fails. The inline arm
 // reads 242 and passes. `TestAnOuterAliasedTypeResolvesToItsInlineSibling` fails under it too.
 func TestAnOuterAliasedFuncTypeLowersItsResult(t *testing.T) {
 	t.Setenv(asyncGateEnv, "") // the default, which is on
@@ -76,7 +76,7 @@ func TestAnOuterAliasedFuncTypeLowersItsResult(t *testing.T) {
 //
 // **What #753 still guards** is the crash: `Load` used to stack-overflow `resolveVal` on a self-referential
 // placeholder. Both fixtures still `Load`, and an alias naming no resolvable type still decodes to
-// `VUnresolvedAlias` (`instanceAlias`), which resolveVal treats as a leaf.
+// `VUnresolvedAlias` (`outerTypeAlias`), which resolveVal treats as a leaf.
 func TestAnOuterAliasedTypeResolvesToItsInlineSibling(t *testing.T) {
 	sig := func(t *testing.T, fx string) *FuncType {
 		t.Helper()

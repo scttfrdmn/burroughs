@@ -26,10 +26,11 @@ import (
 //
 //   - Decode: the 🧵 shared-everything-threads built-ins (#957), through a threadBuiltinError whose
 //     Unwrap returns this sentinel. And the type and name forms the reader does not model (#1636):
-//     reader.name, reader.valueBound, reader.typeDef, reader.instanceType, reader.instanceAlias and
-//     valTypeFromOpcode — a name with attributes, an inline value bound, a nested component type, an
-//     instance type's core type or non-type alias, and the fixed-length list, map and union valtypes.
-//     A byte that is none of Binary.md's forms stays a plain malformedness at each of those sites.
+//     reader.name, reader.valueBound, reader.declCoreType and valTypeFromOpcode — a name with
+//     attributes, an inline value bound, a component or instance type's core type of a form the reader
+//     does not decode, and the fixed-length list, map and union valtypes. A nested component type, and
+//     an instance type's core types and aliases, were in this list until #1667 modeled them. A byte
+//     that is none of Binary.md's forms stays a plain malformedness at each of those sites.
 //   - The instantiation walk: walker.step, coreInstanceStep, aliasExport, compExportRef, canonTypeOf —
 //     a core instance naming a module that is not there, an alias kind the component space does not
 //     carry, an unresolved value kind.

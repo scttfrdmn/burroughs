@@ -48,8 +48,8 @@ const (
 	VRef    // a typeidx reference to a defined type
 	VStream // (stream t?) — async surface, recognized not modeled (gate:async, ADR 0086)
 	VFuture // (future t?) — async surface, recognized not modeled
-	// VUnresolvedAlias marks an outer type alias inside an instance type that names no type this reader can
-	// resolve (instanceAlias): a scope it was not given, or an ordinal naming an import or alias rather than
+	// VUnresolvedAlias marks an alias inside an instance or component type that names no type this reader can
+	// resolve (outerTypeAlias, exportAlias): a scope it was not given, or an ordinal naming an import or alias rather than
 	// a parsed type. Since #756 a resolvable alias is inlined instead, so this marks only what is left. It
 	// is DISTINCT from VRef so it cannot be mistaken for a legitimate type reference, and so a func signature
 	// carrying it refuses by name rather than crashing (the old placeholder was a self-referential VRef{0}
@@ -1481,7 +1481,7 @@ func typeRef(eq bool, idx uint32) int {
 // TestAUsedTypeDecodesAsItsDefinition reads a VRef where the enum should be.
 //
 // An eq naming no earlier type is malformed; it keeps the unresolved-alias marker rather than failing the
-// decode, for instanceAlias's reason: a component that never marshals the type is still well formed here.
+// decode, for outerTypeAlias's reason: a component that never marshals the type is still well formed here.
 func exportedTypeDef(name string, eq bool, idx uint32, local []TypeDef) TypeDef {
 	if !eq {
 		return TypeDef{Kind: TDResource, Resource: selfResourceID(name)}
