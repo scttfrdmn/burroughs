@@ -115,10 +115,6 @@ async/trap-if-transfer-in-waitable-set:51	assert_trap	declined	#1673
 async/zero-length:223	assert_return	declined	#1675
 binary/binary:404	component	declined	#1669
 binary/binary:596	assert_malformed	declined	#1670
-binary/binary:827	component	declined	#1667
-binary/binary:841	component	declined	#1667
-binary/binary:855	assert_malformed	declined	#1667
-binary/binary:877	assert_invalid	declined	#1667
 binary/binary:978	component	refused	ADR 0102
 binary/binary:985	component	refused	#1370
 binary/binary:994	component	declined	#1665
@@ -129,7 +125,6 @@ binary/binary:1277	assert_malformed	refused	ADR 0100
 binary/binary:1286	assert_malformed	refused	ADR 0100
 binary/binary:1298	component definition	refused	#1370
 binary/binary:1317	component definition	refused	#1370
-binary/binary:1373	component	declined	#1667
 binary/binary:1398	assert_malformed	refused	#1370
 binary/binary:1496	assert_malformed	refused	#1370
 linking/link-time-virtualization:2	component	declined	#1668
@@ -138,23 +133,16 @@ linking/tags:7	component	refused	ADR 0008
 linking/tags:36	component	refused	ADR 0008
 linking/tags:64	component	refused	ADR 0008
 linking/tags:93	component	refused	ADR 0008
-linking/unit:588	component	declined	#1667
 linking/unit:1173	component	declined	#1668
-linking/unit:1192	component	declined	#1667
 linking/unit:1230	component	declined	#1668
-linking/unit:1267	component	declined	#1667
 linking/unit:1318	component	declined	#1668
-linking/unit:1362	component	declined	#1667
 linking/unit:1418	component	declined	#1668
 linking/unit:1468	component	declined	#1668
 linking/unit:1535	component	declined	#1668
-linking/unit:1595	component	declined	#1667
+linking/unit:1595	component	declined	#1669
 linking/unit:1733	component	declined	#1668
 linking/unit:2050	component	declined	#1668
-linking/unit:2076	component	declined	#1667
 resources/handle-table:324	assert_trap	declined	#1251
-validation/annotated-names:164	component	declined	#1667
-validation/annotated-names:170	assert_invalid	declined	#1667
 validation/annotated-names:176	assert_invalid	declined	#1669
 validation/attributes:2	component definition	refused	#1370
 validation/attributes:30	component definition	refused	#1370
@@ -170,36 +158,19 @@ validation/attributes:130	assert_invalid	refused	#1370
 validation/attributes:136	assert_invalid	refused	#1370
 validation/attributes:144	assert_invalid	refused	#1370
 validation/attributes:149	assert_invalid	refused	#1370
-validation/attributes:157	assert_invalid	declined	#1667
-validation/attributes:160	assert_invalid	declined	#1667
+validation/attributes:157	assert_invalid	refused	#1370
+validation/attributes:160	assert_invalid	refused	#1370
 validation/attributes:163	assert_invalid	refused	#1370
 validation/attributes:166	assert_invalid	refused	#1370
 validation/attributes:174	assert_invalid	refused	#1370
 validation/attributes:179	assert_invalid	refused	#1370
-validation/attributes:184	assert_invalid	declined	#1667
+validation/attributes:184	assert_invalid	refused	#1370
 validation/attributes:188	assert_invalid	refused	#1370
 validation/attributes:192	assert_invalid	refused	#1370
 validation/attributes:202	component definition	refused	#1370
 validation/attributes:213	component definition	refused	#1370
 validation/attributes:226	assert_invalid	refused	#1370
 validation/attributes:235	assert_invalid	refused	#1370
-validation/core-modules:62	assert_invalid	declined	#1667
-validation/core-modules:72	assert_invalid	declined	#1667
-validation/defined-types:131	assert_invalid	declined	#1667
-validation/defined-types:192	assert_invalid	declined	#1667
-validation/defined-types:219	assert_invalid	declined	#1667
-validation/defined-types:239	assert_invalid	declined	#1667
-validation/defined-types:245	assert_invalid	declined	#1667
-validation/external-visibility:377	assert_invalid	declined	#1667
-validation/external-visibility:384	assert_invalid	declined	#1667
-validation/external-visibility:394	assert_invalid	declined	#1667
-validation/indicies:5	component	declined	#1667
-validation/indicies:73	component	declined	#1667
-validation/indicies:280	component	declined	#1667
-validation/indicies:328	component	declined	#1667
-validation/instantiation:269	assert_invalid	declined	#1667
-validation/instantiation:490	assert_invalid	declined	#1667
-validation/instantiation:644	assert_invalid	declined	#1667
 validation/map:3	component definition	refused	#1370
 validation/map:33	assert_invalid	refused	#1370
 validation/map:36	assert_invalid	refused	#1370
@@ -221,21 +192,6 @@ validation/max-value-size:43	assert_invalid	refused	ADR 0102
 validation/max-value-size:48	assert_invalid	refused	ADR 0102
 validation/max-value-size:57	assert_invalid	refused	ADR 0102
 validation/max-value-size:63	assert_invalid	refused	ADR 0102
-validation/outer-alias:69	assert_invalid	declined	#1667
-validation/outer-alias:130	component definition	declined	#1667
-validation/outer-alias:154	component definition	declined	#1667
-validation/outer-alias:171	assert_invalid	declined	#1667
-validation/outer-alias:180	assert_invalid	declined	#1667
-validation/outer-alias:187	assert_invalid	declined	#1667
-validation/outer-alias:194	assert_invalid	declined	#1667
-validation/resources:404	component	declined	#1667
-validation/resources:446	component	declined	#1667
-validation/resources:461	assert_invalid	declined	#1667
-validation/resources:594	component	declined	#1667
-validation/resources:729	assert_invalid	declined	#1667
-validation/resources:771	assert_invalid	declined	#1667
-validation/resources:777	assert_invalid	declined	#1667
-validation/resources:836	component	declined	#1667
 validation/version-suffix:2	component definition	refused	ADR 0171
 validation/version-suffix:21	assert_invalid	refused	ADR 0171
 validation/version-suffix:24	assert_invalid	refused	ADR 0171

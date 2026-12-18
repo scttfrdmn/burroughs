@@ -18,7 +18,8 @@ import (
 // supplied module may import less) and exports covariantly (it may export more)"*.
 //
 // **Judged only where both sides are read** (ADR 0177 rule 6). An instantiated component is judged when it is one this
-// component defines, whose imports the loader read (an imported component's type is declined, #1636). A type is
+// component defines, whose imports the loader read. An imported component's type is read since #1667, and its exports
+// answer an alias out of its instance (instanceExportSort) and its resources' identities (instanceRID). A type is
 // judged where both are resolved value types, a function where both signatures are read, and a core module where both
 // are read as module types. Anything else is accepted as it was before V3, and the walk judges what it reaches.
 //
@@ -163,8 +164,8 @@ func (c *Component) matchArg(ord uint32, in Instance, a InstantiateArg, nc *Comp
 	case ExternInstance:
 		// **An instance supplies every export its import's type declares** (Explainer.md's instantiate; wasmparser's
 		// "missing expected export"), by its visible type: an ascribed export's ascription, not the instance behind
-		// it (external-visibility.wast: "ascription replaces the visible type"). Only names are judged, where both
-		// sides' are read (ADR 0177 rule 6). V5.
+		// it (external-visibility.wast: "ascription replaces the visible type"). Names are judged, and each export's
+		// sort, where both sides' are read (ADR 0177 rule 6). V5.
 		//
 		// NEUTER, run: skip this check, and the lane's external-visibility row 595 fails.
 		want, ok := nc.typeOrdinal(imp.TypeIndex, 0)
@@ -177,8 +178,17 @@ func (c *Component) matchArg(ord uint32, in Instance, a InstantiateArg, nc *Comp
 			return nil
 		}
 		for _, x := range want.Inst.Exports {
-			if !have[x.Name] {
+			s, ok := have[x.Name]
+			if !ok {
 				return fmt.Errorf("missing expected export `%s`", x.Name)
+			}
+			// **The export is of the sort the import declares** (wasmparser's "type mismatch in instance export"). Its
+			// type is not judged here: only a sort both sides read. Until #1667 no row reached it, since an instance
+			// type exporting a component was declined with its component type.
+			//
+			// NEUTER, run: skip this check, and the lane's instantiation row 269 fails.
+			if s != x.Sort {
+				return fmt.Errorf("type mismatch in instance export `%s`: expected %s, found %s", x.Name, x.Sort, s)
 			}
 		}
 		return nil
@@ -772,6 +782,17 @@ func (c *Component) instanceExportSort(ord uint32, name string) (sort Sort, know
 		}
 		nc := c.definedComponent(in.ComponentIdx)
 		if nc == nil {
+			// An instance of an imported component exports what its component type declares (#1667).
+			//
+			// NEUTER, run: return unknown here, and the lane's instantiation row 644 is declined by the walk again.
+			if ct := c.importedComponentType(in.ComponentIdx); ct != nil {
+				for _, e := range ct.Exports {
+					if e.Name == name {
+						return e.Sort, true, true
+					}
+				}
+				return 0, true, false
+			}
 			return 0, false, false
 		}
 		for _, e := range nc.Exports {

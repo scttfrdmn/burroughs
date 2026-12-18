@@ -197,6 +197,10 @@ func loadedFormDiff(a, b *Component) string {
 			if !reflect.DeepEqual(a.rawVals, b.rawVals) {
 				return f.Name
 			}
+		case f.Name == "typeEscapes":
+			if !reflect.DeepEqual(a.typeEscapes, b.typeEscapes) {
+				return f.Name
+			}
 		default:
 			return "the unexported field " + f.Name + ", which this comparison does not know; extend loadedFormDiff"
 		}

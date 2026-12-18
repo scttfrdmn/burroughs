@@ -112,7 +112,7 @@ func checkTypeDefRefs(td TypeDef, bound uint32, at typeAt) error {
 				return invalidf("function result cannot contain a `borrow` type")
 			}
 		}
-	case TDInstance, TDResource:
+	case TDInstance, TDComponent, TDResource:
 	}
 	return nil
 }
@@ -156,8 +156,8 @@ func containsBorrow(vt ValType, at typeAt, depth int) bool {
 
 // checkExternDesc judges an import's or an export ascription's externtype at the component's scope: its type
 // index in bounds, and of the kind its sort requires (defined-types.wast: "type index 0 is not a function type",
-// "is not an instance type", "core type index 0 is not a module type"). A component-typed one is judged for
-// bounds only: the reader declines a component type (#1636), so no index can resolve to one to compare.
+// "is not an instance type", "core type index 0 is not a module type"). A component-typed one is judged as the
+// others since the reader reads a component type (#1667); until then it was judged for bounds only.
 //
 // NEUTER, run: return nil here, and the lane's defined-types rows 161, 179, 184, 214 and 234 fail.
 func (c *Component) checkExternDesc(kind ExternKind, idx uint32, sub bool) error {
@@ -173,6 +173,8 @@ func (c *Component) checkExternDesc(kind ExternKind, idx uint32, sub bool) error
 			return invalidf("type index %d is not a function type", idx)
 		case kind == ExternInstance && k != TDInstance:
 			return invalidf("type index %d is not an instance type", idx)
+		case kind == ExternComponent && k != TDComponent:
+			return invalidf("type index %d is not a component type", idx)
 		}
 	case ExternType:
 		if !sub && idx >= c.spaceLen(SpaceType) {
@@ -281,6 +283,8 @@ func checkLocalExtern(local []TypeDef, idx uint32, want TypeDefKind) error {
 		return nil
 	case want == TDFunc:
 		return invalidf("type index %d is not a function type", idx)
+	case want == TDComponent:
+		return invalidf("type index %d is not a component type", idx)
 	default:
 		return invalidf("type index %d is not an instance type", idx)
 	}

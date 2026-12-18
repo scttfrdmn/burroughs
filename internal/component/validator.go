@@ -469,6 +469,25 @@ func (c *Component) checkOuterAliases(outers []enclosing) error {
 		}
 		count[d.Space]++
 	}
+	// **An outer type alias inside a type definition that reaches past this component** is judged by the same two
+	// rules, against the enclosing component it names (#1667): the reader holds only this component's scopes, so it
+	// records the alias rather than resolving it (judgeOuterTypeAlias).
+	//
+	// NEUTER, run: skip this loop, and the lane's outer-alias row 69 fails.
+	for _, e := range c.typeEscapes {
+		if int(e.count) > len(outers) {
+			return invalidf("invalid outer alias count of %d: %d enclosing component(s)", e.count, len(outers))
+		}
+		o := outers[len(outers)-int(e.count)]
+		if n := o.counts[SpaceType]; e.index >= n {
+			return invalidf("index out of bounds: outer alias %d %d, of %s, where %d are defined", e.count, e.index,
+				spaceName(SpaceType), n)
+		}
+		if o.c != nil && o.c.typeRefersToResources(e.index, 0) {
+			return invalidf("type index %d, aliased from %d component(s) out, transitively refers to resources", e.index,
+				e.count)
+		}
+	}
 	return nil
 }
 
@@ -542,7 +561,7 @@ func (c *Component) checkAnnotatedNames() error {
 		case SectionImport:
 			imp := c.Imports[d.Item]
 			ft, ok := c.importFuncType(imp)
-			if err := c.checkAnnotation("import", imp.Name, imp.Kind == ExternFunc, ft, ok, imports); err != nil {
+			if err := checkAnnotation("import", imp.Name, imp.Kind == ExternFunc, ft, ok, imports, c.derefVal); err != nil {
 				return err
 			}
 			if imp.Kind == ExternType {
@@ -551,7 +570,7 @@ func (c *Component) checkAnnotatedNames() error {
 		case SectionExport:
 			e := c.Exports[d.Item]
 			ft, ok := c.exportFuncType(e)
-			if err := c.checkAnnotation("export", e.Name, e.Kind == SortFunc, ft, ok, exports); err != nil {
+			if err := checkAnnotation("export", e.Name, e.Kind == SortFunc, ft, ok, exports, c.derefVal); err != nil {
 				return err
 			}
 			if e.Kind == SortType {
@@ -638,8 +657,11 @@ func (c *Component) derefVal(vt ValType) (ValType, bool) {
 }
 
 // checkAnnotation applies the annotation rules to one import or export. isFunc is whether it is a function, and ft
-// its type when ok.
-func (c *Component) checkAnnotation(what, name string, isFunc bool, ft *FuncType, ok bool, ns resourceNames) error {
+// its type when ok. deref follows a parameter's or result's type index in the scope ft was declared in: the
+// component's (Component.derefVal), or a component type's, whose declarations are resolved first (#1667).
+func checkAnnotation(what, name string, isFunc bool, ft *FuncType, ok bool, ns resourceNames,
+	deref func(ValType) (ValType, bool),
+) error {
 	var ann, res string
 	switch {
 	case strings.HasPrefix(name, "[constructor]"):
@@ -661,7 +683,7 @@ func (c *Component) checkAnnotation(what, name string, isFunc bool, ft *FuncType
 		if ft.Result == nil {
 			return invalidf("%s name `%s`: function should return one value", what, name)
 		}
-		rv, ok := c.derefVal(*ft.Result)
+		rv, ok := deref(*ft.Result)
 		if !ok {
 			return nil
 		}
@@ -679,7 +701,7 @@ func (c *Component) checkAnnotation(what, name string, isFunc bool, ft *FuncType
 		if ft.Params[0].Name != "self" {
 			return invalidf("%s name `%s`: function should have a first argument called `self`", what, name)
 		}
-		pv, ok := c.derefVal(ft.Params[0].Type)
+		pv, ok := deref(ft.Params[0].Type)
 		if !ok {
 			return nil
 		}

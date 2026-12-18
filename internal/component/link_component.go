@@ -1098,6 +1098,9 @@ type compDef struct {
 	// typeRes is a type's guest-defined resource type (ADR 0188), or nil: a type argument's, a type export's, or an
 	// inline instance's type export's, so every instance that names the type names the one its definer minted.
 	typeRes *hostResource
+	// comp is a component argument's: the parent's component, scope and all, which the child's component import
+	// binds to (#1667), so the child can instantiate it.
+	comp *nestedDef
 }
 
 // host supplies a component's imports by name (the stub host for the outer component's wasi instances;
@@ -1391,6 +1394,13 @@ func (w *walker) componentStep(d Def) error {
 			return err
 		}
 		nd = ed
+	case SectionImport:
+		// A component import is the component its argument names (compArgRef, #1667). The host answers no
+		// component, so at the top level, or for an argument of another sort, it stays nil, and an instantiation
+		// naming it refuses by name.
+		if cd, ok := w.host(w.c.Imports[d.Item].Name); ok && cd.comp != nil {
+			nd = *cd.comp
+		}
 	case SectionAlias:
 		if a := w.c.Aliases[d.Item]; a.Kind == AliasOuter {
 			scope := w
@@ -1474,6 +1484,15 @@ func (w *walker) compArgRef(a InstantiateArg) (compDef, bool) {
 		// instantiate, its get-stdout returning `own<os>`, "a resource the host does not implement".
 		if int(a.Idx) < len(w.typeIdents) {
 			return w.typeDef(a.Idx), true
+		}
+	case SortComponent:
+		// `(with "c" (component $C))` binds the child's component import to the parent's component (#1667).
+		//
+		// NEUTER, run: drop this arm, and the lane's linking/unit row 588 is declined again, the child's
+		// instantiation naming "an import or alias of a component this engine does not resolve".
+		if int(a.Idx) < len(w.nested) && w.nested[a.Idx].c != nil {
+			nd := w.nested[a.Idx]
+			return compDef{comp: &nd}, true
 		}
 	default:
 	}

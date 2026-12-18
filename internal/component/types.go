@@ -3,6 +3,7 @@
 package component
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -105,7 +106,7 @@ type FuncType struct {
 	Async  bool     // a 0x43 async functype
 }
 
-// TypeDefKind is which of the four top-level type-definition forms a TypeDef is.
+// TypeDefKind is which of the five top-level type-definition forms a TypeDef is.
 type TypeDefKind uint8
 
 const (
@@ -113,7 +114,21 @@ const (
 	TDFunc
 	TDInstance
 	TDResource
+	// TDComponent is a component type (0x41), read since #1667. Its declarations are read and judged as an
+	// instance type's are, with imports beside the exports.
+	TDComponent
 )
+
+// CompType is a component type: its import and export declarations, each a name and the extern it names,
+// resolved against the component type's own space as an instance type's exports are. Not `ComponentType`, which
+// is the root package's WIT value type.
+type CompType struct {
+	Imports []InstExport
+	Exports []InstExport
+	// Types are its type exports, as InstanceType.Types are an instance type's, and ImportTypes its type imports: what
+	// an instance of an imported component's resources are known by (instanceRID).
+	Types, ImportTypes []InstTypeExport
+}
 
 // InstanceType is a component instance type: the export names it declares with the type each names, in
 // its own nested type space (the declarations that build that space are decoded but only exports are
@@ -159,6 +174,7 @@ type TypeDef struct {
 	Val  ValType
 	Func *FuncType
 	Inst *InstanceType
+	Comp *CompType // a TDComponent's declarations
 	// Resource is a TDResource's identity, the form ValType.Resource carries (ADR 0118); "" for a resource
 	// the component defines itself.
 	Resource string
@@ -191,7 +207,10 @@ func (c *Component) parseTypes(body []byte) error {
 	// The component's own type space is the scope an instance type's `alias outer 1` names (#756). It is
 	// read live, so an alias resolves against every type defined before it, which is all an outer alias
 	// may name.
-	r := &reader{b: body, outer: []typeAt{c.sectionTypeAt()}}
+	r := &reader{
+		b: body, outer: []typeAt{c.sectionTypeAt()}, outerCore: []coreTypeLookup{c.coreTypeAt},
+		outerComp: []bool{false},
+	}
 	n, err := r.u32()
 	if err != nil {
 		return fmt.Errorf("component: type count: %w", err)
@@ -201,6 +220,8 @@ func (c *Component) parseTypes(body []byte) error {
 		if err != nil {
 			return fmt.Errorf("component: type %d: %w", len(c.Types), err)
 		}
+		c.typeEscapes = append(c.typeEscapes, r.escapes...)
+		r.escapes = r.escapes[:0]
 		if err := checkTypeDefRefs(td, c.spaceLen(SpaceType), c.sectionTypeAt()); err != nil {
 			return fmt.Errorf("component: type %d: %w", len(c.Types), err)
 		}
@@ -246,8 +267,9 @@ func (r *reader) typeDef() (TypeDef, error) {
 			return TypeDef{}, fmt.Errorf("resourcetype dtor flag %#x is not 0x00/0x01", present)
 		}
 		return td, nil
-	case 0x41: // componenttype (nested) — not reached by the ten import signatures
-		return TypeDef{}, fmt.Errorf("%w: nested component type (0x41) not modeled this slice", ErrUnsupportedForm) // #1636
+	case 0x41: // componenttype: an instance type's declarations, with imports (#1667)
+		_, ct, err := r.typeDecls(true)
+		return TypeDef{Kind: TDComponent, Comp: ct}, err
 	case 0x43: // async functype — recognized (gate:async, ADR 0086): decoded like a functype, marked async
 		ft, err := r.funcType()
 		if err != nil {
@@ -322,33 +344,102 @@ func (r *reader) funcType() (*FuncType, error) {
 	return &FuncType{Params: params, Result: res}, nil
 }
 
-// instanceType reads an `instancetype` body (after the 0x42): a vec of instancedecls. The nested type
-// space is decoded so exportdecls resolve; only the export declarations (name → func type) are
-// retained, since the marshaling reaches functions through an instance's exports.
+// instanceType reads an `instancetype` body (after the 0x42): a vec of instancedecls (typeDecls).
 func (r *reader) instanceType() (*InstanceType, error) {
+	it, _, err := r.typeDecls(false)
+	return it, err
+}
+
+// declSpace is one instance or component type's own index spaces, as its declarations build them: the spaces a
+// declaration's index names (Binary.md: *"the instancedecl ... index spaces are local to the type"*).
+type declSpace struct {
+	local []TypeDef // the type space
+	vis   localVis  // that space as external visibility reads it (ADR 0177's V5)
+	// core is the core type space (#1667): a core:type declaration's entry, or an outer alias's. A zero entry is
+	// one this reader did not read, which no rule judges.
+	core []CoreTypeDef
+	// insts is the instance space: each instance import's or export's type, nil where it was not read. An export
+	// alias out of one reads its exports (declAlias).
+	insts []*InstanceType
+	// component marks a component type's declarations, whose boundary an outer alias crosses (declAlias).
+	component bool
+	// imports and exports are a component type's resource names, a namespace each, as a component's own are
+	// (checkAnnotatedNames).
+	imports, exports resourceNames
+}
+
+// annotation applies checkAnnotation's rules to a component type's import or export declaration (#1667), and records
+// the resource a type declaration introduces under its name. The declaration's function type is resolved first, so
+// its handles carry the identities the names are recorded by.
+//
+// **A component type's declarations only.** An instance type's are judged for grammar and uniqueness, as before: no
+// lane row asks the rules there, and an instance type is the form every WASI interface is imported as.
+//
+// NEUTER, run: return nil here, and the lane's annotated-names row 170 fails.
+func (sp *declSpace) annotation(what, name string, ie InstExport, isType bool) error {
+	if sp.imports == nil {
+		sp.imports, sp.exports = resourceNames{}, resourceNames{}
+	}
+	ns := sp.exports
+	if what == "import" {
+		ns = sp.imports
+	}
+	var ft *FuncType
+	if ie.Func != nil {
+		ft = resolveFunc(ie.Func, sliceTypeAt(sp.local))
+	}
+	resolved := func(vt ValType) (ValType, bool) { return vt, vt.Kind != VRef && vt.Kind != VUnresolvedAlias }
+	if err := checkAnnotation(what, name, ie.Sort == SortFunc, ft, ft != nil, ns, resolved); err != nil {
+		return err
+	}
+	if d := sp.local[len(sp.local)-1]; isType && d.Kind == TDResource && d.Resource != "" {
+		ns[d.Resource] = append(ns[d.Resource], name)
+	}
+	return nil
+}
+
+// typeDecls reads an `instancetype` or a `componenttype` body (after the 0x42 or 0x41): a vec of declarations,
+// which build the type's own index spaces (declSpace). A component type's declarations are an instance type's
+// with imports beside the exports (Binary.md's `componentdecl`), so one reader reads both, and `component`
+// admits the import. The nested spaces are decoded so the declarations resolve; what is retained is the import
+// and export declarations, since the marshaling reaches functions through an instance's exports.
+//
+// **Until #1667 a component type, and an instance type's core:type declaration or an alias other than an outer
+// type alias, were declined by name**, so a component declaring an imported component's type could not load and
+// the lane could not ask the validator about the rest of it.
+func (r *reader) typeDecls(component bool) (*InstanceType, *CompType, error) {
 	n, err := r.u32()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	inst := &InstanceType{}
-	var local []TypeDef  // the instance's nested type space
-	var vis localVis     // that space as external visibility reads it (ADR 0177's V5)
-	names := nameScope{} // its export declarations' names, one scope (Binary.md's strong-uniqueness bullet)
+	inst, ct := &InstanceType{}, &CompType{}
+	sp := declSpace{component: component}
+	// The import and export declarations' names, a scope each (Binary.md's strong-uniqueness bullet), as a
+	// component's own imports and exports are.
+	exports, imports := nameScope{}, nameScope{}
 	for range n {
 		disc, err := r.byte()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		switch disc {
-		case 0x00: // core:type — one core type opcode; skip its body to canon's depth is not needed here
-			return nil, fmt.Errorf("%w: instancedecl core:type (0x00) not modeled this slice", ErrUnsupportedForm) // #1636
-		case 0x01: // type
-			// A type declared inside this instance type sees this instance's local space as its `outer 1`.
-			r.outer = append(r.outer, sliceTypeAt(local))
+		switch {
+		case disc == 0x00: // core:type
+			d, err := r.declCoreType()
+			if err != nil {
+				return nil, nil, err
+			}
+			sp.core = append(sp.core, d)
+		case disc == 0x01: // type
+			// A type declared inside this type sees its local spaces as its `outer 1`.
+			r.outer = append(r.outer, sliceTypeAt(sp.local))
+			r.outerCore = append(r.outerCore, sliceCoreTypeAt(sp.core))
+			r.outerComp = append(r.outerComp, component)
 			td, err := r.typeDef()
 			r.outer = r.outer[:len(r.outer)-1]
+			r.outerCore = r.outerCore[:len(r.outerCore)-1]
+			r.outerComp = r.outerComp[:len(r.outerComp)-1]
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			// **A resource is defined only in a concrete component** (Binary.md: *"resourcetype ... only valid in
 			// a concrete component"*; resources.wast's "resources can only be defined within a concrete
@@ -357,55 +448,85 @@ func (r *reader) instanceType() (*InstanceType, error) {
 			//
 			// NEUTER, run: drop this check, and the lane's resources row 735 fails.
 			if td.Kind == TDResource {
-				return nil, invalidf("resources can only be defined within a concrete component")
+				return nil, nil, invalidf("resources can only be defined within a concrete component")
 			}
-			if err := checkTypeDefRefs(td, uint32(len(local)), sliceTypeAt(local)); err != nil {
-				return nil, err
+			if err := checkTypeDefRefs(td, uint32(len(sp.local)), sliceTypeAt(sp.local)); err != nil {
+				return nil, nil, err
 			}
 			// Resolved as it is defined (grave #1256): see resolveDefined.
-			local = append(local, resolveDefined(td, sliceTypeAt(local), uint32(len(local))))
-			vis.add(td.Val, false, false)
-		case 0x02: // alias — an outer/export type alias within the instance type
-			if err := r.instanceAlias(&local); err != nil {
-				return nil, err
+			sp.local = append(sp.local, resolveDefined(td, sliceTypeAt(sp.local), uint32(len(sp.local))))
+			sp.vis.add(td.Val, false, false)
+		case disc == 0x02: // alias
+			if err := r.declAlias(&sp); err != nil {
+				return nil, nil, err
 			}
-			// An outer alias's target is the enclosing scope's, which this reader does not judge (ADR 0177 rule 6).
-			vis.add(ValType{}, true, true)
-		case 0x04: // exportdecl: nameattributes + externtype
+		case disc == 0x03 && component, disc == 0x04: // importdecl, exportdecl: a name and an externtype
+			what, scope, decls := "export", exports, &inst.Exports
+			if component {
+				decls = &ct.Exports
+			}
+			if disc == 0x03 {
+				what, scope, decls = "import", imports, &ct.Imports
+			}
 			name, err := r.name()
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			ie, isType, ref, err := r.exportDecl(name, &local)
+			ie, isType, ref, err := r.exportDecl(name, &sp)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			if err := names.add("export", name); err != nil {
-				return nil, err
+			if err := scope.add(what, name); err != nil {
+				return nil, nil, err
+			}
+			if component {
+				if err := sp.annotation(what, name, ie, isType); err != nil {
+					return nil, nil, err
+				}
 			}
 			// NEUTER, run: skip this check, and the lane's external-visibility rows 328, 337 and 368 fail.
-			if !vis.declNamed(ie.Sort, ref, local) {
+			sp.vis.forImport = disc == 0x03
+			named := sp.vis.declNamed(ie.Sort, ref, sp.local)
+			sp.vis.forImport = false
+			if !named {
+				// **In a component type the declaration is the use** (#1667): its imports and exports are the
+				// component's, so one naming a type with no visible name is invalid where it is declared
+				// (external-visibility.wast's component type rows), where an instance type is only unusable.
+				//
+				// NEUTER, run: mark it hidden instead, and the lane's external-visibility rows 377, 384 and 394 fail.
+				if component {
+					return nil, nil, invalidf("%s not valid to be used as %s", ie.Sort, what)
+				}
 				inst.hidden = true
 			}
 			if isType {
-				vis.introduce(ref)
+				sp.vis.introduce(ref)
+				sp.vis.byExport[len(sp.vis.byExport)-1] = disc == 0x04
+				// The definition the declaration introduced is the one exportDecl just appended to local.
+				te := InstTypeExport{Name: name, Def: sp.local[len(sp.local)-1]}
+				switch {
+				case !component:
+					inst.Types = append(inst.Types, te)
+				case disc == 0x04:
+					ct.Types = append(ct.Types, te)
+				default:
+					ct.ImportTypes = append(ct.ImportTypes, te)
+				}
 			}
-			if isType {
-				// The definition the export introduced is the one exportDecl just appended to local.
-				inst.Types = append(inst.Types, InstTypeExport{Name: name, Def: local[len(local)-1]})
-			}
-			inst.Exports = append(inst.Exports, ie)
+			*decls = append(*decls, ie)
 		default:
-			// Binary.md's instancedecl has these four forms and no other, so any other byte is malformed.
-			return nil, fmt.Errorf("instancedecl discriminant %#x is not 0x00/0x01/0x02/0x04", disc)
+			// Binary.md's declarations are these five forms, the import a component type's only, so any other byte
+			// is malformed. The words are the reference's (binary.wast).
+			return nil, nil, fmt.Errorf("invalid leading byte (%#x) for component or instance type declaration", disc)
 		}
 	}
-	// Resolve each exported function's parameter and result types against the instance's local type
-	// space, so the retained signature is concrete (the shape the marshaling needs) rather than a set of
-	// local type-index references.
-	for i := range inst.Exports {
-		if inst.Exports[i].Func != nil {
-			inst.Exports[i].Func = resolveFunc(inst.Exports[i].Func, sliceTypeAt(local))
+	// Resolve each declared function's parameter and result types against the type's local space, so the retained
+	// signature is concrete (the shape the marshaling needs) rather than a set of local type-index references.
+	for _, decls := range [][]InstExport{inst.Exports, ct.Imports, ct.Exports} {
+		for i := range decls {
+			if decls[i].Func != nil {
+				decls[i].Func = resolveFunc(decls[i].Func, sliceTypeAt(sp.local))
+			}
 		}
 	}
 	// The type exports likewise, since a top-level alias copies one out of this space, where its local
@@ -413,10 +534,57 @@ func (r *reader) instanceType() (*InstanceType, error) {
 	//
 	// NEUTER THIS loop, and TestAUsedCompoundTypeIsResolvedInItsOwnScope reads the record's field against the
 	// wrong scope.
-	for i := range inst.Types {
-		inst.Types[i].Def = inlineTypeDef(inst.Types[i].Def, sliceTypeAt(local))
+	for i := range ct.Types {
+		ct.Types[i].Def = inlineTypeDef(ct.Types[i].Def, sliceTypeAt(sp.local))
 	}
-	return inst, nil
+	for i := range inst.Types {
+		inst.Types[i].Def = inlineTypeDef(inst.Types[i].Def, sliceTypeAt(sp.local))
+	}
+	if component {
+		return nil, ct, nil
+	}
+	return inst, nil, nil
+}
+
+// sliceCoreTypeAt is the lookup for a local core type space indexed directly.
+func sliceCoreTypeAt(core []CoreTypeDef) coreTypeLookup {
+	return func(i uint32) (CoreTypeDef, bool) {
+		if int(i) >= len(core) {
+			return CoreTypeDef{}, false
+		}
+		return core[i], true
+	}
+}
+
+// declCoreType reads an instance or component type's core:type declaration (#1667): a module type, decoded and
+// validated as a core:type section's is (coremodtype.go), or a function type of single-byte value types
+// (coreFuncSig).
+//
+// **Any other form is declined by name rather than left opaque.** A core:type section can leave an entry opaque
+// because the section's length bounds it. A declaration has no length of its own, so the reader cannot step past a
+// form it does not decode, and every declaration after it would be misread.
+func (r *reader) declCoreType() (CoreTypeDef, error) {
+	if r.pos < len(r.b) && r.b[r.pos] == 0x50 {
+		r.pos++
+		mt, err := r.coreModuleType()
+		if errors.Is(err, errOpaque) {
+			return CoreTypeDef{}, fmt.Errorf("%w: a core module type in a component or instance type, with a form "+
+				"this engine does not decode", ErrUnsupportedForm)
+		}
+		return CoreTypeDef{Module: mt}, err
+	}
+	if err := r.checkRecTypeLead(); err != nil {
+		return CoreTypeDef{}, err
+	}
+	sig, ok, err := r.coreFuncSig()
+	if err != nil {
+		return CoreTypeDef{}, err
+	}
+	if !ok {
+		return CoreTypeDef{}, fmt.Errorf("%w: a core type in a component or instance type that is neither a module "+
+			"type nor a function type of single-byte value types", ErrUnsupportedForm)
+	}
+	return CoreTypeDef{Func: sig}, nil
 }
 
 // resolveFunc inlines a function type's parameter and result value types against a type space.
@@ -827,9 +995,198 @@ func (c *Component) spaceLen(s Space) uint32 {
 	return n
 }
 
-// instanceAlias handles an `alias` inside an instance type. The only form reached here is an outer type
-// alias: `alias outer ct idx (type)`, which pulls type `idx` of the scope `ct` levels out into this
-// instance's local space.
+// declAlias reads an `alias` declaration of an instance or component type. The alias is read as a component's is
+// (reader.alias), so a malformedness is worded as there. **The reference admits four of its forms here**
+// (wasmparser 0.258.3's `add_alias`), and every other is invalid, in its words: an outer alias of a type or a core
+// type, and an export alias of a type or an instance out of an instance the type declares. Until #1667 only the
+// first was read, and the rest were declined.
+//
+//   - An outer type alias, `alias outer ct idx (type)`, pulls type `idx` of the scope `ct` levels out into this
+//     type's local space (outerTypeAlias).
+//   - An outer core type alias does the same for the core type space, read through r.outerCore.
+//   - An export alias reads the named export of an instance in the local instance space. A type export's
+//     definition joins the type space, and an instance export's type the instance space.
+//
+// NEUTER, run: admit every form, and the lane's outer-alias rows 171, 180, 187 and 194 fail.
+func (r *reader) declAlias(sp *declSpace) error {
+	a, err := r.alias()
+	if err != nil {
+		return err
+	}
+	switch {
+	case a.Kind == AliasOuter && a.Sort == SortType:
+		td := r.outerTypeAlias(a.Count, a.Index, sp.local)
+		if err := r.judgeOuterTypeAlias(a, td, sp.component); err != nil {
+			return err
+		}
+		sp.local = append(sp.local, td)
+		// An outer alias's target is the enclosing scope's, which this reader does not judge (ADR 0177 rule 6).
+		sp.vis.add(ValType{}, true, true)
+	case a.Kind == AliasOuter && a.Sort == SortCore && a.CoreSort == CoreSortType:
+		var at coreTypeLookup
+		switch {
+		case a.Count == 0:
+			at = sliceCoreTypeAt(sp.core)
+		case int(a.Count) <= len(r.outerCore):
+			at = r.outerCore[len(r.outerCore)-int(a.Count)]
+		}
+		var d CoreTypeDef
+		if at != nil {
+			d, _ = at(a.Index)
+		}
+		sp.core = append(sp.core, d)
+	case a.Kind == AliasExport && (a.Sort == SortType || a.Sort == SortInstance):
+		return sp.exportAlias(a)
+	default:
+		return invalidf("aliases in a component or instance type may only refer to types or instances")
+	}
+	return nil
+}
+
+// judgeOuterTypeAlias applies the outer-alias resource rule to an outer type alias inside a type definition (#1667):
+// **a component type is a boundary as a component definition is, and an instance type is transparent**
+// (outer-alias.wast; outer-alias-component-type.wast: *"like a `component` definition, a `component` type may not
+// alias a type that transitively refers to a resource type, whereas `instance` type boundaries are transparent"*).
+// So an alias that leaves a component type, its own (`component`) or one it is nested in, may not name a type that
+// refers to a resource (resolvedRefersToResources). One that leaves the component itself is recorded as an escape,
+// for checkOuterAliases, which holds the enclosing components and applies checkOuterAliases' rule to it.
+//
+// NEUTER, run: return nil here, and the lane's outer-alias row 69 fails.
+func (r *reader) judgeOuterTypeAlias(a Alias, td TypeDef, component bool) error {
+	if a.Count == 0 {
+		return nil
+	}
+	if int(a.Count) > len(r.outer) {
+		r.escapes = append(r.escapes, outerEscape{count: a.Count - uint32(len(r.outer)), index: a.Index})
+		return nil
+	}
+	crosses := component
+	for k := 1; k < int(a.Count); k++ {
+		crosses = crosses || r.outerComp[len(r.outerComp)-k]
+	}
+	if crosses && resolvedRefersToResources(td, 0) {
+		return invalidf("type index %d, aliased from %d scope(s) out of a component type, transitively refers to resources",
+			a.Index, a.Count)
+	}
+	return nil
+}
+
+// resolvedRefersToResources is typeRefersToResources for a definition already resolved (inlineTypeDef), whose handles
+// carry their identities: it refers to a resource where it is one, or holds a handle to one other than a resource the
+// definition declares itself ("::r").
+func resolvedRefersToResources(td TypeDef, depth int) bool {
+	if depth > maxTypeChase {
+		return false
+	}
+	fn := func(ft *FuncType) bool {
+		if ft == nil {
+			return false
+		}
+		for _, p := range ft.Params {
+			if resolvedValRefersToResources(p.Type, depth+1) {
+				return true
+			}
+		}
+		return ft.Result != nil && resolvedValRefersToResources(*ft.Result, depth+1)
+	}
+	decls := func(es []InstExport) bool {
+		for _, e := range es {
+			if fn(e.Func) || e.Inst != nil && resolvedRefersToResources(TypeDef{Kind: TDInstance, Inst: e.Inst}, depth+1) {
+				return true
+			}
+		}
+		return false
+	}
+	switch td.Kind {
+	case TDResource:
+		return !strings.HasPrefix(td.Resource, "::")
+	case TDVal:
+		return resolvedValRefersToResources(td.Val, depth+1)
+	case TDFunc:
+		return fn(td.Func)
+	case TDInstance:
+		if td.Inst == nil {
+			return false
+		}
+		for _, te := range td.Inst.Types {
+			if resolvedRefersToResources(te.Def, depth+1) {
+				return true
+			}
+		}
+		return decls(td.Inst.Exports)
+	case TDComponent:
+		return td.Comp != nil && (decls(td.Comp.Imports) || decls(td.Comp.Exports))
+	}
+	return false
+}
+
+// resolvedValRefersToResources reports whether a resolved value type holds a handle to a resource other than one an
+// instance or component type declares itself.
+func resolvedValRefersToResources(vt ValType, depth int) bool {
+	if depth > maxTypeChase {
+		return false
+	}
+	if vt.Kind == VOwn || vt.Kind == VBorrow {
+		return !strings.HasPrefix(vt.Resource, "::")
+	}
+	return !everyPart(vt, func(p ValType) bool { return !resolvedValRefersToResources(p, depth+1) })
+}
+
+// exportAlias reads an export alias of a type or an instance out of an instance the declaring type holds: the
+// instance in bounds, and its export present with the sort the alias names. An instance whose type this reader
+// did not read answers with the placeholder, as an unresolved outer alias does.
+func (sp *declSpace) exportAlias(a Alias) error {
+	if int(a.InstanceIdx) >= len(sp.insts) {
+		return invalidf("unknown instance %d: instance index out of bounds", a.InstanceIdx)
+	}
+	it := sp.insts[a.InstanceIdx]
+	if a.Sort == SortInstance {
+		var found *InstanceType
+		if it != nil {
+			ie, ok := it.export(a.Name)
+			if !ok {
+				return invalidf("instance %d has no export named `%s`", a.InstanceIdx, a.Name)
+			}
+			if ie.Sort != SortInstance {
+				return invalidf("export `%s` for instance %d is not an instance", a.Name, a.InstanceIdx)
+			}
+			found = ie.Inst
+		}
+		sp.insts = append(sp.insts, found)
+		return nil
+	}
+	td := TypeDef{Kind: TDVal, Val: ValType{Kind: VUnresolvedAlias}}
+	if it != nil {
+		ie, ok := it.export(a.Name)
+		if !ok {
+			return invalidf("instance %d has no export named `%s`", a.InstanceIdx, a.Name)
+		}
+		if ie.Sort != SortType {
+			return invalidf("export `%s` for instance %d is not a type", a.Name, a.InstanceIdx)
+		}
+		for _, te := range it.Types {
+			if te.Name == a.Name {
+				td = te.Def
+			}
+		}
+	}
+	sp.local = append(sp.local, td)
+	sp.vis.add(ValType{}, true, true)
+	return nil
+}
+
+// export is the instance type's export declaration of the given name.
+func (it *InstanceType) export(name string) (InstExport, bool) {
+	for _, ie := range it.Exports {
+		if ie.Name == name {
+			return ie, true
+		}
+	}
+	return InstExport{}, false
+}
+
+// outerTypeAlias resolves `alias outer ct idx (type)` inside an instance or component type: type `idx` of the
+// scope `ct` levels out, inlined so it can join this one.
 //
 // # It resolves the alias, where it used to record a placeholder (#756)
 //
@@ -849,54 +1206,29 @@ func (c *Component) spaceLen(s Space) uint32 {
 // ordinal naming an import or alias rather than a parsed type. It is still refused by name where a value
 // of it would be marshaled. **A placeholder rather than a decode error**, because a component that never
 // marshals the type is still well formed.
-func (r *reader) instanceAlias(local *[]TypeDef) error {
-	sort, _, err := r.sort()
-	if err != nil {
-		return err
-	}
-	disc, err := r.byte()
-	if err != nil {
-		return err
-	}
-	if disc > 0x02 { // Binary.md's alias has three targets: export, core export, outer
-		return fmt.Errorf("instance-type alias target %#x is not 0x00/0x01/0x02", disc)
-	}
-	if sort != SortType || disc != 0x02 { // outer type alias
-		return fmt.Errorf("%w: instance-type alias (sort %s, form %#x) not modeled this slice", ErrUnsupportedForm, sort, disc) // #1636
-	}
-	ct, err := r.u32()
-	if err != nil {
-		return err
-	}
-	idx, err := r.u32()
-	if err != nil {
-		return err
-	}
-	// ct 0 is this instance's own space; ct n is n scopes out. r.outer holds the enclosing scopes, innermost
-	// last.
+func (r *reader) outerTypeAlias(ct, idx uint32, local []TypeDef) TypeDef {
+	// ct 0 is this type's own space; ct n is n scopes out. r.outer holds the enclosing scopes, innermost last.
 	var at typeAt
 	switch {
 	case ct == 0:
-		at = sliceTypeAt(*local)
+		at = sliceTypeAt(local)
 	case int(ct) <= len(r.outer):
 		at = r.outer[len(r.outer)-int(ct)]
 	}
 	if at != nil {
 		if td, ok := at(idx); ok {
-			*local = append(*local, inlineTypeDef(td, at))
-			return nil
+			return inlineTypeDef(td, at)
 		}
 	}
 	// A DISTINCT unresolved-alias marker, not a VRef{0}: the old VRef{0} placeholder pointed at local[0]
 	// (often itself), and resolveVal recursed on it forever (#753). VUnresolvedAlias resolves to itself and
 	// is refused by name where a value of it would be marshaled.
-	*local = append(*local, TypeDef{Kind: TDVal, Val: ValType{Kind: VUnresolvedAlias}}) // keeps indices aligned
-	return nil
+	return TypeDef{Kind: TDVal, Val: ValType{Kind: VUnresolvedAlias}} // keeps indices aligned
 }
 
 // inlineTypeDef resolves a type definition's references against the scope it was defined in, so it can be
-// copied into another scope without its ordinals changing meaning. An instance type is already resolved
-// when it is read, and a resource carries no references.
+// copied into another scope without its ordinals changing meaning. An instance or component type is already
+// resolved when it is read, and a resource carries no references.
 func inlineTypeDef(td TypeDef, at typeAt) TypeDef {
 	switch td.Kind {
 	case TDFunc:
@@ -905,7 +1237,7 @@ func inlineTypeDef(td TypeDef, at typeAt) TypeDef {
 		}
 	case TDVal:
 		td.Val = resolveVal(td.Val, at, nil)
-	case TDInstance, TDResource:
+	case TDInstance, TDComponent, TDResource:
 		// Already resolved when read, and carrying no references, respectively.
 	}
 	return td
@@ -913,7 +1245,7 @@ func inlineTypeDef(td TypeDef, at typeAt) TypeDef {
 
 // qualifyTypeDef completes a definition's unbound resource identities with the interface its instance type
 // was imported as (qualifyResourceID), so a type copied out of an imported instance names that instance's
-// resources. A nested instance type is left alone: its resources are its own import's, not this one's.
+// resources. A nested instance or component type is left alone: its resources are its own import's, not this one's.
 func qualifyTypeDef(td TypeDef, iface string) TypeDef {
 	switch td.Kind {
 	case TDResource:
@@ -924,7 +1256,7 @@ func qualifyTypeDef(td TypeDef, iface string) TypeDef {
 		if td.Func != nil {
 			td.Func = qualifyFunc(td.Func, iface)
 		}
-	case TDInstance:
+	case TDInstance, TDComponent:
 	}
 	return td
 }
@@ -1046,12 +1378,14 @@ func (q *qualifier) val(vt ValType) ValType {
 	return vt
 }
 
-// exportDecl reads an exportdecl's externtype and, for a function export, resolves its type from the
-// instance's local type space. A type-exporting decl (a resource subtype or a type eq) introduces a
+// exportDecl reads an import or export declaration's externtype and, for a function, resolves its type from the
+// declaring type's local type space. A type-exporting decl (a resource subtype or a type eq) introduces a
 // type into that space, so it appends to local — keeping later func references' indices aligned — and
-// reports isType, so the caller records the export. ref is the local type index the declaration names (a function's
-// or an instance's type, or an `eq` bound's target), or -1, which external visibility reads (localVis).
-func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isType bool, ref int, err error) {
+// reports isType, so the caller records the export. An instance's joins the instance space, which an export
+// alias reads (declAlias). ref is the local type index the declaration names (a function's or an instance's
+// type, or an `eq` bound's target), or -1, which external visibility reads (localVis).
+func (r *reader) exportDecl(name string, sp *declSpace) (ie InstExport, isType bool, ref int, err error) {
+	local := &sp.local
 	disc, err := r.byte()
 	if err != nil {
 		return InstExport{}, false, -1, err
@@ -1088,22 +1422,38 @@ func (r *reader) exportDecl(name string, local *[]TypeDef) (ie InstExport, isTyp
 		if int(i) < len(*local) && (*local)[i].Kind == TDInstance {
 			ie.Inst = (*local)[i].Inst
 		}
+		sp.insts = append(sp.insts, ie.Inst)
 		return ie, false, int(i), nil
 	case 0x00: // core module
 		if b, err := r.byte(); err != nil || b != 0x11 {
 			return InstExport{}, false, -1, fmt.Errorf("exportdecl core sort not module")
 		}
-		if _, err := r.u32(); err != nil {
+		i, err := r.u32()
+		if err != nil {
 			return InstExport{}, false, -1, err
+		}
+		// The core type space is the declaring type's (#1667), judged as a component's own import is
+		// (checkExternDesc): in bounds, and not a function type.
+		//
+		// NEUTER, run: skip this check, and the lane's defined-types rows 239 and 245 fail.
+		if int(i) >= len(sp.core) {
+			return InstExport{}, false, -1, invalidf("core type index out of bounds: %d", i)
+		}
+		if sp.core[i].Func != nil {
+			return InstExport{}, false, -1, invalidf("core type index %d is not a module type", i)
 		}
 		return InstExport{Name: name, Sort: SortCore}, false, -1, nil
 	case 0x02: // value
 		return InstExport{Name: name, Sort: SortValue}, false, -1, r.valueBound()
 	case 0x04: // component
-		if _, err := r.u32(); err != nil {
+		i, err := r.u32()
+		if err != nil {
 			return InstExport{}, false, -1, err
 		}
-		return InstExport{Name: name, Sort: SortComponent}, false, -1, nil
+		if err := checkLocalExtern(*local, i, TDComponent); err != nil {
+			return InstExport{}, false, -1, err
+		}
+		return InstExport{Name: name, Sort: SortComponent}, false, int(i), nil
 	default:
 		return InstExport{}, false, -1, fmt.Errorf("exportdecl externtype %#x undefined", disc)
 	}
