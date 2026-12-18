@@ -19,7 +19,6 @@ async/cancel-not-delivered:3	component	refused	ADR 0086
 async/cancel-resumed-callback-switch:151	assert_return	declined	#1745
 async/cancel-resumed-callback-switch:155	component	refused	ADR 0086
 async/cancel-targeted-resume:106	component	refused	ADR 0086
-async/cancel-targeted-resume:699	assert_return	declined	#1758
 async/cross-abi-calls:475	assert_return	declined	#1675
 async/cross-abi-calls:483	assert_return	declined	#1675
 async/cross-abi-calls:491	assert_return	declined	#1675

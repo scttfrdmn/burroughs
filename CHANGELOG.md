@@ -37,15 +37,19 @@ cut only on Scott's separate word.
     reference's ready Thread does.
   - **A wrong answer the new rows exposed is repaired**, and it was reachable on main without `thread.yield`. It is
     grave [#1760](https://github.com/scttfrdmn/burroughs/issues/1760), under Fixed.
-  - **Declined by name, each row mapped to a filed issue:**
-    - a yield while a callee's Thread waits on the yielder's fence
-      ([#1758](https://github.com/scttfrdmn/burroughs/issues/1758), `cancel-targeted-resume:699`);
-    - a promote of a callback task's implicit Thread at its YIELD arm, where that Thread would be ready
-      ([#1759](https://github.com/scttfrdmn/burroughs/issues/1759), `during-sync-scheduling-candidates:237`).
+  - **A callee's Thread that waits on the yielder's fence gets its turn**
+    ([#1758](https://github.com/scttfrdmn/burroughs/issues/1758), `cancel-targeted-resume:699`). Before the yield
+    takes its slot back, it asks the scheduler of each callee instance that such a Thread's refusal named to run its
+    queue, and waits for the reply. The Thread runs as a reader while the yielder executes nothing, as the
+    reference's `Store.tick` runs it. The row was first declined by name, at a check that a slow scheduler never
+    tripped, and on CI's runners it read `fail`.
+  - **Declined by name, mapped to a filed issue:** a promote of a callback task's implicit Thread at its YIELD arm,
+    where that Thread would be ready ([#1759](https://github.com/scttfrdmn/burroughs/issues/1759),
+    `during-sync-scheduling-candidates:237`).
   - **The rows still unanswered, under other issues.** `trap-if-block-and-sync`'s 24 now reach its sync
     `stream.read`, which is [#1272](https://github.com/scttfrdmn/burroughs/issues/1272)'s. Two reach a stackful lift,
     which ADR 0086 defers.
-  - **The lane.** 1303 pass and 232 unsupported, where it read 1277 and 239 after nested component types, with 0
+  - **The lane.** 1304 pass and 231 unsupported, where it read 1277 and 239 after nested component types, with 0
     fail.
 - **A nested component type is read and judged, and so are an instance type's core types and aliases**
   ([#1667](https://github.com/scttfrdmn/burroughs/issues/1667)).

@@ -1001,13 +1001,19 @@ func threadSwitch(op byte, h *asyncHandles, tt *threadTable) interp.CanonFunc {
 // `mayLeaveGuard`, as for every async built-in. A caller with no Thread record, and a free instance's spawned agent,
 // take the waits' own arms for them, which for a readiness that holds return at once.
 //
-// **Declined by name where a callee's Thread waits on this instance's fence** (#1758). Such a Thread runs only
-// while this instance executes nothing (F1). The yield's release lets it in, but its scheduler tries again only once
-// kicked, and the yield re-takes the slot first, so a guest that yields until that Thread runs yields forever:
-// cancel-targeted-resume.wast:699's caller gives up after 32 yields and traps, where wasmtime 49.0.3 runs the Thread.
+// **A callee's Thread that waits on this instance's fence gets its turn** (#1758). Such a Thread runs only while this
+// instance executes nothing (F1), and its scheduler, refused, registered a kick (`fenceReaderTry`). The yield's release
+// fires that kick, but the yield's re-take is a few steps and the kicked scheduler's try is many, so the yield won
+// every time and the Thread never ran: cancel-targeted-resume.wast:699's caller gives up after 32 yields and traps,
+// where wasmtime 49.0.3 runs the Thread. So the yield's wait asks each scheduler its kicks name to run its queue, and
+// waits for the reply (`giveTurns`), before it re-takes the slot, as the reference's `Store.tick` would run that ready
+// Thread while the yielder is blocked. A kick registered between two yields stands until the next release, so the
+// snapshot below sees it. This was declined by name before, at a check of the same list taken at the yield's start,
+// which a scheduler slower to re-register than the guest to yield again never tripped: on CI's runners :699 then
+// failed, where it declined in 10 of 10 local runs.
 //
-// NEUTER, run (2026-12-18, darwin/arm64): drop the decline, and :699 traps `unreachable` in 9 of 10 lane runs and
-// passes in the tenth, the order a race reads; the decline is what keeps that row's answer from being a coin.
+// NEUTER, run (2026-12-18, darwin/arm64): give no turn (`now` alone), and :699 traps `unreachable` in 9 of 10 lane runs
+// and passes in the tenth, the order a race reads.
 //
 // NEUTER, run (2026-12-18, darwin/arm64): return `[0]` without the wait, and the lane's
 // during-sync-scheduling-candidates.wast:74, :235, :305, :405 and :483 hang in 3 of 3 runs: the Thread each yields
@@ -1017,17 +1023,84 @@ func threadYield(h *asyncHandles, _ *threadTable) interp.CanonFunc {
 	now := func(<-chan struct{}) error { return nil }
 	return func(c *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) {
 		h.mu.Lock()
-		fenced := len(h.fence.kicks) > 0
+		turns := append([]*asyncHandles(nil), h.fence.kicks...)
 		h.mu.Unlock()
-		if fenced {
-			return nil, fmt.Errorf("%w: thread.yield while a callee instance's Thread waits for this instance to "+
-				"stop executing, which this yield cannot give it a turn to do (#1758)", ErrUnsupportedForm)
+		wait := now
+		if len(turns) > 0 {
+			wait = func(abort <-chan struct{}) error { return h.giveTurns(c, turns, abort) }
 		}
-		if err := c.Blocking(h.suspending(c, ready, false, now)); err != nil {
+		if err := c.Blocking(h.suspending(c, ready, false, wait)); err != nil {
 			return nil, err
 		}
 		return []interp.Value{interp.I32(0)}, nil
 	}
+}
+
+// giveTurns is a yield's turn for the callee instances whose schedulers a fenced Thread's refusal named (#1758): each
+// is asked to run its ready queue, through the request a YIELD arm makes (`s.yield`), and answered once that chain has
+// ended. It runs inside the yield's wait, with this instance's slot given up and its writer gone, so a fenced Thread it
+// runs is admitted as a reader. Close, a trap in this Thread's task, and the store's lock end it, as they end every wait.
+// The reply's own value is the callee scheduler's, not this yield's, and is not read.
+//
+// **Each request waits for this fence's writers to drain first.** The yield's release hands the slot to this instance's
+// scheduler where it has one (`detach`), which counts as a writer until it frees the slot, and a request sent in that
+// window found the fence closed and was refused again: :699 then still failed in 2 of 20 lane runs.
+//
+// NEUTER, run (2026-12-18, darwin/arm64): send each request at once, and :699 fails in 2 of 20 lane runs.
+func (h *asyncHandles) giveTurns(c *interp.CanonCaller, turns []*asyncHandles, abort <-chan struct{}) error {
+	for _, k := range turns {
+		tt := k.threads
+		if tt == nil {
+			continue
+		}
+		tt.mu.Lock()
+		s := tt.sched
+		tt.mu.Unlock()
+		if s == nil {
+			continue
+		}
+		for {
+			h.mu.Lock()
+			open := h.fence.writers == 0
+			w := h.fenceWakeLocked()
+			h.mu.Unlock()
+			if open {
+				break
+			}
+			select {
+			case <-w:
+			case <-c.Context().Done():
+				return c.Context().Err()
+			case <-abort:
+				return nil
+			case <-h.lock.wait():
+				return h.lock.locked()
+			}
+		}
+		reply := make(chan error, 1) // capacity 1: an abandoned wait leaves it unread, and the scheduler never blocks on it
+		select {
+		case s.yield <- reply:
+		case <-s.stop:
+			continue
+		case <-c.Context().Done():
+			return c.Context().Err()
+		case <-abort:
+			return nil // `suspending` returns the abort's error
+		case <-h.lock.wait():
+			return h.lock.locked()
+		}
+		select {
+		case <-reply:
+		case <-s.stop:
+		case <-c.Context().Done():
+			return c.Context().Err()
+		case <-abort:
+			return nil
+		case <-h.lock.wait():
+			return h.lock.locked()
+		}
+	}
+	return nil
 }
 
 // switchTarget resolves a switching form's operand to the Thread to run next (nil for none) and the state
