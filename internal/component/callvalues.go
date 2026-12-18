@@ -387,8 +387,9 @@ func lowerFlatArgsWith(name string, sig *FuncType, args []canon.Value, own ownAr
 	//
 	// NEUTER, run: never spill, and every callee of seventeen fails the core arity, *"takes 1 arguments, got 17"*:
 	// async/cross-abi-calls.wast:489 and :493, values/alignment.wast:82, and four rows of
-	// TestACrossComponentCallPastSixteenFlatParametersLowersThemIntoTheCallee, the host calls among them. Its
-	// call-async17-a reads 0 and :495 still passes, an async callee's arity failure being no trap (#1717).
+	// TestACrossComponentCallPastSixteenFlatParametersLowersThemIntoTheCallee, the host calls among them, and
+	// values/post-return.wast:309 reads 0. An async callee's arity failure is no trap, and since ADR 0186 it locks the
+	// store, so :495 and the witness's call-async17-a end with the lock. Before it, they passed and read 0 (#1717).
 	if len(flat) > maxFlatParams {
 		elems := make([]canon.Type, len(args))
 		fields := make(map[string]canon.Value, len(args))

@@ -412,9 +412,9 @@ func asyncCrossArgsOf(sig *FuncType) asyncCrossArgs {
 // list's values is read from the caller's memory there.
 //
 // NEUTER, run: hand a spilled list over as the caller's seventeen words, and async/cross-abi-calls.wast:493's sync
-// callee and the witness's call-sync17-a fail the core arity, *"takes 1 arguments, got 17"*. :495 still passes, and
-// the witness's call-async17-a reads 0 where wasmtime reads 1785: an async callee's arity failure is no trap, so its
-// caller reads RETURNED with no value (#1717).
+// callee and the witness's call-sync17-a fail the core arity, *"takes 1 arguments, got 17"*. :495's async callee and
+// the witness's call-async17-a fail the same arity, which is no trap, and since ADR 0186 that locks the store, so each
+// ends with the lock where wasmtime reads 1785. Before it, :495 passed and call-async17-a read 0 (#1717).
 func (a asyncCrossArgs) forCallee(c *interp.CanonCaller, words []interp.Value) ([]interp.Value, []pendingLower, error) {
 	if a.spilled == nil {
 		params, err := a.norm.crossParams("an async cross-component argument", words)
