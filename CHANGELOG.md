@@ -28,6 +28,25 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **A nested component type is read and judged, and so are an instance type's core types and aliases**
+  ([#1667](https://github.com/scttfrdmn/burroughs/issues/1667)).
+  - **What was missing.** The reader declined, by name, a component type (`0x41`) and an instance type's `core:type`
+    and `alias` declarations. Forty-eight of the component-model lane's rows declined there.
+  - **What is read.** A component type's imports, exports, types and aliases, and an instance type's core types and
+    aliases. Each uses the index spaces `Binary.md` defines. A core type in either is a module type or a function
+    type. Any other core type is still refused by name.
+  - **What is judged**, by wasmparser 0.258.3's rules (ADR 0177's pattern):
+    - an outer alias of a type that refers to resources, where the alias crosses a component type;
+    - an export alias's instance, name and sort;
+    - a declaration's visibility, where an import of a component type cannot name what only its exports name;
+    - an instance argument's export sorts.
+  - **What links.** A component import is bound in the link walk. An instance of an imported component answers its
+    exports' sorts and resources.
+  - **Four rows stay unanswered, under other issues.** `attributes:157`, `160` and `184` refuse by name under
+    [#1370](https://github.com/scttfrdmn/burroughs/issues/1370). `linking/unit:1595` declines under
+    [#1669](https://github.com/scttfrdmn/burroughs/issues/1669), a core module in an inline instance.
+  - **The lane.** 1277 pass and 239 unsupported, where it read 1190 and 307 after guest-defined resources, with 0
+    fail.
 - **Guest-defined resources: `resource.new`, `resource.rep` and a guest type's `resource.drop` run**
   ([#1251](https://github.com/scttfrdmn/burroughs/issues/1251), ADR 0188).
   - **What was missing.** `resource.new` and `resource.rep` were bound to a stub that refused by name when called.
@@ -44,7 +63,8 @@ cut only on Scott's separate word.
     - A borrow of a guest type crossing a sync call is lent for it. The callee receives the rep if it defined the
       type, and otherwise a borrow handle it must drop before it returns. The caller's handle stays lent until then.
       This answers [#1666](https://github.com/scttfrdmn/burroughs/issues/1666)'s row too.
-  - **What is still refused by name**, its rows mapped to #1251:
+  - **What is still refused by name**, its 6 rows mapped to
+    [#1763](https://github.com/scttfrdmn/burroughs/issues/1763), which #1251 handed them to:
     - a guest type's own or borrow on an async call's arms;
     - an own returned to the embedder.
   - **The lane:** 54 of the 60 rows answer, with #1666's row and 3 more that were unsupported or blocked. It reads

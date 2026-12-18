@@ -16,13 +16,29 @@ var errShort = errors.New("unexpected end of section")
 // **`outer` is the one piece of type state it carries: the enclosing type scopes, innermost last** (#756).
 // An `alias outer ct idx` inside an instance type names type `idx` of the scope `ct` levels out, so
 // resolving one needs those scopes while the instance type is being read. `parseTypes` seeds it with the
-// component's own type space, and `instanceType` pushes its local space while it reads a nested type. A
+// component's own type space, and `typeDecls` pushes its local space while it reads a nested type. A
 // reader with no scopes resolves no outer alias, which is the placeholder behaviour from before #756.
+//
+// `outerCore` is the same stack for the core type spaces, which an `alias outer ct idx (core type)` names
+// (#1667), and `outerComp` marks each scope that is a component type's. All three are pushed and popped
+// together, so they always name the same scopes. `escapes` collects the outer type aliases that reach past
+// the component's own scope, which only the validator, holding the enclosing components, can judge.
 type reader struct {
-	b     []byte
-	pos   int
-	outer []typeAt
+	b         []byte
+	pos       int
+	outer     []typeAt
+	outerCore []coreTypeLookup
+	outerComp []bool
+	escapes   []outerEscape
 }
+
+// outerEscape is an outer type alias inside a type definition that names a type of an enclosing component (#1667):
+// count is the number of component boundaries it crosses, 1 being the parent, and index the type it names there.
+type outerEscape struct{ count, index uint32 }
+
+// coreTypeLookup resolves a core type index to its definition in one scope, reporting whether the index names a
+// definition this engine read. An opaque entry reads as a zero CoreTypeDef, which no rule judges.
+type coreTypeLookup func(uint32) (CoreTypeDef, bool)
 
 func (r *reader) byte() (byte, error) {
 	if r.pos >= len(r.b) {

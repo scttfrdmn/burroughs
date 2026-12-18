@@ -169,7 +169,8 @@ func TestANestedComponentsInvalidityIsItsParents(t *testing.T) {
 
 	declined := []byte{
 		0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
-		0x07, 0x03, 0x01, 0x41, 0x00, // (type (component)), a nested component type the reader declines (#1636)
+		// (type (map u8 u8)), a value type the reader declines (#1636). It was a nested component type until #1667.
+		0x07, 0x04, 0x01, 0x63, 0x7d, 0x7d,
 	}
 	if _, err := Load(declined); !errors.Is(err, ErrUnsupportedForm) {
 		t.Fatalf("the nested component alone: %v; want ErrUnsupportedForm, so this case measures nothing", err)

@@ -172,7 +172,7 @@ func (v *visView) ascriptionCompatible(e Export) error {
 		return nil
 	}
 	for _, x := range asc.Inst.Exports {
-		if !have[x.Name] {
+		if _, ok := have[x.Name]; !ok {
 			return invalidf("ascribed type of export is not compatible with item's type: missing expected export `%s`",
 				x.Name)
 		}
@@ -453,21 +453,21 @@ func (v *visView) instExport(r instRef, name string, depth int) instRef {
 	return instRef{}
 }
 
-// instNames is the set of export names an instance has, and false where it is not read.
-func (v *visView) instNames(r instRef) (map[string]bool, bool) {
-	names := map[string]bool{}
+// instNames is the export names an instance has, each with its sort, and false where it is not read.
+func (v *visView) instNames(r instRef) (map[string]Sort, bool) {
+	names := map[string]Sort{}
 	switch r.kind {
 	case refTyped:
 		for _, e := range r.it.Exports {
-			names[e.Name] = true
+			names[e.Name] = e.Sort
 		}
 	case refInline:
 		for _, e := range r.in.InlineExports {
-			names[e.Name] = true
+			names[e.Name] = e.Sort
 		}
 	case refInstantiated:
 		for _, e := range r.v.c.Exports {
-			names[e.Name] = true
+			names[e.Name] = e.Kind
 		}
 	default:
 		return nil, false
@@ -782,6 +782,13 @@ type localVis struct {
 	// parts is each index's parts read once, 1 named and 2 not, so a shared type is not read per path to it (visCheck's
 	// reason). An index's answer never changes, since an index's parts name only indices before it.
 	parts []int8
+	// byExport marks an index a component type's export declaration introduced, and forImport that the declaration
+	// being judged is an import (#1667). **An export's name is visible to the exports after it, never to an import**
+	// (external-visibility.wast: "within a component type, an import may not reference a preceding export's
+	// resource"), so an import reads such an index as unnamed. The parts cache is the exports' reading, and an
+	// import's reading does not use it.
+	byExport  []bool
+	forImport bool
 }
 
 func (lv *localVis) add(raw ValType, named, opaque bool) {
@@ -789,6 +796,12 @@ func (lv *localVis) add(raw ValType, named, opaque bool) {
 	lv.named = append(lv.named, named)
 	lv.opaque = append(lv.opaque, opaque)
 	lv.parts = append(lv.parts, 0)
+	lv.byExport = append(lv.byExport, false)
+}
+
+// isNamed reports whether index i is named for the declaration being judged.
+func (lv *localVis) isNamed(i int) bool {
+	return lv.named[i] && (!lv.forImport || !lv.byExport[i])
 }
 
 // introduce records the index a type export declaration added: named, with the parts of the index it is bound
@@ -844,7 +857,7 @@ func (lv *localVis) valNamed(vt ValType, local []TypeDef, depth int) bool {
 	switch vt.Kind {
 	case VRef, VOwn, VBorrow:
 		i := int(vt.Ref)
-		if i >= len(lv.raw) || i >= len(local) || lv.named[i] || lv.opaque[i] {
+		if i >= len(lv.raw) || i >= len(local) || lv.isNamed(i) || lv.opaque[i] {
 			return true
 		}
 		if vt.Kind != VRef || local[i].Kind == TDVal && nameableKind(local[i].Val.Kind) {
@@ -852,6 +865,9 @@ func (lv *localVis) valNamed(vt ValType, local []TypeDef, depth int) bool {
 		}
 		if local[i].Kind != TDVal {
 			return true
+		}
+		if lv.forImport {
+			return lv.partsNamed(lv.raw[i], local, depth+1)
 		}
 		if lv.parts[i] == 0 {
 			lv.parts[i] = 2

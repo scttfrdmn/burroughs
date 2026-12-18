@@ -146,7 +146,7 @@ func (c *Component) instanceRID(ord uint32, name string, depth int) string {
 	}
 	nc := c.definedComponent(in.ComponentIdx)
 	if nc == nil {
-		return ""
+		return c.importedComponentRID(own, in.ComponentIdx, name)
 	}
 	for _, e := range nc.Exports {
 		if e.Name != name || e.Kind != SortType {
@@ -158,6 +158,51 @@ func (c *Component) instanceRID(ord uint32, name string, depth int) string {
 		return c.lift(own, in, nc.rid(e.Index, 0), depth+1)
 	}
 	return ""
+}
+
+// importedComponentRID is instanceRID for instance own of an imported component, at compOrd in the component space
+// (#1667): **a resource its type exports under a `sub resource` bound is fresh to each instance**, and an export bound
+// `eq` to one is that one (resources.wast's "aliasing exported types"). An identity the type's imports could also have
+// made, the same name declared by an import, is not judged (ADR 0177 rule 6), since the reader gives both "::name".
+//
+// NEUTER, run: return "" here, and the lane's resources row 461 fails.
+func (c *Component) importedComponentRID(own, compOrd uint32, name string) string {
+	ct := c.importedComponentType(compOrd)
+	if ct == nil {
+		return ""
+	}
+	fresh := map[string]bool{}
+	for _, te := range ct.Types {
+		if te.Def.Kind == TDResource && te.Def.Resource == selfResourceID(te.Name) {
+			fresh[te.Name] = true
+		}
+	}
+	for _, te := range ct.ImportTypes {
+		delete(fresh, te.Name)
+	}
+	for _, te := range ct.Types {
+		if te.Name != name || te.Def.Kind != TDResource {
+			continue
+		}
+		if r, ok := strings.CutPrefix(te.Def.Resource, "::"); ok && fresh[r] {
+			return fmt.Sprintf("instance %d/export %s", own, r)
+		}
+	}
+	return ""
+}
+
+// importedComponentType is the type of the component at ord in the component space, where it is an import whose type
+// the reader read; nil otherwise.
+func (c *Component) importedComponentType(ord uint32) *CompType {
+	d, _, ok := c.spaceDef(SpaceComponent, ord)
+	if !ok || d.Section != SectionImport || d.Item >= len(c.Imports) || c.Imports[d.Item].Kind != ExternComponent {
+		return nil
+	}
+	td, ok := c.typeOrdinal(c.Imports[d.Item].TypeIndex, 0)
+	if !ok || td.Kind != TDComponent {
+		return nil
+	}
+	return td.Comp
 }
 
 // lift is an identity r of the component instance ord instantiates, as this component sees it through that instance,
@@ -205,6 +250,9 @@ func (c *Component) typeRefersToResources(ord uint32, depth int) bool {
 		return c.valRefersToResources(td.Val, depth+1)
 	case TDFunc:
 		return td.Func != nil && c.funcRefersToResources(td.Func, depth+1)
+	case TDComponent:
+		// Its declarations are resolved where they are read (#1667), so their handles carry their identities.
+		return resolvedRefersToResources(td, depth+1)
 	case TDInstance:
 		if td.Inst == nil {
 			return false

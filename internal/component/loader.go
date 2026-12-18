@@ -260,6 +260,11 @@ type Component struct {
 	// by those indices, since whether a part has an externally visible name is a property of the index, not of the
 	// type it resolves to (checkVisibility).
 	rawVals []ValType
+
+	// typeEscapes are the outer type aliases inside this component's type definitions that name an enclosing
+	// component's type (#1667). The reader cannot resolve them, so checkOuterAliases judges them with the enclosing
+	// components.
+	typeEscapes []outerEscape
 }
 
 // nestedForm is one nested component's load: its loaded form, or the error loading it gave.

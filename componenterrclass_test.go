@@ -20,12 +20,13 @@ var gatedCoreModuleComponent = []byte{
 	0x01, 0x03, 0x01, 0x5f, 0x00, // type section: one struct type, no fields
 }
 
-// nestedComponentTypeComponent is a component whose only section is a type section declaring one empty
-// component type, `(type (component))` (#1636).
-var nestedComponentTypeComponent = []byte{
+// mapTypeComponent is a component whose only section is a type section declaring one map type, `(type (map u8
+// u8))`, a form the reader does not model (#1636). It was a nested component type until the reader modeled
+// that (#1667).
+var mapTypeComponent = []byte{
 	0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, // component preamble
-	0x07, 0x03, // type section, 3 bytes
-	0x01, 0x41, 0x00, // one type: a componenttype with no declarations
+	0x07, 0x04, // type section, 4 bytes
+	0x01, 0x63, 0x7d, 0x7d, // one type: a map of u8 to u8
 }
 
 // invalidNameComponent is a component whose only section imports a resource type named "aBc", which is not
@@ -177,17 +178,18 @@ func TestEveryEntryPointClassifiesARefusalTheSameWay(t *testing.T) {
 		},
 		// #1636: a type form in Binary.md that the reader does not model. It was refused with no sentinel, so
 		// every door let it cross unclassified and a valid component read as a malformed one. The component
-		// model suite's lane found 31 such rows. The row's form is the nested component type, the most common
-		// of them there. **When the reader models it, this row fails as "accepted the fixture"**, and its
-		// subject moves to a form still unmodeled (the map valtype, 0x63, say). **Neuter, run:** with the
-		// sentinel's `%w` made `%v` at the 0x41 arm (internal/component/types.go), all three doors fail
-		// `errors.Is(err, ErrUnsupported)`.
+		// model suite's lane found 31 such rows. The row's form was the nested component type, the most common
+		// of them there, until the reader modeled it (#1667) and this row failed as "accepted the fixture", as
+		// this comment said it would. Its subject is the map valtype, 0x63, now. **When the reader models that,
+		// this row fails the same way**, and moves to a form still unmodeled. **Neuter, run:** with the
+		// sentinel's `%w` made `%v` at the 0x63 arm (valTypeFromOpcode, internal/component/types.go), all three
+		// doors fail `errors.Is(err, ErrUnsupported)`.
 		{
 			refusal: "a type form the reader does not model",
-			wasm:    nestedComponentTypeComponent,
+			wasm:    mapTypeComponent,
 			async:   "0",
 			want:    burroughs.ErrUnsupported,
-			because: "nested component type (0x41) not modeled",
+			because: "valtype opcode 0x63 not modeled",
 		},
 		// ADR 0177 choice 3: a component the specification rejects reads ErrInvalid at every door, as an invalid
 		// core module does. Before the validator it loaded, since nothing judged an import's name.

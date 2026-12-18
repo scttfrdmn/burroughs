@@ -918,7 +918,7 @@ func ownsInto(to, from *hostResources, resAt func(uint32) *hostResource) ownLift
 		// stays refused by name until it is witnessed there.
 		if t.guest != nil {
 			return canon.Value{}, fmt.Errorf("%w: task.return's result carries an own of a guest-defined resource, "+
-				"which an async call does not move yet (#1251)", ErrUnsupportedForm)
+				"which an async call does not move yet (#1763)", ErrUnsupportedForm)
 		}
 		moved, err := from.give(t, idx, to)
 		if err != nil {
