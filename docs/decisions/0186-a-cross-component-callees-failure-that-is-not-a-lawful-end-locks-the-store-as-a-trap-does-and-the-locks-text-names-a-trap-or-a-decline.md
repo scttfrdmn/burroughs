@@ -1,6 +1,6 @@
 # 0186 — A cross-component callee's failure that is not a lawful end locks the store as a trap does, and the lock's text names a trap or a decline
 
-Date: 2026-12-18 · Status: **accepted**, as D4 of the v0.23.0 plan ([#1731](https://github.com/scttfrdmn/burroughs/issues/1731), [#1717](https://github.com/scttfrdmn/burroughs/issues/1717)). Scott approved that plan in plan mode on 2026-12-17. It requires an ADR before the code of each row that chooses a design. He answered D4's public-text question in the same session: *"Lock, widen the text"*. The plan names `cmd/burroughs`'s exit mapping as re-read for the new cause.
+Date: 2026-12-18 · Status: **accepted**, as D4 of the v0.23.0 plan ([#1731](https://github.com/scttfrdmn/burroughs/issues/1731), [#1750](https://github.com/scttfrdmn/burroughs/issues/1750)), repairing [#1717](https://github.com/scttfrdmn/burroughs/issues/1717). Scott approved that plan in plan mode on 2026-12-17. It requires an ADR before the code of each row that chooses a design. He answered D4's public-text question in the same session: *"Lock, widen the text"*. The plan names `cmd/burroughs`'s exit mapping as re-read for the new cause.
 
 No contract text changes, no public symbol is added, and this record reverses no stamped ADR:
 - `ErrInstanceLocked` keeps its identity, so `errors.Is` is unchanged. Its message and doc widen.
