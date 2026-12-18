@@ -84,6 +84,21 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **That later segment's reader is keyed on a chain of its own, so its caller's re-take waits for it**
+  ([#1773](https://github.com/scttfrdmn/burroughs/issues/1773), `type:grave`).
+  - **What went wrong.** #1767's repair, below, keyed the later segment's reader on the chain its first segment ran
+    on, which is the caller's. The fence admits a writer on any chain an in-flight reader holds, so the caller's own
+    re-take was admitted while that reader was in, alongside another callee's segment. `early-wake`'s
+    `subtask.cancel` then ran mid-segment and read BLOCKED: 240 where wasmtime 49.0.3 reads 800. Main's Windows job
+    went red at 91519d26 on `TestALateEntryRunsOnAFreshChain`. Under `-race`, 4 copies in parallel, it failed 6 of
+    220 runs at 91519d26 and 0 of 220 at d400c764 before it.
+  - **The fix.** The reader is keyed on a chain of its own, as #1720's late entry is. No writer needs the caller's
+    chain admitted here. The writer the rule admits for the segment is its result store, and that store runs on the
+    reader's key, whatever the key is. #1767's repair chose the caller's chain for the segment's calls into the
+    caller, and those calls are that store.
+  - **Witnesses:** `TestALateEntryRunsOnAFreshChain`, `TestAHeldWaitsLaterSegmentHoldsItsCallersFence` and
+    `TestALentWaitsLaterSegmentHoldsItsCallersFence` pass 220 of 220 under `-race`. The lane passed
+    `async/cancel-targeted-resume:460`, #1767's row, in 400 of 400 runs.
 - **A cross-component callee whose first segment ends at a wait over its own run slot runs its later segment only
   while its caller executes no guest code** ([#1767](https://github.com/scttfrdmn/burroughs/issues/1767),
   `type:grave`).
