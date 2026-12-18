@@ -64,6 +64,17 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A served body's cut witness bounds both ends' socket buffers, so a client slow to close does not find the body
+  absorbed whole** ([#1762](https://github.com/scttfrdmn/burroughs/issues/1762)).
+  - **What went wrong.** `TestAFixedLengthResponseItsClientCutsIsNotDelivered`'s client reads 256 KiB of a 4 MiB
+    fixed-length body and closes. The test rests on the server still having bytes to write then, and nothing bounded
+    what the two kernels could absorb first. Linux's loopback autotuning grows the send buffer toward 4 MiB. On CI's
+    arm64 runner the body read as written whole, and main went red at 8fac4fbb. The engine's answer was honest: every
+    byte had been accepted.
+  - **The fix.** The server's send buffer is bounded when the connection is accepted, and so is the receive buffer of
+    a client that reads part of a body (`cutBuffer`, 64 KiB). Each gate also runs held, its client closing 1 s late.
+  - **Neuters, run on Linux arm64.** With both bounds dropped, the held subtests read the body whole in 7 of 20. With
+    them, all 40 pass. No engine code changes.
 - **A cross-component callee that returns EXIT before its task resolves ends its first segment before it releases its
   instance, so a Thread it readied runs only after its caller blocks**
   ([#1757](https://github.com/scttfrdmn/burroughs/issues/1757), grave).

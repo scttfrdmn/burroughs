@@ -120,11 +120,21 @@ func (l *lineLog) len() int {
 }
 
 // serveArm is one server as the driver sees it: its address, the name its error page carries, and its stderr.
+// closeLate, if set, is how long disconnect's client waits after reading part of a body before it goes away: a client
+// slow to close, which a cut body's witness must survive (#1762).
 type serveArm struct {
-	addr   string
-	name   string
-	stderr *lineLog
+	addr      string
+	name      string
+	stderr    *lineLog
+	closeLate time.Duration
 }
+
+// cutBuffer bounds a socket buffer at either end of a response whose client cuts it (#1762). A witness of a cut body
+// rests on the server still having bytes to write when the client goes away. Unbounded, Linux's loopback autotuning
+// grows the server's send buffer toward `tcp_wmem`'s 4 MiB maximum, which holds the rest of p3serve's 4 MiB
+// fixed-length body. A client slow to close then found the body written whole. Bounded at both ends, what the two
+// kernels can hold is a fraction of what the client leaves unread, however late the close.
+const cutBuffer = 64 << 10
 
 // p3serveRow is one row: its name, and the drive that returns its lines.
 type p3serveRow struct {
@@ -418,12 +428,16 @@ func (a *serveArm) concurrent(n int) ([]string, error) {
 // for -1, when the response is not awaited), closes the connection, and waits for the guest's stderr line beginning
 // prefix, which says what the guest saw. stall's request body is never finished; sleep's has none. With entered set,
 // the client goes away only once the guest has written that line: **a place**, so the handler is known to be running
-// when the connection closes (a close that wins the race to hyper's dispatch is never handled at all).
+// when the connection closes (a close that wins the race to hyper's dispatch is never handled at all). A client that
+// reads part of a body bounds its receive buffer to cutBuffer, so the part it leaves unread stays with the server.
 func (a *serveArm) disconnect(head, more string, keep int, entered, prefix string) ([]string, error) {
 	from := a.stderr.len()
 	c, err := a.dial()
 	if err != nil {
 		return nil, err
+	}
+	if tc, ok := c.(*net.TCPConn); ok && keep > 0 {
+		_ = tc.SetReadBuffer(cutBuffer)
 	}
 	if _, werr := io.WriteString(c, head+more); werr != nil {
 		c.Close()
@@ -447,6 +461,7 @@ func (a *serveArm) disconnect(head, more string, keep int, entered, prefix strin
 		}
 		got, rerr := io.ReadFull(resp.Body, make([]byte, keep))
 		out = append(out, "status: "+resp.Status, fmt.Sprintf("read %d bytes, then went away (%v)", got, rerr))
+		time.Sleep(a.closeLate)
 	} else {
 		out = append(out, "went away before the response")
 	}
