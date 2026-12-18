@@ -224,9 +224,9 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 		// An async-typed sync lift returns to its lower at its first suspension (ADR 0183's point 2).
 		//
 		// NEUTER, run: send it to the inline arm below, as before, and the lane's async/reentrance:658 traps "cannot
-		// block a synchronous task", as do TestAFirstSegmentThatSuspendsOverItsCallersHoldLeavesItThere's sync-lift row
-		// and the switch TestASwitchThatEndsAFirstSegmentOverItsCallersHoldIsRefused expects refused, and its wait row
-		// does not return within its bound, 3 of 3 each.
+		// block a synchronous task", as do TestAFirstSegmentThatSuspendsOverItsCallersHoldLeavesItThere's sync-lift row,
+		// TestALentSwitchRunsUnderItsLendersHold's switch row and TestASwitchContinuesItsSwitchersSegment's unlent,
+		// in-call and in-call-via rows, and the first's wait row does not return within its bound, 3 of 3 each.
 		return w.lowerExtern(aft, mayLeaveGuard("cross-component async lower of an async-typed sync lift",
 			asyncLowerFuncWith(func(st *subtask) asyncLowerImpl { return syncLiftAsAsyncImpl(w, callee, st, args) },
 				hasResult, spill, w.async)), opts), true

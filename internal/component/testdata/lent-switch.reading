@@ -1,6 +1,6 @@
 # Committed reading for lent-switch.wasm (#1702, A6d, ADR 0183, #1723): a callee's first segment ends by
-# switching to a Thread it created, while its caller's hold of the instance's run slot is beneath it. Burroughs refuses
-# the switch by name; this is the answer that refusal declines.
+# switching to a Thread it created, while its caller's hold of the instance's run slot is beneath it. Burroughs refused
+# the switch by name until ADR 0185, which runs the chain under that hold.
 # Built:       wasm-tools parse lent-switch.wat -o lent-switch.wasm   (wasm-tools 1.258.0; validates --features all)
 # Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke 'switch()' lent-switch.wasm
 # Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.

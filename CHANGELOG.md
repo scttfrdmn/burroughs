@@ -28,6 +28,27 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A switch in a callee's first segment runs the Thread it names before the caller's lower answers, under the
+  caller's hold where there is one** ([#1739](https://github.com/scttfrdmn/burroughs/issues/1739),
+  [#1723](https://github.com/scttfrdmn/burroughs/issues/1723), [#1736](https://github.com/scttfrdmn/burroughs/issues/1736),
+  ADR 0185).
+  - **What went wrong.** The reference runs a Thread that a switch names inside the switcher's `resume()`, so an async
+    lower's first segment answers only when the chain the switch starts ends. Burroughs ended the segment at the switch,
+    so the caller read 10 where wasmtime 49.0.3 reads 17. Over its caller's hold of the instance, the switch was refused
+    by name (`errLentSwitch`), where wasmtime reads 49. A caller's sync call that switched to a suspended callee of the
+    same caller hung, where wasmtime reads 11: the callee waited on the caller's fence.
+  - **The fix.** A switch in a first segment opens a chain record, and the segment ends where that chain ends, or the
+    switcher carries on in it when the chain resumes it. A lender's levels travel on the record and come back at that
+    end, or beneath the switcher. A Thread a switch names is admitted to its caller's fence on the chain's first
+    switcher's chain, when that chain holds the caller's run slot. And every suspension ends its segment after its
+    Thread is marked and has given up its levels, which is ADR 0183's order for a lent hold, now applied everywhere.
+  - **Witnesses.** `TestASwitchContinuesItsSwitchersSegment` runs `switch-chain.wasm`'s four rows, and
+    `TestALentSwitchRunsUnderItsLendersHold` runs `lent-switch.wasm` and `lent-switch-back.wasm`, against wasmtime
+    49.0.3's readings. `TestALentSwitchBackKeepsTheLendersHoldBeneathItsSwitcher` reads the merged hold.
+    `TestASwitchChainsSegmentEndsAfterItsLastThreadIsMarked` holds each segment end's window open.
+  - **Still refused, by name.** A first segment's switch to another task's implicit Thread, which ends the chain by
+    returning from its lift, traps under [#1743](https://github.com/scttfrdmn/burroughs/issues/1743)'s reason, where
+    main trapped `errLentSwitch`. wasmtime reads 500, kept as the repair's target.
 - **An async-typed sync lift holds its instance's exclusive hold until its implicit Thread exits, so a second call
   waits to enter** ([#1724](https://github.com/scttfrdmn/burroughs/issues/1724), ADR 0184).
   - **What went wrong.** The reference's `needs_exclusive()` is true for a sync lift, so an async-typed callee holds

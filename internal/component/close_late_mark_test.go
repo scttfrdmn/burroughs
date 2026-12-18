@@ -10,17 +10,20 @@ import (
 )
 
 // TestACloseInsideASuspensionsSegmentEndEndsItsThread is grave #1734's witness. An async lower of an async-typed sync
-// lift returns at the callee's first block (ADR 0183's point 1), and the callee's Thread ends the segment before it
-// marks itself parked or waiting. A Close the caller makes in between used to find the Thread running, skip it, and
-// leave it parked once it marked itself: Close then took the core instance's 10s quiesce interval, and the callee's
+// lift returns at the callee's first block (ADR 0183's point 1). Until ADR 0185 the callee's Thread ended the segment
+// before it marked itself parked or waiting. A Close the caller made in between found the Thread running, skipped it,
+// and left it parked once it marked itself: Close then took the core instance's 10s quiesce interval, and the callee's
 // goroutine never returned. TestCloseEndsASuspendedSyncCalleesGoroutine reached that once, on a loaded runner.
 //
-// The seams hold the window open every run. afterSegmentEnd holds the callee between its segment's end and its mark
-// until afterCloseSweep says Close's sweep has run. wasmtime 49.0.3 reads 1, STARTED, for each call: async-sync-lift's
-// committed reading records it, and the `wait` fixture read the same, by `--invoke`.
+// The seams hold the window open every run. afterSegmentEnd holds the callee at its segment's end until
+// afterCloseSweep says Close's sweep has run. Since ADR 0185's point 4 that end follows the mark, so the sweep finds
+// the Thread marked. wasmtime 49.0.3 reads 1, STARTED, for each call: async-sync-lift's committed reading records it,
+// and the `wait` fixture read the same, by `--invoke`.
 //
-//   - **The `suspend` row** blocks in thread.suspend, so it parks (`park`). It is the repair's witness. NEUTER, run:
-//     drop park's late kill, and Close takes 10s, and the goroutine has not returned 5s after.
+//   - **The `suspend` row** blocks in thread.suspend, so it parks (`park`). Either repair ends it: the mark before the
+//     end, or park's late kill, whose own witness is TestAMarkMadeAfterClosesSweepIsKilled's `park` row. NEUTER, run:
+//     end the segment before the mark again and drop park's late kill, and Close takes 10s, and the goroutine has not
+//     returned 5s after, 2 of 2. Either alone passes.
 //   - **The `wait` row** blocks in a waitable-set.wait on an empty set (`suspending`). Its wait ends on the agent's
 //     context, which the core instance's Close cancels, so it needs no late kill and passed without one. It is the
 //     property's witness on that path. NEUTER, run: drop the context case from waitableSetWait's fn, and Close takes
@@ -46,8 +49,8 @@ func TestACloseInsideASuspensionsSegmentEndEndsItsThread(t *testing.T) {
 			var sweptOnce sync.Once
 			sweep := func() { sweptOnce.Do(func() { close(swept) }) }
 			afterCloseSweep.Store(&sweep)
-			// held is whether the callee's mark waited for the sweep, so a row whose window was not held fails rather
-			// than passes over nothing.
+			// held is whether the callee's segment end waited for the sweep, so a row whose window was not held fails
+			// rather than passes over nothing.
 			held := make(chan bool, 1)
 			var holdOnce sync.Once
 			hold := func() {
@@ -88,7 +91,7 @@ func TestACloseInsideASuspensionsSegmentEndEndsItsThread(t *testing.T) {
 				t.Fatalf("Close took %v, and the suspended callee's goroutine had not returned 5s after it", took)
 			}
 			if !<-held {
-				t.Fatal("the callee's mark did not wait for Close's sweep, so the window this witness is about was not held")
+				t.Fatal("the callee's segment end did not wait for Close's sweep, so the window this witness is about was not held")
 			}
 			if took > 5*time.Second {
 				t.Fatalf("Close took %v: it waited out an instance it could not quiesce", took)
@@ -99,8 +102,9 @@ func TestACloseInsideASuspensionsSegmentEndEndsItsThread(t *testing.T) {
 
 // TestAMarkMadeAfterClosesSweepIsKilled is grave #1734's repair at each place a Thread parks in a bare select, on a
 // table Close has swept (`closeParked`). Each row's control makes the same mark on an open table, which leaves it as
-// it was. The `park` row is the mark the end-to-end witness reaches. `parkLent` and `add`, a created Thread's park,
-// are reached by a Close from another goroutine while a call runs, which no seam here holds open.
+// it was. Since ADR 0185's point 4 every park marks its Thread before its segment ends, so all three are reached by a
+// Close from another goroutine while a call runs, which no seam here holds open. The `park` row was the mark the
+// end-to-end witness reached until then.
 func TestAMarkMadeAfterClosesSweepIsKilled(t *testing.T) {
 	closedKill := func(ch chan struct{}) bool {
 		select {

@@ -1,0 +1,11 @@
+# Committed reading for switch-chain-implicit.wasm (#1743): a first segment's switch names another task's implicit
+# Thread, whose return from its lift ends the chain. Burroughs refuses the switch by name until #1743 is repaired, so
+# this reading is the repair's target, not what the engine answers today.
+# Built:       wasm-tools parse switch-chain-implicit.wat -o switch-chain-implicit.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke 'outer()' switch-chain-implicit.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-18.
+#
+# The pin is not read: #1743 records that def:Thread.resume, as read here, would run T to its exit before $C's sync
+# lower saw run resolved, which reads 511. Which of the two is the oracle is settled on #1743 before any repair.
+outer: 500

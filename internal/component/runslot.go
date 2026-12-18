@@ -314,16 +314,6 @@ func (h *asyncHandles) noteLent(rec *cmThread, ch *runChain, lift *liftTask) {
 	h.mu.Unlock()
 }
 
-// hasLent reports whether rec's first segment still holds levels of its lender's hold.
-func (h *asyncHandles) hasLent(rec *cmThread) bool {
-	if rec == nil {
-		return false
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return rec.lent != nil
-}
-
 // splitLent gives up only the suspending Thread's own levels of a hold its first segment re-entered (ADR 0183's
 // point 3), and reports whether it split one. The Thread saves its levels on the same chain, and the lender keeps the
 // depth and task it held before the entry, so it runs on under them once the segment's end has released its lower.
@@ -407,19 +397,15 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		// 3), before the segment ends: the lender runs on under the rest once its lower returns, and nothing is handed
 		// to the scheduler, as the reference's `block()` returns control to that lower with nothing else run.
 		lent := h.splitLent(rec)
-		// The wait is a `block()` in the reference, so it ends this task's first segment (F0). Over a lent hold, only
-		// once the Thread is marked waiting, below: the lender runs on at the end, and its own wait's sync tail must
-		// find this one's `ready_func`.
+		// The wait is a `block()` in the reference, so it ends this task's first segment (F0), once the Thread is
+		// marked waiting and holds no level of the slot, below (`endSegmentAt`, ADR 0185's point 4). The caller runs on
+		// at the end: over a lent hold as the lender, whose own wait's sync tail must find this one's `ready_func`, and
+		// otherwise on the segment's own chain, which would re-enter a slot this wait still held.
 		//
-		// NEUTER, run: end it here for a lent hold too, and TestALentSuspensionIsMarkedBeforeItsSegmentEnds's wait row
-		// traps "cannot block a synchronous task", 3 of 3. Without the seam's window it showed in none of 100 runs under
-		// -race.
-		if !lent {
-			liftTaskOf(rec).endFirstSegment()
-		}
-		if hook := afterSegmentEnd.Load(); hook != nil {
-			(*hook)()
-		}
+		// NEUTER, run: end it here for a lent hold, before the mark, and hold the seam's window (afterSegmentEnd), and
+		// TestALentSuspensionIsMarkedBeforeItsSegmentEnds's wait row traps "cannot block a synchronous task", 3 of 3.
+		// Without the seam's window it showed in none of 100 runs under -race. Ending it here outside a lent hold, as
+		// before ADR 0185's point 4, fails nothing in this package: that half of the move is unwitnessed.
 		h.mu.Lock()
 		held := !lent && rec != nil && rec.chain != nil && h.runChain == rec.chain
 		if held {
@@ -440,6 +426,7 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 					return terr
 				}
 			}
+			h.endSegmentAt(rec) // a wait holding no slot: nothing to give up first
 			return fn(nil)
 		}
 		// **ADR 0101's Option A, point 4: the wait is a `block()`, so it is a handoff.** Where the instance
@@ -453,9 +440,7 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		rec.waitJudged = judged
 		abort, s := rec.waitAbort, tt.sched
 		tt.mu.Unlock()
-		if lent {
-			liftTaskOf(rec).endFirstSegment()
-		}
+		h.endSegmentAt(rec)
 		// **The sync tail with no scheduler (#1005):** no Thread exists, so nothing can be a candidate except
 		// the waiter's own event or another task of the instance; `syncTail` decides, and a trapped waiter
 		// never gave the slot up, so it is restored as it was. Not over a lent hold: its waiter is an async-typed

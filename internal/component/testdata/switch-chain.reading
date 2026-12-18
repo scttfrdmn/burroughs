@@ -1,0 +1,15 @@
+# Committed reading for switch-chain.wasm (ADR 0185; #1739, #1736): a switch continues its switcher's segment. In each
+# row an async lower's first segment, or a caller's sync call, switches to another Thread, and the reference runs that
+# Thread inside the switcher's resume().
+# Built:       wasm-tools parse switch-chain.wat -o switch-chain.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke '<row>()' switch-chain.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per row, each identical. Taken 2026-12-18.
+#
+# The pin agrees: at fcdecfa3 Thread.resume loops while a block(switch_to = other) names a Thread, so the lower's
+# thread.resume() returns only when the chain blocks or exits naming nothing (def:Thread.resume, def:block).
+#
+unlent: 17
+back: 249
+in-call: 11
+in-call-via: 11

@@ -224,6 +224,10 @@ type asyncHandles struct {
 	// by a Thread handing the slot over, or by the scheduler's own acquire, and cleared when it gives the
 	// slot to a Thread or frees it. Guarded by mu. ADR 0101's Option A: the handoff carries the slot.
 	schedHolds bool
+	// segChain is the chain a switch made in a task's first segment has started and that has not yet ended (ADR
+	// 0185), nil when there is none. Guarded by mu. There is at most one, since the chain holds the run slot from its
+	// switch to its end.
+	segChain *segChain
 	// threads is this instance's Thread table, so a suspension point can find its caller's chain.
 	threads *threadTable
 	// window is the run slot's holder's in-host window (`hostWindow`): its depth inside host code, and the

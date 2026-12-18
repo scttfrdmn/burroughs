@@ -159,6 +159,19 @@ func (h *asyncHandles) fenceReaderTry(ch *runChain, kick *asyncHandles) bool {
 	return true
 }
 
+// fenceReaderWithin counts a segment on chain ch if ch holds this instance's run slot, whatever writers are in flight:
+// the reader of a Thread a switch on ch names, which runs inside this instance's call (ADR 0185's point 3). The holder
+// is a writer on ch, and a writer on a segment's chain is admitted (the re-entry rule), so its stores land.
+func (h *asyncHandles) fenceReaderWithin(ch *runChain) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ch == nil || h.runChain != ch {
+		return false
+	}
+	h.readerCountLocked(ch)
+	return true
+}
+
 func (h *asyncHandles) readerCountLocked(ch *runChain) {
 	h.fence.segs++
 	if h.fence.chains == nil {
