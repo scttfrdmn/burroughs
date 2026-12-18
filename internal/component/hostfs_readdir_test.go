@@ -248,7 +248,7 @@ func TestADirectoryReadIsLoweredWithNoEngineLockHeld(t *testing.T) {
 			in := instantiateReaddir(t, fsReaddirTree(t), true)
 			defer in.Close()
 			locks := map[string]*sync.Mutex{
-				"asyncHandles.mu": &in.w.async.mu, "hostFS.mu": &in.w.hostRes.fs.mu, "hostResources.mu": &in.w.hostRes.mu,
+				"asyncHandles.mu": in.w.async.mu, "hostFS.mu": &in.w.hostRes.fs.mu, "hostResources.mu": &in.w.hostRes.mu,
 			}
 			var calls int
 			var held []string

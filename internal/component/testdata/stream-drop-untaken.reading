@@ -1,0 +1,10 @@
+# Committed reading for stream-drop-untaken.wasm (ADR 0187, #1674): a writer whose parked write a reader has partly
+# copied is COPYING until it takes its event (def:drop:"trap_if(end.copying_or_cancelling())"). Both ends are one
+# instance's. Burroughs trapped only an unresolved write until ADR 0187, so untaken read 7.
+# Built:       wasm-tools parse stream-drop-untaken.wat -o stream-drop-untaken.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke '<row>()' stream-drop-untaken.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per row, each identical. Taken 2026-12-18.
+#
+untaken: trap: cannot drop busy stream
+taken: 42

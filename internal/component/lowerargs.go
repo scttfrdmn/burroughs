@@ -214,6 +214,13 @@ type pendingLower struct {
 	// is stored at one allocation through the callee's realloc, whose pointer lands at ptrSlot, the one flat word
 	// the callee takes (def:lower_flat_values' spilled arm). lenSlot is unused.
 	spill bool
+	// end, when set, makes this the move of a top-level stream or future end an async cross-component lower passes
+	// (ADR 0187): handle endIdx of `from`, the caller's async table, leaves it and joins the callee's
+	// (def:lift_async_value, def:lower_async_value), and the callee's index lands at ptrSlot. val and lenSlot are
+	// unused.
+	end    *crossEnd
+	endIdx int32
+	from   *asyncHandles
 }
 
 // lowerPending performs the pending lowerings and patches `flat` in place.
@@ -231,6 +238,22 @@ type pendingLower struct {
 func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller *interp.CanonCaller) error {
 	for i := range pend {
 		p := &pend[i]
+		// **An end moves on this entry too, so one whose callee never enters stays the caller's** (ADR 0187). The model
+		// lifts it from the caller's table in the lower's on_start, which the callee's canon_lift calls as its task
+		// starts (def:canon_lower.on_start, def:lift_async_value), so a call cancelled before it starts leaves the end
+		// where it was. The caller's words are read in the lower (liftAsAsyncImpl), and this is where its start is.
+		if p.end != nil {
+			if p.ptrSlot >= len(flat) {
+				return fmt.Errorf("%w: the %s argument %q names flat slot %d of %d", ErrUnsupportedForm,
+					valKindName(p.end.kind), p.param, p.ptrSlot, len(flat))
+			}
+			idx, err := moveEnd("a cross-component call's parameter", *p.end, p.from, f.h, p.endIdx)
+			if err != nil {
+				return err
+			}
+			flat[p.ptrSlot] = interp.I32(idx)
+			continue
+		}
 		// **An own moves on this entry, inside the callee's task**, where the model's def:canon_lift lowers its
 		// parameters (`lower_flat_values` after `task.start()`): def:add_own adds the handle to the callee's
 		// table there, so no sibling entry can observe the index before the callee runs (ADR 0136). It needs no

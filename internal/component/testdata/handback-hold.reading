@@ -1,0 +1,15 @@
+# Committed reading for handback-hold.wasm (ADR 0187, #1674): a cancel's hand-back runs no other callee of the canceller.
+# Built:       wasm-tools parse handback-hold.wat -o handback-hold.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke 'run()' handback-hold.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-18.
+#
+# The `pin` line is the pin's answer where it is not wasmtime's (ADR 0102), and the test asserts it. At fcdecfa3 an async
+# subtask.cancel calls on_cancel, whose request_cancellation resumes `park`'s implicit Thread inline
+# (def:Task.request_cancellation:"self.implicit_thread.resume()"), and returns with no wait_until
+# (def:canon_subtask_cancel:"if not async_ and not subtask.resolved():"). No other Thread runs in between, so the poll
+# after it finds `worker` unresolved: CANCELLED_BEFORE_RETURNED, NONE, and 43 once Main waits. The suite asserts the
+# same order at async/cancel-targeted-resume.wast:607, whose poll after the cancel must read NONE. wasmtime runs
+# `worker` during the cancel, so its poll finds it RETURNED, and it traps that row.
+run: 411
+pin run: 401

@@ -4,6 +4,7 @@ package component
 
 import (
 	"errors"
+	"fmt"
 	"sync/atomic"
 
 	"github.com/scttfrdmn/burroughs/internal/interp"
@@ -572,6 +573,22 @@ const errSegChainImplicit = "component: a switch in a task's first segment named
 	"whose return would end the chain before the lower waiting on that segment answers, which this engine does not " +
 	"run (#1743)"
 
+// errHandBackSwitch is the decline of a switch made inside a cancel's hand-back window (#1745).
+const errHandBackSwitch = "a switch inside a subtask.cancel's hand-back window is not run yet: the canceller is handed " +
+	"control back when the cancelled callback returns, not when a Thread it switched to suspends (#1745)"
+
+// handBackSwitchRefuses reports whether self's task is inside a hand-back window whose canceller waits for it
+// (`cancelTransfer.resumes`), where `giveBack` declines a switch (#1745).
+func (h *asyncHandles) handBackSwitchRefuses(self *cmThread) bool {
+	t := liftTaskOf(self)
+	if t == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return t.inHandBackLocked() && t.transfer.resumes
+}
+
 // segChainRefuses reports whether a switch from self to next is one `giveBack` refuses (#1743): next is an implicit
 // Thread other than the opener of the chain the switch opens or continues.
 func (h *asyncHandles) segChainRefuses(self, next *cmThread) bool {
@@ -641,6 +658,17 @@ func (s *cmScheduler) giveBack(c *interp.CanonCaller, self, next *cmThread, stat
 	// NEUTER, run: drop this, and #1743's probe reaches `drive`'s assertion and panics.
 	if s.h.segChainRefuses(self, next) {
 		return &interp.Trap{Reason: errSegChainImplicit}
+	}
+	// **A switch inside a cancel's hand-back window is declined by name** (#1745). The canceller waits for the
+	// hand-back, which this engine makes when the TASK_CANCELLED callback returns (`handBack`), and the reference makes
+	// when the Thread that callback resumed suspends: a Thread it switches to that blocks hands control back there. So
+	// the canceller would wait for a return the blocked Thread is waiting on it to make.
+	//
+	// NEUTER, run: drop this, and the lane's async/cancel-resumed-callback-switch.wast:151 hangs, its canceller waiting
+	// in subtask.cancel while the Thread the callback switched to waits in a sync future.read. The lane's bound reads
+	// the hang in 3 of 4 runs, and in the fourth the lane itself did not end within `go test`'s 10 minutes.
+	if next != nil && s.h.handBackSwitchRefuses(self) {
+		return fmt.Errorf("%w: %s", ErrUnsupportedForm, errHandBackSwitch)
 	}
 	chained := next != nil && s.h.openSegChain(self)
 	// **A suspension that ends a first segment over its lender's hold gives up only its own levels** (ADR 0183's

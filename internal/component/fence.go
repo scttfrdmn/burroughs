@@ -98,6 +98,17 @@ func (h *asyncHandles) fenceWriterTry(ch *runChain) (admitted bool, wake <-chan 
 	return true, nil
 }
 
+// fenceWriterHold counts a writer that takes no slot: a canceller's hand-back window (subtaskCancel), where the
+// reference runs the cancelled callee inside the canceller's own call (def:Task.request_cancellation resumes it
+// synchronously), so no other callee segment of this instance runs until control comes back. The callee in the window
+// is exempt (inHandBackLocked), and a writer waits only on segments, so nothing the window runs waits on this count.
+// fenceWriterLeave uncounts it.
+func (h *asyncHandles) fenceWriterHold() {
+	h.mu.Lock()
+	h.fence.writers++
+	h.mu.Unlock()
+}
+
 // fenceWriterLeave uncounts one writer. The last one out wakes waiting readers and kicks every callee
 // scheduler that skipped a Thread on this fence.
 func (h *asyncHandles) fenceWriterLeave() {

@@ -40,6 +40,38 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A stream or future end crosses a cross-component call, moving into the receiving instance's table**
+  ([#1674](https://github.com/scttfrdmn/burroughs/issues/1674), ADR 0187).
+  - **What went wrong.** A call whose parameter or result was a stream or future end was declined by name, because
+    the end's copy state would have sat under two instances' locks. Twenty of the component-model lane's rows
+    declined there.
+  - **The fix.**
+    - Every instance's async table is under the store's one lock.
+    - An end of a number element moves as an `own` does. It is lifted out with `def:lift_async_value`'s traps and
+      added to the receiving table: on the sync arm, and at the callee's entry on the async arms.
+    - A freed table index is reused, the last freed first, as the reference's table reuses it.
+  - **Five wrong answers the move exposed are repaired.**
+    - A stream copy reads its source through the writer's memory.
+    - An IDLE writer is told its reader dropped, and stays IDLE until it takes that event.
+    - A writer whose write a reader partly copied traps at its drop until it takes the write's event. That order was
+      reachable within one instance before: `stream-drop-untaken.wasm`'s `untaken` read 7, where wasmtime 49.0.3
+      traps *"cannot drop busy stream"*.
+    - A cancel requests its own subtask's task only, where it requested every task the callee instance hosted.
+    - A cancel's hand-back runs no other callee of the canceller, as the pin's `request_cancellation` resumes the
+      callee inside the canceller's call. wasmtime 49.0.3 runs the other callee there. `handback-hold.wasm` reads 411
+      on it, where the pin reads 401.
+  - **The lane.** 1132 pass and 364 unsupported, where it read 1112 and 384, with 0 fail.
+  - **Witnesses.**
+    - `TestACrossComponentEndMovesBetweenTables` runs #1281's three end fixtures against wasmtime's 1010301.
+    - `TestADropOfAPartlyCopiedWriteTraps` and `TestACancelsHandBackRunsNoOtherCallee` run the two new fixtures.
+    - `TestCrossHandlesOfMovesATopLevelHostOwnOrNumberEnd` reads the plan.
+  - **Still declined, by name.**
+    - An async lower's result end: [#1746](https://github.com/scttfrdmn/burroughs/issues/1746),
+      `partial-stream-copies:238`.
+    - A non-number element, which needs #1251's guest resources first:
+      [#1747](https://github.com/scttfrdmn/burroughs/issues/1747), `passing-resources:175` and `passing-resources:176`.
+    - A switch inside a cancel's hand-back window: [#1745](https://github.com/scttfrdmn/burroughs/issues/1745),
+      `cancel-resumed-callback-switch:151`.
 - **A cross-component callee's decline, engine error or result trap locks the store, rather than resolving its
   caller with no value** ([#1717](https://github.com/scttfrdmn/burroughs/issues/1717), ADR 0186).
   - **What went wrong.** Two arms of the adapter's resolve handed the caller RETURNED with nothing stored, for which the

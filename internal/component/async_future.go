@@ -437,7 +437,7 @@ func futureDrop(h *asyncHandles, elem *elemType) interp.CanonFunc {
 			dropReaderOfWriterLocked(w)
 			fe.writer = nil
 		}
-		h.entries[i] = nil
+		h.removeLocked(i)
 		return nil, nil
 	}
 }
@@ -525,7 +525,7 @@ func futureDropWritable(h *asyncHandles, elem *elemType) interp.CanonFunc {
 		e.peer = nil
 		// A dropped end leaves its waitable set, as def:Waitable.drop does (grave #1296).
 		joinWaitableLocked(e, nil)
-		h.entries[i] = nil
+		h.removeLocked(i)
 		return nil, nil
 	}
 }

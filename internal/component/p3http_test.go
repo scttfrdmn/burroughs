@@ -424,7 +424,7 @@ func TestACancelledSendResolvesCancelledAndItsGoroutineEnds(t *testing.T) {
 // reaches the end.
 func TestARequestBodysEndWaitsForItsTrailers(t *testing.T) {
 	async := newAsyncHandles()
-	async.hostIO = sync.NewCond(&async.mu)
+	async.hostIO = sync.NewCond(async.mu)
 	b := &httpReqBody{h: async, reg: newHostHTTP(), reader: &readableStreamEnd{}, closing: true, declared: http.Header{"X-T": nil}}
 	done := make(chan error, 1)
 	go func() {

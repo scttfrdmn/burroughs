@@ -1376,7 +1376,7 @@ func (h *Host) tcpSend(async *asyncHandles, res *hostResources) interp.CanonFunc
 			return []interp.Value{interp.I32(int32(fe.index))}, nil
 		}
 		if async.hostIO == nil {
-			async.hostIO = sync.NewCond(&async.mu)
+			async.hostIO = sync.NewCond(async.mu)
 		}
 		s := &sockSend{h: async, net: res.net, conn: sc, reader: re, future: fe}
 		if re.writerDropped {

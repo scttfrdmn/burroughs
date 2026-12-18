@@ -1065,7 +1065,7 @@ func (h *Host) fsWriteViaStream(appending bool) func(async *asyncHandles, res *h
 				return []interp.Value{interp.I32(int32(fe.index))}, nil
 			}
 			if async.hostIO == nil {
-				async.hostIO = sync.NewCond(&async.mu)
+				async.hostIO = sync.NewCond(async.mu)
 			}
 			s := &fsSend{h: async, fs: res.fs, file: ff, off: int64(off), reader: re, future: fe, appending: appending}
 			if re.writerDropped {
