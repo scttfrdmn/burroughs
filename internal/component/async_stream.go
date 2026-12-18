@@ -77,6 +77,9 @@ func (e *writableStreamEnd) pendingEventLocked() (event, bool) {
 		if e.readerDropped && e.result == copyCompleted {
 			e.result, e.done = copyDropped, true
 		}
+		if e.result == copyDropped {
+			e.done = true // an IDLE writer's notice goes DONE here, at the take (armIdleDroppedLocked)
+		}
 		return event{code: eventStreamWrite, p1: uint32(e.index), p2: uint32(e.result) | (e.progress << 4)}, true
 	}
 	return event{}, false
@@ -114,6 +117,16 @@ func (e *writableStreamEnd) completeWriteLocked(progress uint32, r copyResult) {
 	}
 	if e.set != nil {
 		e.set.signalLocked(e) // queued for the set's take (#1338, R-1's O(1) per event)
+	}
+}
+
+// armIdleDroppedLocked is an IDLE writer's notice of its reader's drop (def:End.drop:"self.other.notify(progress =
+// 0)"): a STREAM_WRITE DROPPED with progress 0, pending, on an end that stays IDLE until the event is taken, which
+// makes it DONE (pendingEventLocked). The caller holds asyncHandles.mu.
+func (e *writableStreamEnd) armIdleDroppedLocked() {
+	e.progress, e.result, e.resolved = 0, copyDropped, true
+	if e.set != nil {
+		e.set.signalLocked(e)
 	}
 }
 
@@ -508,12 +521,22 @@ func driveStreamCopyLocked(r *readableStreamEnd, w *writableStreamEnd) (uint32, 
 	if nb == 0 { // a stream with no element: n unit values, and no bytes
 		return n, nil
 	}
-	// Both buffers live in the one guest memory, and the src is read through the READER's caller, which is
-	// memory-bound in both cases: write-via-stream's lower, or a guest `stream.read`, whose canonopts the decoder
-	// keeps (ADR 0122). stream.write's are kept too since grave #1270, and its buffer was checked through them.
+	// **The src is read through the WRITER's caller and the dst written through the reader's** (def:End.copy reads the
+	// writer's buffer and writes the reader's, each through its own options), as copyFutureValueLocked does. This read
+	// both through the reader's, which named one memory while both ends were one instance's. Since an end can move to
+	// another instance (ADR 0187), the two may be two memories: the lane's async/cancel-stream.wast reader read its
+	// own memory where its writer's bytes were, and its 0xabcd check trapped `unreachable`. The reader's caller is
+	// still the source for a writer that has none, which no guest write leaves: stream.write's canonopts are kept
+	// since grave #1270, and its buffer was checked through them.
+	//
+	// NEUTER, run: read through r.caller again, and async/cancel-stream.wast:222 traps `unreachable` at that check.
 	srcAt := uint64(w.srcPtr) + uint64(wOff)*uint64(el.size)
 	dstAt := uint64(r.dstPtr) + uint64(rOff)*uint64(el.size)
-	src, err := r.caller.Read(srcAt, nb)
+	from := r.caller
+	if w.caller != nil {
+		from = w.caller
+	}
+	src, err := from.Read(srcAt, nb)
 	if err != nil {
 		return 0, fmt.Errorf("component: stream copy: reading %d elements from writer at %#x: %w", n, srcAt, err)
 	}
@@ -696,8 +719,27 @@ func streamDropReadable(h *asyncHandles, elem *elemType) interp.CanonFunc {
 		if e.state == copyStateCopying {
 			return nil, &interp.Trap{Reason: fmt.Sprintf("stream.drop-readable: end %d is mid-copy (COPYING); consume its event before dropping", i)}
 		}
-		if e.conn != nil && e.conn.hasWrite && !e.conn.resolved {
-			e.conn.completeWriteLocked(0, copyDropped) // notify the pending writer: DROPPED, progress 0
+		// **The writer is notified unless it is DONE or already has an event, whether or not a write is pending**
+		// (def:End.drop:"if self.other.state != End.State.DONE and not self.other.has_pending_event():"), as
+		// dropWriterLocked notifies an IDLE reader and dropReaderOfWriterLocked a future's writer. This notified only a
+		// pending write, so an IDLE writer joined to a set never took its STREAM_WRITE DROPPED: the lane's
+		// async/idle-drop.wast:556, whose writer is in another instance once its reader can move there (ADR 0187). A
+		// host producer is told below instead, since it is in no table.
+		//
+		// **An IDLE writer stays IDLE until it takes the event** (def:StreamEnd.notify.stream_event sets DONE at the
+		// take), so its next `stream.write` is lawful and takes the DROPPED inline (def:End.copy:"assert(
+		// self.has_pending_event())"), as the write's readerDropped arm does. A pending write is completed as before.
+		//
+		// NEUTER, run: notify only a pending write again, and async/idle-drop.wast:556 traps `unreachable` at its
+		// writer's poll. Make the IDLE writer DONE at the notice (completeWriteLocked), and
+		// TestAWritersDropUnlinksItsReader's write after the reader's drop traps "not IDLE".
+		if w := e.conn; w != nil && w.producer == nil && !w.done && !w.hasPendingEventLocked() {
+			w.delivered = false // a new event: an IDLE writer may still carry its last write's taken one
+			if w.hasWrite {
+				w.completeWriteLocked(0, copyDropped)
+			} else {
+				w.armIdleDroppedLocked()
+			}
 		}
 		// **The drop unlinks both ends** (def:End.drop:"self.other.other = None", ADR 0122), so the writer's next
 		// write completes DROPPED inline rather than parking for a reader that is gone. A host producer learns
@@ -715,7 +757,7 @@ func streamDropReadable(h *asyncHandles, elem *elemType) interp.CanonFunc {
 		//
 		// NEUTER: drop this line, and TestADroppedWaitableLeavesItsSet's readable-stream row traps at the set's drop.
 		joinWaitableLocked(e, nil)
-		h.entries[i] = nil
+		h.removeLocked(i)
 		return nil, nil
 	}
 }
@@ -810,8 +852,8 @@ func streamCancelReadForm(h *asyncHandles, elem *elemType, async bool) interp.Ca
 
 // streamDropWritable implements `canon stream.drop-writable` (0x14, definitions.py:canon_stream_drop_writable). Same guard as the
 // readable drop (a stream end drops from IDLE or DONE, traps mid-copy) — NOT the writable FUTURE end's rule,
-// which traps unless DONE (def:drop:"trap_if(isinstance(end, WritableFutureEnd) and end.state !="); a writable stream end may be dropped while IDLE. A pending write is the
-// writable end's COPYING (hasWrite && !resolved). Dropping unlinks the paired readable end and notifies it
+// which traps unless DONE (def:drop:"trap_if(isinstance(end, WritableFutureEnd) and end.state !="); a writable stream end may be dropped while IDLE. A write is the
+// writable end's COPYING from the write until its event is taken (`hasWrite`). Dropping unlinks the paired readable end and notifies it
 // with DROPPED (dropWriterLocked) — the anti-hang guarantee in the other direction.
 //
 // `elem` is the element the built-in names, which must be the end's (def:drop, ADR 0124).
@@ -833,15 +875,23 @@ func streamDropWritable(h *asyncHandles, elem *elemType) interp.CanonFunc {
 		if err := checkStreamEndType("stream.drop-writable", i, e.elem, elem); err != nil {
 			return nil, err
 		}
-		if e.hasWrite && !e.resolved {
-			return nil, &interp.Trap{Reason: fmt.Sprintf("stream.drop-writable: end %d is mid-copy (COPYING); a pending write must resolve before dropping", i)}
+		// **A write is COPYING until its event is taken, not until it resolves** (def:drop:"trap_if(
+		// end.copying_or_cancelling())", and def:StreamEnd.notify.stream_event sets IDLE only at the take, as
+		// pendingEventLocked clears `hasWrite`). This trapped only an unresolved write, so a writer whose parked write a
+		// reader had partly copied dropped cleanly with its event untaken: the lane's async/drop-stream.wast:160, whose
+		// reader is in another instance once its end can move there (ADR 0187), and the same order within one instance.
+		//
+		// NEUTER, run: trap on `e.hasWrite && !e.resolved` again, and async/drop-stream.wast:160 returns where it asserts
+		// a trap, as does TestADropOfAPartlyCopiedWriteTraps.
+		if e.hasWrite {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("stream.drop-writable: end %d is mid-copy (COPYING); take its write's event before dropping", i)}
 		}
 		dropWriterLocked(e)
 		// A dropped end leaves its waitable set, as def:Waitable.drop does (grave #1296).
 		//
 		// NEUTER: drop this line, and TestADroppedWaitableLeavesItsSet's writable-stream row traps at the set's drop.
 		joinWaitableLocked(e, nil)
-		h.entries[i] = nil
+		h.removeLocked(i)
 		return nil, nil
 	}
 }

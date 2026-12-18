@@ -149,9 +149,18 @@ func (st *subtask) answerStateLocked() subtaskState {
 // and the oracle's `subtaski=1`). The mutex guards the whole table AND the subtask/waitable-set state it
 // holds: resolution runs on the impl's goroutine while a sibling agent is parked in waitable-set.wait, so
 // the arming write and the parked read are synchronized here rather than per-object.
+//
+// **The mutex is the store's, shared by every instance of one composition** (ADR 0187, #1674). A stream or a future
+// end moves between two instances' tables across a cross-component call, and its copy state is shared with its other
+// end, which stays where it was minted: a copy driven from either side reads and writes both ends and wakes the other
+// side's waitable set. One lock over every table is what lets that state stay the end's wherever its index lives. The
+// tables stay per instance (`walkComponentIn`), so an index still names only its holder's entries.
 type asyncHandles struct {
-	mu      sync.Mutex
+	mu      *sync.Mutex
 	entries []any // entries[0] is the reserved nil sentinel; each is *subtask or *waitableSet
+	// free is the indices removeLocked has freed, which addLocked reuses last-freed first, as def:Table.add pops
+	// def:Table.remove's free list.
+	free []uint32
 	// lift is the CURRENT async (callback) lift task — the slot a built-in like `task.return` acts
 	// through. Set on every entry to a callee or a callback and restored to the previous value on exit
 	// (#871), so a built-in always acts on the task whose code is running.
@@ -766,7 +775,13 @@ func (st *subtask) hasPendingEventLocked() bool {
 func (st *subtask) currentSet() *waitableSet { return st.set }
 
 func newAsyncHandles() *asyncHandles {
+	return newAsyncHandlesUnder(new(sync.Mutex))
+}
+
+// newAsyncHandlesUnder is a table guarded by mu, which a nested instance takes from its composition's root (ADR 0187).
+func newAsyncHandlesUnder(mu *sync.Mutex) *asyncHandles {
 	return &asyncHandles{
+		mu:             mu,
 		entries:        []any{nil},
 		entrySem:       make(chan struct{}, 1),
 		runSlot:        make(chan struct{}, 1),
@@ -782,24 +797,37 @@ func newAsyncHandles() *asyncHandles {
 // Receiver renamed `t` -> `h` for consistency with every other method on this type (revive
 // receiver-naming). It was the only `t`, and it passed lint until #871 added `enterTask`/`leaveTask`
 // above it — which made `h` the established name and this the outlier.
+//
+// **A freed index is reused, the last freed first** (def:Table.add:"if self.free:", "i = self.free.pop()"). This
+// appended always, until an end could move between two instances' tables (ADR 0187): the lane's
+// async/cancel-stream.wast takes a second stream from another instance after dropping its first, and asserts it
+// lands at index 1, the index the drop freed. wasmtime 49.0.3 reads it there.
+//
+// NEUTER, run: always append, and async/cancel-stream.wast:222 traps `unreachable` at its second stream's index.
 func (h *asyncHandles) addLocked(v any) int {
+	if n := len(h.free); n > 0 {
+		i := h.free[n-1]
+		h.free = h.free[:n-1]
+		h.entries[i] = v
+		return int(i)
+	}
 	h.entries = append(h.entries, v)
 	return len(h.entries) - 1
 }
 
-// removeLocked clears the entry at index i, mirroring the model's `HandleTable.remove` (def:Table.remove). The
-// caller holds mu.
+// removeLocked clears the entry at index i, mirroring the model's `HandleTable.remove` (def:Table.remove), and frees
+// the index for the next add. The caller holds mu.
 //
 // The slot is **nil'd in place and not spliced out**, because every live handle the guest holds is an index
 // into this slice: removing an element would silently renumber every handle above it. The model's own
-// `remove` does the same (`self.array[i] = None`) and keeps a free list; this engine does not reuse slots
-// yet, so the nil is the whole of it — a reused index would hand a guest a stale handle's identity, which
-// is a decision to take when something needs the compaction and not before.
+// `remove` does the same (`self.array[i] = None`) and keeps a free list, which addLocked reuses: a guest that
+// names a handle after removing it names whatever the index holds next, as it does in the model.
 func (h *asyncHandles) removeLocked(i uint32) {
-	if i == 0 || int(i) >= len(h.entries) {
+	if i == 0 || int(i) >= len(h.entries) || h.entries[i] == nil {
 		return
 	}
 	h.entries[i] = nil
+	h.free = append(h.free, i)
 }
 
 // packSubtaskWait encodes `canon_lower`'s blocking return `[state | (subtaski<<4)]` (def:canon_lower:"return [subtask.state | (subtaski << 4)]"). The model
@@ -896,6 +924,12 @@ func (h *asyncHandles) beginSubtaskCancel(i uint32) (
 	return st, nil, st.resolveWake, st.onCancel, nil
 }
 
+// beforeHandBackRetake is a test seam, nil outside tests. subtaskCancel's hand-back wait calls it once the callee has
+// handed back, before the canceller takes its slot back, so a witness can hold open the window in which another callee
+// of the canceller's instance could run. TestACancelsHandBackRunsNoOtherCallee sets it. Atomic, because a goroutine
+// left from an earlier test may read it.
+var beforeHandBackRetake atomic.Pointer[func()]
+
 func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		if len(args) < 1 {
@@ -954,11 +988,30 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 		// certain says the delivery resolved the callee, so the resolution's store is all that remains: the async
 		// form waits for it as the sync form does, unjudged.
 		certain := false
+		// **The window holds the canceller's fence against every other callee segment** (fenceWriterHold). The pin's
+		// `request_cancellation` runs the callee inside the canceller's call, so a callee of this instance whose event
+		// was ready before the cancel does not run until the canceller blocks. `suspending` gives the canceller's own
+		// writer up for the wait, which admitted such a callee's segment while the window was open: the lane's
+		// async/cancel-targeted-resume.wast:607, whose `worker` took its FUTURE_READ there and resolved before Main's
+		// poll, which read SUBTASK where the suite asserts NONE, in 4 of 6 runs. The hold ends at the hand-back, unless
+		// the delivery resolved the callee, in which case it ends after the store wait below, which the pin does not
+		// have: its subtask is resolved when `request_cancellation` returns. wasmtime 49.0.3 runs the other callee during
+		// the cancel, and traps that row; the pin is the oracle here (handback-hold.reading).
+		//
+		// NEUTER, run: drop the hold, and async/cancel-targeted-resume.wast:607 traps `unreachable` in 5 of 6 runs, and
+		// TestACancelsHandBackRunsNoOtherCallee reads 411 where the pin reads 401 in 3 of 3 of its held runs, the seam
+		// beforeHandBackRetake holding the window open, and in 2 of 3 of its unheld runs.
+		held := false
 		if x != nil {
+			h.fenceWriterHold()
+			held = true
 			delivered := func() bool { return true }
 			if werr := c.Blocking(h.suspending(c, delivered, false, func(abort <-chan struct{}) error {
 				select {
 				case <-x.done:
+					if hook := beforeHandBackRetake.Load(); hook != nil {
+						(*hook)()
+					}
 					return nil
 				case <-c.Context().Done(): // Close: tear the agent down (T-5.4, H-4; ADR 0159, grave #1502's gap 5)
 					return c.Context().Err()
@@ -972,6 +1025,7 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 				}
 			})); werr != nil {
 				x.release()
+				h.fenceWriterLeave()
 				return nil, werr
 			}
 			if x.resolved {
@@ -982,6 +1036,12 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 				guest = false
 				certain = true
 			}
+		}
+		if held && !certain {
+			// Handed back unresolved: the sync form's wait below is the pin's own `wait_until`, a suspension in which
+			// another callee may run, and the async form answers BLOCKED.
+			h.fenceWriterLeave()
+			held = false
 		}
 
 		h.mu.Lock()
@@ -1091,8 +1151,14 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 				if x != nil {
 					x.release() // the tail trapped this canceller before fn ran
 				}
+				if held {
+					h.fenceWriterLeave()
+				}
 				return nil, werr
 			}
+		}
+		if held {
+			h.fenceWriterLeave() // the window's hold, past the store a resolving delivery left (above)
 		}
 		if x != nil {
 			x.release() // reached only if the wait above was skipped
@@ -1173,7 +1239,7 @@ func subtaskDrop(h *asyncHandles) interp.CanonFunc {
 		//
 		// NEUTER: drop this line, and TestADroppedWaitableLeavesItsSet's subtask row traps at the set's drop.
 		joinWaitableLocked(st, nil)
-		h.entries[i] = nil
+		h.removeLocked(i)
 		return nil, nil
 	}
 }

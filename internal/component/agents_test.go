@@ -5,7 +5,6 @@ package component
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -191,7 +190,10 @@ func slotWaiters(stacks string) []string {
 //   - **T-6:** each agent read back its own global (1 and 2) after both had set it, and run read 0x77;
 //   - **context:** each agent read back its own slot (107 and 207), and run read 0x55;
 //   - **its own Thread:** the three thread.index values are distinct and nonzero;
-//   - **linearizable handles:** the 64 waitable sets the two agents churned concurrently are 64 distinct indices.
+//   - **linearizable handles:** each of the 64 waitable sets the two agents churned concurrently has a nonzero
+//     index, and each drop found its own set. They were 64 distinct indices until ADR 0187: the table now reuses a
+//     freed index, last freed first (def:Table.add), so an index repeats once its set is dropped. An index handed
+//     to both agents at once traps the second drop, and `run` reads that trap.
 //
 // **Run under -race**, over a Go-heap memory, it is also the witness that no engine path races.
 //
@@ -230,7 +232,6 @@ func TestAgentsOfASharedMemoryInstanceExecuteAtOnce(t *testing.T) {
 		t.Errorf("run read its global %#x and its context %#x, want 0x77 and 0x55", g, c)
 	}
 	indices := map[uint32]int{word(0, 4): 0}
-	seen := map[uint32]string{}
 	for k := 1; k <= 2; k++ {
 		if bits := word(k, 0); bits != 0 {
 			t.Errorf("agent %d's guest checks failed: bits %#x (1 poll, 2 wait-for's event, 4 the clock, 8 the "+
@@ -249,12 +250,9 @@ func TestAgentsOfASharedMemoryInstanceExecuteAtOnce(t *testing.T) {
 		}
 		indices[idx] = k
 		for i := range 32 {
-			hd := word(k, 256+4*i)
-			if who, dup := seen[hd]; dup || hd == 0 {
-				t.Errorf("waitable set handle %d, agent %d's #%d, is zero or was also %s's: the handle table's "+
-					"operations are not linearizable", hd, k, i, who)
+			if hd := word(k, 256+4*i); hd == 0 {
+				t.Errorf("waitable set handle %d, agent %d's #%d, is zero", hd, k, i)
 			}
-			seen[hd] = fmt.Sprintf("agent %d #%d", k, i)
 		}
 	}
 }

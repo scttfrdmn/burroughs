@@ -873,7 +873,7 @@ func (s *HTTPServer) respond(w http.ResponseWriter, r *http.Request, rc *http.Re
 	res := q.in.w.hostRes
 	h.mu.Lock()
 	if h.hostIO == nil {
-		h.hostIO = sync.NewCond(&h.mu)
+		h.hostIO = sync.NewCond(h.mu)
 	}
 	// A body being read is a waker for the park bound, for as long as the host reads it: a guest parked on its body's
 	// write is woken by the host's next read, however long a slow client takes.

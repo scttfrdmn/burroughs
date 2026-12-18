@@ -5,6 +5,7 @@ package component
 import (
 	"fmt"
 
+	"github.com/scttfrdmn/burroughs/internal/component/canon"
 	"github.com/scttfrdmn/burroughs/internal/interp"
 )
 
@@ -49,16 +50,66 @@ type crossOwn struct {
 	t    *hostResource
 }
 
-// crossHandles is what a cross-component signature's handles need at the boundary: the `own<R>` parameters
-// to move from the caller's table into the callee's, and the `own<R>` result to move back. The zero value
-// moves nothing.
-type crossHandles struct {
-	params []crossOwn
-	result *hostResource
+// crossEnd is one top-level stream or future end a cross-component call moves (ADR 0187): the flat word it occupies,
+// its kind, and the element its type names, which the end must carry (def:lift_async_value:"trap_if(end.t != t)").
+type crossEnd struct {
+	word int
+	kind ValKind
+	elem *elemType
 }
 
-// moves reports whether the signature carries a handle that moves.
+// crossHandles is what a cross-component signature's handles need at the boundary: the `own<R>` parameters
+// to move from the caller's table into the callee's, and the `own<R>` result to move back, and the stream and
+// future ends that move the same way (ADR 0187). The zero value moves nothing.
+type crossHandles struct {
+	params    []crossOwn
+	result    *hostResource
+	ends      []crossEnd
+	resultEnd *crossEnd
+}
+
+// moves reports whether the signature carries an own that moves.
 func (p crossHandles) moves() bool { return len(p.params) > 0 || p.result != nil }
+
+// movesEnds reports whether the signature carries a stream or future end that moves.
+func (p crossHandles) movesEnds() bool { return len(p.ends) > 0 || p.resultEnd != nil }
+
+// numberElemOf is the descriptor of stream or future type vt's element when the element is none or a number, the
+// elements whose copy between two instances' ends is the byte copy one instance's makes (ADR 0187); false for any
+// other, whose copy between two instances is a lift and a lower through the reader's options, which no copy here makes.
+func numberElemOf(vt ValType) (*elemType, bool) {
+	if vt.Elem == nil {
+		return &elemType{known: true, modeled: true, align: 1, numeric: true}, true
+	}
+	e := &elemType{known: true, modeled: true, numeric: true}
+	switch vt.Elem.Kind {
+	case VS8, VU8, VS16, VU16, VS32, VU32, VS64, VU64:
+	case VF32:
+		e.float = 32
+	case VF64:
+		e.float = 64
+	default:
+		return nil, false
+	}
+	ct, err := canonTypeOf(*vt.Elem)
+	if err != nil {
+		return nil, false
+	}
+	e.t, e.size, e.align = &ct, canon.ElemSize(ct), canon.Alignment(ct)
+	return e, true
+}
+
+// crossEndOf plans a top-level stream or future at `where`, or refuses it by name when its element is not one a copy
+// between two instances' ends carries.
+func crossEndOf(where string, vt ValType, word int) (crossEnd, error) {
+	el, ok := numberElemOf(vt)
+	if !ok {
+		return crossEnd{}, crossHandleRefusal(where, vt.Kind, "its element is not a number, and a copy between two "+
+			"instances' ends of one is a lift from the writer's memory and a lower through the reader's options "+
+			"(def:ReadableGuestBuffer.read, def:WritableGuestBuffer.write), which this engine's copy does not make (#1747)")
+	}
+	return crossEnd{word: word, kind: vt.Kind, elem: el}, nil
+}
 
 // crossHandlesOf plans a cross-component call's handles, or refuses its signature by name when it carries a
 // handle this boundary does not move (see the file comment). The signature is the callee's lift's, so an own's
@@ -83,6 +134,16 @@ func crossHandlesOf(callee *compFunc) (crossHandles, error) {
 					"counted in flat words, so the word to move cannot be found")
 			}
 			plan.params = append(plan.params, crossOwn{word: word, t: t})
+		} else if p.Type.Kind == VStream || p.Type.Kind == VFuture {
+			if !counted {
+				return crossHandles{}, crossHandleRefusal(where, p.Type.Kind, "the parameters before it cannot be "+
+					"counted in flat words, so the word to move cannot be found")
+			}
+			e, err := crossEndOf(where, p.Type, word)
+			if err != nil {
+				return crossHandles{}, err
+			}
+			plan.ends = append(plan.ends, e)
 		} else if k, ok := handleIn(p.Type, 0); ok {
 			return crossHandles{}, crossHandleRefusal(where, k, whyNotMoved(k, p.Type.Kind))
 		}
@@ -99,6 +160,12 @@ func crossHandlesOf(callee *compFunc) (crossHandles, error) {
 				return crossHandles{}, err
 			}
 			plan.result = t
+		} else if sig.Result.Kind == VStream || sig.Result.Kind == VFuture {
+			e, err := crossEndOf("result", *sig.Result, 0)
+			if err != nil {
+				return crossHandles{}, err
+			}
+			plan.resultEnd = &e
 		} else if k, ok := handleIn(*sig.Result, 0); ok {
 			return crossHandles{}, crossHandleRefusal("result", k, whyNotMoved(k, sig.Result.Kind))
 		}
@@ -190,42 +257,155 @@ func crossHandleRefusal(where string, k ValKind, why string) error {
 		ErrUnsupportedForm, where, valKindName(k), why)
 }
 
-// moveParams moves each own parameter from the caller's table into the callee's, returning the callee's
-// flat words (def:lift_own, then def:add_own). The words are copied, so the caller's slice is untouched.
-func (p crossHandles) moveParams(from, to *hostResources, args []interp.Value) ([]interp.Value, error) {
-	if len(p.params) == 0 {
+// moveParams moves each own parameter from the caller's table into the callee's (def:lift_own, then def:add_own),
+// and each stream or future end from the caller's async table into the callee's (def:lift_async_value, then
+// def:lower_async_value, ADR 0187), in the order of their words, returning the callee's flat words. The words are
+// copied, so the caller's slice is untouched.
+func (p crossHandles) moveParams(from, to *hostResources, fromA, toA *asyncHandles, args []interp.Value) ([]interp.Value, error) {
+	if len(p.params) == 0 && len(p.ends) == 0 {
 		return args, nil
 	}
 	out := append([]interp.Value(nil), args...)
-	for _, o := range p.params {
-		if o.word >= len(out) {
-			return nil, &interp.Trap{Reason: fmt.Sprintf("a cross-component call's own parameter is flat "+
-				"word %d of %d", o.word, len(out))}
+	oi, ei := 0, 0
+	for oi < len(p.params) || ei < len(p.ends) {
+		if ei == len(p.ends) || (oi < len(p.params) && p.params[oi].word < p.ends[ei].word) {
+			o := p.params[oi]
+			oi++
+			if o.word >= len(out) {
+				return nil, &interp.Trap{Reason: fmt.Sprintf("a cross-component call's own parameter is flat "+
+					"word %d of %d", o.word, len(out))}
+			}
+			idx, err := from.give(o.t, out[o.word].Int32(), to)
+			if err != nil {
+				return nil, err
+			}
+			out[o.word] = interp.I32(idx)
+			continue
 		}
-		idx, err := from.give(o.t, out[o.word].Int32(), to)
+		e := p.ends[ei]
+		ei++
+		if e.word >= len(out) {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("a cross-component call's %s parameter is flat word %d of %d",
+				valKindName(e.kind), e.word, len(out))}
+		}
+		idx, err := moveEnd("a cross-component call's parameter", e, fromA, toA, out[e.word].Int32())
 		if err != nil {
 			return nil, err
 		}
-		out[o.word] = interp.I32(idx)
+		out[e.word] = interp.I32(idx)
 	}
 	return out, nil
 }
 
-// moveResult moves an own result from the callee's table into the caller's, returning the caller's flat
-// words. A signature whose result is not an own returns them unchanged.
-func (p crossHandles) moveResult(from, to *hostResources, flat []interp.Value) ([]interp.Value, error) {
-	if p.result == nil {
+// moveResult moves an own result from the callee's table into the caller's, or a stream or future end from the
+// callee's async table into the caller's (ADR 0187), returning the caller's flat words. A signature whose result is
+// neither returns them unchanged.
+func (p crossHandles) moveResult(from, to *hostResources, fromA, toA *asyncHandles, flat []interp.Value) ([]interp.Value, error) {
+	if p.result == nil && p.resultEnd == nil {
 		return flat, nil
 	}
 	if len(flat) != 1 {
-		return nil, &interp.Trap{Reason: fmt.Sprintf("a cross-component call's own result arrived as %d flat "+
+		return nil, &interp.Trap{Reason: fmt.Sprintf("a cross-component call's handle result arrived as %d flat "+
 			"value(s), want 1", len(flat))}
+	}
+	if p.resultEnd != nil {
+		idx, err := moveEnd("a cross-component call's result", *p.resultEnd, fromA, toA, flat[0].Int32())
+		if err != nil {
+			return nil, err
+		}
+		return []interp.Value{interp.I32(idx)}, nil
 	}
 	idx, err := from.give(p.result, flat[0].Int32(), to)
 	if err != nil {
 		return nil, err
 	}
 	return []interp.Value{interp.I32(idx)}, nil
+}
+
+// moveEnd moves end i of a stream or future from table `from` into `to`: def:lift_async_value takes it out of `from`,
+// with its four traps, and def:lower_async_value adds it to `to`, where it takes an index (ADR 0187). Its copy state is
+// the end's and moves with it, and its other end stays where it was minted: both tables are under one lock, the store's,
+// so every copy between the two ends is guarded wherever their indices live. `op` names the crossing for a trap.
+func moveEnd(op string, e crossEnd, from, to *asyncHandles, i int32) (int32, error) {
+	if from == nil || to == nil || from.mu != to.mu {
+		return 0, fmt.Errorf("%w: %s carries a %s end between two tables that are not one store's, so its copy "+
+			"state would be under two locks (ADR 0187)", ErrUnsupportedForm, op, valKindName(e.kind))
+	}
+	from.mu.Lock()
+	defer from.mu.Unlock()
+	end, err := from.takeEndLocked(op, e, uint32(i))
+	if err != nil {
+		return 0, err
+	}
+	return int32(to.giveEndLocked(end)), nil
+}
+
+// takeEndLocked is def:lift_async_value: handle i must be a readable end of e's kind and element, IDLE and joined to
+// no set, each a trap in the pin's order, and it leaves this table (def:Table.remove). The caller holds mu.
+//
+// A writable end never crosses: a stream or future type in a signature names the readable end, and the pin's lift takes
+// only a ReadableEndT.
+func (h *asyncHandles) takeEndLocked(op string, e crossEnd, i uint32) (any, error) {
+	switch e.kind {
+	case VStream:
+		// def:lift_async_value:"trap_if(not isinstance(end, ReadableEndT))", and def:Table.get's trap on an index
+		// with no entry, through def:Table.remove.
+		re, ok := handleAt[*readableStreamEnd](h, i)
+		if !ok {
+			return nil, wrongKindTrap(op, i, "a readable stream end", "def:lift_async_value")
+		}
+		if !re.elem.same(e.elem) {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("%s: end %d is a stream of a different type: its element is "+
+				"%s, and the signature's is %s (def:lift_async_value: trap_if(end.t != t))", op, i, re.elem, e.elem)}
+		}
+		if re.state != copyStateIdle {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("%s: cannot lift stream end %d: it is not IDLE (state %s) "+
+				"(def:lift_async_value: trap_if(end.state != End.State.IDLE))", op, i, re.state.name())}
+		}
+		if re.set != nil {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("%s: cannot lift stream end %d: it is joined to a waitable "+
+				"set (def:lift_async_value: trap_if(end.in_waitable_set()))", op, i)}
+		}
+		h.removeLocked(i)
+		return re, nil
+	default:
+		fe, ok := handleAt[*readableFutureEnd](h, i)
+		if !ok {
+			return nil, wrongKindTrap(op, i, "a readable future end", "def:lift_async_value")
+		}
+		if fe.hostHeld {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("%s: end %d was handed to the host already, so this "+
+				"instance does not hold it (def:Table.get)", op, i)}
+		}
+		if !fe.elem.same(e.elem) {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("%s: end %d is a future of a different type: its payload is "+
+				"%s, and the signature's is %s (def:lift_async_value: trap_if(end.t != t))", op, i, fe.elem, e.elem)}
+		}
+		// A reader the host completed first is IDLE in the pin's terms, as future.read reads it (hostFirst).
+		hostFirst := fe.resolved && !fe.hasRead && !fe.delivered && fe.result == copyCompleted
+		if !hostFirst && (fe.resolved || fe.hasRead) {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("%s: cannot lift future end %d: it is not IDLE, a read is "+
+				"pending or its value was taken (def:lift_async_value: trap_if(end.state != End.State.IDLE))", op, i)}
+		}
+		if fe.set != nil {
+			return nil, &interp.Trap{Reason: fmt.Sprintf("%s: cannot lift future end %d: it is joined to a waitable "+
+				"set (def:lift_async_value: trap_if(end.in_waitable_set()))", op, i)}
+		}
+		h.removeLocked(i)
+		return fe, nil
+	}
+}
+
+// giveEndLocked is def:lower_async_value: end joins this table and takes its index there. The caller holds mu.
+func (h *asyncHandles) giveEndLocked(end any) int {
+	idx := h.addLocked(end)
+	switch x := end.(type) {
+	case *readableStreamEnd:
+		x.index = idx
+	case *readableFutureEnd:
+		x.index = idx
+	}
+	return idx
 }
 
 // give moves an own<t> from this table into another (def:lift_own here, def:add_own there): the handle

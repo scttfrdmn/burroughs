@@ -693,7 +693,7 @@ func TestTheStopsFlushEndsAtItsDeadline(t *testing.T) {
 		t.Fatalf("clearing the fill's deadline: %v", err)
 	}
 	h := newAsyncHandles()
-	h.hostIO = sync.NewCond(&h.mu)
+	h.hostIO = sync.NewCond(h.mu)
 	s := &sockSend{h: h, net: n, conn: sc, buf: make([]byte, flushPastTheKernel)}
 	start := time.Now()
 	// walker.close's order: the producers' stop, which the writer reads, then the sockets'. The writer starts after

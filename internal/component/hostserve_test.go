@@ -217,7 +217,7 @@ func (f *flushFailWriter) FlushError() error { return errors.New("the client has
 // NEUTER, run: drop copyBody's check of the last flush, and copyBody reports the body whole.
 func TestTheLastDeclaredBytesAreCutWhenTheirFlushFails(t *testing.T) {
 	h := newAsyncHandles()
-	h.hostIO = sync.NewCond(&h.mu)
+	h.hostIO = sync.NewCond(h.mu)
 	w := &writableStreamEnd{}
 	re := &readableStreamEnd{conn: w}
 	w.conn = re
@@ -325,7 +325,7 @@ func TestAResponseBodyRecordedAfterCloseIsLetGoAtOnce(t *testing.T) {
 	q := &serveRequest{incoming: &httpIncoming{}}
 	q.abortBodies(nil) // Close's let-go, with no body recorded yet
 	h := newAsyncHandles()
-	h.hostIO = sync.NewCond(&h.mu)
+	h.hostIO = sync.NewCond(h.mu)
 	w := &writableStreamEnd{}
 	re := &readableStreamEnd{conn: w}
 	w.conn = re

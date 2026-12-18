@@ -1111,7 +1111,15 @@ func (c *Component) walkComponentIn(parent *walker, h host, wasiHost map[string]
 	// **Its public twin, for both tables** (X1c, #1613): NEUTER THIS by giving a nested walker its parent's
 	// `hostRes` and `async`, and every row of the root package's TestComponentAHandleMintedInOneInstanceTrapsInAnother
 	// (a waitable set, a stream end, a host resource) drops instance a's index in instance b instead of trapping.
-	w := &walker{c: c, parent: parent, coreSpace: map[Space][]coreDef{}, host: h, wasiHost: wasiHost, asyncWasiHost: asyncWasiHost, streamConsumers: streamConsumers, resourceSrc: resourceSrc, hostRes: newHostResources(), async: newAsyncHandles(), threads: newThreadTable()}
+	//
+	// **The table's lock is the composition's, not the instance's** (ADR 0187): a nested instance takes its scope's, so
+	// every instance of one store shares the root's, and an end moved between two of their tables keeps its copy state
+	// under the lock it was minted under.
+	async := newAsyncHandles()
+	if parent != nil && parent.async != nil {
+		async = newAsyncHandlesUnder(parent.async.mu)
+	}
+	w := &walker{c: c, parent: parent, coreSpace: map[Space][]coreDef{}, host: h, wasiHost: wasiHost, asyncWasiHost: asyncWasiHost, streamConsumers: streamConsumers, resourceSrc: resourceSrc, hostRes: newHostResources(), async: async, threads: newThreadTable()}
 	w.async.threads = w.threads // a suspension point finds its caller's chain through the table (runslot.go)
 	w.threads.h = w.async       // the append assertion reads the slot's holder (ADR 0101, Option A, point 5)
 	for _, d := range c.Defs {

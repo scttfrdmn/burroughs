@@ -229,7 +229,7 @@ const serveLetGoDeadline = 100 * time.Millisecond
 // its goroutine waiting for the slot in takeRunSlot under httpReqBody.closeUntil.
 func TestCloseIsBoundedByItsDeadlineWhileAGuestHoldsTheSlot(t *testing.T) {
 	h := newAsyncHandles()
-	h.hostIO = sync.NewCond(&h.mu)
+	h.hostIO = sync.NewCond(h.mu)
 	w := &writableStreamEnd{}
 	re := &readableStreamEnd{conn: w}
 	w.conn = re

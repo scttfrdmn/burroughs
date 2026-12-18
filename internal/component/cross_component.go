@@ -107,7 +107,7 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 		if herr != nil {
 			return refuseHandles(ft, herr)
 		}
-		if handles.moves() && syncNeedsAdapter(callee.sig) {
+		if (handles.moves() || handles.movesEnds()) && syncNeedsAdapter(callee.sig) {
 			return refuseHandles(ft, crossHandleRefusal("signature", VOwn, "it crosses through the adapter, "+
 				"which lifts and lowers values and moves no handle"))
 		}
@@ -169,7 +169,7 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 			if nerr != nil {
 				return nil, nerr
 			}
-			args, merr := handles.moveParams(w.hostRes, callee.res, args)
+			args, merr := handles.moveParams(w.hostRes, callee.res, w.async, callee.h, args)
 			if merr != nil {
 				return nil, merr
 			}
@@ -181,7 +181,7 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 			if nerr != nil {
 				return nil, nerr
 			}
-			return handles.moveResult(callee.res, w.hostRes, flat)
+			return handles.moveResult(callee.res, w.hostRes, callee.h, w.async, flat)
 		}), opts), true
 	}
 
@@ -189,6 +189,17 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	// the resolution, and neither is built.
 	if herr == nil && handles.moves() {
 		herr = crossHandleRefusal("signature", VOwn, "an async cross-component lower moves no handle")
+	}
+	// **A stream or future parameter moves on the callee's entry; a result does not move yet** (ADR 0187). An async
+	// callee's result is lifted by its own `task.return` and a sync callee's by crossComponentValue, and either way
+	// it reaches the caller's lower as a value, which carries no table entry to move.
+	if herr == nil && handles.resultEnd != nil {
+		herr = crossHandleRefusal("result", handles.resultEnd.kind, "an async cross-component lower's result reaches "+
+			"the caller's resolution as a value, which carries no end to add to the caller's table (#1746)")
+	}
+	if _, spills := paramSpill(callee.sig); herr == nil && spills && len(handles.ends) > 0 {
+		herr = crossHandleRefusal("signature", handles.ends[0].kind, "its parameters spill past MAX_FLAT_PARAMS, "+
+			"and a spilled list is stored as a value, which moves no end")
 	}
 
 	// The async arm: the flat ABI is the sync signature's params plus a packed i32 return, exactly as the
@@ -216,7 +227,7 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	// fails the same arity, which is no trap. That once resolved its caller RETURNED with no value, and :487 passed
 	// (#1717). Since ADR 0186 the failure locks the store, so :487 fails on the lock, and the witness's call-async5-a
 	// ends with it, where wasmtime reads 55.
-	args := asyncCrossArgsOf(callee.sig)
+	args := asyncCrossArgsOf(callee.sig, handles.ends, w.async)
 	spill, serr := w.paramSpillTuple(callee.sig, maxFlatAsyncParams)
 	if serr != nil {
 		return refuseHandles(aft, serr)
@@ -397,10 +408,14 @@ type asyncCrossArgs struct {
 	norm flatNorm
 	// spilled is the callee's signature when its parameters spill, and nil otherwise.
 	spilled *FuncType
+	// ends are the stream and future ends the call moves from `from`, the caller's async table, into the callee's, on
+	// the callee's entry (ADR 0187). A list that spills carries none: bindCrossComponent refuses that signature.
+	ends []crossEnd
+	from *asyncHandles
 }
 
-func asyncCrossArgsOf(sig *FuncType) asyncCrossArgs {
-	a := asyncCrossArgs{norm: flatNormOf(sig)}
+func asyncCrossArgsOf(sig *FuncType, ends []crossEnd, from *asyncHandles) asyncCrossArgs {
+	a := asyncCrossArgs{norm: flatNormOf(sig), ends: ends, from: from}
 	if _, spills := paramSpill(sig); spills {
 		a.spilled = sig
 	}
@@ -418,7 +433,24 @@ func asyncCrossArgsOf(sig *FuncType) asyncCrossArgs {
 func (a asyncCrossArgs) forCallee(c *interp.CanonCaller, words []interp.Value) ([]interp.Value, []pendingLower, error) {
 	if a.spilled == nil {
 		params, err := a.norm.crossParams("an async cross-component argument", words)
-		return params, nil, err
+		if err != nil || len(a.ends) == 0 {
+			return params, nil, err
+		}
+		// Each end is moved on the callee's entry, at its word (lowerPending). The caller's index is read here, from
+		// the words the lower set, as the other words are.
+		pend := make([]pendingLower, 0, len(a.ends))
+		for i := range a.ends {
+			e := &a.ends[i]
+			if e.word >= len(params) {
+				return nil, nil, fmt.Errorf("%w: an async cross-component %s argument is flat word %d of %d",
+					ErrUnsupportedForm, valKindName(e.kind), e.word, len(params))
+			}
+			pend = append(pend, pendingLower{
+				param: valKindName(e.kind), ptrSlot: e.word, end: e,
+				endIdx: params[e.word].Int32(), from: a.from,
+			})
+		}
+		return params, pend, nil
 	}
 	vals, err := liftCrossArgs(guestHeap{c}, "an async cross-component", a.spilled, words)
 	if err != nil {
@@ -1193,10 +1225,26 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 			chain := st.cancelChain
 			caller.mu.Unlock()
 			callee.h.mu.Lock()
-			//nolint:errcheck // No slot in the model's OnCancel signature (`OnCancel = Callable[[], None]`,
-			// def:OnCancel). The only refusal left is ErrCancelNotRunning — a task already past running, whose
-			// resolved status the parent reads anyway — so there is nothing here a caller could act on.
-			_ = callee.h.requestCancelAllLocked()
+			// **The request is this subtask's task's, and no other's** (def:canon_lower.on_cancel is the one callee task's
+			// `request_cancellation`). It was every task the callee instance hosted, so a cancel of one subtask delivered
+			// TASK_CANCELLED to a sibling: the lane's async/cancel-targeted-resume.wast:607, once its worker could take a
+			// future across the call (ADR 0187), had its worker's callback take TASK_CANCELLED where it waited for its
+			// FUTURE_READ, and trap.
+			//
+			// NEUTER, run: request every hosted task's cancellation again, and async/cancel-targeted-resume.wast:607 ends
+			// with the store's lock over its worker callback's `unreachable` trap, 3 of 3.
+			//
+			// **And only while the instance still hosts it as cancellable**, which is the set the request was asked of:
+			// a task whose implicit Thread has exited leaves it, and is not cancelled (requestCancelAllLocked's domain).
+			//
+			// NEUTER, run: request it whether or not it is there, and async/cancel-targeted-resume.wast:97 hangs: its
+			// task's implicit Thread has exited, so the request arms a hand-back nothing makes.
+			if _, hosted := callee.h.cancellable[task]; hosted {
+				//nolint:errcheck // No slot in the model's OnCancel signature (`OnCancel = Callable[[], None]`,
+				// def:OnCancel). The only refusal left is ErrCancelNotRunning — a task already past running, whose
+				// resolved status the parent reads anyway — so there is nothing here a caller could act on.
+				_ = task.requestCancelLocked()
+			}
 			armed = task.armTransferLocked(callee.h, chain)
 			callee.h.mu.Unlock()
 			// A hand-back window opening exempts the callee from this caller's fence (F1), so a callee

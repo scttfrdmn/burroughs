@@ -699,7 +699,7 @@ func (b *httpReqBody) free() int { return httpBodyBufCap - len(b.buf) }
 func (b *httpReqBody) setupLocked(c *interp.CanonCaller) error {
 	h, re := b.h, b.reader
 	if h.hostIO == nil {
-		h.hostIO = sync.NewCond(&h.mu)
+		h.hostIO = sync.NewCond(h.mu)
 	}
 	if re.writerDropped {
 		b.closing = true
