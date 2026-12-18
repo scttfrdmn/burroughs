@@ -49,7 +49,6 @@ cut only on Scott's separate word.
   - **Still refused, by name.** A first segment's switch to another task's implicit Thread, which ends the chain by
     returning from its lift, traps under [#1743](https://github.com/scttfrdmn/burroughs/issues/1743)'s reason, where
     main trapped `errLentSwitch`. wasmtime reads 500, kept as the repair's target.
-
 - **An async-typed sync lift holds its instance's exclusive hold until its implicit Thread exits, so a second call
   waits to enter** ([#1724](https://github.com/scttfrdmn/burroughs/issues/1724), ADR 0184).
   - **What went wrong.** The reference's `needs_exclusive()` is true for a sync lift, so an async-typed callee holds
@@ -68,6 +67,19 @@ cut only on Scott's separate word.
   - **Also found.** A sync-typed control row hangs on main, where wasmtime reads 11. A callee resumed by a switch
     inside its caller's own sync call waits on that caller. It is filed as
     [#1736](https://github.com/scttfrdmn/burroughs/issues/1736).
+- **The cross-agent payload fixture's join is a stall bound, so a slow row under `-race` is not read as a lost event**
+  ([#1620](https://github.com/scttfrdmn/burroughs/issues/1620)).
+  - **What went wrong.** `cross-agent-payload.wat`'s join gave the row 60 s from its start. On a box at load 39 under
+    `-race`, `future-poll` reached that bound with both agents runnable. The red read as an agent that did not finish.
+    It was a deadline used as a hang detector, so it was measuring throughput.
+  - **The fix.**
+    - The join waits in 1 s steps, and its 60 s bound restarts whenever either agent completes an iteration.
+    - The Go-side bound on a row call, in both the package test and the root twin, moves to ten minutes, far from a
+      run's 1 s to 2.7 s. It cannot see progress, because a `word` call waits behind the running row, and the
+      fixture's join is the liveness verdict.
+  - **Neuters, run.** With B slowed to 70 ms an iteration, the old join returned 0 at 60 s with the agents at 845 and
+    844 iterations. The new one returned 1 at 71 s. With B stalled at iteration 500, both return 0, the new one 60 s
+    after the last iteration.
 - **`Close` ends a component-model Thread that parks after its sweep**
   ([#1734](https://github.com/scttfrdmn/burroughs/issues/1734), `type:grave`, found by #1620's local gate).
   - **What went wrong.** `Close` kills parked Threads first, and a Thread running at the sweep was skipped. `park`
