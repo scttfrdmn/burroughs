@@ -73,7 +73,7 @@ A host type's borrow stays refused. Its object is keyed by the caller's rep in t
 
 ## Consequences
 
-- **The lane.** 54 of #1251's rows answer: 47 by points 1 to 4, and 7 by point 5. So do three unmapped rows: `values/post-return:346` and `:347`, whose post-return reads a rep while its instance may not leave, and `resources/handle-table:293`, which a declined row had blocked. [#1666](https://github.com/scttfrdmn/burroughs/issues/1666)'s one row, `resources/handle-table:213`, answers too: it is a borrow of index 3, which the lend traps on. The 6 rows of point 6 stay mapped to #1251.
+- **The lane.** 54 of #1251's rows answer: 47 by points 1 to 4, and 7 by point 5. So do three unmapped rows: `values/post-return:346` and `values/post-return:347`, whose post-return reads a rep while its instance may not leave, and `resources/handle-table:293`, which a declined row had blocked. [#1666](https://github.com/scttfrdmn/burroughs/issues/1666)'s one row, `resources/handle-table:213`, answers too: it is a borrow of index 3, which the lend traps on. The 6 rows of point 6 stay mapped to #1251.
 - **`canonbuiltins_test.go`'s statuses merge.** ADR 0117 split them, as `resource-drop-host-types` and `resource-refused-at-call`. All three are `resources` again.
 - **The witnesses:**
   - `TestADropRunsItsDestructorInTheDefiningInstance` runs `guest-resource.wasm` against wasmtime 49.0.3's committed 37. The lane's destructor rows each drop in another instance than the definer's, and this one drops in the definer, under the run slot its export holds.
@@ -95,7 +95,7 @@ On darwin/arm64 at go1.26.12:
   - point 5, skip the return check: `keep()` returns 1 where wasmtime traps;
   - point 5, keep the lends: `release()` traps at the caller's drop, its handle lent twice;
   - point 5, a borrow handle's drop leaves its count: `release()` traps as `keep()` does;
-  - point 5, add a borrow handle in the definer too: `resources/borrows:159` traps where the suite asserts 42, with `linking/unit:931` to `:934` and `resources/multiple-resources:170`;
+  - point 5, add a borrow handle in the definer too: `resources/borrows:159` traps where the suite asserts 42, with `linking/unit:931` to `linking/unit:934` and `resources/multiple-resources:170`;
   - `dropUnnamedFunc` returning for every index: `drop-unresolved`'s run returns 1.
 
 ## Rollback
