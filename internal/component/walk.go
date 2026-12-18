@@ -1195,6 +1195,9 @@ func (w *walker) close() {
 	// children's core instances too, so a child's Thread still parked in a handoff would hold its instance's
 	// `Close` forever. That is how `cancel-suspended-control` first hung `Close` (grave #1010).
 	w.killAllParked()
+	if hook := afterCloseSweep.Load(); hook != nil {
+		(*hook)()
+	}
 	// **Pending host work is stopped next** (#1233, ADR 0121), across the tree of nested instances: every
 	// `wait-for` and `wait-until` timer, so none fires after Close and resolves a subtask of a torn-down
 	// instance, which is ADR 0071 fact 4's hazard. A callback that claimed its wait first is waited out at the
@@ -1345,9 +1348,12 @@ func (w *walker) waitAllHostWaits() {
 
 // killAllParked ends the parked Threads of this walker and every nested one, waiting for each created
 // Thread's goroutine to exit.
+//
+// Through `closeParked`, which marks each table closed before its sweep, so a Thread that parks, waits or is created
+// after it is killed at its mark (grave #1734).
 func (w *walker) killAllParked() {
 	if w.threads != nil {
-		for _, t := range w.threads.killParked(nil) {
+		for _, t := range w.threads.closeParked() {
 			if t.done != nil {
 				<-t.done
 			}
