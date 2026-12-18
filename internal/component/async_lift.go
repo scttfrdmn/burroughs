@@ -97,6 +97,9 @@ type liftTask struct {
 	// or traps, so an explicit Thread may resolve the task after the implicit one has gone. nil for a task
 	// not made by newLiftTask.
 	resolvedCh chan struct{}
+	// answeredAtReturn says an exclusive embedder call is answered at this task's resolution
+	// (runLiftTaskAnsweredAtReturn, ADR 0180's point 1). Set before the task's goroutine starts, and read only by it.
+	answeredAtReturn bool
 	// fenceCaller is the caller instance whose fence this task's segments past the first are readers of
 	// (F1); nil for a task no cross-component caller started. fenced turns true when the first segment ends,
 	// and from then on every execution of the task's Threads holds a reader (fence.go).
@@ -869,6 +872,16 @@ func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt fun
 		task.resolveLocked()
 		hook, resolved := task.onReturn, liftResult{flat: task.result, lifted: lifted}
 		h.mu.Unlock()
+		// **An exclusive call answered here gives up its embedder claim here, before the task runs on** (#1672's
+		// rows). The caller's goroutine gives it up too, once it reads the resolution, but the task may suspend first:
+		// ADR 0178's judgement then counted the call's implicit Thread as one the call waits for, read the store at
+		// rest, and locked it. during-sync-scheduling-candidates.wast:304's `setup` returns and then suspends.
+		//
+		// NEUTER, run (2026-12-18, darwin/arm64): drop this, and the lane's during-sync-scheduling-candidates:305 and
+		// :309 lock the instance on "deadlock detected" in 5 of 5 runs, where each row asserts a return.
+		if task.answeredAtReturn && h.threads != nil {
+			h.threads.releaseEmbedderClaim(task.threadIdx)
+		}
 		// **The caller is answered here, at the return, not at the task's exit** (ADR 0136): `Task.return_`
 		// calls `on_resolve` before it marks the task RESOLVED (def:Task.return_), and the callee then runs on in
 		// the same callback. The resolution is recorded first, under h.mu, so a second `task.return` from

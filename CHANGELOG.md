@@ -28,6 +28,25 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **`thread.yield` runs** ([#1672](https://github.com/scttfrdmn/burroughs/issues/1672)).
+  - **What was missing.** A component that imported `thread.yield` (0x0c) was refused at bind, by name. Thirty-five
+    of the component-model lane's rows declined there.
+  - **What runs.** The yield is the reference's `wait_until(lambda: True)`, taken on its blocking branch: the waits'
+    own path gives the run slot up, and the yield takes it back by contention. `may_leave` is checked at bind. A
+    callback task's re-entry from its YIELD arm, waiting for the slot, runs during a sync-typed task's yield, as the
+    reference's ready Thread does.
+  - **A wrong answer the new rows exposed is repaired.** An exclusive call answered at its task's `task.return` gives
+    up its embedder claim there, before the task runs on. The caller's goroutine gave it up only once it read the
+    answer. A task that suspended first was judged a deadlock, at rest with the call waiting for it.
+  - **Declined by name, each row mapped to a filed issue:**
+    - a yield while a callee's Thread waits on the yielder's fence
+      ([#1758](https://github.com/scttfrdmn/burroughs/issues/1758), `cancel-targeted-resume:699`);
+    - a promote of a callback task's implicit Thread at its YIELD arm, where that Thread would be ready
+      ([#1759](https://github.com/scttfrdmn/burroughs/issues/1759), `during-sync-scheduling-candidates:237`).
+  - **The rows still unanswered, under other issues.** `trap-if-block-and-sync`'s 24 now reach its sync
+    `stream.read`, which is [#1272](https://github.com/scttfrdmn/burroughs/issues/1272)'s. Two reach a stackful lift,
+    which ADR 0086 defers.
+  - **The lane.** B4_LANE
 - **A nested component type is read and judged, and so are an instance type's core types and aliases**
   ([#1667](https://github.com/scttfrdmn/burroughs/issues/1667)).
   - **What was missing.** The reader declined, by name, a component type (`0x41`) and an instance type's `core:type`

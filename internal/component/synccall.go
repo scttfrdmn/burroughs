@@ -41,6 +41,7 @@ func (f *compFunc) runLiftTaskAnsweredAtReturn(task *liftTask, params []interp.V
 		err error
 	}
 	done := make(chan outcome, 1)
+	task.answeredAtReturn = true // before the goroutine starts, so task.return reads it without a lock
 	go func() {
 		res, err := f.runLiftTaskToResolution(task, params, pend)
 		if err != nil && isTrap(err) {

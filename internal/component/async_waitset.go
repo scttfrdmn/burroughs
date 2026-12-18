@@ -668,6 +668,8 @@ func (w *walker) asyncBuiltinFunc(op byte, slot uint32, asyncForm bool, resultT 
 		return contextGet(w.async, slot), true
 	case 0x0b: // context.set
 		return contextSet(w.async, slot), true
+	case 0x0c: // thread.yield (#1672) — 🔀, so bound here, over the threads scheduler's handoff
+		return threadYield(w.async, w.threads), true
 	case 0x09: // task.return (2nd async guest) — resolve the current async-lift task
 		// The declared result type reaches it now (#903), so it can lift its argument eagerly — the order
 		// the model uses (definitions.py:canon_task_return:"result = lift_flat_values(cx, MAX_FLAT_PARAMS,"). nil for an export declaring no result.

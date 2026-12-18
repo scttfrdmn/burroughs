@@ -14,13 +14,12 @@
 # A repair deletes its rows in the PR that makes them pass.
 async/async-calls-sync:250	assert_return	declined	#1675
 async/async-calls-sync:251	assert_return	declined	#1675
-async/cancel-delivery:4	component	declined	#1672
 async/cancel-delivery:382	component	refused	ADR 0086
 async/cancel-not-delivered:3	component	refused	ADR 0086
 async/cancel-resumed-callback-switch:151	assert_return	declined	#1745
 async/cancel-resumed-callback-switch:155	component	refused	ADR 0086
 async/cancel-targeted-resume:106	component	refused	ADR 0086
-async/cancel-targeted-resume:613	component	declined	#1672
+async/cancel-targeted-resume:699	assert_return	declined	#1758
 async/cross-abi-calls:475	assert_return	declined	#1675
 async/cross-abi-calls:483	assert_return	declined	#1675
 async/cross-abi-calls:491	assert_return	declined	#1675
@@ -36,14 +35,8 @@ async/drop-waitable-set:84	assert_trap	declined	#1675
 async/dtor-context-is-zero:53	assert_return	declined	#1763
 async/dtor-context-is-zero:158	assert_return	declined	#1763
 async/during-sync-call-blocking-ops:6	component	declined	#1272
-async/during-sync-scheduling-candidates:19	component	declined	#1672
-async/during-sync-scheduling-candidates:78	component	declined	#1672
-async/during-sync-scheduling-candidates:144	component	declined	#1672
-async/during-sync-scheduling-candidates:303	component instance	declined	#1672
-async/during-sync-scheduling-candidates:307	component instance	declined	#1672
-async/during-sync-scheduling-candidates:403	component instance	declined	#1672
-async/during-sync-scheduling-candidates:407	component instance	declined	#1672
-async/during-sync-scheduling-candidates:414	component	declined	#1672
+async/during-sync-scheduling-candidates:78	component	refused	ADR 0086
+async/during-sync-scheduling-candidates:237	assert_return	declined	#1759
 async/idle-drop:535	component instance	declined	#1272
 async/idle-drop:537	component instance	declined	#1272
 async/idle-drop:539	component instance	declined	#1272
@@ -60,32 +53,32 @@ async/idle-drop:571	component instance	declined	#1272
 async/partial-stream-copies:238	assert_return	declined	#1746
 async/passing-resources:175	assert_return	declined	#1747
 async/passing-resources:176	assert_trap	declined	#1747
-async/sync-barges-in:322	component instance	declined	#1672
+async/sync-barges-in:322	component instance	refused	ADR 0086
 async/sync-streams:7	component	declined	#1272
-async/trap-if-block-and-sync:315	component instance	declined	#1672
-async/trap-if-block-and-sync:317	component instance	declined	#1672
-async/trap-if-block-and-sync:319	component instance	declined	#1672
-async/trap-if-block-and-sync:321	component instance	declined	#1672
-async/trap-if-block-and-sync:323	component instance	declined	#1672
-async/trap-if-block-and-sync:325	component instance	declined	#1672
-async/trap-if-block-and-sync:327	component instance	declined	#1672
-async/trap-if-block-and-sync:329	component instance	declined	#1672
-async/trap-if-block-and-sync:331	component instance	declined	#1672
-async/trap-if-block-and-sync:333	component instance	declined	#1672
-async/trap-if-block-and-sync:335	component instance	declined	#1672
-async/trap-if-block-and-sync:337	component instance	declined	#1672
-async/trap-if-block-and-sync:339	component instance	declined	#1672
-async/trap-if-block-and-sync:341	component instance	declined	#1672
-async/trap-if-block-and-sync:343	component instance	declined	#1672
-async/trap-if-block-and-sync:345	component instance	declined	#1672
-async/trap-if-block-and-sync:347	component instance	declined	#1672
-async/trap-if-block-and-sync:349	component instance	declined	#1672
-async/trap-if-block-and-sync:351	component instance	declined	#1672
-async/trap-if-block-and-sync:353	component instance	declined	#1672
-async/trap-if-block-and-sync:355	component instance	declined	#1672
-async/trap-if-block-and-sync:357	component instance	declined	#1672
-async/trap-if-block-and-sync:359	component instance	declined	#1672
-async/trap-if-block-and-sync:361	component instance	declined	#1672
+async/trap-if-block-and-sync:315	component instance	declined	#1272
+async/trap-if-block-and-sync:317	component instance	declined	#1272
+async/trap-if-block-and-sync:319	component instance	declined	#1272
+async/trap-if-block-and-sync:321	component instance	declined	#1272
+async/trap-if-block-and-sync:323	component instance	declined	#1272
+async/trap-if-block-and-sync:325	component instance	declined	#1272
+async/trap-if-block-and-sync:327	component instance	declined	#1272
+async/trap-if-block-and-sync:329	component instance	declined	#1272
+async/trap-if-block-and-sync:331	component instance	declined	#1272
+async/trap-if-block-and-sync:333	component instance	declined	#1272
+async/trap-if-block-and-sync:335	component instance	declined	#1272
+async/trap-if-block-and-sync:337	component instance	declined	#1272
+async/trap-if-block-and-sync:339	component instance	declined	#1272
+async/trap-if-block-and-sync:341	component instance	declined	#1272
+async/trap-if-block-and-sync:343	component instance	declined	#1272
+async/trap-if-block-and-sync:345	component instance	declined	#1272
+async/trap-if-block-and-sync:347	component instance	declined	#1272
+async/trap-if-block-and-sync:349	component instance	declined	#1272
+async/trap-if-block-and-sync:351	component instance	declined	#1272
+async/trap-if-block-and-sync:353	component instance	declined	#1272
+async/trap-if-block-and-sync:355	component instance	declined	#1272
+async/trap-if-block-and-sync:357	component instance	declined	#1272
+async/trap-if-block-and-sync:359	component instance	declined	#1272
+async/trap-if-block-and-sync:361	component instance	declined	#1272
 async/trap-if-done:501	assert_trap	declined	#1673
 async/trap-if-done:503	assert_trap	declined	#1673
 async/trap-if-done:505	assert_trap	declined	#1673

@@ -945,8 +945,9 @@ func threadResumeLater(tt *threadTable) interp.CanonFunc {
 // reference's sync branch does (`trap_if(not candidates)`); `cmScheduler.loop` delivers that trap. Refused
 // by name only where there is no component-model Thread at all, for `new-indirect`'s reason.
 //
-// **`may_leave` is not checked**: every form's first line is `trap_if(not ...may_leave)`, which no
-// committed reading reaches and this engine does not model for the async built-ins either.
+// **`may_leave` is checked at bind**, by the `mayLeaveGuard` every 🧵 built-in is wrapped in (#990), which is each
+// form's first line, `trap_if(not ...may_leave)`. This said it was not checked, and not modeled for the async
+// built-ins either, for as long after #990 as nobody re-read it.
 func threadSwitch(op byte, h *asyncHandles, tt *threadTable) interp.CanonFunc {
 	name := threadBuiltinNames[op]
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
@@ -970,6 +971,59 @@ func threadSwitch(op byte, h *asyncHandles, tt *threadTable) interp.CanonFunc {
 			return nil, err
 		}
 		if err := tt.scheduler(h).giveBack(c, self, next, state); err != nil {
+			return nil, err
+		}
+		return []interp.Value{interp.I32(0)}, nil
+	}
+}
+
+// threadYield implements `canon thread.yield` (0x0c, #1672): the calling Thread waits on a readiness that always
+// holds, so it gives the run slot up, and returns `[0]` once it has taken the slot back.
+//
+// The reference (`definitions.py`):
+//
+//	def canon_thread_yield():
+//	  thread = current_thread()
+//	  trap_if(not thread.task.inst.may_leave)
+//	  thread.yield_()
+//	  return [0]
+//
+// and `Thread.yield_` is `wait_until(lambda: True)`: a wait, which either returns at once or blocks so `Store.tick`
+// can choose among the ready Threads. This takes the blocking branch every time, through the waits' own path
+// (`suspending`), which the reference permits. **A wait, not a switch's handoff** ([cmScheduler.giveBack]): a handoff
+// carries the slot to the scheduler and back, so only the ready queue could run in between, and a callback task's
+// re-entry from its YIELD arm waits for the slot itself. A sync-typed task holds no `exclusive_thread`, so in the
+// reference that task's Thread is ready during the yield (`during-sync-scheduling-candidates.wast:235`). The wait
+// gives the slot to the scheduler where the instance has one, so the queue runs too, and otherwise frees it; the
+// re-take is by contention, behind whoever was waiting.
+//
+// **It is 🔀, not 🧵**, so it binds from `asyncBuiltinFunc` under `gate:async`. `may_leave` is checked at bind, by
+// `mayLeaveGuard`, as for every async built-in. A caller with no Thread record, and a free instance's spawned agent,
+// take the waits' own arms for them, which for a readiness that holds return at once.
+//
+// **Declined by name where a callee's Thread waits on this instance's fence** (#1758). Such a Thread runs only
+// while this instance executes nothing (F1). The yield's release lets it in, but its scheduler tries again only once
+// kicked, and the yield re-takes the slot first, so a guest that yields until that Thread runs yields forever:
+// cancel-targeted-resume.wast:699's caller gives up after 32 yields and traps, where wasmtime 49.0.3 runs the Thread.
+//
+// NEUTER, run (2026-12-18, darwin/arm64): drop the decline, and :699 traps `unreachable` in 9 of 10 lane runs and
+// passes in the tenth, the order a race reads; the decline is what keeps that row's answer from being a coin.
+//
+// NEUTER, run (2026-12-18, darwin/arm64): return `[0]` without the wait, and the lane's
+// during-sync-scheduling-candidates.wast:74, :235, :305, :405 and :483 hang in 3 of 3 runs: the Thread each yields
+// for never runs.
+func threadYield(h *asyncHandles, _ *threadTable) interp.CanonFunc {
+	ready := func() bool { return true }
+	now := func(<-chan struct{}) error { return nil }
+	return func(c *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) {
+		h.mu.Lock()
+		fenced := len(h.fence.kicks) > 0
+		h.mu.Unlock()
+		if fenced {
+			return nil, fmt.Errorf("%w: thread.yield while a callee instance's Thread waits for this instance to "+
+				"stop executing, which this yield cannot give it a turn to do (#1758)", ErrUnsupportedForm)
+		}
+		if err := c.Blocking(h.suspending(c, ready, false, now)); err != nil {
 			return nil, err
 		}
 		return []interp.Value{interp.I32(0)}, nil
@@ -1005,6 +1059,28 @@ func (tt *threadTable) switchTarget(op byte, name string, self *cmThread, i uint
 	default: // *-then-promote: switch only to a READY target, else a plain suspend or yield
 		if tt.takeReady(other) {
 			return other, state, nil
+		}
+		// **A callback task at its YIELD arm that is not waiting there is declined by name, where it would be ready**
+		// (#1759). Its arm found no Thread ready, so it re-enters at once (`yieldWait`), with nothing registered
+		// for a promote to switch to (`yielding`). In the reference the arm waits, and its Thread is ready while no task
+		// holds `exclusive_thread`, so the promote switches to it. Taken as a plain yield here, the promoter resumes
+		// first: during-sync-scheduling-candidates.wast:237's sync-typed `run-promote` then finds the callback has not
+		// run, and traps. The hold is free there, or held by the target's own re-entry, which waits for the run slot.
+		// A promoter that holds it itself is answered as before, since the target is not ready then
+		// (switch-to-ready-callback.wast's promoters, each a callback task).
+		//
+		// NEUTER, run (2026-12-18, darwin/arm64): drop this, and the lane's during-sync-scheduling-candidates:237 fails
+		// on `unreachable` in 5 of 5 runs. Drop the
+		// hold's test, and switch-to-ready-callback:359 and :361 decline here, where they pass.
+		if t := liftTaskOf(other); other.implicit && t != nil && tt.h != nil {
+			tt.h.mu.Lock()
+			atArm := t.yieldArm && tt.h.entrySync == nil && (len(tt.h.entrySem) == 0 || tt.h.entryHolder == t)
+			tt.h.mu.Unlock()
+			if atArm {
+				return nil, 0, fmt.Errorf("%w: %s of Thread %d, a callback task's implicit Thread at its YIELD arm, "+
+					"which re-enters at once rather than waiting there to be switched to (#1759)",
+					ErrUnsupportedForm, name, i)
+			}
 		}
 		return nil, state, nil
 	}
