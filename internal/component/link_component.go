@@ -236,8 +236,36 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 		seg: segFrom(ctx),
 	}
 	implicit.owner = implicit
+	// **An async-typed sync lift holds its instance's exclusive hold until its implicit Thread exits** (ADR 0184). The
+	// reference's `needs_exclusive()` is true for a sync lift (def:Task.needs_exclusive), and `enter_implicit_thread`
+	// waits while another holds `exclusive_thread`, then sets it, for an async-typed function only. Taken before the
+	// run slot, as `entrySem` always is, and before the Thread is registered, as the reference's `threads.add` follows
+	// the wait. A sync-typed lift takes none.
+	//
+	// NEUTER, run: take no hold, and every row of TestAnAsyncTypedSyncLiftHoldsItsInstanceExclusively reads main's
+	// answer: resumed 11 and after 129; stuck traps `unreachable`, its callee entering at once where its caller asserts
+	// STARTING; and cancelled traps on a handle 0, its callee having returned inside the lower.
+	exclusive := implicit.asyncTyped
+	if exclusive {
+		if err := f.h.enterExclusive(implicit.seg, implicit.embedder, ctx.Done()); err != nil {
+			return liftResult{}, err
+		}
+	}
 	tid := f.threads.add(implicit)
-	defer f.threads.remove(tid)
+	if exclusive {
+		f.h.holdExclusive(implicit)
+		defer f.h.leaveExclusive(func() { f.threads.remove(tid) })
+	} else {
+		defer f.threads.remove(tid)
+	}
+	// The callee starts when it is admitted (ADR 0182's rule): the model's `task.start()` after `enter_implicit_thread`.
+	// An entry that did not wait starts inside the first segment, so its lower answers STARTED. A late one's STARTED
+	// event is published at the end of the segment the start is made in (`publishStartLocked`).
+	if seg := implicit.seg; seg != nil && seg.start != nil {
+		s := seg.start
+		seg.start = nil
+		s()
+	}
 	// The parent's subtask is resolved after this teardown, by the lower's goroutine, so the resolve is counted in
 	// transit before the Thread stops being visible (ADR 0178's G4), as runLiftTask's teardown counts a callback
 	// callee's. `segThread` says the count began here.

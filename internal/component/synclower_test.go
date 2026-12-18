@@ -148,15 +148,15 @@ func TestAPendingSyncLoweredCallOutlivesTheParkBound(t *testing.T) {
 		t.Fatalf("instantiate: %v", err)
 	}
 	defer in.Close()
-	blocked := awaitCall(in, "block")
-	var resolve func(canon.Value)
-	select {
-	case resolve = <-started:
-	case <-time.After(10 * time.Second): // a harness hang guard, not a measurement
-		t.Fatal("op was not called within the 10s hang guard")
-	}
+	// **park parks first, and block enters after it** (ADR 0184). `block` is async-typed and sync-lifted, so it holds
+	// the instance's exclusive hold while its sync lower is pending, and `park`, a callback task, would wait to enter
+	// behind it (def:Task.enter_implicit_thread). park's WAIT releases the hold, so block enters beside it. Until block's
+	// call is pending, a waker the test holds (`hostWaitsResolving`, another of the bound's terms) keeps park from
+	// expiring, and it is dropped before the exposure, so the exposure reads the sync lower's term alone.
 	a := in.w.async
-	awaitPlace(t, a, "block waiting in its sync lower", func() {}, func() bool { return len(a.syncLowerCalls) == 1 })
+	a.mu.Lock()
+	a.hostWaitsResolving++
+	a.mu.Unlock()
 	parked := awaitCall(in, "park")
 	awaitPlace(t, a, "park waiting on its set", func() {}, func() bool {
 		for _, e := range a.entries {
@@ -166,6 +166,17 @@ func TestAPendingSyncLoweredCallOutlivesTheParkBound(t *testing.T) {
 		}
 		return false
 	})
+	blocked := awaitCall(in, "block")
+	var resolve func(canon.Value)
+	select {
+	case resolve = <-started:
+	case <-time.After(10 * time.Second): // a harness hang guard, not a measurement
+		t.Fatal("op was not called within the 10s hang guard")
+	}
+	awaitPlace(t, a, "block waiting in its sync lower", func() {}, func() bool { return len(a.syncLowerCalls) == 1 })
+	a.mu.Lock()
+	a.hostWaitsResolving--
+	a.mu.Unlock()
 	select {
 	case o := <-parked:
 		t.Fatalf("park returned %v, %v while block's sync-lowered call was pending: a pending call is a waker", o.res, o.err)

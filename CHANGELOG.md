@@ -28,6 +28,24 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **An async-typed sync lift holds its instance's exclusive hold until its implicit Thread exits, so a second call
+  waits to enter** ([#1724](https://github.com/scttfrdmn/burroughs/issues/1724), ADR 0184).
+  - **What went wrong.** The reference's `needs_exclusive()` is true for a sync lift, so an async-typed callee holds
+    `exclusive_thread` across its suspensions, and a second call that needs it waits to enter, its lower answering
+    STARTING. Burroughs took that hold, `entrySem`, for a callback lift only. So the second call entered at once:
+    `resumed` read 11 where wasmtime 49.0.3 reads 10, and a cancel of the waiting call trapped.
+  - **The fix.** `invokeSync` takes `entrySem` for an async-typed function before it registers the implicit Thread,
+    and releases it after the Thread leaves the table. A wait to enter ends the first segment, the callee starts at
+    admission (ADR 0182's late start), and a cancel ends the wait. The deadlock scan reads the new holder and its
+    waiters, so a call stuck behind a suspended holder traps `deadlock detected` under an exclusive call, as wast's
+    does.
+  - **Witnesses.** `TestAnAsyncTypedSyncLiftHoldsItsInstanceExclusively` runs `sync-lift-exclusive.wasm`'s four rows
+    against wasmtime 49.0.3's readings. `TestAnEmbeddersWaitToEnterIsJudgedADeadlock`,
+    `TestAWaitToEnterEndsAtItsCallsContext` and `TestCloseEndsAnEntryWaitingForTheExclusiveHold` run the wait's
+    three ends.
+  - **Also found.** A sync-typed control row hangs on main, where wasmtime reads 11. A callee resumed by a switch
+    inside its caller's own sync call waits on that caller. It is filed as
+    [#1736](https://github.com/scttfrdmn/burroughs/issues/1736).
 - **The cross-agent payload fixture's join is a stall bound, so a slow row under `-race` is not read as a lost event**
   ([#1620](https://github.com/scttfrdmn/burroughs/issues/1620)).
   - **What went wrong.** `cross-agent-payload.wat`'s join gave the row 60 s from its start. On a box at load 39 under

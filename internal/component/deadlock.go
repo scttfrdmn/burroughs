@@ -251,6 +251,23 @@ func (h *asyncHandles) atRest() (embedders int, ok bool) {
 			return 0, false
 		}
 	}
+	// An async-typed sync lift waiting to enter has no Thread record yet (ADR 0184), so it is at rest only behind a named
+	// holder, whose record the loop above has read. One with no holder named is about to be admitted, which is a state
+	// this scan cannot classify.
+	//
+	// NEUTER, run: drop this test, and nothing fails, in the witnesses 20 of 20 plain and 10 of 10 under -race, nor in the
+	// lane. The window it guards, between a holder's release and its waiter's admission, is also held by the holder's
+	// own marks today: a lower's resolve in transit (ADR 0178's G4), an embedder's call uncounted, or a sync caller
+	// still executing. It is kept because a verdict there would be a false one, not a hang.
+	if h.syncEntering > 0 && h.entryHolder == nil && h.entrySync == nil {
+		return 0, false
+	}
+	// An embedder's call waiting behind the holder is at rest with it, so it counts as an embedder call this instance
+	// holds, as its implicit Thread would once admitted (ADR 0184).
+	//
+	// NEUTER, run: count none, and TestAnEmbeddersWaitToEnterIsJudgedADeadlock's exclusive call does not return within
+	// its bound: the store's call count never equals its embedders at rest.
+	embedders += h.syncEnteringEmbedders
 	for _, task := range tasks {
 		switch {
 		case task.parked != nil:
@@ -266,7 +283,11 @@ func (h *asyncHandles) atRest() (embedders int, ok bool) {
 			// of 10 runs.
 			// Its root call parks and asks as its entry's release admits the waiting `b`, and both scans read `b` as
 			// waiting behind a held entry.
-			if h.entryHolder == nil || h.entryHolder == task {
+			//
+			// An async-typed sync lift's implicit Thread can hold the entry too (`entrySync`, ADR 0184). NEUTER, run: read
+			// only a callback holder, as before, and the witness's stuck row does not return within its bound, its waiter
+			// behind a suspended sync holder never at rest.
+			if (h.entryHolder == nil && h.entrySync == nil) || h.entryHolder == task {
 				return 0, false
 			}
 		default:
