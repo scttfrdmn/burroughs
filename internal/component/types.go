@@ -71,8 +71,8 @@ type ValType struct {
 	Err    *ValType   // VResult (nil if absent)
 	// Resource is a VOwn / VBorrow's resource identity, filled in by resolveVal when Ref reaches a named
 	// resource type (ADR 0118): `interface@version::resource` once bound to an import, the form `typeStep`
-	// builds and `lookupHost` reads. "" for a guest-defined resource, which keeps only its local index
-	// until #1251. See selfResourceID for the unbound form.
+	// builds and `lookupHost` reads. "" for a guest-defined resource, which keeps only its local index, the
+	// walker's key for its type (`hostResourceAt`, ADR 0188). See selfResourceID for the unbound form.
 	Resource string
 
 	// size is the node count of the type as resolved, its effective size, counting a shared subtree at every

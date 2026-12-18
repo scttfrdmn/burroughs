@@ -40,5 +40,6 @@ func mayLeaveGuard(name string, fn interp.CanonFunc) interp.CanonFunc {
 
 // asyncBuiltinMayLeaveExempt reports whether an async built-in opcode is one of the reference's
 // unchecked five that this walker binds: `context.get` (0x0a) and `context.set` (0x0b).
-// `backpressure.inc`/`.dec` (0x24/0x25) and `resource.rep` (0x04) are exempt too but are not bound here.
+// `backpressure.inc`/`.dec` (0x24/0x25) are exempt too but are not bound here. `resource.rep` (0x04) is exempt and
+// bound, by resolverFor's resource arm without the guard (ADR 0188), since it is not an async built-in.
 func asyncBuiltinMayLeaveExempt(op byte) bool { return op == 0x0a || op == 0x0b }

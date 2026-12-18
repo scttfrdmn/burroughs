@@ -1,0 +1,10 @@
+# Committed reading for guest-resource.wasm (#1251, B2, ADR 0188): a component that defines a resource type with a
+# destructor mints two handles and drops them itself, so each drop runs the destructor as a sync call into the defining
+# instance, which is the dropping instance.
+# Built:       wasm-tools parse guest-resource.wat -o guest-resource.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run --invoke 'self-drop()' guest-resource.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-18.
+#
+# The pin agrees: def:canon_resource_drop calls the destructor with each own's rep (7, then 30), and its sum is 37.
+self-drop: 37

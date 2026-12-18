@@ -46,8 +46,8 @@ func canonTypeOf(vt ValType) (canon.Type, error) { return canonTypeIn(vt, nil) }
 type resourceRT func(identity string) (int, bool)
 
 // canonTypeIn is canonTypeOf with the resources resolved (ADR 0118): an own or borrow whose identity rt
-// answers carries that RT, and every other keeps its local type index, the only number a guest-defined
-// resource has until #1251. A nil rt resolves none, which is canonTypeOf.
+// answers carries that RT, and every other keeps its local type index. A guest-defined resource is carried so: its
+// walker resolves the index to the type (`hostResourceAt`, ADR 0188). A nil rt resolves none, which is canonTypeOf.
 func canonTypeIn(vt ValType, rt resourceRT) (canon.Type, error) {
 	t, k, ok := canonTypeWalk(vt, 0, rt)
 	if !ok {
@@ -251,7 +251,7 @@ func canonTypeWalk(vt ValType, depth int, rt resourceRT) (canon.Type, ValKind, b
 		// **The RT is the resource's when its identity resolves** (#1252, ADR 0118), so a guest signature's
 		// `borrow<output-stream>` carries the host's output-stream RT, the number its table entries hold.
 		// It was the local type index for every handle, which named nothing a table holds. A guest-defined
-		// resource has no identity yet and keeps the index (#1251). NEUTER THIS resolution, and
+		// resource has no identity and keeps the index, which its walker resolves (ADR 0188). NEUTER THIS resolution, and
 		// TestAGuestHandleCarriesItsHostResourcesIdentity reads the local index 0 for the RT.
 		id := int(vt.Ref)
 		if rt != nil && vt.Resource != "" {

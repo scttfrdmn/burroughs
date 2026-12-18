@@ -26,6 +26,30 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+
+- **Guest-defined resources: `resource.new`, `resource.rep` and a guest type's `resource.drop` run**
+  ([#1251](https://github.com/scttfrdmn/burroughs/issues/1251), ADR 0188).
+  - **What was missing.** `resource.new` and `resource.rep` were bound to a stub that refused by name when called.
+    A guest type's drop trapped on a dead index and did nothing else. Sixty of the component-model lane's rows
+    declined there.
+  - **What runs.**
+    - A resource type is minted each time its component is instantiated. An export, an alias of a guest instance's
+      type export, and a type argument carry it to other instances.
+    - Its handles share the instance's handle table with the host's, holding the guest's rep.
+    - `resource.new` checks `may_leave`, and `resource.rep` does not, as the reference specifies.
+    - A drop traps on an unknown index, on the wrong type, and on a lend outstanding. For an own, it then runs the
+      type's destructor as a sync call into the instance that defined the type.
+    - An own of a guest type crosses a sync cross-component call, carrying its rep.
+    - A borrow of a guest type crossing a sync call is lent for it. The callee receives the rep if it defined the
+      type, and otherwise a borrow handle it must drop before it returns. The caller's handle stays lent until then.
+      This answers [#1666](https://github.com/scttfrdmn/burroughs/issues/1666)'s row too.
+  - **What is still refused by name**, its rows mapped to #1251:
+    - a guest type's own or borrow on an async call's arms;
+    - an own returned to the embedder.
+  - **The lane:** 54 of the 60 rows answer, with #1666's row and 3 more that were unsupported or blocked. It reads
+    1190 pass, 0 fail, 307 unsupported and 383 blocked.
+
 ### Changed
 
 - **`ErrInstanceLocked` names a trap or a decline, and a lock a decline set is `ErrUnsupported` too**

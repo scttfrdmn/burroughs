@@ -169,11 +169,20 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 			if nerr != nil {
 				return nil, nerr
 			}
-			args, merr := handles.moveParams(w.hostRes, callee.res, w.async, callee.h, args)
+			//
+			// **A borrow of a guest-defined resource is lent for the call** (ADR 0188): the caller's handle is lent
+			// until the callee returns, and the callee's borrow handles must all be dropped by then.
+			// NEUTER, run: skip `lends.returned()`, and TestALentBorrowIsCheckedAtTheCalleesReturn's keep() returns 1
+			// where wasmtime traps. Skip `lends.release()`, and its release() traps at the caller's drop.
+			args, lends, merr := handles.moveParams(w.hostRes, callee.res, w.async, callee.h, args)
 			if merr != nil {
 				return nil, merr
 			}
 			res, cerr := callee.invokeWithCaller(w.callerChainContext(c), args, c)
+			if cerr == nil {
+				cerr = lends.returned()
+			}
+			lends.release()
 			if cerr != nil {
 				return nil, cerr
 			}

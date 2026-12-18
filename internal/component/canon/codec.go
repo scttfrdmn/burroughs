@@ -1532,14 +1532,30 @@ func LiftFlatVariant(t Type, words []uint64, liftPayload func(payload Type, word
 
 // ResourceHandle is one entry in a component instance's handle table (def:ResourceHandle): the resource
 // type it names, the representation the type's implementation chose, whether the entry owns it, and how
-// many borrows of it are lent out. The reference's `borrow_scope` is not carried, because nothing here
-// mints a borrow handle yet: a host lowers no borrow, and `add_borrow` arrives with guest-defined
-// resources (ADR 0117).
+// many borrows of it are lent out. A borrow handle carries its `borrow_scope`, the count of the borrows its
+// task holds (AddBorrow, ADR 0188). It was not carried while nothing minted a borrow handle (ADR 0117).
 type ResourceHandle struct {
 	rt       int
 	rep      uint32
 	own      bool
-	numLends int // raised by LiftBorrow, def:Subtask.add_lender:"lending_handle.num_lends += 1"; lowered by EndLend
+	numLends int          // raised by LiftBorrow, def:Subtask.add_lender:"lending_handle.num_lends += 1"; lowered by EndLend
+	scope    *BorrowScope // a borrow handle's task's count (def:add_borrow); nil for an own
+}
+
+// BorrowScope is a task's count of the borrow handles it holds (def:Task.num_borrows): raised by def:add_borrow,
+// lowered by a borrow handle's drop (def:canon_resource_drop:"h.borrow_scope.num_borrows -= 1"), and required to be
+// zero when the task returns (def:Task.return_:"trap_if(self.num_borrows > 0)"). The table's user guards it with the
+// table's own lock.
+type BorrowScope struct{ n int }
+
+// Live is how many borrow handles of the scope's task are still held.
+func (s *BorrowScope) Live() int { return s.n }
+
+// EndBorrow is a borrow handle's drop's half of its scope's count. It does nothing for an own.
+func (h *ResourceHandle) EndBorrow() {
+	if h.scope != nil {
+		h.scope.n--
+	}
 }
 
 // RT is the resource type the handle names. Its meaning belongs to the table's user: a type-space
@@ -1579,6 +1595,22 @@ type HandleTable struct {
 
 // NewHandleTable returns an empty table, its slot 0 reserved.
 func NewHandleTable() *HandleTable { return &HandleTable{array: []*ResourceHandle{nil}} }
+
+// MaxHandleTableLength is the reference's bound on a table's index, def:Table.MAX_LENGTH.
+const MaxHandleTableLength = 1<<28 - 1
+
+// AddBorrow places a new borrow handle in the table, counted in scope (def:add_borrow), and returns its index.
+func (tb *HandleTable) AddBorrow(rt int, rep uint32, scope *BorrowScope) int {
+	i := tb.Add(rt, rep, false)
+	tb.array[i].scope = scope
+	scope.n++
+	return i
+}
+
+// Full reports whether an Add would pass the reference's bound: no slot is free to reuse, and the next index would
+// exceed MaxHandleTableLength (def:Table.add:"trap_if(i > Table.MAX_LENGTH)"). A caller that must trap there asks
+// first, since Add itself does not refuse.
+func (tb *HandleTable) Full() bool { return len(tb.free) == 0 && len(tb.array) > MaxHandleTableLength }
 
 // Add places a new handle in the table and returns its index (def:Table.add), reusing the most recently
 // freed slot first.
@@ -1664,7 +1696,7 @@ func (tb *HandleTable) LiftBorrow(i, rt int) (*ResourceHandle, error) {
 // Drop is `canon resource.drop`'s table half (def:canon_resource_drop). It removes the handle at index i,
 // refusing a missing slot, a wrong type, and — the rule the drop exists to enforce — a handle with a lend
 // outstanding (def:canon_resource_drop:"trap_if(h.num_lends != 0)"). The caller runs the destructor for an
-// own; for a borrow there is nothing more, since no borrow scope is modeled here.
+// own, and lowers a borrow handle's scope (ResourceHandle.EndBorrow).
 func (tb *HandleTable) Drop(i, rt int) (*ResourceHandle, error) {
 	hnd, err := tb.Remove(i)
 	if err != nil {

@@ -1095,6 +1095,9 @@ type compDef struct {
 	// typeIdent is a type argument's: the host-resource identity of the parent's type it binds a nested
 	// component's type import to ("" for none), so the child knows the resource by its parent's name (#1257).
 	typeIdent string
+	// typeRes is a type's guest-defined resource type (ADR 0188), or nil: a type argument's, a type export's, or an
+	// inline instance's type export's, so every instance that names the type names the one its definer minted.
+	typeRes *hostResource
 }
 
 // host supplies a component's imports by name (the stub host for the outer component's wasi instances;
@@ -1470,11 +1473,17 @@ func (w *walker) compArgRef(a InstantiateArg) (compDef, bool) {
 		// NEUTER, run: drop this arm, and TestANestedTypeImportOfAHostResourceRuns' child is refused at
 		// instantiate, its get-stdout returning `own<os>`, "a resource the host does not implement".
 		if int(a.Idx) < len(w.typeIdents) {
-			return compDef{typeIdent: w.typeIdents[a.Idx]}, true
+			return w.typeDef(a.Idx), true
 		}
 	default:
 	}
 	return compDef{}, false
+}
+
+// typeDef is the component def of type-space entry idx, which must be in range: its host identity and its guest
+// resource type, either of which may be empty (ADR 0188).
+func (w *walker) typeDef(idx uint32) compDef {
+	return compDef{typeIdent: w.typeIdents[idx], typeRes: w.typeRes[idx]}
 }
 
 // compExportRef resolves an inline export's sortidx to the component def it projects.
@@ -1545,6 +1554,11 @@ func (w *walker) exportRef(e Export, _ int) (compDef, bool) {
 	case SortInstance:
 		if int(e.Index) < len(w.compInstances) {
 			return w.compInstances[e.Index], true
+		}
+	case SortType:
+		// A type export (ADR 0188), so an alias of it in the instance's user names the type its definer minted.
+		if int(e.Index) < len(w.typeIdents) {
+			return w.typeDef(e.Index), true
 		}
 	default:
 	}

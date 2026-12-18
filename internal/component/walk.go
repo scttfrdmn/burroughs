@@ -109,11 +109,14 @@ type coreDef struct {
 	// the guest allocator the adapter invokes as agent execution to lower a host-produced list/string
 	// (ADR 0084 / §5 H-2 amended). Bound into the adapter so CanonCaller.Realloc can reach it.
 	lowerRealloc *interp.Extern
-	// resourceDrop marks a canon resource.drop intrinsic. dropType is the host resource type its type
-	// operand names (ADR 0117), whose drop is real; nil for a type the host does not implement, whose drop
-	// traps on an index the table does not hold (hostResources.dropUnnamedFunc, #1639).
+	// resourceDrop, resourceNew and resourceRep mark the three resource built-ins. resType is the resource type
+	// their operand names: a host type (ADR 0117), whose drop is real, or a type a guest defines (ADR 0188), whose
+	// three built-ins are. nil for a type the walk resolves to neither, whose drop traps on an index the table does
+	// not hold (hostResources.dropUnnamedFunc, #1639) and whose new and rep bind the refusing stub.
 	resourceDrop bool
-	dropType     *hostResource
+	resourceNew  bool
+	resourceRep  bool
+	resType      *hostResource
 	// async marks a canon lower carrying the `async` canonopt (gate:async 2a-i-A). Its flat ABI is the
 	// sync lower's args plus a packed i32 return; it binds to the async-lower adapter (asyncLowerFunc),
 	// which executes the sync-resolving arm (2a-i-A) or registers a subtask for the blocking arm (2a-i-B-1).
@@ -228,6 +231,8 @@ type walker struct {
 	// typeIdents is the host-resource identity of each entry of the component type index space, in
 	// ordinal order ("" for none), which is how a `canon resource.drop` finds the host type it drops.
 	typeIdents []string
+	// typeRes is, beside it, the guest-defined resource type each entry names, or nil (ADR 0188, typeStep).
+	typeRes []*hostResource
 	// async is this component instance's async handle table (gate:async 2a-i-B): subtasks and waitable-sets
 	// in one index space. The blocking arm of an async lower registers a subtask here; the waitable-set
 	// built-ins allocate and consume from it. Per-instance (component-model handles are per-ComponentInstance).
@@ -449,8 +454,18 @@ func (w *walker) step(d Def) error {
 			}
 			if cn.Kind == CanonResourceDrop {
 				// The drop's type operand is a type-space ordinal, resolved here to the host type it names
-				// (ADR 0117), so the binding drops a host resource for real. nil for any other type.
-				w.appendCore(SpaceCoreFunc, coreDef{resourceDrop: true, dropType: w.hostResourceAt(cn.TypeIdx)})
+				// (ADR 0117), so the binding drops a host resource for real, or to the guest type it names (ADR
+				// 0188). nil for any other type.
+				w.appendCore(SpaceCoreFunc, coreDef{resourceDrop: true, resType: w.hostResourceAt(cn.TypeIdx)})
+				return nil
+			}
+			if cn.Kind == CanonResourceNew || cn.Kind == CanonResourceRep {
+				// resource.new and resource.rep are real for a type a guest defines (ADR 0188). The validator admits
+				// them only for a type this component defines (validator_res.go), so the type resolves to one here.
+				w.appendCore(SpaceCoreFunc, coreDef{
+					resourceNew: cn.Kind == CanonResourceNew, resourceRep: cn.Kind == CanonResourceRep,
+					resType: w.hostResourceAt(cn.TypeIdx),
+				})
 				return nil
 			}
 			if cn.Kind == CanonThreadBuiltin {
@@ -658,8 +673,8 @@ func (w *walker) resolverFor(m *bin.Module, args []CoreInstantiateArg) interp.Im
 		// to it. That is the shape worth noting rather than the one-line fix: a predicate written as "none
 		// of the known special cases" silently admits the next special case, and admits it into the
 		// *default* arm, where the failure surfaces as far as possible from the cause.
-		if d.lowerName == "" && d.lowerCallee == nil && !d.isStub() && !d.resourceDrop &&
-			!d.asyncBuiltin && !d.threadBuiltin {
+		if d.lowerName == "" && d.lowerCallee == nil && !d.isStub() && !d.resourceDrop && !d.resourceNew &&
+			!d.resourceRep && !d.asyncBuiltin && !d.threadBuiltin {
 			return d.extern, true // a real export, by reference (memory/global/func sharing)
 		}
 		ft, ok := funcImportType(m, mod, name)
@@ -672,18 +687,37 @@ func (w *walker) resolverFor(m *bin.Module, args []CoreInstantiateArg) interp.Im
 		//
 		// **A type the host does not implement traps on an index the table does not hold** (#1639), as the
 		// model's drop does, and leaves a live one alone: see dropUnnamedFunc. It was a no-op, which returned
-		// for every index. That changes again when resource.new/rep are built.
+		// for every index. A type a guest defines has a real drop since ADR 0188 (guestDropFunc).
 		//
 		// Every arm below that binds a canon built-in or a lowered import wraps it in `mayLeaveGuard`
-		// (#990), the reference's `trap_if(not may_leave)`, except the two unchecked built-ins bound here.
+		// (#990), the reference's `trap_if(not may_leave)`, except the three unchecked built-ins bound here:
+		// `context.get`, `context.set` and `resource.rep`.
 		if d.resourceDrop {
 			drop := w.hostRes.dropUnnamedFunc()
 			// NEUTER THIS arm (bind dropUnnamedFunc for every type), and TestHostResourceDropRunsTheDestructorOnce
 			// counts no destructor run.
-			if d.dropType != nil {
-				drop = w.hostRes.dropFunc(d.dropType)
+			switch {
+			case d.resType != nil && d.resType.guest != nil:
+				drop = w.guestDropFunc(d.resType)
+			case d.resType != nil:
+				drop = w.hostRes.dropFunc(d.resType)
 			}
 			return w.lowerExtern(ft, mayLeaveGuard("resource.drop", drop), interp.CanonOptions{}), true
+		}
+		// resource.new and resource.rep of a type a guest defines (ADR 0188). new checks may_leave, as
+		// def:canon_resource_new does, and rep does not, as def:canon_resource_rep does not.
+		if d.resourceNew || d.resourceRep {
+			if d.resType == nil || d.resType.guest == nil {
+				return w.lowerExtern(ft, func(_ *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) {
+					return nil, fmt.Errorf("%w: %s names a resource type this component does not define",
+						ErrUnsupportedForm, resourceBuiltinName(d.resourceNew))
+				}, interp.CanonOptions{}), true
+			}
+			if d.resourceNew {
+				return w.lowerExtern(ft, mayLeaveGuard("resource.new", w.hostRes.guestNewFunc(d.resType)),
+					interp.CanonOptions{}), true
+			}
+			return w.lowerExtern(ft, w.hostRes.guestRepFunc(d.resType), interp.CanonOptions{}), true
 		}
 		// A modeled 🧵 built-in binds to its Go impl, typed from the guest's import signature. Before the
 		// async arm because the two dispatch on different fields and a 🧵 opcode must never reach
