@@ -63,7 +63,8 @@ cut only on Scott's separate word.
     - A borrow of a guest type crossing a sync call is lent for it. The callee receives the rep if it defined the
       type, and otherwise a borrow handle it must drop before it returns. The caller's handle stays lent until then.
       This answers [#1666](https://github.com/scttfrdmn/burroughs/issues/1666)'s row too.
-  - **What is still refused by name**, its rows mapped to #1251:
+  - **What is still refused by name**, its 6 rows mapped to
+    [#1763](https://github.com/scttfrdmn/burroughs/issues/1763), which #1251 handed them to:
     - a guest type's own or borrow on an async call's arms;
     - an own returned to the embedder.
   - **The lane:** 54 of the 60 rows answer, with #1666's row and 3 more that were unsupported or blocked. It reads

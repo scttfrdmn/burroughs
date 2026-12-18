@@ -29,12 +29,12 @@ async/cross-abi-calls:507	assert_return	declined	#1675
 async/cross-abi-calls:515	assert_return	declined	#1675
 async/cross-task-future:103	assert_return	declined	#1675
 async/dont-block-start:24	assert_trap component	declined	#1675
-async/drop-cross-task-borrow:305	assert_return	declined	#1251
-async/drop-cross-task-borrow:307	assert_return	declined	#1251
-async/drop-cross-task-borrow:309	assert_trap	declined	#1251
+async/drop-cross-task-borrow:305	assert_return	declined	#1763
+async/drop-cross-task-borrow:307	assert_return	declined	#1763
+async/drop-cross-task-borrow:309	assert_trap	declined	#1763
 async/drop-waitable-set:84	assert_trap	declined	#1675
-async/dtor-context-is-zero:53	assert_return	declined	#1251
-async/dtor-context-is-zero:158	assert_return	declined	#1251
+async/dtor-context-is-zero:53	assert_return	declined	#1763
+async/dtor-context-is-zero:158	assert_return	declined	#1763
 async/during-sync-call-blocking-ops:6	component	declined	#1272
 async/during-sync-scheduling-candidates:19	component	declined	#1672
 async/during-sync-scheduling-candidates:78	component	declined	#1672
@@ -142,7 +142,7 @@ linking/unit:1535	component	declined	#1668
 linking/unit:1595	component	declined	#1669
 linking/unit:1733	component	declined	#1668
 linking/unit:2050	component	declined	#1668
-resources/handle-table:324	assert_trap	declined	#1251
+resources/handle-table:324	assert_trap	declined	#1763
 validation/annotated-names:176	assert_invalid	declined	#1669
 validation/attributes:2	component definition	refused	#1370
 validation/attributes:30	component definition	refused	#1370
