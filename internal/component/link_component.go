@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	bin "github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
@@ -914,21 +915,47 @@ func (f *compFunc) enterInvokeLowering(task *liftTask, target coreDef, args []in
 // else leaves the arm, and asks the scheduler to judge a blocked sync task again (`judgeKick`).
 func (f *compFunc) entryLeave(task, prev *liftTask, ch *runChain, rec *cmThread, res []interp.Value, err error) {
 	yield := err == nil && len(res) == 1 && uint32(res[0].Bits)&0xf == uint32(callbackYield)
+	exit := err == nil && len(res) == 1 && uint32(res[0].Bits)&0xf == uint32(callbackExit)
 	f.h.mu.Lock()
 	task.yieldArm = yield
 	if rec != nil {
 		rec.lent = nil // the entry ends the segment's hold, at whatever depth it re-entered (ADR 0183's point 3)
 	}
+	exitUnresolved := exit && task.state != liftResolved
 	f.h.mu.Unlock()
+	// **An EXIT before the task resolved ends the first segment here, before either slot is released** (#1757). The
+	// implicit Thread is gone, so in the reference control is back in the caller's lower, and a Thread of the task that
+	// is ready runs only at a later tick, after the caller blocks. The release below kicks this instance's scheduler,
+	// and the segment's end is what fences that Thread on its caller. Ended later, by `liftAsAsyncImpl`'s deferral, the
+	// Thread ran unfenced in between: cancel-targeted-resume.wast:97's keeper resolved the task while its caller
+	// executed, and the caller's `subtask.cancel` read it resolved where the reference reads BLOCKED. A resolved EXIT
+	// keeps the later end, so its result store is queued before the lower wakes.
+	//
+	// NEUTER, run: drop this, and TestAnExitBeforeResolvingFencesTheTasksThreads' first held run traps `unreachable` in
+	// 5 of 5, its seam holding the window open, where wasmtime 49.0.3 reads 42.
+	if exitUnresolved {
+		task.endFirstSegment()
+	}
 	f.h.leaveTask(prev)
 	if !f.threads.yieldHandoff(f.h, task.threadIdx, ch, res) {
 		f.h.releaseRunFor(ch)
 	}
 	fenceEntryEnd(rec, res, err)
+	if exitUnresolved {
+		if hook := afterExitUnresolved.Load(); hook != nil {
+			(*hook)()
+		}
+	}
 	if !yield {
 		f.h.judgeKick()
 	}
 }
+
+// afterExitUnresolved is a test seam, nil outside tests. entryLeave calls it once an entry that returned EXIT before its
+// task resolved has released both slots, so a witness can hold open the window in which the scheduler the release
+// kicked runs a ready Thread of the task (#1757). TestAnExitBeforeResolvingFencesTheTasksThreads sets it. Atomic,
+// because a goroutine left from an earlier test may read it.
+var afterExitUnresolved atomic.Pointer[func()]
 
 // takeEntrySlot takes the run slot for an admitted entry of a callback task on ch, the take both entry paths share,
 // and records the lender's part of a hold that a first segment re-entered (ADR 0183's point 3). False when Close's stop
