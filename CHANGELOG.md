@@ -40,6 +40,29 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A cross-component callee that returns EXIT before its task resolves ends its first segment before it releases its
+  instance, so a Thread it readied runs only after its caller blocks**
+  ([#1757](https://github.com/scttfrdmn/burroughs/issues/1757), grave).
+  - **What went wrong.** The first segment ended only when the adapter's goroutine finished, after the entry's release
+    had kicked the callee's scheduler. A ready Thread of the task could run in between, unfenced on its caller.
+    `async/cancel-targeted-resume:97`'s keeper then resolved the task while its caller executed, so the caller's lower
+    read RETURNED where it asserts STARTED, or its cancel read RETURNED where it asserts BLOCKED. That happened in about
+    1 run in 300 under `-race` on main, and once on CI's arm runner.
+  - **The fix.** An entry that returns EXIT with its task unresolved ends the first segment before either slot is
+    released (`entryLeave`). A resolved EXIT keeps the later end, so its result store is queued before the lower wakes.
+  - **Witness.** `TestAnExitBeforeResolvingFencesTheTasksThreads` runs `exit-keeper.wasm` against wasmtime 49.0.3's
+    42, with a seam holding the window open. Held, the build without the repair trapped in 5 of 5 runs.
+
+- **A lent first segment's wait is followed by a fenced later segment, so its caller instance never sees the callee's
+  effects between two of its own steps** ([#1725](https://github.com/scttfrdmn/burroughs/issues/1725)).
+  - **What went wrong.** ADR 0183 lets a first segment end with a wait over its lender's hold of the run slot. What
+    follows the wait is a later segment (F1), but its re-take took no reader of its caller's fence, because the first
+    segment held none. A Thread of the caller instance could then see the callee complete a write between two of its
+    own polls, which the reference's one runner never shows.
+  - **The fix.** The re-take after a lent wait takes a reader keyed by the lender's chain (`suspending`).
+  - **Witness.** `TestALentWaitsLaterSegmentHoldsItsCallersFence` runs `lent-later.wasm` against wasmtime 49.0.3's 1,
+    with a seam holding each segment open. Held, the build without the repair read 0 in 15 of 15 runs.
+
 - **A cross-component callee that waits to enter runs its entry on a fresh chain, so its caller resumes only between
   the callee's segments** ([#1720](https://github.com/scttfrdmn/burroughs/issues/1720)).
   - **What went wrong.** A callee whose first entry had to wait for its instance ran that entry on its caller's chain.

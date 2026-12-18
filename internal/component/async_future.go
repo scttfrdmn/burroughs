@@ -186,7 +186,8 @@ func futureRead(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
 
 // afterInlineFutureRead is a test seam, nil outside tests. futureRead calls it once a read has completed inline, with
 // no lock held, so a witness can hold the reader's segment open after its read completed the other end's write.
-// TestALateEntryRunsOnAFreshChain sets it. Atomic, because a goroutine left from an earlier test may read it.
+// TestALateEntryRunsOnAFreshChain and TestALentWaitsLaterSegmentHoldsItsCallersFence set it. Atomic, because a
+// goroutine left from an earlier test may read it.
 var afterInlineFutureRead atomic.Pointer[func()]
 
 // futureReadLocked is futureRead under asyncHandles.mu. It returns the read's result, or, for a sync read that did not

@@ -1,0 +1,12 @@
+# Committed readings for exit-keeper.wasm (#1757): a cross-component callee that returns EXIT before its task resolves
+# ends its first segment then, so a Thread of the task it readied runs only after its caller blocks.
+# Built:       wasm-tools parse exit-keeper.wat -o exit-keeper.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-async-stackful=y,component-model-threading=y --invoke '<export>()' exit-keeper.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-18.
+#
+# Each line is `<export>: <wasmtime's reading>`. The suite's cancel-targeted-resume.wast:97 asserts the same. `exiter`'s EXIT leaves `keeper` ready and the task
+# unresolved, and control returns to the caller's lower, which answers STARTED (def:Thread.resume). A ready Thread runs
+# only at a later tick (def:Store.tick), so the caller's subtask.cancel finds no Thread to resume and answers BLOCKED,
+# and `keeper` resolves the task once the caller waits.
+exit-keeper: 42

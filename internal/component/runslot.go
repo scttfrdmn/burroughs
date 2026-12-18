@@ -514,11 +514,21 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 			return err
 		}
 		// Taken back by contention, as the reference's waiting Thread is picked by a later `tick`: the reader
-		// first, then the writer's fence, then the slot. A wait that ended a first segment over its lender's hold held
-		// no reader, so it takes none here, though what follows is a later segment: a reader keyed by the lender's
-		// chain was built, and no row or witness read it (ADR 0183, #1725).
-		if fenceKey != nil {
+		// first, then the writer's fence, then the slot.
+		//
+		// **A wait that ended a first segment over its lender's hold takes a reader too** (#1725). It held none in that
+		// segment, but what follows is a later segment (F1), so it is keyed by the chain the lender held, as the
+		// scheduler keys a fenced Thread (`fenceAdmit`). Without one, a Thread of the caller instance could see this
+		// segment's effects between two of its own steps, which the reference's one runner never shows.
+		//
+		// NEUTER, run: take no reader after a lent wait, and TestALentWaitsLaterSegmentHoldsItsCallersFence's held rows
+		// read 0 where wasmtime reads 1, 15 of 15: the callee completed the caller's parked write between its Thread's
+		// two polls.
+		switch {
+		case fenceKey != nil:
 			fenceAcquire(h, rec, fenceKey)
+		case lent:
+			fenceAcquire(h, rec, rec.saved.chain)
 		}
 		// **Not ended by Close's stop** (ADR 0139's "what is not changed"): this waits for this instance's own slot,
 		// whose holder executes guest code, which the core instance's Close ends at a safepoint, or waits for another
