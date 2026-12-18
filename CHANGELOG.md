@@ -64,6 +64,17 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A sync task whose last candidate EXITs traps as the sync tail does, and a deadlock judgement no longer locks the
+  store first** ([#1765](https://github.com/scttfrdmn/burroughs/issues/1765), `type:grave`).
+  - **What went wrong.** `sync-block` parks while a callback task is at its YIELD arm, and the scheduler that parked it
+    asks for a deadlock judgement (ADR 0178). If the callback task EXITed before that judgement's scans ran, its
+    entry's kick to re-judge the sync task waited in the scheduler's channel, and the scans found the store at rest.
+    The store was locked with "deadlock detected", where the reference's sync tail traps "cannot block a synchronous
+    task before returning". #1764's linux/arm64 race job read it in `TestASyncTaskIsWokenByACallbackTaskAtItsYieldArm`.
+  - **The fix.** A kick is marked pending before it is sent, and an instance with a pending kick is not at rest. The
+    scheduler clears the mark as it takes the slot to judge, and sends the kick again if a handoff spent its tick.
+  - **Witness:** `TestASyncTailIsJudgedBeforeTheDeadlock`, with the seam `afterDeadlockGate` holding each judgement
+    open. Neutered, 10 of 10 lock the store.
 - **A served body's cut witness bounds both ends' socket buffers, so a client slow to close does not find the body
   absorbed whole** ([#1762](https://github.com/scttfrdmn/burroughs/issues/1762)).
   - **What went wrong.** `TestAFixedLengthResponseItsClientCutsIsNotDelivered`'s client reads 256 KiB of a 4 MiB

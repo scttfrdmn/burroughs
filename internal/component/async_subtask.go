@@ -233,6 +233,11 @@ type asyncHandles struct {
 	// by a Thread handing the slot over, or by the scheduler's own acquire, and cleared when it gives the
 	// slot to a Thread or frees it. Guarded by mu. ADR 0101's Option A: the handoff carries the slot.
 	schedHolds bool
+	// kickPending reports that judgeKick has asked the scheduler to judge a blocked sync task again and no scheduler
+	// has yet taken the run slot to do it. Set by judgeKick before its tick, and cleared by acquireAndRun as it takes
+	// the slot. Guarded by mu. While it is set the instance is not at rest (ADR 0178), because the judgement it asks for
+	// is the sync tail's and its answer is a trap, not a deadlock (#1765).
+	kickPending bool
 	// segChain is the chain a switch made in a task's first segment has started and that has not yet ended (ADR
 	// 0185), nil when there is none. Guarded by mu. There is at most one, since the chain holds the run slot from its
 	// switch to its end.

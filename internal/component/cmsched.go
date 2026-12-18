@@ -202,6 +202,7 @@ func (s *cmScheduler) acquireAndRun(replies []chan error) {
 		case slot <- struct{}{}:
 			s.h.mu.Lock()
 			s.h.schedHolds = true
+			s.h.kickPending = false // this chain's idle end is the judgement a kick asked for (#1765)
 			s.h.mu.Unlock()
 			// **While a promoted task has not yet re-entered, the queue does not run** (#1012). The promote
 			// was `switch_to` that task's callback, and a stale tick or a request that wins the slot first
@@ -237,6 +238,19 @@ func (s *cmScheduler) acquireAndRun(replies []chan error) {
 		case hb := <-s.back:
 			uncount()
 			s.serve(hb)
+			// **A kick a handoff pre-empted is sent again** (#1765). Its tick was spent on this acquire, and `serve`'s
+			// chain does not judge a sync task that some other Thread's leave left without a candidate, so the mark
+			// would otherwise stand with no tick to clear it, and withhold every later verdict. Unwitnessed: no seam holds
+			// a handoff inside this select.
+			s.h.mu.Lock()
+			pending := s.h.kickPending
+			s.h.mu.Unlock()
+			if pending {
+				select {
+				case s.tick <- struct{}{}:
+				default:
+				}
+			}
 			answer(nil)
 			return
 		case r := <-s.yield:
