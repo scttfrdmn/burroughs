@@ -288,11 +288,31 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 func syncLiftAsAsyncImpl(w *walker, callee *compFunc, st *subtask, args asyncCrossArgs) asyncLowerImpl {
 	caller := w.async
 	return func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
-		params, pend, nerr := args.forCallee(c, onStart())
+		// The caller's words are crossed here, in the lower, and the subtask starts when the callee is admitted (ADR
+		// 0184, on ADR 0182's rule): an async-typed sync lift may wait to enter, and then its lower answers STARTING.
+		params, pend, nerr := args.forCallee(c, st.words)
 		if nerr != nil {
 			return nil, nerr
 		}
 		seg := &liftTask{firstSeg: make(chan struct{}), fenceCaller: caller}
+		// NEUTER, run: call onStart here, as before, and the witness's cancelled row reads 104: the cancel answers
+		// CANCELLED_BEFORE_RETURNED for a callee that never entered. The lower still answers STARTING, which the late mark
+		// says whichever lands first (answerStateLocked).
+		seg.start = func() { onStart() }
+		seg.lateStart = func() {
+			caller.mu.Lock()
+			st.lateStart = true
+			caller.mu.Unlock()
+		}
+		// A late start's event is published at the end of the segment that made it, the implicit Thread's (ADR 0182).
+		seg.publishStart = func(th *cmThread) {
+			if th.seg != seg {
+				return
+			}
+			caller.mu.Lock()
+			st.publishStartLocked()
+			caller.mu.Unlock()
+		}
 		caller.mu.Lock()
 		st.guestCallee = true // its progress is the store's own, not the host's (ADR 0178's G3)
 		caller.mu.Unlock()
@@ -347,7 +367,9 @@ func syncLiftAsAsyncImpl(w *walker, callee *compFunc, st *subtask, args asyncCro
 		if inlineErr != nil {
 			return nil, inlineErr
 		}
-		return func() {}, nil
+		// A cancel ends a wait to enter (ADR 0184). Against an admitted entry it does nothing, so a cancel answers
+		// BLOCKED (ADR 0183's point 2).
+		return func() { callee.h.cancelWaitingEntry(seg) }, nil
 	}
 }
 

@@ -195,6 +195,13 @@ type asyncHandles struct {
 	// semaphore. A deadlock scan reads a task waiting to enter as at rest only behind a holder other than itself
 	// (atRest, ADR 0182): a full semaphore with no holder named is an entry about to be taken or about to be free.
 	entryHolder *liftTask
+	// entrySync is the implicit Thread of an async-typed sync lift holding entrySem (ADR 0184), named under mu once the
+	// Thread is in the table and cleared before the release, as entryHolder is for a callback task. syncEntering counts
+	// the async-typed sync lifts waiting for entrySem, which have no Thread record until they are admitted, and
+	// syncEnteringEmbedders those of them that are an embedder's call, which the scan counts with its records' embedders.
+	entrySync             *cmThread
+	syncEntering          int
+	syncEnteringEmbedders int
 
 	// lock is the store lockdown (lockdown.go, #1040), which this instance's waits select on so a task
 	// parked when another call traps ends at that suspension point.
@@ -572,6 +579,132 @@ func (h *asyncHandles) leaveTask(prev *liftTask) {
 	h.lift = prev
 	h.entryHolder = nil
 	h.mu.Unlock()
+	<-h.entrySem
+}
+
+// enterExclusive takes entrySem for an async-typed sync lift's entry (ADR 0184). It is the reference's
+// `enter_implicit_thread`: `needs_exclusive()` is true for a sync lift (def:Task.needs_exclusive), so the entry waits
+// while another holds `exclusive_thread` and then takes it, for an async-typed function only
+// (def:Task.enter_implicit_thread). seg is the first-segment record of the async lower that started the call, or nil.
+//
+// It returns an error, holding nothing, when the wait ended first: at abort (the call's context), or at a cancel the
+// lower's `onCancel` delivered (`cancelWaitingEntry`). The holder is named by `holdExclusive`, once its Thread is in
+// the table.
+//
+// **Close ends the wait by ending the holder**, whose exit releases the hold (`leaveExclusive`), and the admitted entry
+// then finds Close's stop at the run slot (ADR 0139). So the wait selects on no stop of its own. A scratch build that
+// also took Close's stop here read the same in TestCloseEndsAnEntryWaitingForTheExclusiveHold with it and without it.
+func (h *asyncHandles) enterExclusive(seg *liftTask, embedder bool, abort <-chan struct{}) error {
+	// A free hold is taken before any end is asked about, as a free run slot is (takeRunSlot).
+	select {
+	case h.entrySem <- struct{}{}:
+		return nil
+	default:
+	}
+	// **An entry that must wait ends its first segment, and starts late** (ADR 0182's rule, on ADR 0183's record). The
+	// reference's wait is a `block()`, so control returns to the caller's lower there, which answers STARTING. The
+	// late mark is made first, so the lower that the end releases reads it. The waiter is counted for the deadlock scan
+	// (atRest) before the end, so a scan the lower's caller asks for sees it.
+	//
+	// NEUTER, run: skip the end, and the witness's resumed, after and cancelled rows do not return within their bound,
+	// each lower waiting on a first segment the wait holds open.
+	var cancelled <-chan struct{}
+	h.mu.Lock()
+	h.syncEntering++
+	if embedder {
+		h.syncEnteringEmbedders++
+	}
+	if seg != nil {
+		seg.entering = true
+		seg.cancelWake = make(chan struct{})
+		cancelled = seg.cancelWake
+	}
+	h.mu.Unlock()
+	if seg != nil {
+		if seg.lateStart != nil {
+			seg.lateStart()
+		}
+		seg.endFirstSegment()
+	}
+	h.askDeadlock()
+	took, locked := false, false
+	select {
+	case h.entrySem <- struct{}{}:
+		took = true
+	case <-abort:
+	case <-cancelled:
+	case <-h.lock.wait():
+		// Another call trapped and locked the store (#1040), or the scan judged this wait deadlocked (ADR 0178). The
+		// entry has not begun, so it ends here with the lock's error, as a parked task's wait does.
+		//
+		// NEUTER, run: drop this case, and TestAnEmbeddersWaitToEnterIsJudgedADeadlock's call does not return within
+		// its bound: the verdict locks the store, and the waiting call never reads it.
+		locked = true
+	}
+	h.mu.Lock()
+	h.syncEntering--
+	if embedder {
+		h.syncEnteringEmbedders--
+	}
+	cancel := false
+	if seg != nil {
+		seg.entering = false
+		cancel = seg.cancelledBeforeEntry
+	}
+	h.mu.Unlock()
+	switch {
+	case cancel:
+		// A cancel delivered as the hold was taken is honoured too: the canceller saw the entry waiting, and its sync
+		// form waits for the resolution that says CANCELLED_BEFORE_STARTED (def:Task.request_cancellation's INITIAL arm).
+		if took {
+			<-h.entrySem
+		}
+		return fmt.Errorf("%w: cancelled while waiting to enter its instance, before it started", ErrCancelled)
+	case took:
+		return nil
+	case locked:
+		return h.lock.locked()
+	}
+	return fmt.Errorf("%w: the call's context ended while waiting to enter this instance, which another task holds",
+		ErrCancelled)
+}
+
+// cancelWaitingEntry ends seg's wait to enter, if it is waiting (ADR 0184): the reference's request against a task
+// still INITIAL resumes it, which cancels before it starts (def:Task.request_cancellation:"if self.state ==
+// Task.State.INITIAL:"). An entry already admitted is not waiting, and its cancel does nothing, as before (ADR 0183).
+//
+// NEUTER, run: deliver nothing, and the witness's cancelled row does not return within its bound, the sync cancel
+// waiting for a resolution the waiting entry never makes.
+func (h *asyncHandles) cancelWaitingEntry(seg *liftTask) {
+	h.mu.Lock()
+	wake := seg.cancelWake
+	deliver := seg.entering && !seg.cancelledBeforeEntry && wake != nil
+	if deliver {
+		seg.cancelledBeforeEntry = true
+		seg.cancelWake = nil
+	}
+	h.mu.Unlock()
+	if deliver {
+		close(wake)
+	}
+}
+
+// holdExclusive names rec, an async-typed sync lift's implicit Thread, as entrySem's holder (ADR 0184), once rec is in
+// the Thread table. A deadlock scan reads a waiter as at rest only behind a named holder, whose record it can read.
+func (h *asyncHandles) holdExclusive(rec *cmThread) {
+	h.mu.Lock()
+	h.entrySync = rec
+	h.mu.Unlock()
+}
+
+// leaveExclusive is the holder's exit, the reference's `exit_implicit_thread` (def:Task.exit_implicit_thread): the
+// name is cleared, `remove` takes the Thread out of the table, and entrySem is released, in that order. Removed before
+// the release, so an entry it admits allocates its Thread after this one's is freed, as the reference's does.
+func (h *asyncHandles) leaveExclusive(remove func()) {
+	h.mu.Lock()
+	h.entrySync = nil
+	h.mu.Unlock()
+	remove()
 	<-h.entrySem
 }
 

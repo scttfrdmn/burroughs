@@ -1,0 +1,28 @@
+# Committed readings for sync-lift-exclusive.wasm (#1724, D2 of the v0.23.0 plan): an async-typed sync lift holds its
+# instance's exclusive hold while it is suspended, so a second async-typed call into the instance waits to enter, its
+# lower answering STARTING; it enters when the holder's implicit Thread exits, and a cancel ends its wait before it
+# starts. A callback task waiting behind the hold, with nothing to resume the holder, is deadlocked. The rows are
+# described in the .wat's header.
+# Built:       wasm-tools parse sync-lift-exclusive.wat -o sync-lift-exclusive.wasm   (wasm-tools 1.258.0; validates
+#              --features all)
+# Invocation:  the value rows with wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,
+#              component-model-threading=y --invoke '<row>()' sync-lift-exclusive.wasm. stuck with wasmtime wast and
+#              the same flags, over the .wat followed by `(assert_trap (invoke "stuck") "deadlock detected")`: `run`
+#              does not call through call_async, and it hangs there, where wast's call_async traps.
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        5 of 5 per row. The same wast with stuck asserted to return 1 fails, reading the trap. Taken 2026-12-17.
+#
+# One sequence on one instance, read with wast and the same flags, 3 of 3, and not a row of its own:
+# `(assert_return (invoke "resumed") (u32.const 10))` passes, and `(assert_return (invoke "late") (u32.const 1))` then
+# fails with "wasm trap: deadlock detected: event loop cannot make further progress". The embedder's call of $B.late
+# waits to enter behind the suspended inner, which nothing will resume (TestAnEmbeddersWaitToEnterIsJudgedADeadlock).
+#
+# The pin agrees: at fcdecfa3 needs_exclusive() is `not self.opts.async_ or self.opts.callback`, true for a sync lift
+# (def:Task.needs_exclusive); enter_implicit_thread waits while exclusive_thread is held and sets it after, for an
+# async-typed function only (def:Task.enter_implicit_thread); exit_implicit_thread clears it
+# (def:Task.exit_implicit_thread); and a cancel of a task still INITIAL resumes it to cancel before it starts
+# (def:Task.request_cancellation). The pin has no deadlock rule, and stuck's verdict is wasmtime's (ADR 0178).
+resumed: 10
+after: 107
+stuck: trap: deadlock detected: event loop cannot make further progress
+cancelled: 103
