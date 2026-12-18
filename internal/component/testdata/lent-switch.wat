@@ -1,7 +1,8 @@
-;; lent-switch: ADR 0183's refusal (#1702, A6d, #1723). lent-hold's sync-lift shape, except that inner ends its
+;; lent-switch: ADR 0185's point 2 (#1723; ADR 0183's refusal until then). lent-hold's sync-lift shape, except that inner ends its
 ;; first segment by switching to a Thread it created, with run's hold of $A's run slot beneath it. The reference runs
 ;; that Thread before $B's lower returns: it sets a global and exits, the chain ends, and the lower answers STARTED.
-;; run then resumes inner, which returns 42 plus the global, 7. Reads 49. Burroughs refuses the switch by name.
+;; run then resumes inner, which returns 42 plus the global, 7. Reads 49. Burroughs refused the switch by name until
+;; ADR 0185, which runs the chain under run's hold.
 (component
   (core module $Wiring
     (type $ft (func (result i32)))

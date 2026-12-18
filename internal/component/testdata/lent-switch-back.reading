@@ -1,0 +1,11 @@
+# Committed reading for lent-switch-back.wasm (ADR 0185's point 2): lent-switch's shape, except that the Thread the
+# callee switches to switches back, and the callee returns within its first segment. The chain runs under the caller's
+# hold of the instance, and resumes the callee with that hold beneath it, so the lower answers RETURNED with 49 stored.
+# Built:       wasm-tools parse lent-switch-back.wat -o lent-switch-back.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke 'back()' lent-switch-back.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-18.
+#
+# The pin agrees: at fcdecfa3 the created Thread's block(switch_to = inner) continues the lower's thread.resume() with
+# inner, whose return resolves the task before that resume() returns.
+back: 249

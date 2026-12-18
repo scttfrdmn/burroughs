@@ -3,16 +3,13 @@
 package component
 
 import (
-	"errors"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
-	"github.com/scttfrdmn/burroughs/internal/interp"
 )
 
 // TestAFirstSegmentThatSuspendsOverItsCallersHoldLeavesItThere is ADR 0183's witness (#1702's reentrance:658, at a
@@ -195,25 +192,5 @@ func TestCloseEndsASuspendedSyncCalleesGoroutine(t *testing.T) {
 	case <-returned:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close returned and the suspended sync callee's goroutine had not returned from its call within 5s")
-	}
-}
-
-// TestASwitchThatEndsAFirstSegmentOverItsCallersHoldIsRefused is ADR 0183's refusal (#1723): lent-hold's
-// sync-lift shape, with the callee ending its first segment by switching to a Thread it created. The reference runs
-// that Thread before the lower returns, under the hold this engine leaves with the caller, and wasmtime 49.0.3 reads
-// 49 (lent-switch.reading). Burroughs refuses the switch by name, rather than run the Thread after the lower returns or
-// run the caller with no hold.
-func TestASwitchThatEndsAFirstSegmentOverItsCallersHoldIsRefused(t *testing.T) {
-	t.Setenv(asyncGateEnv, "1")
-	t.Setenv(cmThreadsGateEnv, "1")
-	b, err := os.ReadFile("testdata/lent-switch.wasm")
-	if err != nil {
-		t.Fatalf("the committed fixture is missing: %v", err)
-	}
-	_, want := typedStreamRows(t, "lent-switch")
-	res, err := runTypedStreamRow(t, b, "switch")
-	var trap *interp.Trap
-	if !errors.As(err, &trap) || !strings.Contains(err.Error(), errLentSwitch) {
-		t.Fatalf("switch() = %v, %v; want the refusal %q (wasmtime reads %s)", res, err, errLentSwitch, want["switch"])
 	}
 }

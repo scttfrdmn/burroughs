@@ -26,12 +26,6 @@ import (
 const errSyncBranch = "cannot block a synchronous task before returning: it suspended with no other Thread ready to " +
 	"run (the reference's sync branch, trap_if(not candidates))"
 
-// errLentSwitch is the refusal of a switch that would end a first segment over its lender's hold (ADR 0183's point
-// 3): the reference runs the named Thread before the waiting lower returns, under a hold this engine leaves with the
-// lender.
-const errLentSwitch = "component: a Thread ending its task's first segment over its caller's hold of this instance " +
-	"named a Thread to switch to, which this engine does not run before the caller's lower returns (#1723)"
-
 // runLiftTaskAnsweredAtReturn is runLiftTaskToResolution for an exclusive call (ADR 0180's point 1): the task runs on
 // its own goroutine, and the call returns at the first of its resolution, read from `resolvedCh`, and the loop's end.
 // Answered at the resolution, the call gives up its embedder claim, so ADR 0178's judgement counts the task's

@@ -104,10 +104,10 @@ type handoff struct {
 // because nothing is waiting for it.
 var errThreadKilled = errors.New("component: the component-model Thread was ended while parked, by a trap in its task or by Close")
 
-// afterSegmentEnd is a test seam, nil outside tests. `park` and `suspending` call it once a suspension may have ended
-// its task's first segment, before the Thread is marked suspended, ready or waiting where it is not over a lent hold.
-// The witness for ADR 0183's order holds that window open, so a lender that runs on at the segment's end finds the
-// Thread unmarked every run where the order is reversed, not once in a hundred.
+// afterSegmentEnd is a test seam, nil outside tests. `endSegmentAt` calls it once a suspension may have ended its
+// task's first segment, which is after the Thread is marked suspended, ready or waiting (ADR 0185's point 4). The
+// witnesses for ADR 0183's order and for point 4 hold that window open, so a caller or lender that runs on at the
+// segment's end finds the Thread unmarked every run where the order is reversed, not once in a hundred.
 var afterSegmentEnd atomic.Pointer[func()]
 
 // afterCloseSweep is a test seam, nil outside tests. `walker.close` calls it once every table's parked Threads are
@@ -213,7 +213,7 @@ func (s *cmScheduler) acquireAndRun(replies []chan error) {
 				answer(nil)
 				return
 			}
-			if s.drive(nil) {
+			if s.drive(nil, nil) {
 				// The sync branch, re-entered (ADR 0180's point 2): a tick from `judgeKick` after the last candidate
 				// left its YIELD arm finds a suspended sync task with nothing of its instance able to run. The slot
 				// goes with the trap, as in `serve`'s branch.
@@ -261,15 +261,18 @@ func (s *cmScheduler) serve(hb handoff) {
 		// However the chain ends, the YIELD arm is answered (capacity 1, read at most once).
 		defer func() { hb.yielded <- nil }()
 	}
-	var first *cmThread
+	var first, via *cmThread
 	if hb.exited && hb.err != nil {
 		if s.trap(hb.from, hb.err) {
 			return // the owner was resumed with the trap, and holds the slot
 		}
 	} else {
 		first = hb.next
+		if first != nil {
+			via = hb.from
+		}
 	}
-	if !s.drive(first) {
+	if !s.drive(first, via) {
 		return
 	}
 	// Not when the chain ended on a closed fence: a Thread is still ready then, so the sync tail has a
@@ -329,7 +332,7 @@ func (s *cmScheduler) serve(hb handoff) {
 // **A created Thread's trap is routed to its OWNER, not to whoever started the chain** (ADR 0101's Option
 // A, point 7). See `trap`. The chain then continues with the ready queue, because other tasks' Threads are
 // not ended by it: a divergence recorded on #999.
-func (s *cmScheduler) drive(first *cmThread) (idle bool) {
+func (s *cmScheduler) drive(first, via *cmThread) (idle bool) {
 	s.fenceSkipped = false
 	cur := first
 	for {
@@ -337,9 +340,18 @@ func (s *cmScheduler) drive(first *cmThread) (idle bool) {
 			return true // a promote switched to a YIELDing task's callback: the chain ends here (#1012)
 		}
 		if cur == nil {
-			cur = s.tt.popReady()
+			// The chain ended naming no Thread, so a first segment its switch continued ends here (ADR 0185's point 1),
+			// with a lender's levels given back first (point 2). The lender then holds the slot, and the ready queue
+			// waits for its release, as the reference's `Store.tick` runs only once the lower's caller has gone on.
+			//
+			// NEUTER, run: go on to the ready queue after a lent end, and TestALentSwitchRunsUnderItsLendersHold's
+			// switch row does not return within its bound.
+			if lent := s.h.endSegChain(); lent {
+				return false
+			}
+			cur, via = s.tt.popReady(), nil
 		} else if !s.tt.claim(cur) {
-			cur = nil // ended by the wake between the handoff and here
+			cur, via = nil, nil // ended by the wake between the handoff and here
 			continue
 		}
 		if cur == nil {
@@ -350,7 +362,7 @@ func (s *cmScheduler) drive(first *cmThread) (idle bool) {
 		// and waiting for another instance's fence while holding it is the order the fence forbids. A Thread
 		// that cannot run goes back to the head of the queue, the chain ends, and the caller's last writer
 		// kicks this scheduler when the fence opens.
-		if !s.fenceAdmit(cur) {
+		if !s.fenceAdmit(cur, via) {
 			if fenceSkipWindow != nil {
 				fenceSkipWindow() // a test seam: holds open the window between the refused reader and the requeue
 			}
@@ -360,7 +372,7 @@ func (s *cmScheduler) drive(first *cmThread) (idle bool) {
 			// ready queue and sent nothing, and `free` does not kick. Nothing would then run `cur`. A writer still
 			// present at this retry registers another kick, which now finds `cur` queued; a writer already gone
 			// admits it here.
-			if !s.fenceAdmit(cur) {
+			if !s.fenceAdmit(cur, via) {
 				s.fenceSkipped = true
 				return true
 			}
@@ -369,6 +381,12 @@ func (s *cmScheduler) drive(first *cmThread) (idle bool) {
 			}
 		}
 		s.giveTo(cur)
+		if cur.implicit && s.h.segChainOpen() {
+			// An open chain ends here only at a handoff, so a Thread that ended it by returning from its lift would
+			// strand the lower waiting on the segment. Its one implicit Thread is its opener, which `giveTo` has just
+			// closed it for: every Thread a chain names came through `giveBack`, which refuses another task's (#1743).
+			panic("component: a chain a first segment's switch opened resumed another task's implicit Thread (ADR 0185)")
+		}
 		cur.resume <- nil // capacity 1, and only this goroutine sends
 		if cur.implicit {
 			return false
@@ -383,10 +401,17 @@ func (s *cmScheduler) drive(first *cmThread) (idle bool) {
 			if s.trap(hb.from, hb.err) {
 				return false
 			}
-			cur = nil
+			cur, via = nil, nil
 			continue
 		}
-		cur = hb.next
+		// The chain is one thread of execution in the reference, so its first switcher stays the key a named Thread's
+		// reader is admitted on (ADR 0185's point 3).
+		//
+		// NEUTER, run: key on the last switcher, and TestASwitchContinuesItsSwitchersSegment's in-call-via row does not
+		// return within its bound: the Thread that names inner is not inside the caller's call.
+		if cur = hb.next; via == nil {
+			via = hb.from
+		}
 	}
 }
 
@@ -429,11 +454,156 @@ func (s *cmScheduler) giveTo(t *cmThread) {
 	if ch == nil {
 		ch, depth = t.chain, 1
 	}
+	// **The chain resuming its switcher closes it** (ADR 0185's points 1 and 2): the switcher carries on in its first
+	// segment, which ends at its own next suspension or return, and a lender's levels go back beneath it as they were.
+	//
+	// NEUTER, run: close the chain without the merge, and TestALentSwitchBackKeepsTheLendersHoldBeneathItsSwitcher reads
+	// the lender's slot empty, its chain nil and its depth 0 when the switcher returns, 3 of 3.
+	if sc := s.h.segChain; sc != nil && sc.opener == t {
+		s.h.segChain = nil
+		if l := sc.lender; l != nil {
+			depth += l.depth
+			t.lent = &lentHold{depth: l.depth, lift: l.lift}
+		}
+	}
 	s.h.runChain, s.h.runDepth = ch, depth
 	s.h.lift = t.task
 	s.h.schedHolds = false
 	t.saved.chain, t.saved.depth, t.saved.lift = nil, 0, nil
 	s.h.mu.Unlock()
+}
+
+// segChain is the chain a switch made in a task's first segment starts (ADR 0185): `resume()`'s loop in the reference,
+// inside which the lower waiting on that segment is still waiting.
+type segChain struct {
+	seg    *liftTask // the task whose first segment the chain continues
+	opener *cmThread // the Thread whose switch started it
+	// lender is the levels of a lender's hold the segment re-entered (ADR 0183's point 3), carried by the chain and
+	// given back at its end; nil where the segment held nothing of its caller's.
+	lender *lentLevels
+}
+
+// lentLevels is a lender's part of the run slot, as a chain carries it: its chain, depth and current task.
+type lentLevels struct {
+	chain *runChain
+	depth int
+	lift  *liftTask
+}
+
+// openSegChain starts a chain for a switch `self` makes in its task's first segment (ADR 0185's point 1), and reports
+// whether it did. It saves `self`'s levels and takes the slot from it for the handoff, as `giveBack` does, except that
+// over a lent hold it saves only `self`'s own levels and the chain carries the lender's (point 2). False, with nothing
+// changed, when the task's first segment has ended or no lower waits on it, and inside an open chain, which the switch
+// continues.
+func (h *asyncHandles) openSegChain(self *cmThread) bool {
+	t := liftTaskOf(self)
+	if t == nil || t.firstSegEnded() {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.segChain != nil {
+		return false
+	}
+	sc := &segChain{seg: t, opener: self}
+	l := self.lent
+	self.lent = nil
+	if l != nil && self.chain != nil && h.runChain == self.chain && h.runDepth > l.depth {
+		self.saved.chain, self.saved.depth, self.saved.lift = h.runChain, h.runDepth-l.depth, h.lift
+		sc.lender = &lentLevels{chain: h.runChain, depth: l.depth, lift: l.lift}
+	} else {
+		self.saved.chain, self.saved.depth, self.saved.lift = h.runChain, h.runDepth, h.lift
+	}
+	h.segChain = sc
+	h.runChain, h.runDepth = nil, 0
+	h.schedHolds = true
+	return true
+}
+
+// endSegChain ends the open chain, if there is one, at its end (ADR 0185): a lender's levels go back onto the slot,
+// and then the segment ends, which releases the lower waiting on it. It reports whether the slot went to a lender,
+// in which case the scheduler no longer holds it.
+//
+// NEUTER, run: end the segment without restoring the lender's levels, and TestALentSwitchRunsUnderItsLendersHold's
+// rows find the lender's run slot still held once its call has returned.
+func (h *asyncHandles) endSegChain() (lent bool) {
+	h.mu.Lock()
+	sc := h.segChain
+	if sc == nil {
+		h.mu.Unlock()
+		return false
+	}
+	h.segChain = nil
+	if l := sc.lender; l != nil {
+		h.runChain, h.runDepth, h.lift = l.chain, l.depth, l.lift
+		h.schedHolds = false
+	}
+	h.mu.Unlock()
+	sc.seg.endFirstSegment()
+	return sc.lender != nil
+}
+
+// endSegmentAt ends the first segment of self's task at a suspension of self that is not over a lent hold: the
+// reference's `block()`, which returns control to a cross-component caller's lower (F0).
+//   - **After self is marked and holds no level of the slot** (ADR 0185's point 4). A first segment runs on its caller's
+//     chain (F0's corollary), so the caller, running on at the end, re-enters this instance's slot on that chain while
+//     the chain still holds it. It then ran beside the suspending Thread, and found it not yet suspended. ADR 0183's
+//     corollary made this order for a lent hold only.
+//   - **Not inside a chain a switch in that segment started** (point 1). The reference's `block()` there returns control
+//     to the chain's `resume()` loop, not to the lower, so the segment ends at the chain's end (`endSegChain`).
+//
+// NEUTER, run: end the segment in `park` before the mark, as before, and TestASwitchChainsSegmentEndsAfterItsLastThreadIsMarked's
+// in-call row traps "thread.yield-then-resume: Thread 1 is not suspended". Drop the chain test, and TestASwitchContinuesItsSwitchersSegment's
+// back row reads 100 and TestALentSwitchRunsUnderItsLendersHold's two rows trap `unreachable`. Its unlent row still
+// reads 17: the Thread it creates is admitted by point 3 while the caller runs, and the caller's `get` waits for the
+// callee's slot.
+func (h *asyncHandles) endSegmentAt(self *cmThread) {
+	if t := liftTaskOf(self); !h.segChained(t) {
+		t.endFirstSegment()
+	}
+	if hook := afterSegmentEnd.Load(); hook != nil {
+		(*hook)()
+	}
+}
+
+// errSegChainImplicit is the refusal of a switch that would open, or continue, a chain a first segment's switch
+// starts (ADR 0185's point 1) to another task's implicit Thread (#1743).
+const errSegChainImplicit = "component: a switch in a task's first segment named another task's implicit Thread, " +
+	"whose return would end the chain before the lower waiting on that segment answers, which this engine does not " +
+	"run (#1743)"
+
+// segChainRefuses reports whether a switch from self to next is one `giveBack` refuses (#1743): next is an implicit
+// Thread other than the opener of the chain the switch opens or continues.
+func (h *asyncHandles) segChainRefuses(self, next *cmThread) bool {
+	if next == nil || !next.implicit {
+		return false
+	}
+	h.mu.Lock()
+	sc := h.segChain
+	h.mu.Unlock()
+	if sc != nil {
+		return next != sc.opener
+	}
+	t := liftTaskOf(self)
+	return t != nil && !t.firstSegEnded()
+}
+
+// segChainOpen reports whether a chain a first segment's switch started is open.
+func (h *asyncHandles) segChainOpen() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.segChain != nil
+}
+
+// segChained reports whether t's first segment is continued by an open chain, so a park in it does not end the
+// segment (ADR 0185's point 1).
+func (h *asyncHandles) segChained(t *liftTask) bool {
+	if h == nil || t == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.segChain != nil && h.segChain.seg == t
 }
 
 // free gives up the scheduler's run slot when nothing is runnable. **It does not kick**: the scheduler has
@@ -459,13 +629,23 @@ func (s *cmScheduler) free() {
 // would wait forever on a caller that is neither at a safepoint nor counted blocked. `waitable-set.wait`
 // parks the same way.
 func (s *cmScheduler) giveBack(c *interp.CanonCaller, self, next *cmThread, state threadState) error {
+	// **A switch made in a first segment continues it** (ADR 0185): the reference runs the named Thread inside the
+	// `resume()` the lower waits on, so the segment ends where the chain the switch starts ends, not here (point 1). Over
+	// a lent hold the chain carries the lender's levels and gives them back at that end (point 2). The handoff is
+	// otherwise as any switch's, below.
+	//
+	// **Except to another task's implicit Thread, which is refused by name** (#1743), before anything changes. That
+	// Thread ends the chain by returning from its lift, which frees the slot with no handoff, so nothing would end the
+	// segment or give a lender's levels back.
+	//
+	// NEUTER, run: drop this, and #1743's probe reaches `drive`'s assertion and panics.
+	if s.h.segChainRefuses(self, next) {
+		return &interp.Trap{Reason: errSegChainImplicit}
+	}
+	chained := next != nil && s.h.openSegChain(self)
 	// **A suspension that ends a first segment over its lender's hold gives up only its own levels** (ADR 0183's
 	// point 3), and sends no handoff: the reference's `block()` returns control to the lower waiting on the segment,
-	// with nothing else run, and the lender runs on under the rest. A suspension there that names a Thread to switch to
-	// is refused by name, since the reference runs that Thread before the lower returns, under the lender's hold.
-	if next != nil && s.h.hasLent(self) {
-		return &interp.Trap{Reason: errLentSwitch}
-	}
+	// with nothing else run, and the lender runs on under the rest.
 	if next == nil && s.h.splitLent(self) {
 		// Marked before the segment ends, since the lender runs on at the end and may name this Thread at once: a
 		// `yield-then-resume` of it requires it suspended (def:canon_thread_yield_then_resume:"trap_if(not
@@ -485,12 +665,16 @@ func (s *cmScheduler) giveBack(c *interp.CanonCaller, self, next *cmThread, stat
 	// and task it holds, and the scheduler holds the slot from the receive until it gives it on. That
 	// includes giving it back to `self` with exactly this state (`giveTo`), so a resume is never a contended
 	// acquire: nothing runs between `switch_to(other)` and `other` running. A Thread the wake ENDS while
-	// parked is never given the slot back, and unwinds holding nothing (`releaseRunFor`).
-	s.h.mu.Lock()
-	self.saved.chain, self.saved.depth, self.saved.lift = s.h.runChain, s.h.runDepth, s.h.lift
-	s.h.runChain, s.h.runDepth = nil, 0
-	s.h.schedHolds = true
-	s.h.mu.Unlock()
+	// parked is never given the slot back, and unwinds holding nothing (`releaseRunFor`). A chain's opener
+	// saved its levels as it opened it.
+	if !chained {
+		s.h.mu.Lock()
+		self.saved.chain, self.saved.depth, self.saved.lift = s.h.runChain, s.h.runDepth, s.h.lift
+		s.h.runChain, s.h.runDepth = nil, 0
+		s.h.schedHolds = true
+		s.h.mu.Unlock()
+	}
+	s.h.endSegmentAt(self)
 	return c.Blocking(func() error {
 		select {
 		case s.back <- handoff{from: self, next: next}:
@@ -510,13 +694,9 @@ func (s *cmScheduler) giveBack(c *interp.CanonCaller, self, next *cmThread, stat
 // channels a resume or the wake reaches it by. An implicit Thread's channels are made here, on its first
 // handoff, so a lift that never uses 🧵 allocates none.
 func (tt *threadTable) park(self *cmThread, state threadState) {
-	// A Thread of a task that parks ends that task's first segment (F0): this is a `block()` in the reference,
-	// which returns control to a cross-component caller's lower. And a fenced task's Thread stops executing
-	// here, so its reader on the caller's fence is dropped (F1); whoever resumes it takes one again.
-	liftTaskOf(self).endFirstSegment()
-	if hook := afterSegmentEnd.Load(); hook != nil {
-		(*hook)()
-	}
+	// A fenced task's Thread stops executing here, so its reader on the caller's fence is dropped (F1); whoever
+	// resumes it takes one again. The task's first segment ends after the mark, once the Thread has given up its
+	// levels (`endSegmentAt`, ADR 0185's point 4).
 	fenceRelease(self)
 	tt.mu.Lock()
 	if self.resume == nil {
@@ -524,12 +704,13 @@ func (tt *threadTable) park(self *cmThread, state threadState) {
 		self.kill = make(chan struct{})
 	}
 	self.state = state
-	// **A park after Close's sweep is a kill** (grave #1734). The segment ended above, so the caller may already have
-	// run on and called Close, whose sweep found this Thread running and skipped it. `giveBack`'s select then reads the
-	// closed `kill` at once, rather than wait for a kill nothing will send.
+	// **A park after Close's sweep is a kill** (grave #1734). The mark precedes the segment's end (ADR 0185's point 4),
+	// so a Close the caller makes is after it, but one made from another goroutine while the call runs is not: its
+	// sweep found this Thread running and skipped it. `giveBack`'s select then reads the closed `kill` at once, rather
+	// than wait for a kill nothing will send.
 	//
-	// NEUTER, run: drop this, and TestACloseInsideASuspensionsSegmentEndEndsItsThread's `suspend` row finds Close taking
-	// the core instance's 10s quiesce interval and the callee's goroutine not returned 5s after.
+	// NEUTER, run: drop this, and TestAMarkMadeAfterClosesSweepIsKilled's `park` row finds the Thread suspended and its
+	// kill channel open.
 	//
 	// The `close` is after the body-level unlock, and the ready append's relock has its own unlock in its branch, which
 	// TestNoEngineLockIsHeldAcrossAChannelOperation requires: it reads a section as open to the end of the depth it was
@@ -557,7 +738,8 @@ func (tt *threadTable) park(self *cmThread, state threadState) {
 // Thread is marked first, and the segment ends after, so the lender, which runs on at the end, finds it suspended or
 // ready. Such a segment holds no reader, so there is none to drop.
 //
-// NEUTER, run: park as any Thread does, and TestALentSuspensionIsMarkedBeforeItsSegmentEnds's sync-lift and
+// NEUTER, run: end the segment before the mark and hold the seam's window there (afterSegmentEnd), as `park` did for
+// every Thread before ADR 0185's point 4, and TestALentSuspensionIsMarkedBeforeItsSegmentEnds's sync-lift and
 // callback-lift rows trap "thread.yield-then-resume: Thread 2 is not suspended", 3 of 3. Without the seam's window it
 // showed in none of 100 runs under -race.
 func (tt *threadTable) parkLent(self *cmThread, state threadState) {
@@ -590,7 +772,18 @@ func (tt *threadTable) parkLent(self *cmThread, state threadState) {
 
 // fenceAdmit takes the reader a fenced task's Thread needs before it runs, if it needs one (F1). False when
 // the Thread's caller instance is executing; this scheduler is then kicked when that fence opens.
-func (s *cmScheduler) fenceAdmit(t *cmThread) bool {
+//
+// **A Thread a switch names is admitted inside its caller's own call** (ADR 0185's point 3). `via` is the chain's first
+// switcher, nil for a Thread the ready queue gave. Where the switcher's chain holds the caller instance's run slot, the
+// switcher is executing in this instance on that chain, so the caller is blocked in a call up the switcher's stack, and
+// the reference runs the named Thread inside that call. The reader is keyed on the switcher's chain, so the Thread's
+// result stores and calls into the caller re-enter its slot rather than wait for it. A Thread the ready queue gives
+// keeps F1's rule: a first segment runs on its caller's chain (F0's corollary), so a Thread resumed by a tick can hold
+// the chain its caller is executing guest code on.
+//
+// NEUTER, run: drop the switcher's admission, and TestASwitchContinuesItsSwitchersSegment's in-call row does not return
+// within its bound, as on main.
+func (s *cmScheduler) fenceAdmit(t, via *cmThread) bool {
 	task := liftTaskOf(t)
 	a := task.fenceOf()
 	if a == nil || t.fenceKey != nil {
@@ -602,9 +795,17 @@ func (s *cmScheduler) fenceAdmit(t *cmThread) bool {
 	if key == nil {
 		key = t.chain
 	}
+	var within *runChain
+	if via != nil {
+		within = via.saved.chain
+	}
 	s.h.mu.Unlock()
 	if exempt {
 		return true // inside a caller's cancel, on the caller's thread (#726's hand-back)
+	}
+	if within != nil && a.fenceReaderWithin(within) {
+		t.fenceKey = within
+		return true
 	}
 	if !a.fenceReaderTry(key, s.h) {
 		return false

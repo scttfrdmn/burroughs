@@ -282,9 +282,10 @@ func (tt *threadTable) add(t *cmThread) uint32 {
 // closeParked is Close's kill (`walker.killAllParked`): the table is marked closed, then every parked Thread is
 // killed (`killParked(nil)`). **The mark is what reaches a Thread the sweep cannot** (grave #1734). The sweep kills a
 // Thread that is suspended, ready or waiting when it runs, and skips one that is running. A running Thread can still
-// park after it: `park` ends its task's first segment before it marks the Thread, so an async lower returns to its
-// caller, and the caller can call Close, while the callee is between the two. Closed under the lock the sweep takes,
-// the table makes every later park a kill (`lateKillLocked`).
+// park after it: a Close made from another goroutine while the call runs finds it running, and it parks after the
+// sweep. Until ADR 0185's point 4, `park` also ended its task's first segment before it marked the Thread, so the
+// caller's own Close could fall between the two. Closed under the lock the sweep takes, the table makes every later
+// park a kill (`lateKillLocked`).
 //
 // Not `killParked(nil)`'s own, since a trap with no owner calls that too (`cmScheduler.trap`), and the table stays
 // open after a trap.
