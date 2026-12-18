@@ -1,0 +1,10 @@
+# Committed reading for held-later.wasm (#1767): a first segment that ends at a wait over its own held slot is followed
+# by a later segment, which holds a reader of its caller's fence, so it never runs while its caller executes.
+# Built:       wasm-tools parse held-later.wat -o held-later.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke 'run()' held-later.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-18.
+#
+# The pin agrees. run's future.write completes hold's pending read, which makes hold's Thread ready, but a ready
+# Thread runs only from def:Store.tick, and run is executing, so its poll finds nothing (def:canon_waitable_set_poll).
+run: 0

@@ -766,11 +766,20 @@ func futureWrite(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
 		i, ptr := uint32(args[0].Bits), uint32(args[1].Bits)
 		ret, e, wake, err := futureWriteLocked(h, elem, async, c, i, ptr)
 		if err != nil || wake == nil {
+			if hook := afterInlineFutureWrite.Load(); hook != nil && err == nil && ret[0].Bits != asyncBlocked {
+				(*hook)()
+			}
 			return ret, err
 		}
 		return h.awaitFutureCopy(c, "future.write", i, e, &e.sync, wake)
 	}
 }
+
+// afterInlineFutureWrite is a test seam, nil outside tests. futureWrite calls it once a write has completed inline, with
+// no lock held, so a witness can hold the writer's guest execution open after its write made the other end's reader
+// ready. TestAHeldWaitsLaterSegmentHoldsItsCallersFence sets it (#1767). Atomic, because a goroutine left from an
+// earlier test may read it.
+var afterInlineFutureWrite atomic.Pointer[func()]
 
 // futureWriteLocked is futureWrite under asyncHandles.mu, futureReadLocked's twin.
 func futureWriteLocked(h *asyncHandles, elem *elemType, async bool, c *interp.CanonCaller, i, ptr uint32) (

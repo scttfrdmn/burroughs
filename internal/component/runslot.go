@@ -524,10 +524,20 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		// NEUTER, run: take no reader after a lent wait, and TestALentWaitsLaterSegmentHoldsItsCallersFence's held rows
 		// read 0 where wasmtime reads 1, 15 of 15: the callee completed the caller's parked write between its Thread's
 		// two polls.
+		//
+		// **So does one that ended a first segment over its own held slot** (#1767). That segment ran on its caller's
+		// chain (F0's corollary) and held no reader either, and this arm took one only after a lent wait, so the later
+		// segment re-took the slot while its caller still executed. `fenceAcquire` is a no-op for a task that is not
+		// fenced, so the arm needs no test of its own.
+		//
+		// NEUTER, run: take no reader after a held wait (the lent arm alone, as before), and
+		// TestAHeldWaitsLaterSegmentHoldsItsCallersFence's held rows read 5 where wasmtime reads 0, 10 of 10: the callee
+		// completed the caller's parked write before the caller's poll. Its unheld rows pass, as the lane's
+		// async/cancel-targeted-resume:460 did in 999 of 1000.
 		switch {
 		case fenceKey != nil:
 			fenceAcquire(h, rec, fenceKey)
-		case lent:
+		default:
 			fenceAcquire(h, rec, rec.saved.chain)
 		}
 		// **Not ended by Close's stop** (ADR 0139's "what is not changed"): this waits for this instance's own slot,
