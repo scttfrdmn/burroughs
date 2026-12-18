@@ -84,6 +84,18 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A cross-component callee whose first segment ends at a wait over its own run slot runs its later segment only
+  while its caller executes no guest code** ([#1767](https://github.com/scttfrdmn/burroughs/issues/1767),
+  `type:grave`).
+  - **What went wrong.** Such a first segment runs on its caller's chain and holds no reader of the caller's fence.
+    The re-take after its wait took one only after a lent wait (#1725), so the later segment re-took its slot as soon
+    as the caller's write made it ready, while the caller still executed. Main went red at a20ef669 on the lane's
+    `async/cancel-targeted-resume:460`, which read 1 in 1000 runs on main and on b84a878c before it.
+  - **The fix.** The re-take takes a reader for any fenced Thread that holds none, keyed by the chain it saved, as
+    the lent arm and the scheduler do.
+  - **Witness:** `TestAHeldWaitsLaterSegmentHoldsItsCallersFence`, over `held-later.wasm` with wasmtime 49.0.3's
+    committed reading. The new seam `afterInlineFutureWrite` holds the caller open after its write. Neutered, the held
+    rows read 5 where wasmtime reads 0, 10 of 10. With the fix, the lane passed the row in 2000 of 2000 runs.
 - **A sync task whose last candidate EXITs traps as the sync tail does, and a deadlock judgement no longer locks the
   store first** ([#1765](https://github.com/scttfrdmn/burroughs/issues/1765), `type:grave`).
   - **What went wrong.** `sync-block` parks while a callback task is at its YIELD arm, and the scheduler that parked it
