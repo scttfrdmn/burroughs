@@ -40,6 +40,19 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A cross-component callee that waits to enter runs its entry on a fresh chain, so its caller resumes only between
+  the callee's segments** ([#1720](https://github.com/scttfrdmn/burroughs/issues/1720)).
+  - **What went wrong.** A callee whose first entry had to wait for its instance ran that entry on its caller's chain.
+    The wait had ended the first segment, so the entry was a later segment. The fence admits a writer whose chain is an
+    in-flight segment's, so the caller could resume in the middle of the callee's segment. An async-typed sync lift's
+    late entry, which waits for the exclusive hold since ADR 0184, took no reader of its caller's fence at all.
+  - **The fix.** A callback lift's entry after a wait takes a fresh chain (`enterTask`). An async-typed sync lift's
+    takes a fresh chain and a reader of its caller's fence before its run slot (`invokeSync`). The async lower drops
+    that reader after the result's store, as before.
+  - **Witness.** `TestALateEntryRunsOnAFreshChain` runs `early-wake.wasm`'s two rows, one per entry path, against
+    wasmtime 49.0.3's 800. A seam holds the callee's segment open after its read completes the caller's write. Held,
+    both rows read 240 before the fix: the caller's cancel answered BLOCKED inside the callee's segment.
+
 - **A stream or future end crosses a cross-component call, moving into the receiving instance's table**
   ([#1674](https://github.com/scttfrdmn/burroughs/issues/1674), ADR 0187).
   - **What went wrong.** A call whose parameter or result was a stream or future end was declined by name, because

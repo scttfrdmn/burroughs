@@ -5,6 +5,7 @@ package component
 import (
 	"encoding/binary"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
 	"github.com/scttfrdmn/burroughs/internal/interp"
@@ -174,11 +175,19 @@ func futureRead(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
 		i, ptr := uint32(args[0].Bits), uint32(args[1].Bits)
 		ret, fe, wake, err := futureReadLocked(h, elem, async, c, i, ptr)
 		if err != nil || wake == nil {
+			if hook := afterInlineFutureRead.Load(); hook != nil && err == nil && ret[0].Bits != asyncBlocked {
+				(*hook)()
+			}
 			return ret, err
 		}
 		return h.awaitFutureCopy(c, "future.read", i, fe, &fe.sync, wake)
 	}
 }
+
+// afterInlineFutureRead is a test seam, nil outside tests. futureRead calls it once a read has completed inline, with
+// no lock held, so a witness can hold the reader's segment open after its read completed the other end's write.
+// TestALateEntryRunsOnAFreshChain sets it. Atomic, because a goroutine left from an earlier test may read it.
+var afterInlineFutureRead atomic.Pointer[func()]
 
 // futureReadLocked is futureRead under asyncHandles.mu. It returns the read's result, or, for a sync read that did not
 // complete inline, the end and the wake its event will close, for the caller to wait on with the lock released.

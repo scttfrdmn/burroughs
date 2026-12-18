@@ -293,6 +293,19 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 	// it. Keyed by agent until #984, which found #976's keying self-deadlocking exactly
 	// that chain (`reenter.wasm`).
 	ch := runChainFrom(ctx)
+	// **An entry after a wait to enter is a later segment, on a fresh chain under a reader of the caller's fence**
+	// (#1720), as a callback callee's is (enterTask, entryChain). The wait ended the first segment (enterExclusive), so
+	// the caller's lower has answered and the caller runs on; it resumes only between this Thread's segments, as the
+	// reference's caller does. The reader before the slot (F1), and the async lower's goroutine drops it after the
+	// result's store (`seg.segThread`).
+	//
+	// NEUTER, run: either half alone fails. Take no reader, or take it on the caller's chain, and
+	// TestALateEntryRunsOnAFreshChain's held early-wake-sync rows read 240 where wasmtime reads 800, 6 of 6 each: with
+	// no reader the caller's writer has no segment to wait for, and on the caller's chain the fence admits it.
+	if seg := implicit.seg; seg != nil && seg.firstSegEnded() {
+		ch = &runChain{}
+		fenceAcquire(f.h, implicit, ch)
+	}
 	// **A sync cross-component caller's wait ends at its own engine's end too** (ADR 0139, #1398). Its context is
 	// `context.Background()` carrying its chain (`callerChainContext`), so `ctx.Done()` is nil, and before #1398
 	// nothing could end this wait: E2-in-a's neuter found a parent's sync call waiting here for a child's slot while
