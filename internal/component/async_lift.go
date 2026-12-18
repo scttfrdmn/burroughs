@@ -872,13 +872,16 @@ func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt fun
 		task.resolveLocked()
 		hook, resolved := task.onReturn, liftResult{flat: task.result, lifted: lifted}
 		h.mu.Unlock()
-		// **An exclusive call answered here gives up its embedder claim here, before the task runs on** (#1672's
-		// rows). The caller's goroutine gives it up too, once it reads the resolution, but the task may suspend first:
+		// **An exclusive call answered here gives up its embedder claim here, before the task runs on** (grave
+		// #1760). The caller's goroutine gives it up too, once it reads the resolution, but the task may suspend first:
 		// ADR 0178's judgement then counted the call's implicit Thread as one the call waits for, read the store at
-		// rest, and locked it. during-sync-scheduling-candidates.wast:304's `setup` returns and then suspends.
+		// rest, and locked it. On main that release was the caller's only, and a task that returns and then suspends
+		// reached the window (answered-then-suspends.wat; during-sync-scheduling-candidates.wast:304's `setup`).
 		//
-		// NEUTER, run (2026-12-18, darwin/arm64): drop this, and the lane's during-sync-scheduling-candidates:305 and
-		// :309 lock the instance on "deadlock detected" in 5 of 5 runs, where each row asserts a return.
+		// NEUTER, run (2026-12-18, darwin/arm64): drop this, and
+		// TestAnAnsweredCallsTaskThatSuspendsLeavesTheStoreRunning's `get` is refused on "deadlock detected" in 5 of 5
+		// runs, held and unheld, and the lane's during-sync-scheduling-candidates:305 and :309 lock the instance in 5
+		// of 5, where each row asserts a return.
 		if task.answeredAtReturn && h.threads != nil {
 			h.threads.releaseEmbedderClaim(task.threadIdx)
 		}

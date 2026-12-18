@@ -3,6 +3,8 @@
 package component
 
 import (
+	"sync/atomic"
+
 	"github.com/scttfrdmn/burroughs/internal/interp"
 )
 
@@ -54,7 +56,10 @@ func (f *compFunc) runLiftTaskAnsweredAtReturn(task *liftTask, params []interp.V
 		return o.res, o.err
 	case <-task.resolvedCh:
 	}
-	f.threads.releaseEmbedderClaim(task.threadIdx)
+	if hook := afterAnsweredResolution.Load(); hook != nil {
+		(*hook)()
+	}
+	f.threads.releaseEmbedderClaim(task.threadIdx) // a resolution by cancel has no task.return to release it (#1760)
 	f.h.mu.Lock()
 	defer f.h.mu.Unlock()
 	if task.cancelledResolution {
@@ -62,6 +67,11 @@ func (f *compFunc) runLiftTaskAnsweredAtReturn(task *liftTask, params []interp.V
 	}
 	return liftResult{flat: task.result, lifted: task.lifted}, nil
 }
+
+// afterAnsweredResolution is a test seam, nil outside tests. runLiftTaskAnsweredAtReturn calls it once it has read
+// its task's resolution, before its own release of the embedder claim. Grave #1760's witness holds that window open,
+// so a task that suspends after its `task.return` is judged inside it every run where the claim outlives the answer.
+var afterAnsweredResolution atomic.Pointer[func()]
 
 // releaseEmbedderClaim clears Thread i's embedder claim, once the call that made it has been answered.
 func (tt *threadTable) releaseEmbedderClaim(i uint32) {

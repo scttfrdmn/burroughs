@@ -35,9 +35,8 @@ cut only on Scott's separate word.
     own path gives the run slot up, and the yield takes it back by contention. `may_leave` is checked at bind. A
     callback task's re-entry from its YIELD arm, waiting for the slot, runs during a sync-typed task's yield, as the
     reference's ready Thread does.
-  - **A wrong answer the new rows exposed is repaired.** An exclusive call answered at its task's `task.return` gives
-    up its embedder claim there, before the task runs on. The caller's goroutine gave it up only once it read the
-    answer. A task that suspended first was judged a deadlock, at rest with the call waiting for it.
+  - **A wrong answer the new rows exposed is repaired**, and it was reachable on main without `thread.yield`. It is
+    grave [#1760](https://github.com/scttfrdmn/burroughs/issues/1760), under Fixed.
   - **Declined by name, each row mapped to a filed issue:**
     - a yield while a callee's Thread waits on the yielder's fence
       ([#1758](https://github.com/scttfrdmn/burroughs/issues/1758), `cancel-targeted-resume:699`);
@@ -46,7 +45,8 @@ cut only on Scott's separate word.
   - **The rows still unanswered, under other issues.** `trap-if-block-and-sync`'s 24 now reach its sync
     `stream.read`, which is [#1272](https://github.com/scttfrdmn/burroughs/issues/1272)'s. Two reach a stackful lift,
     which ADR 0086 defers.
-  - **The lane.** B4_LANE
+  - **The lane.** 1303 pass and 232 unsupported, where it read 1277 and 239 after nested component types, with 0
+    fail.
 - **A nested component type is read and judged, and so are an instance type's core types and aliases**
   ([#1667](https://github.com/scttfrdmn/burroughs/issues/1667)).
   - **What was missing.** The reader declined, by name, a component type (`0x41`) and an instance type's `core:type`
@@ -137,6 +137,19 @@ cut only on Scott's separate word.
     a client that reads part of a body (`cutBuffer`, 64 KiB). Each gate also runs held, its client closing 1 s late.
   - **Neuters, run on Linux arm64.** With both bounds dropped, the held subtests read the body whole in 7 of 20. With
     them, all 40 pass. No engine code changes.
+- **A task that returns and then suspends no longer locks the store on "deadlock detected"**
+  ([#1760](https://github.com/scttfrdmn/burroughs/issues/1760), `type:grave`, found by measuring #1672's neuters).
+  - **What went wrong.** An exclusive call into a callback lift is answered at its task's `task.return` (ADR 0180).
+    It gave up its embedder claim only once the caller's goroutine read the answer, and the task ran on meanwhile. A
+    task that suspended first, with nothing else runnable, was judged at rest with the call waiting for it (ADR
+    0178). The store locked, and every later call was refused. An exclusive call is the suite driver's entry: a public
+    call is answered at the task's exit, and is not judged.
+  - **The fix.** `task.return` gives up the claim itself, before the task runs on (`async_lift.go`). The caller's
+    release stays, for a resolution by `task.cancel`.
+  - **Witness.** `TestAnAnsweredCallsTaskThatSuspendsLeavesTheStoreRunning` calls `answered-then-suspends.wasm`'s
+    `setup` and then `get` on one instance, against wasmtime 49.0.3's 1 and 7. A seam holds the window between the
+    caller reading the answer and its own release. On main, `get` was refused in 12 of 30 runs unheld. Without the
+    fix, it is refused in 5 of 5 runs, held and unheld.
 - **A cross-component callee that returns EXIT before its task resolves ends its first segment before it releases its
   instance, so a Thread it readied runs only after its caller blocks**
   ([#1757](https://github.com/scttfrdmn/burroughs/issues/1757), grave).
