@@ -1225,8 +1225,9 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 			chain := st.cancelChain
 			caller.mu.Unlock()
 			callee.h.mu.Lock()
-			// **The request is this subtask's task's, and no other's** (def:canon_lower.on_cancel is the one callee task's
-			// `request_cancellation`). It was every task the callee instance hosted, so a cancel of one subtask delivered
+			// **The request is this subtask's task's, and no other's**: a lower binds its subtask's cancel to its own call
+			// (def:canon_lower:"subtask.on_cancel = callee(on_start, on_resolve)"), the one callee task's
+			// `request_cancellation`. It was every task the callee instance hosted, so a cancel of one subtask delivered
 			// TASK_CANCELLED to a sibling: the lane's async/cancel-targeted-resume.wast:607, once its worker could take a
 			// future across the call (ADR 0187), had its worker's callback take TASK_CANCELLED where it waited for its
 			// FUTURE_READ, and trap.
