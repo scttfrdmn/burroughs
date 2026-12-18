@@ -1488,8 +1488,9 @@ func (w *walker) compArgRef(a InstantiateArg) (compDef, bool) {
 	case SortComponent:
 		// `(with "c" (component $C))` binds the child's component import to the parent's component (#1667).
 		//
-		// NEUTER, run: drop this arm, and the lane's linking/unit row 588 is declined again, the child's
-		// instantiation naming "an import or alias of a component this engine does not resolve".
+		// NEUTER, run: drop this arm, and the lane's linking/unit rows 588, 1192, 1267, 1362 and 2076 are declined
+		// again, each child's instantiation naming "an import or alias of a component this engine does not
+		// resolve", with the 19 assertions after them blocked.
 		if int(a.Idx) < len(w.nested) && w.nested[a.Idx].c != nil {
 			nd := w.nested[a.Idx]
 			return compDef{comp: &nd}, true

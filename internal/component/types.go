@@ -392,7 +392,13 @@ func (sp *declSpace) annotation(what, name string, ie InstExport, isType bool) e
 	if err := checkAnnotation(what, name, ie.Sort == SortFunc, ft, ft != nil, ns, resolved); err != nil {
 		return err
 	}
-	if d := sp.local[len(sp.local)-1]; isType && d.Kind == TDResource && d.Resource != "" {
+	// **Only a type declaration appended to the type space**, so the space is read only then: a component type whose
+	// type space is empty at a core module's import or export reached index -1 here and panicked, through every
+	// door (found by B3's neuter run; TestAComponentTypeWithNoTypesLoads).
+	if !isType {
+		return nil
+	}
+	if d := sp.local[len(sp.local)-1]; d.Kind == TDResource && d.Resource != "" {
 		ns[d.Resource] = append(ns[d.Resource], name)
 	}
 	return nil
