@@ -237,6 +237,7 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 		seg: segFrom(ctx), judgedCaller: judgedCallerFrom(ctx),
 	}
 	implicit.owner = implicit
+	embedderEntry := implicit.embedder // read before the Thread is registered, while no other goroutine can see it
 	// **An async-typed sync lift holds its instance's exclusive hold until its implicit Thread exits** (ADR 0184). The
 	// reference's `needs_exclusive()` is true for a sync lift (def:Task.needs_exclusive), and `enter_implicit_thread`
 	// waits while another holds `exclusive_thread`, then sets it, for an async-typed function only. Taken before the
@@ -325,6 +326,17 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 			"run slot", errThreadKilled)
 	}
 	defer f.h.releaseRunFor(ch)
+	// **An embedder's call that fails with a trap locks the store before that release** (grave #1786), as the reference
+	// locks it inside the trap (def:trap, `store.lock_down()`), so nothing of the store runs between the two. Every
+	// failed return below passes through `lockOnEmbedderTrap`. The lock was set only by `storeLock.finish`, after the
+	// release. In between, the scheduler could run a Thread the call had made ready, an orphan once this lift
+	// returned, and its trap took the lock first. `finish` then reported the call as refused by a lock over the other
+	// Thread's trap: the lane's async/during-sync-call-blocking-ops:239 to :247, once on CI under -race. The value set is
+	// the one `finish` sets, so a call that loses no race reads as before.
+	//
+	// NEUTER, run: drop the `set`, and TestAFailedCallsTrapLocksTheStoreBeforeAThreadItReadiedRuns' first iteration
+	// reads `ErrInstanceLocked` over "integer divide by zero" in 5 of 5 runs, plain and under -race, where wasmtime
+	// 49.0.3 reads the call's `unreachable`.
 	if implicit.seg != nil {
 		// A first segment that re-entered its caller's hold (ADR 0183's point 3). A sync lift takes no task, so the
 		// task current under the slot is the lender's.
@@ -341,7 +353,7 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 	// cross-component caller's agent waits on this lowering and on the result's lift, so both poll it (ADR 0104).
 	if len(pend) > 0 {
 		if err := f.lowerPending(pend, params, caller); err != nil {
-			return liftResult{}, err
+			return liftResult{}, f.lockOnEmbedderTrap(embedderEntry, err)
 		}
 	}
 	// **The callee executes under the caller's blocked mark** (contract §3 SP-1; ADR 0104's amendment of
@@ -357,7 +369,7 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 		return f.core.inst.InvokeCMThread(f.core.name, tid, params...)
 	})
 	if err != nil {
-		return liftResult{}, err
+		return liftResult{}, f.lockOnEmbedderTrap(embedderEntry, err)
 	}
 	// **A spilled result is lifted from this lift's memory now**, before `post-return` may free it
 	// (`def:lift_flat_values` past `def:MAX_FLAT_RESULTS`): the core func returned a pointer to it. Lifting
@@ -367,7 +379,7 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 		if n, ok := flatWords(*f.sig.Result); ok && n > maxFlatResults {
 			v, lerr := f.liftSpilledResult(flat, caller)
 			if lerr != nil {
-				return liftResult{}, lerr
+				return liftResult{}, f.lockOnEmbedderTrap(embedderEntry, lerr)
 			}
 			lifted = &v
 		}
@@ -393,15 +405,26 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 		if _, perr := underCallerMark(caller, func() ([]interp.Value, error) {
 			return f.postReturnCore.inst.InvokeMayNotLeave(f.postReturnCore.name, flat...)
 		}); perr != nil {
-			return liftResult{}, perr
+			return liftResult{}, f.lockOnEmbedderTrap(embedderEntry, perr)
 		}
 	}
 	// **A trap in one of this lift's Threads is this call's trap** (ADR 0101's Option A, point 7), even
 	// when the lift returned normally after it: the reference's trap ends the computation.
 	if ferr := f.threads.finish(implicit); ferr != nil {
-		return liftResult{}, ferr
+		return liftResult{}, f.lockOnEmbedderTrap(embedderEntry, ferr)
 	}
 	return liftResult{flat: flat, lifted: lifted}, nil
+}
+
+// lockOnEmbedderTrap locks the store with err when the lift is an embedder's call (`embedder`) and err is a trap,
+// and returns err (grave #1786). `invokeSync` calls it at each failed return inside the run slot, so the lock is set
+// before the slot's deferred release, with the error `storeLock.finish` would set after it. A cross-component callee's
+// failure is left to its caller's lift, whose error carries it. That caller's gap is the one the lane read.
+func (f *compFunc) lockOnEmbedderTrap(embedder bool, err error) error {
+	if embedder && isTrap(err) {
+		f.h.lock.set(err)
+	}
+	return err
 }
 
 // liftSpilledResult lifts a sync lift's result that spilled past MAX_FLAT_RESULTS: the core func returned
