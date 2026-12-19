@@ -49,10 +49,15 @@ The component-model suite's was read by directory, C2 to C8 (ADRs 0172 and 0175)
 carries that plan's every row.** Its lanes' mapped fails were wrong answers in default-on gates, and the v0.22.0 plan
 ([#1687](https://github.com/scttfrdmn/burroughs/issues/1687), milestone 21, approved by Scott in plan mode on
 2026-12-14) repaired them. **`v0.22.0` is the release that carries that plan's every row.** Since it, neither lane
-has a `fail` or a `flaky` row, and v3's five closing conditions are read as met against main on #1687. Moving the
-phase line is Scott's. No gate flips in either release.
+has a `fail` or a `flaky` row, and v3's five closing conditions are read as met against main on #1687. Scott held
+the line at v3 for one more release, and the v0.23.0 plan ([#1731](https://github.com/scttfrdmn/burroughs/issues/1731),
+milestone 22, approved by Scott in plan mode on 2026-12-17) repaired six async divergences found off the lanes' rows
+and built the five largest declines. **`v0.23.0` is the release that carries that plan's every row.** v3's conditions
+are read as met again on #1731, and the rung after v3 is [#1777](https://github.com/scttfrdmn/burroughs/issues/1777),
+in Scott's queue. Moving the phase line is Scott's. No gate flips in any of the three releases.
 This sentence said *no such plan exists yet* until #1617, *the first lane is wasi-testsuite's* until the release
-that read both, and *the zero-wrong-answers condition is open* until the release that repaired them. v2's carried limits are filed issues with their triggers:
+that read both, *the zero-wrong-answers condition is open* until the release that repaired them, and *no gate flips
+in either release* until a third release joined them. v2's carried limits are filed issues with their triggers:
 #1559 and #1563 for the walk, and #1592 for the component path's refusal of `FeatureStackSwitching`. Milestone 4 is
 closed. No gate flipped with the move.
 Do not reach ahead of the phase without a decision doc approving
