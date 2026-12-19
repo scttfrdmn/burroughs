@@ -496,8 +496,8 @@ func judgedCallerFrom(ctx context.Context) bool {
 	if ctx == nil {
 		return false
 	}
-	v, _ := ctx.Value(judgedCallerKey{}).(bool)
-	return v
+	v, ok := ctx.Value(judgedCallerKey{}).(bool)
+	return ok && v
 }
 
 // The Canonical ABI's flat limits (def:MAX_FLAT_PARAMS, def:MAX_FLAT_RESULTS): past them a signature's

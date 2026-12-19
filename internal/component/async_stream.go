@@ -63,7 +63,7 @@ func (e *writableStreamEnd) syncWaiterLocked() bool { return e.sync.syncWaiterLo
 // parkedLocked is a write's return once it has parked (ADR 0189): BLOCKED in the async form, and in the sync form
 // either the event a copy already armed, taken, or a nil result and the wake its event will close, for the caller to
 // wait on with the lock released (def:copy:"if not end.has_pending_event():"). Caller holds asyncHandles.mu.
-func (e *writableStreamEnd) parkedLocked(async bool) ([]interp.Value, chan struct{}) {
+func (e *writableStreamEnd) parkedLocked(async bool) (res []interp.Value, wake chan struct{}) {
 	if async {
 		return blockedResult(), nil
 	}
@@ -425,7 +425,7 @@ type readableStreamEnd struct {
 func (e *readableStreamEnd) syncWaiterLocked() bool { return e.sync.syncWaiterLocked() }
 
 // parkedLocked is writableStreamEnd.parkedLocked's twin, for a read that parked (ADR 0189).
-func (e *readableStreamEnd) parkedLocked(async bool) ([]interp.Value, chan struct{}) {
+func (e *readableStreamEnd) parkedLocked(async bool) (res []interp.Value, wake chan struct{}) {
 	if async {
 		return blockedResult(), nil
 	}
@@ -737,7 +737,7 @@ func streamCancelWriteForm(h *asyncHandles, elem *elemType, async bool) interp.C
 		//
 		// NEUTER, run: drop this check, and TestASyncStreamCopyWaitsAsThePinDoes' sync-write-cancelled-by-thread row traps
 		// at run's sync tail instead of in T: T's cancel took the write's event, so run's wait had nothing to wake it.
-		if err := syncWaiterTrap("stream.cancel-write", i, &e.sync, "def:cancel_copy"); err != nil {
+		if err := syncWaiterTrap("stream.cancel-write", i, &e.sync); err != nil {
 			return nil, err
 		}
 		// NEUTER, run: drop this check, and TestASyncCancelOfAJoinedEndTraps' write-joined-sync row returns 2 where the
@@ -891,7 +891,7 @@ func streamCancelReadForm(h *asyncHandles, elem *elemType, async bool) interp.Ca
 		//
 		// NEUTER, run: drop this check, and TestASyncStreamCopyWaitsAsThePinDoes' sync-read-cancelled-by-thread row traps
 		// at run's sync tail instead of in T: T's cancel took the read's event, so run's wait had nothing to wake it.
-		if err := syncWaiterTrap("stream.cancel-read", i, &e.sync, "def:cancel_copy"); err != nil {
+		if err := syncWaiterTrap("stream.cancel-read", i, &e.sync); err != nil {
 			return nil, err
 		}
 		// NEUTER, run: drop this check, and TestASyncCancelOfAJoinedEndTraps' read-joined-sync row returns 2 where the
@@ -1100,7 +1100,7 @@ type readServe = func() ([]interp.Value, chan struct{}, error)
 // with no event, its end and the wake its event will close (parkedLocked); or a directory's serve, for the caller to
 // run with the lock released.
 func streamReadLocked(h *asyncHandles, elem *elemType, async bool, c *interp.CanonCaller, i, ptr, n uint32) (
-	[]interp.Value, *readableStreamEnd, chan struct{}, readServe, error,
+	res []interp.Value, end *readableStreamEnd, wake chan struct{}, serve readServe, err error,
 ) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1127,13 +1127,9 @@ func streamReadLocked(h *asyncHandles, elem *elemType, async bool, c *interp.Can
 	if err := checkGuestBuffer(c, "stream.read", elem, ptr, n); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	taken := func() ([]interp.Value, *readableStreamEnd, chan struct{}, readServe, error) {
+	taken := func() []interp.Value {
 		ev, _ := e.pendingEventLocked()
-		return []interp.Value{interp.I32(int32(ev.p2))}, e, nil, nil, nil
-	}
-	parked := func() ([]interp.Value, *readableStreamEnd, chan struct{}, readServe, error) {
-		ret, wake := e.parkedLocked(async)
-		return ret, e, wake, nil, nil
+		return []interp.Value{interp.I32(int32(ev.p2))}
 	}
 	if e.writerDropped {
 		e.state = copyStateCopying
@@ -1141,27 +1137,28 @@ func streamReadLocked(h *asyncHandles, elem *elemType, async bool, c *interp.Can
 			e.delivered = false
 			e.armLocked(0, copyDropped)
 		}
-		return taken()
+		return taken(), e, nil, nil, nil
 	}
 	// From IDLE, so the last copy's state is cleared, as streamWrite clears the writable end's (ADR 0120).
 	e.resolved, e.delivered, e.progress, e.result, e.hasRead = false, false, 0, copyCompleted, false
 	e.dstPtr, e.readN, e.caller, e.state = ptr, n, c, copyStateCopying
 	w := e.conn
 	if w != nil && w.producer != nil && w.producer.dir != nil {
-		out, serve := w.producer.dirReadLocked(e, async)
-		if serve == nil {
+		out, sv := w.producer.dirReadLocked(e, async)
+		if sv == nil {
 			return out, e, nil, nil, nil
 		}
-		return nil, e, nil, serve, nil
+		return nil, e, nil, sv, nil
 	}
 	// A host producer's read parks BLOCKED, with its event armed already where its source has ended, which the sync
 	// form takes (parkedLocked).
 	if w != nil && w.producer != nil {
-		ret, err := w.producer.readLocked(e)
-		if err != nil || ret[0].Bits != asyncBlocked {
-			return ret, e, nil, nil, err
+		ret, rerr := w.producer.readLocked(e)
+		if rerr != nil || ret[0].Bits != asyncBlocked {
+			return ret, e, nil, nil, rerr
 		}
-		return parked()
+		res, wake = e.parkedLocked(async)
+		return res, e, wake, nil, nil
 	}
 	// A parked write whose buffer is still attached, a partly drained one included (bufferAttachedLocked, #1702).
 	if w != nil && w.bufferAttachedLocked() {
@@ -1178,22 +1175,24 @@ func streamReadLocked(h *asyncHandles, elem *elemType, async bool, c *interp.Can
 		case w.n == 0:
 			w.completeWriteLocked(0, copyCompleted)
 			e.hasRead = true
-			return parked()
+			res, wake = e.parkedLocked(async)
+			return res, e, wake, nil, nil
 		case n == 0:
 			e.armLocked(0, copyCompleted)
-			return taken()
+			return taken(), e, nil, nil, nil
 		}
 		drained := w.drainedLocked()
-		progress, err := driveStreamCopyLocked(e, w)
-		if err != nil {
-			return nil, nil, nil, nil, err
+		progress, derr := driveStreamCopyLocked(e, w)
+		if derr != nil {
+			return nil, nil, nil, nil, derr
 		}
 		// The writer's event carries every element read from its buffer, and replaces an untaken one a copy
 		// before this left (def:End.copy:"self.other.notify(self.other.buffer.progress)", #1702).
 		w.completeWriteLocked(drained+progress, copyCompleted)
 		e.armLocked(progress, copyCompleted)
-		return taken()
+		return taken(), e, nil, nil, nil
 	}
 	e.hasRead = true
-	return parked()
+	res, wake = e.parkedLocked(async)
+	return res, e, wake, nil, nil
 }

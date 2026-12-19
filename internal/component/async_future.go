@@ -303,20 +303,20 @@ func (s *syncWait) syncWaiterLocked() bool { return s.waiter }
 // syncWaiterLocked is the end's syncWait's, for waitable.join, which reads it of any waitable that has one.
 func (e *readableFutureEnd) syncWaiterLocked() bool { return e.sync.syncWaiterLocked() }
 
-// syncWaiterTrap is `trap_if(end.has_sync_waiter)` (def:cancel_copy, def:canon_waitable_join; `cite` names which) for
-// a future end (#1352) or a stream end (ADR 0189) a sync copy is waiting on: only another Thread of the instance can
-// reach it while the copy waits, and a cancel or a join would take the event the waiter is waiting for. wasmtime 49.0.3
-// traps both, naming the joined-set rule. Caller holds asyncHandles.mu.
+// syncWaiterTrap is def:cancel_copy's `trap_if(end.has_sync_waiter)` for a future end (#1352) or a stream end (ADR
+// 0189) a sync copy is waiting on: only another Thread of the instance can reach it while the copy waits, and a cancel
+// would take the event the waiter is waiting for. waitable.join's twin is its own check (def:canon_waitable_join).
+// wasmtime 49.0.3 traps both, naming the joined-set rule. Caller holds asyncHandles.mu.
 //
 // NEUTER, run: return nil, and TestASyncFutureCopyBlocksAsThePinDoes' sync-read-cancelled-by-thread row traps at run's
 // sync tail instead of in T: T's cancel took the read's event and left the reader IDLE, so run's wait had nothing to
 // wake it. waitable.join's check is its own, and sync-read-joined-by-thread passes under this one.
-func syncWaiterTrap(op string, i uint32, sw *syncWait, cite string) error {
+func syncWaiterTrap(op string, i uint32, sw *syncWait) error {
 	if !sw.syncWaiterLocked() {
 		return nil
 	}
 	return &interp.Trap{Reason: fmt.Sprintf("%s: end %d has a sync copy waiting on it, so another Thread may not take "+
-		"its event (%s: trap_if(end.has_sync_waiter))", op, i, cite)}
+		"its event (def:cancel_copy: trap_if(end.has_sync_waiter))", op, i)}
 }
 
 // syncCopyOfJoinedEnd is def:copy's `trap_if(end.in_waitable_set() and not opts.async_)` for a future copy (#1352) or a
@@ -586,7 +586,7 @@ func futureCancelRead(h *asyncHandles, elem *elemType, async bool) interp.CanonF
 			return nil, &interp.Trap{Reason: fmt.Sprintf("future.cancel-read: end %d has no read in flight (not COPYING) "+
 				"(def:cancel_copy: trap_if(end.state != End.State.COPYING))", i)}
 		}
-		if err := syncWaiterTrap("future.cancel-read", i, &e.sync, "def:cancel_copy"); err != nil {
+		if err := syncWaiterTrap("future.cancel-read", i, &e.sync); err != nil {
 			return nil, err
 		}
 		// A sync cancel waits for the end's own event, which a set would deliver to its waiter instead (grave #1301).
@@ -892,7 +892,7 @@ func futureCancelWrite(h *asyncHandles, elem *elemType, async bool) interp.Canon
 		if !e.hasWrite || e.delivered {
 			return nil, &interp.Trap{Reason: fmt.Sprintf("future.cancel-write: end %d has no write in flight (COPYING)", i)}
 		}
-		if err := syncWaiterTrap("future.cancel-write", i, &e.sync, "def:cancel_copy"); err != nil {
+		if err := syncWaiterTrap("future.cancel-write", i, &e.sync); err != nil {
 			return nil, err
 		}
 		// A sync cancel waits for the end's own event, which a set would deliver to its waiter instead (grave #1301):
