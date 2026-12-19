@@ -946,7 +946,7 @@ func (f *compFunc) entryLeave(task, prev *liftTask, ch *runChain, rec *cmThread,
 	}
 	exitUnresolved := exit && task.state != liftResolved
 	f.h.mu.Unlock()
-	// **An EXIT before the task resolved ends the first segment here, before either slot is released** (#1757). The
+	// **An EXIT before the task resolved ends the first segment here, before the run slot is released** (#1757). The
 	// implicit Thread is gone, so in the reference control is back in the caller's lower, and a Thread of the task that
 	// is ready runs only at a later tick, after the caller blocks. The release below kicks this instance's scheduler,
 	// and the segment's end is what fences that Thread on its caller. Ended later, by `liftAsAsyncImpl`'s deferral, the
@@ -956,10 +956,23 @@ func (f *compFunc) entryLeave(task, prev *liftTask, ch *runChain, rec *cmThread,
 	//
 	// NEUTER, run: drop this, and TestAnExitBeforeResolvingFencesTheTasksThreads' first held run traps `unreachable` in
 	// 5 of 5, its seam holding the window open, where wasmtime 49.0.3 reads 42.
+	//
+	// **The exclusive hold is released before that end** (grave #1789). The reference's implicit Thread clears
+	// `exclusive_thread` as it exits (def:Task.exit_implicit_thread), before control is back in the caller. Released
+	// after the end, the hold was still taken when the caller resumed: a second call into this instance waited to enter,
+	// and its lower answered STARTING (ADR 0182). exit-without-resolving.wast:92's `no-wait` then trapped on
+	// `unreachable` where the suite reads 42. Only the run slot's release kicks the scheduler, so the end still comes
+	// before that.
+	//
+	// NEUTER, run: end the segment before this release, as before, and TestAnExitReleasesTheHoldBeforeItsCallerResumes'
+	// second call traps `unreachable` in 5 of 5 runs.
+	f.h.leaveTask(prev)
 	if exitUnresolved {
+		if hook := betweenExitHoldAndSegment.Load(); hook != nil {
+			(*hook)()
+		}
 		task.endFirstSegment()
 	}
-	f.h.leaveTask(prev)
 	if !f.threads.yieldHandoff(f.h, task.threadIdx, ch, res) {
 		f.h.releaseRunFor(ch)
 	}
@@ -979,6 +992,12 @@ func (f *compFunc) entryLeave(task, prev *liftTask, ch *runChain, rec *cmThread,
 // kicked runs a ready Thread of the task (#1757). TestAnExitBeforeResolvingFencesTheTasksThreads sets it. Atomic,
 // because a goroutine left from an earlier test may read it.
 var afterExitUnresolved atomic.Pointer[func()]
+
+// betweenExitHoldAndSegment is a test seam, nil outside tests. entryLeave calls it, for an entry that returned EXIT
+// before its task resolved, between the release of the instance's exclusive hold and the end of the first segment, so
+// grave #1789's witness can hold open the span between the two. TestAnExitReleasesTheHoldBeforeItsCallerResumes sets
+// it. Atomic, as afterExitUnresolved is.
+var betweenExitHoldAndSegment atomic.Pointer[func()]
 
 // takeEntrySlot takes the run slot for an admitted entry of a callback task on ch, the take both entry paths share,
 // and records the lender's part of a hold that a first segment re-entered (ADR 0183's point 3). False when Close's stop

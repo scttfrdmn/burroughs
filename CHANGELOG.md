@@ -69,6 +69,23 @@ cut only on Scott's separate word.
     - With the fix, 20 runs under `-race` pass.
     - The lane, with a temporary 2 ms sleep at the take, read :237 `fail` in 3 of 3 runs before the fix. After it, all
       three runs read the lane's counts unchanged, with :237 declined.
+- **A callee that exits before resolving releases its instance's exclusive hold before its caller resumes**
+  ([#1789](https://github.com/scttfrdmn/burroughs/issues/1789), `type:grave`).
+  - **What went wrong.** For an EXIT before the task resolved, `entryLeave` ended the first segment and then
+    released `entrySem`. The caller resumed while the hold was still taken. A second call into that instance made in
+    between waited to enter, and its lower answered STARTING (ADR 0182). In the reference the implicit Thread clears
+    `exclusive_thread` as it exits (`def:Task.exit_implicit_thread`), before control is back in the caller. Then
+    `async/exit-without-resolving:92`'s `no-wait` trapped on `unreachable`, where the suite reads 42. It was seen
+    only with a 2 ms delay in `leaveTask`, in 3 of 3 lane runs, and never in an unmodified run. `v0.23.0` carries it.
+  - **The fix.** The hold is released first, and the segment ends after it, still before the run slot is released,
+    as #1757 requires.
+  - **Witness:** `TestAnExitReleasesTheHoldBeforeItsCallerResumes`, over the new `exit-no-wait` fixture, that
+    `.wast`'s `$Tester`, whose `no-wait` is called twice. The suite reads 42 both times. wasmtime 49.0.3 does not
+    implement the file, which upstream lists in `nyi.txt`, so the reading cites the suite and the reference. A seam,
+    `betweenExitHoldAndSegment`, holds the span between the release and the segment's end for 50 ms.
+    - Neutered, ending the segment first, the second call traps `unreachable` in 5 of 5 runs.
+    - With the fix, 20 runs under `-race` pass, as do #1757's witness's.
+    - The lane, with the 2 ms delay in `leaveTask`, reads its counts unchanged in 3 of 3 runs.
 
 ## [0.23.0] - 2026-12-19
 *Implements contract v0.1.*
