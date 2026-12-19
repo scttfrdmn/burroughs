@@ -43,7 +43,8 @@ order: the six divergences, #1620's bound, then the largest declines. The plan i
   Each was reachable on main before this release.
 - **A tenth, grave [#1781](https://github.com/scttfrdmn/burroughs/issues/1781), was found by the cut's own re-check**
   of `make ci` on the release PR's merge commit, and is repaired before the tag: the scheduler panicked when `Close`'s
-  sweep killed the Thread it had just requeued.
+  sweep killed the Thread it had just requeued. CI on that repair then hung once in a component's `Close`, by a path the
+  repair does not touch. It is filed as #1783, under Known limits, and is not reproduced.
 
 No gate flips, and `DefaultFeatures` does not move.
 
@@ -142,6 +143,11 @@ unsupported, with each recurring failure mapped to an open issue in the triage m
 - **A property with no witness yet:** a fenced Thread's reader, keyed by its caller's chain, admits the caller's own
   writer mid-segment through the re-entry rule. No row is known to reach it
   ([#1768](https://github.com/scttfrdmn/burroughs/issues/1768)).
+- **A component's `Close` waited for ever once, on CI, and is not reproduced**
+  ([#1783](https://github.com/scttfrdmn/burroughs/issues/1783)). A nested instance's scheduler served a created Thread's
+  exit report that carried no run slot, the shape of a grave this release repairs, by another path. That path is not
+  identified, and 1784 runs of the lane did not reach it, including 160 with its call bound cut so that `Close` races
+  calls still running.
 - **WASI 0.3, off the lane's tests:**
   - a `tcp-socket` closed by a failed connect answers `invalid-state`, where wasmtime answers the connect's error
     ([#1682](https://github.com/scttfrdmn/burroughs/issues/1682));
