@@ -26,7 +26,7 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
-## [0.23.0] - 2026-12-18
+## [0.23.0] - 2026-12-19
 *Implements contract v0.1.*
 
 **What this release is: the async divergences repaired, and the five largest declines built.** At v0.22.0 neither
