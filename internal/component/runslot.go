@@ -534,11 +534,26 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		// TestAHeldWaitsLaterSegmentHoldsItsCallersFence's held rows read 5 where wasmtime reads 0, 10 of 10: the callee
 		// completed the caller's parked write before the caller's poll. Its unheld rows pass, as the lane's
 		// async/cancel-targeted-resume:460 did in 999 of 1000.
+		//
+		// **Its reader is keyed on a chain of its own, not on the chain its first segment ran on** (grave #1773), as a
+		// late entry's is (#1720, `invokeSync`'s fresh chain). That chain is the caller's, and the fence admits a writer
+		// on any chain an in-flight reader holds, so #1767's repair keyed this reader on the caller's chain and admitted
+		// the caller's own re-take while the later segment ran, alongside another callee's segment: early-wake's
+		// `subtask.cancel` ran mid-segment. Nothing needs that admission here. The writer the rule admits for this
+		// segment is its result store, which runs on the reader's key whatever that key is (`storeChain` is the
+		// segment's `fenceKey`, cross_component.go). #1767's repair chose the saved chain for the segment's calls into
+		// the caller, which are that store.
+		//
+		// NEUTER, run (2026-12-18, darwin/arm64, -race, 4 copies in parallel): key it on `rec.saved.chain` again, and
+		// TestALateEntryRunsOnAFreshChain fails 6 of 220 runs, reading 240 where wasmtime 49.0.3 reads 800, where
+		// d400c764, before #1767's repair, failed 0 of 220.
 		switch {
 		case fenceKey != nil:
 			fenceAcquire(h, rec, fenceKey)
-		default:
+		case lent:
 			fenceAcquire(h, rec, rec.saved.chain)
+		default:
+			fenceAcquire(h, rec, &runChain{})
 		}
 		// **Not ended by Close's stop** (ADR 0139's "what is not changed"): this waits for this instance's own slot,
 		// whose holder executes guest code, which the core instance's Close ends at a safepoint, or waits for another
