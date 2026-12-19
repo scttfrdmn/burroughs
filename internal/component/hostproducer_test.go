@@ -441,18 +441,21 @@ func TestAGuestStreamReadFollowsEndCopysArms(t *testing.T) {
 	})
 }
 
-// TestStreamReadIsBoundAndItsSyncFormRefused is stream.read's binding (ADR 0122): its async form permits, and its
-// sync form is refused by name. **A read of a stream whose element is not one byte is bound as a read** since ADR
-// 0124, which retired ADR 0123's refusal of it at its call: stream-read-u32.wasm's read of handle 1, which its
-// instance does not hold, reaches the handle's check rather than a refusal of its element. Its copies are
+// TestStreamReadIsBoundInBothForms is stream.read's binding: its async form permits (ADR 0122), and so does its sync
+// form since ADR 0189, which lifted ADR 0122's refusal of it by name. The sync form's copies are
+// TestASyncStreamCopyWaitsAsThePinDoes's. **A read of a stream whose element is not one byte is bound as a read**
+// since ADR 0124, which retired ADR 0123's refusal of it at its call: stream-read-u32.wasm's read of handle 1, which
+// its instance does not hold, reaches the handle's check rather than a refusal of its element. Its copies are
 // TestTypedStreamElementsMatchTheOracle's.
 //
-// Neutered, each run: unbuiltAsyncSurface's sync-form arm dropped, and stream-read-sync.wasm instantiates.
-func TestStreamReadIsBoundAndItsSyncFormRefused(t *testing.T) {
+// Neutered, run: unbuiltAsyncSurface's sync-form refusal restored, and stream-read-sync.wasm is refused.
+func TestStreamReadIsBoundInBothForms(t *testing.T) {
 	t.Setenv(asyncGateEnv, "1")
-	async := &Component{Canons: []Canon{{Kind: CanonAsyncBuiltin, AsyncOp: 0x0f, AsyncForm: true}}}
-	if err := gateAsync(async); err != nil {
-		t.Errorf("an async stream.read was refused: %v", err)
+	for _, form := range []bool{true, false} {
+		c := &Component{Canons: []Canon{{Kind: CanonAsyncBuiltin, AsyncOp: 0x0f, AsyncForm: form}}}
+		if err := gateAsync(c); err != nil {
+			t.Errorf("a stream.read (async form %v) was refused: %v", form, err)
+		}
 	}
 	fixture := func(t *testing.T, name string) []byte {
 		t.Helper()
@@ -464,13 +467,10 @@ func TestStreamReadIsBoundAndItsSyncFormRefused(t *testing.T) {
 	}
 	t.Run("stream-read-sync", func(t *testing.T) {
 		in, err := Instantiate(fixture(t, "stream-read-sync"))
-		if err == nil {
-			in.Close()
-			t.Fatal("stream-read-sync instantiated; want it refused by name")
+		if err != nil {
+			t.Fatalf("stream-read-sync was refused at instantiate; its sync stream.read is built (ADR 0189): %v", err)
 		}
-		if !errors.Is(err, ErrAsyncNotImplemented) || !strings.Contains(err.Error(), "synchronous stream.read") {
-			t.Errorf("err = %v, want ErrAsyncNotImplemented naming the synchronous stream.read", err)
-		}
+		in.Close()
 	})
 	t.Run("stream-read-u32", func(t *testing.T) {
 		in, err := Instantiate(fixture(t, "stream-read-u32"))

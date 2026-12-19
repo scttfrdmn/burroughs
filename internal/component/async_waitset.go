@@ -596,7 +596,8 @@ func syncCancelOfJoinedEnd(op string, i uint32, async bool, set *waitableSet) er
 }
 
 // streamBuiltinFunc binds stream built-in op (0x0e to 0x14) over the element type index ti names (ADR 0124).
-// `asyncForm` selects the cancels' form (0x11, 0x12); the other five read their form elsewhere or have none.
+// `asyncForm` selects the form of the two copies (0x0f, 0x10, ADR 0189) and the two cancels (0x11, 0x12); the other
+// three have none.
 //
 // **A stream of any element the codec lays out is bound**, and the refusal of a `stream.read` whose element is not
 // one byte (ADR 0123) is retired: the copy strides by the element and traps as the pin does. That refusal was the
@@ -611,6 +612,10 @@ func (w *walker) streamBuiltinFunc(op byte, ti uint32, asyncForm bool) interp.Ca
 		return refusedStreamElem(b.name, ti, el)
 	}
 	switch op {
+	case 0x0f:
+		return streamReadForm(w.async, el, asyncForm)
+	case 0x10:
+		return streamWriteForm(w.async, el, asyncForm)
 	case 0x11:
 		return streamCancelReadForm(w.async, el, asyncForm)
 	case 0x12:
@@ -625,8 +630,8 @@ func (w *walker) streamBuiltinFunc(op byte, ti uint32, asyncForm bool) interp.Ca
 // through the memory bound into its CanonOptions at the call site, so no memory is threaded here.
 // `asyncForm` is the built-in's `async?` operand, which is a **function selector** rather than a flag: the model's
 // sync form waits for the cancellation to resolve and the async form returns BLOCKED (grave #892). This said only
-// `subtask.cancel` carries it; the stream and future cancels (0x11, 0x12, 0x18) read it too, and stream.read's
-// refusal of its sync form reads it at the gate.
+// `subtask.cancel` carries it; the stream and future cancels (0x11, 0x12, 0x18) read it too, and so do the stream
+// and future copies, whose sync form waits for its own event (#1352, ADR 0189).
 func (w *walker) asyncBuiltinFunc(op byte, slot uint32, asyncForm bool, resultT *ValType) (interp.CanonFunc, bool) {
 	switch op {
 	case 0x1f: // waitable-set.new

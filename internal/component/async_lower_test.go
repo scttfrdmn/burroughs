@@ -251,16 +251,16 @@ func TestGateAsyncNarrowingPermitsLowerRefusesUnbuilt(t *testing.T) {
 		t.Errorf("gate on, future.cancel-read: gateAsync refused (%v), want permit — future.cancel-read is built (#1362)", err)
 	}
 
-	// Stream write side (increment 3): stream.write (0x10) is permitted. stream.read (0x0f) is built in its
-	// async form since ADR 0122, and this row is its SYNC form (AsyncForm false), which still refuses by name;
-	// TestStreamReadIsBoundAndItsSyncFormRefused asks both forms.
+	// Stream write side (increment 3): stream.write (0x10) is permitted. stream.read (0x0f) was built in its
+	// async form only from ADR 0122 to ADR 0189, which built its SYNC form (AsyncForm false), this row, too;
+	// TestStreamReadIsBoundInBothForms asks both forms.
 	swrite := &Component{Canons: []Canon{{Kind: CanonAsyncBuiltin, AsyncOp: 0x10}}}
 	if err := gateAsync(swrite); err != nil {
 		t.Errorf("gate on, stream.write: gateAsync refused (%v), want permit — stream.write is built", err)
 	}
 	sread := &Component{Canons: []Canon{{Kind: CanonAsyncBuiltin, AsyncOp: 0x0f}}} // stream.read's sync form
-	if err := gateAsync(sread); !errors.Is(err, ErrAsyncNotImplemented) {
-		t.Errorf("gate on, stream.read: err = %v, want ErrAsyncNotImplemented (refuse by name)", err)
+	if err := gateAsync(sread); err != nil {
+		t.Errorf("gate on, stream.read's sync form: gateAsync refused (%v), want permit — it is built (ADR 0189)", err)
 	}
 	// stream.new (0x0e, increment 4): permitted — the guest mints both ends over one shared stream.
 	snew := &Component{Canons: []Canon{{Kind: CanonAsyncBuiltin, AsyncOp: 0x0e}}}

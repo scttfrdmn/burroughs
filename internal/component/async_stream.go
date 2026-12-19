@@ -52,6 +52,25 @@ type writableStreamEnd struct {
 	// elem is the stream's element (ADR 0124), stamped at the mint (stream.new's type, or byteElem for a host's):
 	// every stream built-in on this end checks its own element against it, and a copy strides by it.
 	elem *elemType
+	// sync is a sync stream.write's wait for this end's event (ADR 0189), a future end's syncWait (#1352).
+	sync syncWait
+}
+
+// syncWaiterLocked is the end's syncWait's, for waitable.join and the cancel, which trap while a sync write waits
+// (def:canon_waitable_join, def:cancel_copy: trap_if(end.has_sync_waiter)).
+func (e *writableStreamEnd) syncWaiterLocked() bool { return e.sync.syncWaiterLocked() }
+
+// parkedLocked is a write's return once it has parked (ADR 0189): BLOCKED in the async form, and in the sync form
+// either the event a copy already armed, taken, or a nil result and the wake its event will close, for the caller to
+// wait on with the lock released (def:copy:"if not end.has_pending_event():"). Caller holds asyncHandles.mu.
+func (e *writableStreamEnd) parkedLocked(async bool) ([]interp.Value, chan struct{}) {
+	if async {
+		return blockedResult(), nil
+	}
+	if ev, ok := e.pendingEventLocked(); ok {
+		return []interp.Value{interp.I32(int32(ev.p2))}, nil
+	}
+	return nil, e.sync.armLocked()
 }
 
 // pendingEventLocked delivers the write's (STREAM_WRITE, index, result|progress<<4) event once — progress
@@ -115,6 +134,7 @@ func (e *writableStreamEnd) completeWriteLocked(progress uint32, r copyResult) {
 	if r == copyDropped {
 		e.done = true
 	}
+	e.sync.signalLocked() // a sync write waiting on this end has its event (ADR 0189)
 	if e.set != nil {
 		e.set.signalLocked(e) // queued for the set's take (#1338, R-1's O(1) per event)
 	}
@@ -188,26 +208,44 @@ func (e *writableStreamEnd) drainedLocked() uint32 {
 // `streamWriteLocked` has returned, inside a blocking excursion: a `Write` that never returned, made under the lock,
 // hung `Close`, whose first step takes it.
 func streamWrite(h *asyncHandles, elem *elemType) interp.CanonFunc {
-	locked := streamWriteLocked(h, elem)
+	return streamWriteForm(h, elem, true)
+}
+
+// streamWriteForm is streamWrite in the form `async` names (ADR 0189). A sync write that parks waits for its own event
+// (def:copy:"end.wait_for_pending_event()", awaitSyncCopy) where the async form returns BLOCKED, and a sync write of an
+// end joined to a set traps, as a sync future copy does (#1352). The decoder dropped stream.write's form, so its sync
+// form was bound as the async one and returned BLOCKED to a caller that cannot take it.
+//
+// NEUTER, run: bind every write as the async form, and each of TestASyncStreamCopyWaitsAsThePinDoes' sync-write rows that
+// does not complete inline (9 subtests: the joined, no-reader, sync-typed, own-thread and cancelled-by-thread rows) reads
+// 4294967295, BLOCKED, where wasmtime 49.0.3 reads a payload, a hang or a trap.
+func streamWriteForm(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
+	locked := streamWriteLocked(h, elem, async)
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		var owed func(*interp.CanonCaller) error
-		vals, err := locked(c, args, &owed)
-		if err != nil || owed == nil {
-			return vals, err
-		}
-		if err := owed(c); err != nil {
+		vals, e, wake, err := locked(c, args, &owed)
+		if err != nil {
 			return nil, err
+		}
+		if owed != nil {
+			if err := owed(c); err != nil {
+				return nil, err
+			}
+		}
+		if wake != nil {
+			return h.awaitSyncCopy(c, "stream.write", uint32(e.index), e, &e.sync, wake)
 		}
 		return vals, nil
 	}
 }
 
 // streamWriteLocked is `stream.write` under the instance's lock. A host-first copy into a consumer that keeps its bytes
-// sets owed to the write the call still owes them.
-func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCaller, args []interp.Value, owed *func(*interp.CanonCaller) error) ([]interp.Value, error) {
-	return func(c *interp.CanonCaller, args []interp.Value, owed *func(*interp.CanonCaller) error) ([]interp.Value, error) {
+// sets owed to the write the call still owes them. A sync write that parked returns its end and the wake its event will
+// close (parkedLocked), for the caller to wait on with the lock released.
+func streamWriteLocked(h *asyncHandles, elem *elemType, async bool) func(c *interp.CanonCaller, args []interp.Value, owed *func(*interp.CanonCaller) error) ([]interp.Value, *writableStreamEnd, chan struct{}, error) {
+	return func(c *interp.CanonCaller, args []interp.Value, owed *func(*interp.CanonCaller) error) ([]interp.Value, *writableStreamEnd, chan struct{}, error) {
 		if len(args) < 3 {
-			return nil, fmt.Errorf("component: stream.write: got %d args, want (i, ptr, n)", len(args))
+			return nil, nil, nil, fmt.Errorf("component: stream.write: got %d args, want (i, ptr, n)", len(args))
 		}
 		i, ptr, n := uint32(args[0].Bits), uint32(args[1].Bits), uint32(args[2].Bits)
 		h.mu.Lock()
@@ -218,16 +256,23 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 		// rows fail.
 		e, ok := handleAt[*writableStreamEnd](h, i)
 		if !ok {
-			return nil, wrongKindTrap("stream.write", i, "a writable stream end", "def:copy")
+			return nil, nil, nil, wrongKindTrap("stream.write", i, "a writable stream end", "def:copy")
 		}
 		if err := checkStreamEndType("stream.write", i, e.elem, elem); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		if e.done || e.hasWrite {
-			return nil, &interp.Trap{Reason: fmt.Sprintf("stream.write: end %d is not IDLE (done or write pending)", i)}
+			return nil, nil, nil, &interp.Trap{Reason: fmt.Sprintf("stream.write: end %d is not IDLE (done or write pending)", i)}
+		}
+		// def:copy:"trap_if(end.in_waitable_set() and not opts.async_)", after the state and before the buffer (ADR 0189).
+		//
+		// NEUTER, run: drop this check, and TestASyncStreamCopyWaitsAsThePinDoes' sync-write-joined row does not return
+		// within its bound where wasmtime 49.0.3 traps.
+		if err := syncCopyOfJoinedEnd("stream.write", i, async, e.set); err != nil {
+			return nil, nil, nil, err
 		}
 		if err := checkGuestBuffer(c, "stream.write", elem, ptr, n); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		// **A write starts from IDLE, so the last copy's state is cleared here** (ADR 0120). Reaching this line
 		// means no write is pending and any completed write's event has been taken, the reference's IDLE
@@ -248,7 +293,7 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 		if e.readerDropped {
 			e.completeWriteLocked(0, copyDropped)
 			ev, _ := e.pendingEventLocked()
-			return []interp.Value{interp.I32(int32(ev.p2))}, nil
+			return []interp.Value{interp.I32(int32(ev.p2))}, e, nil, nil
 		}
 		// A pending read whose buffer is still attached, a partly filled one included (bufferAttachedLocked, #1702).
 		r := e.conn
@@ -257,7 +302,7 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 		// (sameInstanceCopyTrap, #1697).
 		if attached {
 			if err := sameInstanceCopyTrap(r, e); err != nil {
-				return nil, err
+				return nil, nil, nil, err
 			}
 		}
 		// A guest read of 0 is pending: it is notified with progress 0 and this write parks, the reference's
@@ -269,7 +314,8 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 		if attached && r.readN == 0 && n > 0 {
 			r.armLocked(0, copyCompleted)
 			e.hasWrite = true
-			return blockedResult(), nil
+			ret, wake := e.parkedLocked(async)
+			return ret, e, wake, nil
 		}
 		// Host-first: the paired readable end already has a pending read. Drive the copy now and complete
 		// inline — the write is the second arriver (def:End.copy:"if buffer.remain() > 0 and self.other.buffer.remain() > 0:").
@@ -283,13 +329,13 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 		if attached && n == 0 {
 			e.completeWriteLocked(0, copyCompleted)
 			ev, _ := e.pendingEventLocked()
-			return []interp.Value{interp.I32(int32(ev.p2))}, nil
+			return []interp.Value{interp.I32(int32(ev.p2))}, e, nil, nil
 		}
 		if attached {
 			filled := r.drainedLocked()
 			progress, err := driveStreamCopyLocked(r, e)
 			if err != nil {
-				return nil, err
+				return nil, nil, nil, err
 			}
 			// Arm the READ end's event (so the host consumer that issued the read learns the copy completed
 			// and can wake a waiter joined to it); it stays COPYING until that wait consumes it. The WRITE end
@@ -300,12 +346,12 @@ func streamWriteLocked(h *asyncHandles, elem *elemType) func(c *interp.CanonCall
 			e.completeWriteLocked(progress, copyCompleted)
 			ev, _ := e.pendingEventLocked()
 			*owed = r.owesLocked()
-			return []interp.Value{interp.I32(int32(ev.p2))}, nil
+			return []interp.Value{interp.I32(int32(ev.p2))}, e, nil, nil
 		}
-		// Guest-first: no reader yet. Park the write and return BLOCKED.
+		// Guest-first: no reader yet. Park the write and return BLOCKED, or, in the sync form, wait (ADR 0189).
 		e.hasWrite = true
-		bits := uint32(asyncBlocked) // 0xffffffff; as a signed i32 core value this is -1 (same 32 bits)
-		return []interp.Value{interp.I32(int32(bits))}, nil
+		ret, wake := e.parkedLocked(async)
+		return ret, e, wake, nil
 	}
 }
 
@@ -371,6 +417,22 @@ type readableStreamEnd struct {
 	hostOwes func() func(*interp.CanonCaller) error
 	// elem is the stream's element (ADR 0124), the writable end's: stamped at the mint with it.
 	elem *elemType
+	// sync is a sync stream.read's wait for this end's event (ADR 0189), the writable end's twin.
+	sync syncWait
+}
+
+// syncWaiterLocked is the end's syncWait's, writableStreamEnd's twin (ADR 0189).
+func (e *readableStreamEnd) syncWaiterLocked() bool { return e.sync.syncWaiterLocked() }
+
+// parkedLocked is writableStreamEnd.parkedLocked's twin, for a read that parked (ADR 0189).
+func (e *readableStreamEnd) parkedLocked(async bool) ([]interp.Value, chan struct{}) {
+	if async {
+		return blockedResult(), nil
+	}
+	if ev, ok := e.pendingEventLocked(); ok {
+		return []interp.Value{interp.I32(int32(ev.p2))}, nil
+	}
+	return nil, e.sync.armLocked()
 }
 
 // owesLocked is the write a copy into this end left its caller to make with the lock released, or nil: always nil
@@ -428,6 +490,7 @@ func (e *readableStreamEnd) armLocked(progress uint32, r copyResult) {
 	e.progress = progress
 	e.result = r
 	e.resolved = true
+	e.sync.signalLocked() // a sync read waiting on this end has its event (ADR 0189)
 	if e.set != nil {
 		e.set.signalLocked(e) // queued for the set's take (#1338, R-1's O(1) per event)
 	}
@@ -670,6 +733,13 @@ func streamCancelWriteForm(h *asyncHandles, elem *elemType, async bool) interp.C
 		if !e.hasWrite {
 			return nil, &interp.Trap{Reason: fmt.Sprintf("stream.cancel-write: end %d has no write in flight (COPYING)", i)}
 		}
+		// A sync write waiting on the end is waiting for the event this cancel would take (ADR 0189), as a future's is.
+		//
+		// NEUTER, run: drop this check, and TestASyncStreamCopyWaitsAsThePinDoes' sync-write-cancelled-by-thread row traps
+		// at run's sync tail instead of in T: T's cancel took the write's event, so run's wait had nothing to wake it.
+		if err := syncWaiterTrap("stream.cancel-write", i, &e.sync, "def:cancel_copy"); err != nil {
+			return nil, err
+		}
 		// NEUTER, run: drop this check, and TestASyncCancelOfAJoinedEndTraps' write-joined-sync row returns 2 where the
 		// oracle traps; TestFutureAndStreamChecksMatchThePin's stream-cancel-write-idle-joined rows pass either way.
 		if err := syncCancelOfJoinedEnd("stream.cancel-write", i, async, e.set); err != nil {
@@ -817,6 +887,13 @@ func streamCancelReadForm(h *asyncHandles, elem *elemType, async bool) interp.Ca
 		if e.state != copyStateCopying {
 			return nil, &interp.Trap{Reason: fmt.Sprintf("stream.cancel-read: end %d has no copy in flight (state %s)", i, e.state.name())}
 		}
+		// A sync read waiting on the end is waiting for the event this cancel would take (ADR 0189), as a future's is.
+		//
+		// NEUTER, run: drop this check, and TestASyncStreamCopyWaitsAsThePinDoes' sync-read-cancelled-by-thread row traps
+		// at run's sync tail instead of in T: T's cancel took the read's event, so run's wait had nothing to wake it.
+		if err := syncWaiterTrap("stream.cancel-read", i, &e.sync, "def:cancel_copy"); err != nil {
+			return nil, err
+		}
 		// NEUTER, run: drop this check, and TestASyncCancelOfAJoinedEndTraps' read-joined-sync row returns 2 where the
 		// oracle traps; TestFutureAndStreamChecksMatchThePin's stream-cancel-read-idle-joined rows pass either way.
 		if err := syncCancelOfJoinedEnd("stream.cancel-read", i, async, e.set); err != nil {
@@ -958,9 +1035,9 @@ func blockedResult() []interp.Value {
 	return []interp.Value{interp.I32(int32(bits))}
 }
 
-// streamRead implements `canon stream.read` (0x0f, def:canon_stream_read) in its async form (ADR 0122). The
-// sync form is refused at instantiate (unbuiltAsyncSurface). It is `copy` (def:copy) with a writable guest
-// buffer, so its arms are `End.copy`'s from the reader's side:
+// streamRead implements `canon stream.read` (0x0f, def:canon_stream_read) in its async form (ADR 0122), and
+// streamReadForm in either (ADR 0189). It is `copy` (def:copy) with a writable guest buffer, so its arms are
+// `End.copy`'s from the reader's side:
 //
 //   - **It traps unless the end is IDLE**, and on a buffer outside memory or longer than MAX_LENGTH, before any
 //     state changes (def:copy:"trap_if(end.state != End.State.IDLE)", def:GuestBuffer).
@@ -981,97 +1058,142 @@ func blockedResult() []interp.Value {
 // it, so its range is `n * size` bytes and its pointer must be aligned to the element (def:GuestBuffer). The range
 // was `n` bytes and the alignment unchecked, while a read of any element but a byte was refused (ADR 0123).
 func streamRead(h *asyncHandles, elem *elemType) interp.CanonFunc {
+	return streamReadForm(h, elem, true)
+}
+
+// streamReadForm is streamRead in the form `async` names (ADR 0189), streamWriteForm's twin. A sync read that parks
+// waits for its own event (awaitSyncCopy), a sync read of a joined end traps, and a sync read that parks with its event
+// already armed takes it, as def:copy does. ADR 0122 refused the sync form at instantiate, the second waiting path no
+// guest then emitted.
+//
+// NEUTER, run: bind every read as the async form, and each of TestASyncStreamCopyWaitsAsThePinDoes' sync-read rows that
+// does not complete inline (8 subtests: the joined, no-writer, own-thread, control, cancelled-by-thread and
+// joined-by-thread rows) reads 4294967295, BLOCKED, where wasmtime 49.0.3 reads a payload, a hang or a trap.
+func streamReadForm(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		if len(args) < 3 {
 			return nil, fmt.Errorf("component: stream.read: got %d args, want (i, ptr, n)", len(args))
 		}
 		i, ptr, n := uint32(args[0].Bits), uint32(args[1].Bits), uint32(args[2].Bits)
-		h.mu.Lock()
-		// locked is cleared by the one arm that returns with the lock released, a directory's (ADR 0134).
-		locked := true
-		defer func() {
-			if locked {
-				h.mu.Unlock()
-			}
-		}()
-		// def:copy:"trap_if(not isinstance(end, EndT))" (#1282).
-		//
-		// NEUTER: return a Go error, and TestAWrongKindHandleTraps's stream-read-writable row fails.
-		e, ok := handleAt[*readableStreamEnd](h, i)
-		if !ok {
-			return nil, wrongKindTrap("stream.read", i, "a readable stream end", "def:copy")
-		}
-		if err := checkStreamEndType("stream.read", i, e.elem, elem); err != nil {
-			return nil, err
-		}
-		if e.state != copyStateIdle {
-			return nil, &interp.Trap{Reason: fmt.Sprintf("stream.read: end %d is not IDLE (state %s)", i, e.state.name())}
-		}
-		if err := checkGuestBuffer(c, "stream.read", elem, ptr, n); err != nil {
-			return nil, err
-		}
-		if e.writerDropped {
-			e.state = copyStateCopying
-			if !e.hasPendingEventLocked() { // unreachable: a writer's drop notifies every reader not DONE
-				e.delivered = false
-				e.armLocked(0, copyDropped)
-			}
-			ev, _ := e.pendingEventLocked()
-			return []interp.Value{interp.I32(int32(ev.p2))}, nil
-		}
-		// From IDLE, so the last copy's state is cleared, as streamWrite clears the writable end's (ADR 0120).
-		e.resolved, e.delivered, e.progress, e.result, e.hasRead = false, false, 0, copyCompleted, false
-		e.dstPtr, e.readN, e.caller, e.state = ptr, n, c, copyStateCopying
-		w := e.conn
+		ret, e, wake, serve, err := streamReadLocked(h, elem, async, c, i, ptr, n)
 		// **A directory's read is served by this call, with the lock released for its guest code** (ADR 0134): its
 		// entries carry a string, lowered through this reader's realloc on this goroutine, so the lowering runs after
-		// the unlock below and takes the lock again only to arm the copy.
-		if w != nil && w.producer != nil && w.producer.dir != nil {
-			out, serve := w.producer.dirReadLocked(e)
-			if serve == nil {
-				return out, nil
-			}
-			locked = false
-			h.mu.Unlock()
-			return serve()
+		// streamReadLocked's unlock and takes the lock again only to arm the copy.
+		if serve != nil {
+			ret, wake, err = serve()
 		}
-		if w != nil && w.producer != nil {
-			return w.producer.readLocked(e)
+		if err != nil {
+			return nil, err
 		}
-		// A parked write whose buffer is still attached, a partly drained one included (bufferAttachedLocked, #1702).
-		if w != nil && w.bufferAttachedLocked() {
-			// The second arriver's same-instance rule comes first (sameInstanceCopyTrap, #1697).
-			if err := sameInstanceCopyTrap(e, w); err != nil {
-				return nil, err
-			}
-			// The two zero-length arms, def:End.copy:"elif buffer.remain() > 0 or (is_read and
-			// self.other.buffer.remain() == 0):" and def:End.copy:"self.notify(progress = 0)", in that order.
-			//
-			// NEUTER: drop the first, and TestAGuestStreamReadFollowsEndCopysArms's read at a parked write of 0
-			// completes; drop the second, and its read of 0 completes the parked write too.
-			switch {
-			case w.n == 0:
-				w.completeWriteLocked(0, copyCompleted)
-				e.hasRead = true
-				return blockedResult(), nil
-			case n == 0:
-				e.armLocked(0, copyCompleted)
-				ev, _ := e.pendingEventLocked()
-				return []interp.Value{interp.I32(int32(ev.p2))}, nil
-			}
-			drained := w.drainedLocked()
-			progress, err := driveStreamCopyLocked(e, w)
-			if err != nil {
-				return nil, err
-			}
-			// The writer's event carries every element read from its buffer, and replaces an untaken one a copy
-			// before this left (def:End.copy:"self.other.notify(self.other.buffer.progress)", #1702).
-			w.completeWriteLocked(drained+progress, copyCompleted)
-			e.armLocked(progress, copyCompleted)
-			ev, _ := e.pendingEventLocked()
-			return []interp.Value{interp.I32(int32(ev.p2))}, nil
+		if wake != nil {
+			return h.awaitSyncCopy(c, "stream.read", i, e, &e.sync, wake)
 		}
-		e.hasRead = true
-		return blockedResult(), nil
+		return ret, nil
 	}
+}
+
+// readServe is a directory read's guest-code half (serveDirRead), run with no lock held: the read's result, or a sync
+// read's wake.
+type readServe = func() ([]interp.Value, chan struct{}, error)
+
+// streamReadLocked is stream.read under asyncHandles.mu. It returns the read's result; or, for a sync read that parked
+// with no event, its end and the wake its event will close (parkedLocked); or a directory's serve, for the caller to
+// run with the lock released.
+func streamReadLocked(h *asyncHandles, elem *elemType, async bool, c *interp.CanonCaller, i, ptr, n uint32) (
+	[]interp.Value, *readableStreamEnd, chan struct{}, readServe, error,
+) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	// def:copy:"trap_if(not isinstance(end, EndT))" (#1282).
+	//
+	// NEUTER: return a Go error, and TestAWrongKindHandleTraps's stream-read-writable row fails.
+	e, ok := handleAt[*readableStreamEnd](h, i)
+	if !ok {
+		return nil, nil, nil, nil, wrongKindTrap("stream.read", i, "a readable stream end", "def:copy")
+	}
+	if err := checkStreamEndType("stream.read", i, e.elem, elem); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if e.state != copyStateIdle {
+		return nil, nil, nil, nil, &interp.Trap{Reason: fmt.Sprintf("stream.read: end %d is not IDLE (state %s)", i, e.state.name())}
+	}
+	// def:copy:"trap_if(end.in_waitable_set() and not opts.async_)", after the state and before the buffer (ADR 0189).
+	//
+	// NEUTER, run: drop this check, and TestASyncStreamCopyWaitsAsThePinDoes' sync-read-joined row does not return
+	// within its bound where wasmtime 49.0.3 traps.
+	if err := syncCopyOfJoinedEnd("stream.read", i, async, e.set); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if err := checkGuestBuffer(c, "stream.read", elem, ptr, n); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	taken := func() ([]interp.Value, *readableStreamEnd, chan struct{}, readServe, error) {
+		ev, _ := e.pendingEventLocked()
+		return []interp.Value{interp.I32(int32(ev.p2))}, e, nil, nil, nil
+	}
+	parked := func() ([]interp.Value, *readableStreamEnd, chan struct{}, readServe, error) {
+		ret, wake := e.parkedLocked(async)
+		return ret, e, wake, nil, nil
+	}
+	if e.writerDropped {
+		e.state = copyStateCopying
+		if !e.hasPendingEventLocked() { // unreachable: a writer's drop notifies every reader not DONE
+			e.delivered = false
+			e.armLocked(0, copyDropped)
+		}
+		return taken()
+	}
+	// From IDLE, so the last copy's state is cleared, as streamWrite clears the writable end's (ADR 0120).
+	e.resolved, e.delivered, e.progress, e.result, e.hasRead = false, false, 0, copyCompleted, false
+	e.dstPtr, e.readN, e.caller, e.state = ptr, n, c, copyStateCopying
+	w := e.conn
+	if w != nil && w.producer != nil && w.producer.dir != nil {
+		out, serve := w.producer.dirReadLocked(e, async)
+		if serve == nil {
+			return out, e, nil, nil, nil
+		}
+		return nil, e, nil, serve, nil
+	}
+	// A host producer's read parks BLOCKED, with its event armed already where its source has ended, which the sync
+	// form takes (parkedLocked).
+	if w != nil && w.producer != nil {
+		ret, err := w.producer.readLocked(e)
+		if err != nil || ret[0].Bits != asyncBlocked {
+			return ret, e, nil, nil, err
+		}
+		return parked()
+	}
+	// A parked write whose buffer is still attached, a partly drained one included (bufferAttachedLocked, #1702).
+	if w != nil && w.bufferAttachedLocked() {
+		// The second arriver's same-instance rule comes first (sameInstanceCopyTrap, #1697).
+		if err := sameInstanceCopyTrap(e, w); err != nil {
+			return nil, nil, nil, nil, err
+		}
+		// The two zero-length arms, def:End.copy:"elif buffer.remain() > 0 or (is_read and
+		// self.other.buffer.remain() == 0):" and def:End.copy:"self.notify(progress = 0)", in that order.
+		//
+		// NEUTER: drop the first, and TestAGuestStreamReadFollowsEndCopysArms's read at a parked write of 0
+		// completes; drop the second, and its read of 0 completes the parked write too.
+		switch {
+		case w.n == 0:
+			w.completeWriteLocked(0, copyCompleted)
+			e.hasRead = true
+			return parked()
+		case n == 0:
+			e.armLocked(0, copyCompleted)
+			return taken()
+		}
+		drained := w.drainedLocked()
+		progress, err := driveStreamCopyLocked(e, w)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		// The writer's event carries every element read from its buffer, and replaces an untaken one a copy
+		// before this left (def:End.copy:"self.other.notify(self.other.buffer.progress)", #1702).
+		w.completeWriteLocked(drained+progress, copyCompleted)
+		e.armLocked(progress, copyCompleted)
+		return taken()
+	}
+	e.hasRead = true
+	return parked()
 }

@@ -1289,7 +1289,7 @@ func fsDirEntryValue(name string, mode fs.FileMode) (entry canon.Value, label st
 // NEUTER, run: drop the read-of-0 arm, and TestFSReadDirectoryMatchesBothOracles' read-zero row traps in both gate
 // states: its first read of 0 reaches the end of nothing read and finishes the stream, so its second traps "not IDLE
 // (state DONE)". Drop the ended arm, and file-fd's read panics, serving a listing that has no file.
-func (p *streamProducer) dirReadLocked(e *readableStreamEnd) (inline []interp.Value, serve func() ([]interp.Value, error)) {
+func (p *streamProducer) dirReadLocked(e *readableStreamEnd, async bool) (inline []interp.Value, serve readServe) {
 	switch {
 	case p.final != nil:
 		p.finishLocked()
@@ -1303,7 +1303,7 @@ func (p *streamProducer) dirReadLocked(e *readableStreamEnd) (inline []interp.Va
 	e.hasRead = true
 	p.serving = true
 	c, dst, n := e.caller, e.dstPtr, e.readN
-	return nil, func() ([]interp.Value, error) { return p.serveDirRead(e, c, dst, n) }
+	return nil, func() ([]interp.Value, chan struct{}, error) { return p.serveDirRead(e, c, dst, n, async) }
 }
 
 // serveDirRead is the read's guest-code half (ADR 0134), entered with no lock held on the reader's goroutine:
@@ -1319,9 +1319,13 @@ func (p *streamProducer) dirReadLocked(e *readableStreamEnd) (inline []interp.Va
 // A Close in between finds the producers stopped, and the read returns BLOCKED with nothing armed. A store that fails,
 // a trap in the realloc or a pointer outside memory, is the read's own failure.
 //
+// **A sync read that parks takes its event if one is armed, and otherwise waits** (parkedLocked, ADR 0189), under the
+// same lock that decided it parked, so no cancel comes between: the wake it returns is the caller's to wait on. Where
+// Close stopped the instance, that wait ends at the context Close cancels.
+//
 // NEUTER, run: hold p.h.mu across step 1, and TestADirectoryReadIsLoweredWithNoEngineLockHeld finds asyncHandles.mu
 // held inside all four realloc calls, in both gate states.
-func (p *streamProducer) serveDirRead(e *readableStreamEnd, c *interp.CanonCaller, dst, n uint32) ([]interp.Value, error) {
+func (p *streamProducer) serveDirRead(e *readableStreamEnd, c *interp.CanonCaller, dst, n uint32, async bool) ([]interp.Value, chan struct{}, error) {
 	entries, ended, rerr := p.dir.readBatch(int(n))
 	var heap canon.Heap = guestHeap{c}
 	if dirLowerHeap != nil {
@@ -1350,10 +1354,11 @@ func (p *streamProducer) serveDirRead(e *readableStreamEnd, c *interp.CanonCalle
 	defer h.mu.Unlock()
 	p.serving = false
 	if lerr != nil {
-		return nil, lerr
+		return nil, nil, lerr
 	}
 	if h.producersStopped || p.done {
-		return blockedResult(), nil // Close stopped the instance: nothing is armed
+		ret, wake := e.parkedLocked(async) // Close stopped the instance: nothing is armed
+		return ret, wake, nil
 	}
 	if ended {
 		v := p.ok
@@ -1375,11 +1380,12 @@ func (p *streamProducer) serveDirRead(e *readableStreamEnd, c *interp.CanonCalle
 		if ended {
 			p.finishLocked()
 		}
-		return blockedResult(), nil
+		ret, wake := e.parkedLocked(async)
+		return ret, wake, nil
 	}
 	p.finishLocked() // nothing lowered: readBatch found the end, since a batch of n > 0 short of n is one
 	ev, _ := e.pendingEventLocked()
-	return []interp.Value{interp.I32(int32(ev.p2))}, nil
+	return []interp.Value{interp.I32(int32(ev.p2))}, nil, nil
 }
 
 // fsReadDirectory is `[method]descriptor.read-directory: func() -> tuple<stream<directory-entry>, future<result<_,

@@ -234,7 +234,7 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 	// An async lower's first-segment record travels in the context (ADR 0183's point 2).
 	implicit := &cmThread{
 		implicit: true, asyncTyped: f.sig != nil && f.sig.Async, embedder: claimEmbedderCall(ctx),
-		seg: segFrom(ctx),
+		seg: segFrom(ctx), judgedCaller: judgedCallerFrom(ctx),
 	}
 	implicit.owner = implicit
 	// **An async-typed sync lift holds its instance's exclusive hold until its implicit Thread exits** (ADR 0184). The
@@ -1672,14 +1672,9 @@ func unbuiltAsyncSurface(c *Component) (string, bool) {
 		if cn.Kind == CanonAsyncBuiltin && !isBuiltAsyncBuiltin(cn.AsyncOp) {
 			return fmt.Sprintf("an async canon built-in (%#x)", cn.AsyncOp), true
 		}
-		// **stream.read is built in its async form only** (ADR 0122). The sync form waits in the copy
-		// (def:copy:"end.wait_for_pending_event()"), a second waiting path no wasi-libc or Rust std guest
-		// emits, so it is refused here by name rather than bound to the async form's BLOCKED.
-		//
-		// NEUTER: drop this arm, and TestStreamReadIsBoundAndItsSyncFormRefused's sync read is permitted.
-		if cn.Kind == CanonAsyncBuiltin && cn.AsyncOp == 0x0f && !cn.AsyncForm {
-			return "a synchronous stream.read (0xf), which is built only in its async form", true
-		}
+		// stream.read's sync form was refused here by name while it was built in its async form only (ADR 0122). Since
+		// ADR 0189 both stream copies are built in both forms, the sync one waiting for its own event
+		// (def:copy:"end.wait_for_pending_event()", awaitSyncCopy), and the refusal is gone.
 	}
 	// Neither a future nor a stream value type is refused here anymore: future.read is built (increment 3)
 	// and stream.write is built (increment 3, write side), and both future and stream handles are direction

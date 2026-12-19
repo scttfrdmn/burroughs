@@ -1,0 +1,35 @@
+# Committed readings for stream-sync.wasm and cmthreads/sync-stream-own-thread.wasm (ADR 0189): stream.read and
+# stream.write in their SYNC form, each a copy of one element. The thread rows are the last six.
+# Built:       wasm-tools parse <f>.wat -o <f>.wasm   (wasm-tools 1.258.0; each validates --features all)
+# Invocation:  .oracle/wasmtime-49.0.3/wasmtime run -W component-model-async=y,component-model-more-async-builtins=y -S p3=y
+#              --invoke '<export>()' stream-sync.wasm
+#              .oracle/wasmtime-49.0.3/wasmtime run -W component-model-threading=y
+#              -W component-model-async=y,component-model-more-async-builtins=y --invoke '<export>()' cmthreads/sync-stream-own-thread.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), darwin/arm64. Runs: 10 of 10 per line, each identical, the two
+#              hang rows each killed by timeout(1) at 10 s (exit 124). Taken 2026-12-18.
+#
+# Each line is `<export>: <wasmtime's reading>`; a trap is its last line of stderr, the error chain's `1: ` dropped,
+# and its exit status. `hang` is no result and no trap, killed at the bound. A stream copy's result is its count
+# packed with its code, (n << 4) | code, so a one-element COMPLETED is 16 and a DROPPED of no element is 1.
+sync-write-to-parked-read: 16
+sync-read-of-parked-write: 1808
+sync-write-after-reader-dropped: 1
+sync-write-joined: trap: wasm trap: waitable cannot be used synchronously while added to a waitable set (exit 134)
+sync-read-joined: trap: wasm trap: waitable cannot be used synchronously while added to a waitable set (exit 134)
+sync-write-no-reader: hang
+sync-read-no-writer: hang
+sync-write-no-reader-sync-typed: trap: wasm trap: cannot block a synchronous task before returning (exit 134)
+sync-read-own-thread: 1808
+sync-write-own-thread: 1808
+sync-read-own-thread-control: trap: wasm trap: cannot block a synchronous task before returning (exit 134)
+sync-read-cancelled-by-thread: trap: wasm trap: waitable cannot be used synchronously while added to a waitable set (exit 134)
+sync-read-joined-by-thread: trap: wasm trap: waitable cannot be used synchronously while added to a waitable set (exit 134)
+sync-write-cancelled-by-thread: trap: wasm trap: waitable cannot be used synchronously while added to a waitable set (exit 134)
+#
+# Meaning: future-sync.reading's, for a stream. wasmtime names the cancel and join traps of an end whose sync copy is
+# waiting with the joined-set message, as it does for a future; the reference's rules are def:cancel_copy's and
+# def:canon_waitable_join's `has_sync_waiter`.
+#
+# Burroughs before ADR 0189 (main at 709bc27c): stream-sync.wasm and sync-stream-own-thread.wasm are refused at
+# instantiate, naming the synchronous stream.read. Without their sync reads, the decoder dropped stream.write's
+# `async`, so a sync write was bound as the async one and returned BLOCKED to its sync caller.

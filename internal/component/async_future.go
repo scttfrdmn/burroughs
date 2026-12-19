@@ -164,7 +164,7 @@ func (e *readableFutureEnd) storeValueLocked() error {
 // `elem` is the element the built-in names, which must be the end's (def:copy, #1282 item 1).
 //
 // **`async` is the read's form** (#1352). A sync read that does not complete inline waits for its own event
-// (def:copy:"end.wait_for_pending_event()", awaitFutureCopy) where the async form returns BLOCKED, and a sync read of an
+// (def:copy:"end.wait_for_pending_event()", awaitSyncCopy) where the async form returns BLOCKED, and a sync read of an
 // end joined to a set traps. The decoder dropped the form, so a sync read returned BLOCKED to a caller that cannot
 // take it. This said only the async read was bound.
 func futureRead(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
@@ -180,7 +180,7 @@ func futureRead(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
 			}
 			return ret, err
 		}
-		return h.awaitFutureCopy(c, "future.read", i, fe, &fe.sync, wake)
+		return h.awaitSyncCopy(c, "future.read", i, fe, &fe.sync, wake)
 	}
 }
 
@@ -304,9 +304,9 @@ func (s *syncWait) syncWaiterLocked() bool { return s.waiter }
 func (e *readableFutureEnd) syncWaiterLocked() bool { return e.sync.syncWaiterLocked() }
 
 // syncWaiterTrap is `trap_if(end.has_sync_waiter)` (def:cancel_copy, def:canon_waitable_join; `cite` names which) for
-// a future end a sync copy is waiting on (#1352): only another Thread of the instance can reach it while the copy
-// waits, and a cancel or a join would take the event the waiter is waiting for. wasmtime 49.0.3 traps both, naming
-// the joined-set rule. Caller holds asyncHandles.mu.
+// a future end (#1352) or a stream end (ADR 0189) a sync copy is waiting on: only another Thread of the instance can
+// reach it while the copy waits, and a cancel or a join would take the event the waiter is waiting for. wasmtime 49.0.3
+// traps both, naming the joined-set rule. Caller holds asyncHandles.mu.
 //
 // NEUTER, run: return nil, and TestASyncFutureCopyBlocksAsThePinDoes' sync-read-cancelled-by-thread row traps at run's
 // sync tail instead of in T: T's cancel took the read's event and left the reader IDLE, so run's wait had nothing to
@@ -319,9 +319,9 @@ func syncWaiterTrap(op string, i uint32, sw *syncWait, cite string) error {
 		"its event (%s: trap_if(end.has_sync_waiter))", op, i, cite)}
 }
 
-// syncCopyOfJoinedEnd is def:copy's `trap_if(end.in_waitable_set() and not opts.async_)` for a future copy (#1352): a
-// sync copy waits for its end's own event, which a set would deliver to its waiter instead. `set` is the end's, nil
-// when it is not joined. Caller holds asyncHandles.mu.
+// syncCopyOfJoinedEnd is def:copy's `trap_if(end.in_waitable_set() and not opts.async_)` for a future copy (#1352) or a
+// stream copy (ADR 0189): a sync copy waits for its end's own event, which a set would deliver to its waiter instead.
+// `set` is the end's, nil when it is not joined. Caller holds asyncHandles.mu.
 //
 // NEUTER, run: return nil, and TestASyncFutureCopyBlocksAsThePinDoes' sync-write-joined and sync-read-joined rows (both
 // gate states) do not return within the row's 10 s bound where both oracles trap.
@@ -334,17 +334,18 @@ func syncCopyOfJoinedEnd(op string, i uint32, async bool, set *waitableSet) erro
 		"async", op, i)}
 }
 
-// awaitFutureCopy is a sync future copy's wait for its own event, def:copy's `end.wait_for_pending_event()` (#1352): a
-// block, as waitable-set.wait's is, inside a Blocking excursion that gives up the run slot (h.suspending), so another
-// Thread of the instance may make the other copy meanwhile. The sync tail judges it, as it judges the pin's
-// `wait_until`: a sync-typed task with no Thread able to wake it traps. Otherwise a wait nothing wakes blocks for ever,
-// as both oracles' do (ADR 0128), and Close ends it. On waking it takes the event and returns its payload, as def:copy
-// does. `wake` is the one armLocked returned, captured under the lock, since signalLocked clears the field.
+// awaitSyncCopy is a sync copy's wait for its own event, def:copy's `end.wait_for_pending_event()`, a future's (#1352)
+// or, since ADR 0189, a stream's: a block, as waitable-set.wait's is, inside a Blocking excursion that gives up the run
+// slot (h.suspending), so another Thread of the instance may make the other copy meanwhile. The sync tail judges it, as
+// it judges the pin's `wait_until`: a sync-typed task with no Thread able to wake it traps. Otherwise a wait nothing
+// wakes blocks for ever, as both oracles' do (ADR 0128), and Close ends it. On waking it takes the event and returns
+// its payload, as def:copy does. `wake` is the one armLocked returned, captured under the lock, since signalLocked
+// clears the field. It was awaitFutureCopy while only a future's copy waited.
 //
 // NEUTER, run: return BLOCKED here instead of waiting, and TestASyncFutureCopyBlocksAsThePinDoes' two hang rows return
 // 4294967295 without parking, and its sync-typed row and all five thread rows return 4294967295, none judged, woken
 // or reached by T's cancel or join, in both gate states where they run.
-func (h *asyncHandles) awaitFutureCopy(c *interp.CanonCaller, op string, i uint32, end waitable, sw *syncWait,
+func (h *asyncHandles) awaitSyncCopy(c *interp.CanonCaller, op string, i uint32, end waitable, sw *syncWait,
 	wake chan struct{},
 ) ([]interp.Value, error) {
 	ready := end.hasPendingEventLocked // the pin's wait_until predicate, read under h.mu by the sync tail
@@ -757,7 +758,7 @@ func futureNew(h *asyncHandles, elem *elemType) interp.CanonFunc {
 // end's, which is the same type.
 //
 // `async` is the write's form (#1352), as futureRead's is: a sync write that does not complete inline waits for its
-// own event (awaitFutureCopy), and a sync write of a joined end traps.
+// own event (awaitSyncCopy), and a sync write of a joined end traps.
 func futureWrite(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		if len(args) < 2 {
@@ -771,7 +772,7 @@ func futureWrite(h *asyncHandles, elem *elemType, async bool) interp.CanonFunc {
 			}
 			return ret, err
 		}
-		return h.awaitFutureCopy(c, "future.write", i, e, &e.sync, wake)
+		return h.awaitSyncCopy(c, "future.write", i, e, &e.sync, wake)
 	}
 }
 

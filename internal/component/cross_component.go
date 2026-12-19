@@ -471,7 +471,8 @@ func (a asyncCrossArgs) forCallee(c *interp.CanonCaller, words []interp.Value) (
 // callerChainContext is the context a guest-to-guest call made inline carries to its callee: the calling
 // Thread's run chain, so a call back into an instance the chain already holds re-enters its run slot
 // rather than waiting for it (`runChainFrom`). It carries no cancellation, for the reason the sync arm's
-// comment gives.
+// comment gives. It says, too, whether the calling Thread is one of a sync-typed sync lift, whose sync tail judges a
+// wait the call makes (judgedCallerKey).
 func (w *walker) callerChainContext(c *interp.CanonCaller) context.Context {
 	ctx := context.Background()
 	if rec := w.threads.current(c); rec != nil {
@@ -479,8 +480,24 @@ func (w *walker) callerChainContext(c *interp.CanonCaller) context.Context {
 		ch := rec.chain
 		w.async.mu.Unlock()
 		ctx = withRunChain(ctx, ch)
+		if o := rec.owner; o != nil && o.implicit && o.task == nil && !o.asyncTyped {
+			ctx = context.WithValue(ctx, judgedCallerKey{}, true)
+		}
 	}
 	return ctx
+}
+
+// judgedCallerKey marks a call made by a Thread of a sync-typed sync lift (callerChainContext), whose sync tail is the
+// one that judges the call's wait in the reference (crossSyncBlockRefusal).
+type judgedCallerKey struct{}
+
+// judgedCallerFrom reports whether ctx carries judgedCallerKey's mark.
+func judgedCallerFrom(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(judgedCallerKey{}).(bool)
+	return v
 }
 
 // The Canonical ABI's flat limits (def:MAX_FLAT_PARAMS, def:MAX_FLAT_RESULTS): past them a signature's
@@ -1233,6 +1250,9 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 			caller.mu.Lock()
 			chain := st.cancelChain
 			caller.mu.Unlock()
+			// Whether the callee's implicit Thread is blocked, read before the arming and outside the instance's lock: a
+			// Thread that wakes in between is one the request came before, as the pin's one runner orders them (grave #1775).
+			blocked := callee.threads.blockedAt(task.threadIdx)
 			callee.h.mu.Lock()
 			// **The request is this subtask's task's, and no other's**: a lower binds its subtask's cancel to its own call
 			// (def:canon_lower:"subtask.on_cancel = callee(on_start, on_resolve)"), the one callee task's
@@ -1255,7 +1275,7 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 				// resolved status the parent reads anyway — so there is nothing here a caller could act on.
 				_ = task.requestCancelLocked()
 			}
-			armed = task.armTransferLocked(callee.h, chain)
+			armed = task.armTransferLocked(callee.h, chain, blocked)
 			callee.h.mu.Unlock()
 			// A hand-back window opening exempts the callee from this caller's fence (F1), so a callee
 			// reader waiting on it re-checks, and a callee scheduler that skipped its Thread on the fence

@@ -673,6 +673,9 @@ func (s *cmScheduler) giveBack(c *interp.CanonCaller, self, next *cmThread, stat
 	if s.h.segChainRefuses(self, next) {
 		return &interp.Trap{Reason: errSegChainImplicit}
 	}
+	if err := crossSyncBlockRefusal(self); err != nil {
+		return err
+	}
 	// **A switch inside a cancel's hand-back window is declined by name** (#1745). The canceller waits for the
 	// hand-back, which this engine makes when the TASK_CANCELLED callback returns (`handBack`), and the reference makes
 	// when the Thread that callback resumed suspends: a Thread it switches to that blocks hands control back there. So

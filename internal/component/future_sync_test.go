@@ -14,9 +14,9 @@ import (
 	"github.com/scttfrdmn/burroughs/internal/interp"
 )
 
-// futureSyncWaitFrame is the frame a sync future copy's wait parks in (awaitFutureCopy), named bare, as parkFrames'
-// are, since the compiler chooses whether to inline it.
-const futureSyncWaitFrame = "awaitFutureCopy"
+// futureSyncWaitFrame is the frame a sync copy's wait parks in (awaitSyncCopy), a future's or a stream's, named bare,
+// as parkFrames' are, since the compiler chooses whether to inline it.
+const futureSyncWaitFrame = "awaitSyncCopy"
 
 // futureSyncThreadRows are future-sync.reading's rows that cmthreads/sync-future-own-thread.wasm exports: each needs a
 // Thread, so each runs with gate:cm-threads on only, as every cmthreads fixture does.
@@ -70,7 +70,7 @@ func TestASyncFutureCopyBlocksAsThePinDoes(t *testing.T) {
 		if futureSyncThreadRows[export] {
 			t.Run(export+"/gate=1", func(t *testing.T) {
 				_, res, err := callBounded(t, "sync-future-own-thread", export)
-				checkFutureSyncRow(t, export, reading, res, err)
+				checkSyncCopyRow(t, futureSyncNeedles, export, reading, res, err)
 			})
 			continue
 		}
@@ -79,21 +79,22 @@ func TestASyncFutureCopyBlocksAsThePinDoes(t *testing.T) {
 				t.Setenv(asyncGateEnv, "1")
 				t.Setenv(cmThreadsGateEnv, gate)
 				if reading == "hang" {
-					requireParkedInFutureCopy(t, b, export)
+					requireParkedInSyncCopy(t, b, export)
 					return
 				}
 				res, err := runTypedStreamRow(t, b, export)
-				checkFutureSyncRow(t, export, reading, res, err)
+				checkSyncCopyRow(t, futureSyncNeedles, export, reading, res, err)
 			})
 		}
 	}
 }
 
-// checkFutureSyncRow holds one row's result to its reading: a trap with the row's needle, or the u32.
-func checkFutureSyncRow(t *testing.T, export, reading string, res []canon.Value, err error) {
+// checkSyncCopyRow holds one row's result to its reading: a trap with the row's needle in needles, or the u32. A sync
+// future copy's rows and a sync stream copy's (ADR 0189) are read alike.
+func checkSyncCopyRow(t *testing.T, needles map[string]string, export, reading string, res []canon.Value, err error) {
 	t.Helper()
 	if strings.HasPrefix(reading, "trap") {
-		needle, ok := futureSyncNeedles[export]
+		needle, ok := needles[export]
 		if !ok {
 			t.Fatalf("%s is a trap row with no needle", export)
 		}
@@ -115,10 +116,10 @@ func checkFutureSyncRow(t *testing.T, export, reading string, res []canon.Value,
 	}
 }
 
-// requireParkedInFutureCopy is a hang row: the call must park in the sync copy's wait and stay parked, as both
-// oracles hang, and Close must then end it. The place is asserted, not a duration: the call is seen parked in
-// awaitFutureCopy's select, has not returned when it is, and returns once Close ends it.
-func requireParkedInFutureCopy(t *testing.T, b []byte, export string) {
+// requireParkedInSyncCopy is a hang row, a future's or a stream's: the call must park in the sync copy's wait and stay
+// parked, as both oracles hang, and Close must then end it. The place is asserted, not a duration: the call is seen
+// parked in awaitSyncCopy's select, has not returned when it is, and returns once Close ends it.
+func requireParkedInSyncCopy(t *testing.T, b []byte, export string) {
 	t.Helper()
 	in, err := Instantiate(b)
 	if err != nil {
