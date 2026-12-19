@@ -641,8 +641,10 @@ func (h *asyncHandles) markArm(task *liftTask) {
 func (t *liftTask) armTransferLocked(h *asyncHandles, chain *runChain, blocked bool) *cancelTransfer {
 	if t.transfer == nil && t.state == liftPendingCancel {
 		resumes := ((t.atArm && h.lift == nil) || (t.entering && !t.everEntered)) && !cancelNeverResumes
-		t.transfer = &cancelTransfer{done: make(chan struct{}), ack: make(chan struct{}), resumes: resumes,
-			blocked: !resumes && blocked}
+		t.transfer = &cancelTransfer{
+			done: make(chan struct{}), ack: make(chan struct{}), resumes: resumes,
+			blocked: !resumes && blocked,
+		}
 		if resumes {
 			t.handBackChain = chain
 		}
