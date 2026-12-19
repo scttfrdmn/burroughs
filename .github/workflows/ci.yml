@@ -858,15 +858,22 @@ jobs:
     #
     # timeout-minutes is a failsafe, not a budget. An executions budget has no
     # upper bound on duration, so a genuine hang would run until GitHub's default
-    # 6h cap. 15 minutes is ~4x the measured 3m26s: loose enough that stall
-    # variance cannot reach it, tight enough that a hang is caught. Naming it
-    # separately keeps the two concerns distinct — the budget asks a fixed number
-    # of questions, the timeout says something is structurally wrong.
+    # 6h cap. It was 15 minutes, ~4x the 3m26s measured above, until the
+    # runners' stalls lengthened the job (#1790). The 19 green runs before
+    # 812d3af5 took 311s to 758s, median 590s, by their own job records, and on
+    # 812d3af5 the stalls alone reached 15 minutes: every step ran two to three
+    # times its time on the run before, and none hung. 30 minutes is ~3x that
+    # median and ~2.4x the slowest green: loose enough that stall variance should
+    # not reach it, tight enough that a hang is caught long before the 6h cap. If
+    # it is reached again with no hang, re-size it from the job records, as #1790
+    # did, rather than from this comment's figures. Naming it separately keeps the
+    # two concerns distinct — the budget asks a fixed number of questions, the
+    # timeout says something is structurally wrong.
     #
     # A tree job (#411).
     if: github.event.action != 'edited'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
