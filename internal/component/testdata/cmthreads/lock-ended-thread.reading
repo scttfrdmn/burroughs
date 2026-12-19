@@ -1,0 +1,16 @@
+# Committed readings for lock-ended-thread.wasm (grave #1772): a created Thread whose wait the store's lock ends.
+# Built:       wasm-tools parse lock-ended-thread.wat -o lock-ended-thread.wasm   (wasm-tools 1.258.0; validates
+#              --features all)
+# Invocation:  .oracle/wasmtime-49.0.3/wasmtime run -W component-model-threading=y
+#              -W component-model-async=y,component-model-more-async-builtins=y --invoke '<export>()' lock-ended-thread.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), darwin/arm64. Runs: 10 of 10 per line, each identical. Taken
+#              2026-12-18.
+#
+# Each line is `<export>: <wasmtime's reading>`; a trap is its last line of stderr, the error chain's `1: ` dropped,
+# and its exit status.
+wait-ended-by-lock: trap: wasm trap: wasm `unreachable` instruction executed (exit 134)
+sync-read-ended-by-lock: trap: wasm trap: wasm `unreachable` instruction executed (exit 134)
+#
+# Burroughs before #1772's repair (main at 946a8807): each call reads the trap, and the instance's Close does not
+# return: T's exit was reported as a handoff carrying a run slot it did not hold, and the scheduler's `free` waited on
+# that slot for ever.

@@ -149,6 +149,10 @@ type cmThread struct {
 	// embedder says this is the implicit Thread of an embedder's call into the store, the one the call's entry
 	// reached first (ADR 0178's scope). Set once at creation, before the record is shared.
 	embedder bool
+	// judgedCaller says a sync lift's implicit Thread was entered by another instance's Thread of a sync-typed sync
+	// lift, whose sync tail judges this call's wait in the reference (crossSyncBlockRefusal). Set once at creation,
+	// before the record is shared.
+	judgedCaller bool
 	// agent says this is a spawned agent (agents.go, #1336, ADR 0130): an `interp` thread that is a thread of its
 	// spawner's task, never resumed by the scheduler. Set once at creation, before the record is shared.
 	agent bool
@@ -211,6 +215,9 @@ type cmThread struct {
 	// guarded by threadTable.mu. It is then the reference's waiting Thread whose `ready_func` is true, which the sync
 	// tail counts as a candidate, though its state already reads running (ADR 0183's point 3).
 	retaking bool
+	// slotless says the Thread's last wait ended with no re-take, by an abort or the store's lock (`suspending`), so it
+	// unwinds holding no level of the run slot (grave #1772). Guarded by threadTable.mu.
+	slotless bool
 	// fault and faulted are an OWNER's: the first trap routed to it, and a channel closed when it is set,
 	// made lazily by `faultChan`, both guarded by threadTable.mu (point 7).
 	fault   error
@@ -337,6 +344,21 @@ func (tt *threadTable) get(i uint32) *cmThread {
 		return nil
 	}
 	return tt.array[i]
+}
+
+// blockedAt reports whether the Thread at i is blocked: waiting or suspended, the reference's not running(). A nil
+// table, or an index with no Thread, is not blocked.
+func (tt *threadTable) blockedAt(i uint32) bool {
+	if tt == nil {
+		return false
+	}
+	tt.mu.Lock()
+	defer tt.mu.Unlock()
+	if i == 0 || int(i) >= len(tt.array) || tt.array[i] == nil {
+		return false
+	}
+	s := tt.array[i].state
+	return s == threadWaiting || s == threadSuspended
 }
 
 // markReady is `canon_thread_resume_later`'s state change: `trap_if(not other_thread.suspended())`, then
@@ -896,6 +918,20 @@ func (t *cmThread) run(s *cmScheduler) {
 	s.tt.remove(t.index)
 	if errors.Is(t.err, errThreadKilled) {
 		return // the wake ended it while parked in a handoff; nothing is waiting for its report
+	}
+	// **Nor is an exit with no slot reported** (grave #1772). A `back` handoff carries the run slot, and this Thread's
+	// last wait ended without taking it back (`suspending`), so a report would have the scheduler serve, and free, a
+	// slot nobody holds: `free`'s receive waited for ever, and Close with it. Nothing waits for the report either: the
+	// Thread handed its chain on when it began to wait, and the store's lock, which ended that wait, carries the trap to
+	// every later call (ADR 0105).
+	//
+	// NEUTER, run: report it again, and TestALockEndedThreadsExitLeavesCloseFree's rows do not close within their bound,
+	// and the lane's async/trap-if-sync-and-waitable-set.wast hangs at its Close.
+	s.tt.mu.Lock()
+	slotless := t.slotless
+	s.tt.mu.Unlock()
+	if slotless {
+		return
 	}
 	select {
 	case s.back <- handoff{from: t, exited: true, err: t.err}:

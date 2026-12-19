@@ -1,0 +1,19 @@
+# Committed readings for cancel-blocked-callee.wasm (grave #1775): a subtask.cancel of a cross-component callee blocked
+# inside its entry.
+# Built:       wasm-tools parse cancel-blocked-callee.wat -o cancel-blocked-callee.wasm   (wasm-tools 1.258.0; validates
+#              --features all)
+# Invocation:  .oracle/wasmtime-49.0.3/wasmtime run -W component-model-async=y,component-model-more-async-builtins=y
+#              --invoke '<export>()' cancel-blocked-callee.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), darwin/arm64. Runs: 10 of 10 per line, each identical. Taken
+#              2026-12-18.
+#
+# Each line is `<export>: <wasmtime's reading>`; a trap is its last line of stderr, the error chain's `1: ` dropped,
+# and its exit status.
+sync-cancel-of-blocked-callee: trap: wasm trap: cannot block a synchronous task before returning (exit 134)
+async-cancel-of-blocked-callee: 4294967295
+#
+# Meaning: the request does not resume the callee, which is in no callback loop, so the sync cancel's wait meets the
+# caller's sync tail at once, and that tail has no candidate. The async cancel answers BLOCKED.
+#
+# Burroughs before the repair (B5's branch before grave #1775's change): the sync row does not return, its canceller
+# waiting for a hand-back the blocked callee never makes; the async row reads 4294967295.

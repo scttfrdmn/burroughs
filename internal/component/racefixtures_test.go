@@ -96,6 +96,9 @@ var raceWitnessFixtures = []string{
 	// #1352's witness (TestASyncFutureCopyBlocksAsThePinDoes): a sync copy's wait and the Thread copy that wakes it
 	"future-sync.wasm",
 	"cmthreads/sync-future-own-thread.wasm",
+	// ADR 0189's witness (TestASyncStreamCopyWaitsAsThePinDoes): the same of a stream's
+	"stream-sync.wasm",
+	"cmthreads/sync-stream-own-thread.wasm",
 }
 
 // TestRaceWitnessFixturesAreHeapBacked decodes every registered fixture, its nested components included,

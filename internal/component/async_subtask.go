@@ -995,7 +995,15 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 		if guest {
 			x = st.cancelTransfer()
 		}
-		if x != nil && asyncForm && !x.resumes {
+		// **And the sync form does not wait for a callee the request left blocked** (grave #1775, `blocked`): the pin
+		// resumes none, so its sync canceller's `wait_until(subtask.resolved)` meets the sync tail at once. One blocked
+		// inside an entry hands nothing back until the entry ends, so the wait for it hung where both oracles trap: the
+		// lane's async/trap-if-block-and-sync.wast:352, reached once ADR 0189 built its component's sync stream.read.
+		//
+		// NEUTER, run: test asyncForm alone again, and TestASyncCancelOfABlockedCalleeMeetsTheSyncTail's sync row does not
+		// return within its 10 s bound in either gate state, where wasmtime 49.0.3 traps, and the lane's
+		// async/trap-if-block-and-sync.wast:352 hangs.
+		if x != nil && !x.resumes && (asyncForm || x.blocked) {
 			x.release()
 			x = nil
 		}

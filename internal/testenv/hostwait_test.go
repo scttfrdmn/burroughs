@@ -278,8 +278,8 @@ func componentWaitCensus() map[hostWaitKey]hostWaitRow {
 		"Close closes (killParked)"
 	return map[hostWaitKey]hostWaitRow{
 		// Waits inside a blocking excursion: the canon built-ins'.
-		cm("async_future.go", "(*asyncHandles).awaitFutureCopy"): {
-			class: waitCtx, why: "a future's read or write: " + ctxAbort,
+		cm("async_future.go", "(*asyncHandles).awaitSyncCopy"): {
+			class: waitCtx, why: "a sync future's or stream's read or write (ADR 0189): " + ctxAbort,
 			sites: map[string]int{"select [<-wake | <-c.Context().Done() | <-abort | <-h.lock.wait()]": 1},
 		},
 		cm("async_waitset.go", "waitableSetWait"): {

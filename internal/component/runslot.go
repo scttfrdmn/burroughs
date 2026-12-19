@@ -4,6 +4,7 @@ package component
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/scttfrdmn/burroughs/internal/interp"
 )
@@ -338,6 +339,35 @@ func (h *asyncHandles) splitLent(rec *cmThread) bool {
 	return true
 }
 
+// errCrossSyncBlock is crossSyncBlockRefusal's reason.
+const errCrossSyncBlock = "the implicit Thread of an async-typed function that another instance's sync lower " +
+	"called blocks before returning: the reference returns control to that lower, whose caller's sync tail judges " +
+	"the wait against the caller's own instance (def:canon_lift:\"candidates = { t for t in inst.threads if " +
+	"t.ready() }\"), and this engine would judge it in the callee's, or not at all (#1776)"
+
+// crossSyncBlockRefusal declines, by name, a block of t when t is the implicit Thread of an async-typed sync lift that
+// another instance's guest entered through a sync lower, from a Thread of a sync-typed sync lift (`judgedCaller`):
+// neither an embedder's call (`embedder`) nor an async lower's first segment (`seg`). The reference's `canon_lift` runs
+// no sync tail for an async-typed function, so the callee's first block returns control to the caller's `canon_lower`,
+// whose `wait_until(subtask.resolved)` is judged by the caller's own sync tail, over the caller instance's Threads. An
+// async-typed caller has no sync tail, and the store's tick runs the callee on, as this engine does: async/trap-if-done's
+// :497 and :511, whose async-typed callers' callee waits, pass, and declined without the `judgedCaller` test.
+// This engine runs the callee's wait on the caller's
+// goroutine with the caller's run slot held, so neither the caller's ready Threads nor its judgement can run: a
+// suspension met the callee's sync branch, which trapped where the caller had a ready Thread
+// (async/during-sync-call-blocking-ops.wast:239), and a wait was judged by no one and hung where the caller had none
+// (async/trap-if-block-and-sync.wast:316). Both rows reached the engine once ADR 0189 built the sync stream.read
+// their components carry. Called by `suspending` and `giveBack`, before the wait or the handoff changes anything.
+//
+// NEUTER, run: return nil, and the lane's async/during-sync-call-blocking-ops.wast:239 traps "cannot block a
+// synchronous task" where wasmtime 49.0.3 returns 42, and async/trap-if-block-and-sync.wast:316 hangs where it traps.
+func crossSyncBlockRefusal(t *cmThread) error {
+	if t == nil || !t.implicit || !t.asyncTyped || !t.judgedCaller || t.embedder || t.seg != nil || t.task != nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrUnsupportedForm, errCrossSyncBlock)
+}
+
 // suspending wraps the body of a `c.Blocking` excursion at a point where the reference SUSPENDS the calling
 // thread: `waitable-set.wait` and a sync `subtask.cancel`, both `wait_until`, which is a `block()`. The run
 // slot is given up for `fn`'s duration and taken back before the excursion ends. Used as
@@ -391,6 +421,9 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 	// (`threadTable.agentWait`). Before #1336 no agent but a slot holder reached here with a record.
 	if a := h.freeAgent(rec); a != nil {
 		return func() error { return tt.agentWait(h, a, ready, judged, fn) }
+	}
+	if err := crossSyncBlockRefusal(rec); err != nil {
+		return func() error { return err }
 	}
 	return func() error {
 		// **A wait that ends a first segment over its lender's hold gives up only its own levels** (ADR 0183's point
@@ -488,10 +521,14 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		err := fn(abort)
 		tt.mu.Lock()
 		aborted := rec.state != threadWaiting
+		lockEnded := !aborted && err != nil && h.lock.locked() != nil
 		if !aborted {
 			rec.state = threadRunning
 			rec.retaking = true // a candidate until it holds the slot again (judge)
 		}
+		// Both arms below unwind holding no level of the slot, which a created Thread's exit must not report as a
+		// handoff carrying one (grave #1772, cmThread.run).
+		rec.slotless = aborted || lockEnded
 		abortErr := rec.abortErr
 		tt.mu.Unlock()
 		retaken := func() {
@@ -509,7 +546,7 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 		// lock left parked, as switch-to-ready-callback:359's suspended callee is.
 		//
 		// NEUTER, run: re-take the slot as before, and switch-to-ready-callback:359 and :367 hang to the lane's bound.
-		if err != nil && h.lock.locked() != nil {
+		if lockEnded {
 			retaken()
 			return err
 		}

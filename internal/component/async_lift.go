@@ -598,6 +598,12 @@ type cancelTransfer struct {
 	// self.implicit_thread.ready()` (def:Task.request_cancellation). An async canceller waits for the hand-back only
 	// then. Written at the arming, under asyncHandles.mu, before the canceller reads it.
 	resumes bool
+	// blocked says the request does not resume the callee and its implicit Thread was not running at the arming: it
+	// was blocked, in a wait or a suspension inside an entry, or at an arm whose entry another task holds. The pin
+	// resumes no such Thread, so its sync canceller goes straight to `wait_until(subtask.resolved)`, judged by its sync
+	// tail, and a sync canceller here waits for no hand-back either: a callee blocked inside an entry makes none until
+	// that entry ends (grave #1775). Written with resumes.
+	blocked bool
 }
 
 // markArm records that task's implicit Thread is at its WAIT or YIELD arm (`liftTask.atArm`, ADR 0181).
@@ -632,10 +638,13 @@ func (h *asyncHandles) markArm(task *liftTask) {
 //
 // NEUTER, run: drop the second case, and TestACalleeThatWaitsToEnterStartsWhenItEnters' cancel-starting row reads 752,
 // the async cancel answering BLOCKED.
-func (t *liftTask) armTransferLocked(h *asyncHandles, chain *runChain) *cancelTransfer {
+func (t *liftTask) armTransferLocked(h *asyncHandles, chain *runChain, blocked bool) *cancelTransfer {
 	if t.transfer == nil && t.state == liftPendingCancel {
 		resumes := ((t.atArm && h.lift == nil) || (t.entering && !t.everEntered)) && !cancelNeverResumes
-		t.transfer = &cancelTransfer{done: make(chan struct{}), ack: make(chan struct{}), resumes: resumes}
+		t.transfer = &cancelTransfer{
+			done: make(chan struct{}), ack: make(chan struct{}), resumes: resumes,
+			blocked: !resumes && blocked,
+		}
 		if resumes {
 			t.handBackChain = chain
 		}
