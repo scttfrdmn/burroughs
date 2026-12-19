@@ -28,6 +28,31 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **`thread.yield` runs** ([#1672](https://github.com/scttfrdmn/burroughs/issues/1672)).
+  - **What was missing.** A component that imported `thread.yield` (0x0c) was refused at bind, by name. Thirty-five
+    of the component-model lane's rows declined there.
+  - **What runs.** The yield is the reference's `wait_until(lambda: True)`, taken on its blocking branch: the waits'
+    own path gives the run slot up, and the yield takes it back by contention. `may_leave` is checked at bind. A
+    callback task's re-entry from its YIELD arm, waiting for the slot, runs during a sync-typed task's yield, as the
+    reference's ready Thread does.
+  - **Two wrong answers the new rows exposed are repaired**, and each was reachable on main without `thread.yield`.
+    They are graves [#1760](https://github.com/scttfrdmn/burroughs/issues/1760) and
+    [#1778](https://github.com/scttfrdmn/burroughs/issues/1778), under Fixed.
+  - **A callee's Thread that waits on the yielder's fence gets its turn**
+    ([#1758](https://github.com/scttfrdmn/burroughs/issues/1758), `cancel-targeted-resume:699`). Before the yield
+    takes its slot back, it asks the scheduler of each callee instance that has such a Thread ready to run its queue,
+    and waits for the reply. The Thread runs as a reader while the yielder executes nothing, as the reference's
+    `Store.tick` runs it. `thread.resume-later` names its instance to the fence when it readies such a Thread, so a
+    yield finds the name even before that instance's scheduler has tried. The row was first declined by name, at a
+    check that a slow scheduler never tripped, and on CI's runners it read `fail`.
+  - **Declined by name, mapped to a filed issue:** a promote of a callback task's implicit Thread at its YIELD arm,
+    where that Thread would be ready ([#1759](https://github.com/scttfrdmn/burroughs/issues/1759),
+    `during-sync-scheduling-candidates:237`).
+  - **The rows still unanswered, under other issues.** `trap-if-block-and-sync`'s 24 now reach its sync
+    `stream.read`, which is [#1272](https://github.com/scttfrdmn/burroughs/issues/1272)'s. Two reach a stackful lift,
+    which ADR 0086 defers.
+  - **The lane.** 1304 pass and 231 unsupported, where it read 1277 and 239 after nested component types, with 0
+    fail.
 - **A nested component type is read and judged, and so are an instance type's core types and aliases**
   ([#1667](https://github.com/scttfrdmn/burroughs/issues/1667)).
   - **What was missing.** The reader declined, by name, a component type (`0x41`) and an instance type's `core:type`
@@ -133,6 +158,29 @@ cut only on Scott's separate word.
     a client that reads part of a body (`cutBuffer`, 64 KiB). Each gate also runs held, its client closing 1 s late.
   - **Neuters, run on Linux arm64.** With both bounds dropped, the held subtests read the body whole in 7 of 20. With
     them, all 40 pass. No engine code changes.
+- **A task that returns and then suspends no longer locks the store on "deadlock detected"**
+  ([#1760](https://github.com/scttfrdmn/burroughs/issues/1760), `type:grave`, found by measuring #1672's neuters).
+  - **What went wrong.** An exclusive call into a callback lift is answered at its task's `task.return` (ADR 0180).
+    It gave up its embedder claim only once the caller's goroutine read the answer, and the task ran on meanwhile. A
+    task that suspended first, with nothing else runnable, was judged at rest with the call waiting for it (ADR
+    0178). The store locked, and every later call was refused. An exclusive call is the suite driver's entry: a public
+    call is answered at the task's exit, and is not judged.
+  - **The fix.** `task.return` gives up the claim itself, before the task runs on (`async_lift.go`). The caller's
+    release stays, for a resolution by `task.cancel`.
+  - **Witness.** `TestAnAnsweredCallsTaskThatSuspendsLeavesTheStoreRunning` calls `answered-then-suspends.wasm`'s
+    `setup` and then `get` on one instance, against wasmtime 49.0.3's 1 and 7. A seam holds the window between the
+    caller reading the answer and its own release. On main, `get` was refused in 12 of 30 runs unheld. Without the
+    fix, it is refused in 5 of 5 runs, held and unheld.
+- **A Thread that a cancelled callee's callback makes ready no longer runs before the canceller's `subtask.cancel`
+  returns** ([#1778](https://github.com/scttfrdmn/burroughs/issues/1778), `type:grave`, found by #1672's rows).
+  - **What went wrong.** The reference's `request_cancellation` resumes the task's implicit Thread alone, and any other
+    Thread its TASK_CANCELLED callback makes ready runs at a later tick. This engine exempted every Thread of a task
+    in the cancel's hand-back window from its caller's fence. The callback's exit frees the callee's slot before the
+    window ends, and kicks its scheduler, so a scheduler that ran in that gap ran the new Thread inside the cancel.
+    `cancel-targeted-resume:699` trapped on it in 2 of 1000 probe runs under load.
+  - **The fix.** The exemption is the implicit Thread's alone (`cmScheduler.fenceAdmit`).
+  - **Witness.** `TestAThreadReadiedInACancelWaitsForItsCaller`, over `cancel-readied-thread.wasm`, against wasmtime
+    49.0.3's 0. A seam holds the gap open. Without the fix, the held row reads 1 in 5 of 5 runs.
 - **A cross-component callee that returns EXIT before its task resolves ends its first segment before it releases its
   instance, so a Thread it readied runs only after its caller blocks**
   ([#1757](https://github.com/scttfrdmn/burroughs/issues/1757), grave).

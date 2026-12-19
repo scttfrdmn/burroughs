@@ -97,6 +97,9 @@ type liftTask struct {
 	// or traps, so an explicit Thread may resolve the task after the implicit one has gone. nil for a task
 	// not made by newLiftTask.
 	resolvedCh chan struct{}
+	// answeredAtReturn says an exclusive embedder call is answered at this task's resolution
+	// (runLiftTaskAnsweredAtReturn, ADR 0180's point 1). Set before the task's goroutine starts, and read only by it.
+	answeredAtReturn bool
 	// fenceCaller is the caller instance whose fence this task's segments past the first are readers of
 	// (F1); nil for a task no cross-component caller started. fenced turns true when the first segment ends,
 	// and from then on every execution of the task's Threads holds a reader (fence.go).
@@ -656,6 +659,9 @@ func (x *cancelTransfer) release() { x.ackOnce.Do(func() { close(x.ack) }) }
 // is true), report whether the task resolved and, unless ending, wait for the canceller's judgement.
 // Bounded by subtaskCancelBound, so a canceller that never judges cannot hold the callee forever.
 func (h *asyncHandles) handBack(task *liftTask, ending bool) {
+	if hook := afterCancelledCallback.Load(); hook != nil && !ending {
+		(*hook)()
+	}
 	h.mu.Lock()
 	x := task.transfer
 	if x == nil || x.handed {
@@ -869,6 +875,19 @@ func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt fun
 		task.resolveLocked()
 		hook, resolved := task.onReturn, liftResult{flat: task.result, lifted: lifted}
 		h.mu.Unlock()
+		// **An exclusive call answered here gives up its embedder claim here, before the task runs on** (grave
+		// #1760). The caller's goroutine gives it up too, once it reads the resolution, but the task may suspend first:
+		// ADR 0178's judgement then counted the call's implicit Thread as one the call waits for, read the store at
+		// rest, and locked it. On main that release was the caller's only, and a task that returns and then suspends
+		// reached the window (answered-then-suspends.wat; during-sync-scheduling-candidates.wast:304's `setup`).
+		//
+		// NEUTER, run (2026-12-18, darwin/arm64): drop this, and
+		// TestAnAnsweredCallsTaskThatSuspendsLeavesTheStoreRunning's `get` is refused on "deadlock detected" in 5 of 5
+		// runs, held and unheld, and the lane's during-sync-scheduling-candidates:305 and :309 lock the instance in 5
+		// of 5, where each row asserts a return.
+		if task.answeredAtReturn && h.threads != nil {
+			h.threads.releaseEmbedderClaim(task.threadIdx)
+		}
 		// **The caller is answered here, at the return, not at the task's exit** (ADR 0136): `Task.return_`
 		// calls `on_resolve` before it marks the task RESOLVED (def:Task.return_), and the callee then runs on in
 		// the same callback. The resolution is recorded first, under h.mu, so a second `task.return` from
@@ -1301,6 +1320,12 @@ var ErrLiftParkExpired = errors.New("component: async-lift park expired with no 
 // has not yet run. TestATakenParkIsNotAtRest sets it. Atomic, because a goroutine left from an earlier test may read
 // it.
 var afterParkTake atomic.Pointer[func()]
+
+// afterCancelledCallback is a test seam, nil outside tests. handBack calls it when a TASK_CANCELLED callback has
+// returned and before control goes back to the canceller, so a witness can hold open the hand-back window, in which the
+// callee instance's slot is free and its scheduler may run its ready queue. TestAThreadReadiedInACancelWaitsForItsCaller
+// sets it. Atomic, because a goroutine left from an earlier test may read it.
+var afterCancelledCallback atomic.Pointer[func()]
 
 // awaitEvent parks until a member of waitable set `si` has a pending event, then delivers it (#871).
 //

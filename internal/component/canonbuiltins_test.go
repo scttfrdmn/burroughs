@@ -156,7 +156,7 @@ var canonStatus = map[string]canonBuiltinStatus{
 	"thread.new-indirect":         statusThreads,
 	"thread.resume-later":         statusThreads,
 	"thread.suspend":              statusThreads,
-	"thread.yield":                statusAsyncRefusedByName, // 🔀 in the spec, not 🧵
+	"thread.yield":                statusAsyncBuiltUndemanded, // 🔀 in the spec, not 🧵; built over the 🧵 scheduler (#1672)
 	"thread.suspend-then-resume":  statusThreads,
 	"thread.yield-then-resume":    statusThreads,
 	"thread.yield-then-promote":   statusThreads,

@@ -1,0 +1,15 @@
+# Committed readings for answered-then-suspends.wasm (#1760): an exclusive call answered at its task's task.return,
+# whose task then suspends with nothing to resume it, leaves the store running, so a later call on the same instance
+# is answered.
+# Built:       wasm-tools parse answered-then-suspends.wat -o answered-then-suspends.wasm   (wasm-tools 1.258.0;
+#              validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-async-stackful=y,component-model-threading=y --invoke '<export>()' answered-then-suspends.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per row, each identical, each exiting 0. Taken 2026-12-18.
+#
+# One sequence on one instance, read with wasmtime wast and the same flags over the .wat followed by
+# `(assert_return (invoke "setup") (u32.const 1))` and `(assert_return (invoke "get") (u32.const 7))`: it passes in 10
+# of 10 runs, and the same script with get asserted to return 8 fails at that directive. That sequence is what the
+# witness runs. `run` reads each export on its own instance.
+setup: 1
+get: 7
