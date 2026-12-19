@@ -28,6 +28,34 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **A sync stream copy waits for its own event, as a sync future copy does**
+  ([#1272](https://github.com/scttfrdmn/burroughs/issues/1272), ADR 0189).
+  - **What was missing.** A component that carried a sync `stream.read` was refused at instantiate, by name (ADR
+    0122). The decoder dropped `stream.write`'s `async`, so a sync write was bound as the async one, and one that did
+    not complete inline returned BLOCKED to a caller that cannot take it. Fifty-three of the component-model lane's
+    rows declined at the refusal.
+  - **What runs.** Both copies take the form the canon names. A sync copy that parks takes an event a copy already
+    armed, or waits for one with the run slot given up (`awaitSyncCopy`, which was the future copies' alone), and the
+    sync tail judges the wait by type (grave #1267's rule). A sync copy of an end joined to a set traps, and so does
+    another Thread's cancel of either end, or join of an end, whose sync copy is waiting.
+  - **Witness:** `TestASyncStreamCopyWaitsAsThePinDoes`, over `stream-sync.wasm` and
+    `cmthreads/sync-stream-own-thread.wasm`, 14 rows with wasmtime 49.0.3's committed reading. Neutered at each new
+    rule, its rows read the old answer: BLOCKED from a copy bound as the async form (9 write subtests, 8 read), no
+    return within the bound from a joined copy, and a trap at the sync tail rather than in the canceller from a cancel.
+  - **Wrong answers the new rows exposed.** Three, none of them in a row that copies a stream, so each was reachable
+    on main:
+    - graves [#1772](https://github.com/scttfrdmn/burroughs/issues/1772) and
+      [#1775](https://github.com/scttfrdmn/burroughs/issues/1775), repaired, under Fixed;
+    - a sync cross-component call into an async-typed function that blocks before returning, whose wait the reference
+      judges at the caller's sync tail. It is declined by name
+      ([#1776](https://github.com/scttfrdmn/burroughs/issues/1776)): `during-sync-call-blocking-ops:239` trapped where
+      wasmtime 49.0.3 returns 42, and `trap-if-block-and-sync:316` hung where it traps.
+  - **The rows still unanswered, under other issues:** [#1776](https://github.com/scttfrdmn/burroughs/issues/1776)'s
+    10, `during-sync-call-blocking-ops:239` and the 8 after it that the lock then refuses, and
+    `trap-if-block-and-sync:316`;
+    [#1673](https://github.com/scttfrdmn/burroughs/issues/1673)'s `idle-drop:572`; and
+    [#1675](https://github.com/scttfrdmn/burroughs/issues/1675)'s `sync-streams:208` and `trap-if-block-and-sync:318`.
+  - **The lane.** 1404 pass and 191 unsupported, where it read 1304 and 231 after `thread.yield`, with 0 fail.
 - **`thread.yield` runs** ([#1672](https://github.com/scttfrdmn/burroughs/issues/1672)).
   - **What was missing.** A component that imported `thread.yield` (0x0c) was refused at bind, by name. Thirty-five
     of the component-model lane's rows declined there.
@@ -48,9 +76,10 @@ cut only on Scott's separate word.
   - **Declined by name, mapped to a filed issue:** a promote of a callback task's implicit Thread at its YIELD arm,
     where that Thread would be ready ([#1759](https://github.com/scttfrdmn/burroughs/issues/1759),
     `during-sync-scheduling-candidates:237`).
-  - **The rows still unanswered, under other issues.** `trap-if-block-and-sync`'s 24 now reach its sync
-    `stream.read`, which is [#1272](https://github.com/scttfrdmn/burroughs/issues/1272)'s. Two reach a stackful lift,
-    which ADR 0086 defers.
+  - **The rows still unanswered, under other issues.** `trap-if-block-and-sync`'s 24 then reached its sync
+    `stream.read`, which was [#1272](https://github.com/scttfrdmn/burroughs/issues/1272)'s. The sync stream copy
+    above answers 22 of them, and declines `trap-if-block-and-sync:316` and `trap-if-block-and-sync:318` by name. Two reach a stackful lift, which ADR 0086
+    defers.
   - **The lane.** 1304 pass and 231 unsupported, where it read 1277 and 239 after nested component types, with 0
     fail.
 - **A nested component type is read and judged, and so are an instance type's core types and aliases**
@@ -109,6 +138,27 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A sync `subtask.cancel` of a cross-component callee blocked inside its entry traps at the canceller's sync tail,
+  as the reference does, where it hung** ([#1775](https://github.com/scttfrdmn/burroughs/issues/1775), `type:grave`).
+  - **What went wrong.** The sync form waited for the callee's hand-back (#726) whether or not the request resumed
+    the callee. A callee blocked in a wait inside its entry, in no callback loop, hands nothing back until that entry
+    ends. The reference's `request_cancellation` resumes no such Thread, so its canceller's wait meets the sync tail at
+    once. B5's rows reached it at `async/trap-if-block-and-sync:352`, which hung where wasmtime 49.0.3 traps.
+  - **The fix.** The arming records whether the callee's implicit Thread was blocked (`cancelTransfer.blocked`), and
+    the sync form releases a transfer that resumes no blocked callee, as the async form already did.
+  - **Witness:** `TestASyncCancelOfABlockedCalleeMeetsTheSyncTail`, over `cancel-blocked-callee.wasm` with wasmtime
+    49.0.3's committed reading. Neutered, its sync row does not return within its bound in either gate state.
+- **A created Thread whose wait the store's lock ends no longer leaves `Close` waiting for ever**
+  ([#1772](https://github.com/scttfrdmn/burroughs/issues/1772), `type:grave`).
+  - **What went wrong.** The Thread unwound holding no run slot, and its exit still reported a handoff, which carries
+    one. The scheduler served it, and its `free` waited on a slot nobody held, and `Close` with it. B5's rows reached
+    it in `async/trap-if-sync-and-waitable-set.wast`, whose lane run hung at its `Close`. It was reachable at 946a8807
+    with no sync stream copy.
+  - **The fix.** A wait that ends with no re-take, by an abort or the lock, marks its Thread `slotless`, and that
+    Thread's exit reports nothing.
+  - **Witness:** `TestALockEndedThreadsExitLeavesCloseFree`, over `cmthreads/lock-ended-thread.wasm` with wasmtime
+    49.0.3's committed reading. A seam waits for the Thread to end before `Close`. Neutered, both rows' `Close` misses
+    its bound, 40 of 40, where without the seam it missed in 12 of 40.
 - **That later segment's reader is keyed on a chain of its own, so its caller's re-take waits for it**
   ([#1773](https://github.com/scttfrdmn/burroughs/issues/1773), `type:grave`).
   - **What went wrong.** #1767's repair, below, keyed the later segment's reader on the chain its first segment ran

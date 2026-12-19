@@ -55,9 +55,9 @@ The 0x10/0x16/0x17 arm keeps `AsyncForm` for all three. `unbuiltAsyncSurface`'s 
 
 ## The build, as measured
 
-- **The lane**, on this branch's base (709bc27c, B4's first commit): 1403 pass, 0 fail, 192 unsupported, 285 blocked, 1 nyi-fail, where it read 1303, 0, 232, 345 and 1. Of #1272's 53 rows, the triage map keeps 13 declines, each mapped to a filed issue: #1776's 10, #1673's 1 and #1675's 2. A first draft of `crossSyncBlockRefusal` that did not test the caller's type also declined `async/trap-if-done`'s :497 and :511, which pass.
+- **The lane**, on this branch's base (B4, #1770, whose last commit is 071d3858): 1404 pass, 0 fail, 191 unsupported, 285 blocked, 1 nyi-fail, where it read 1304, 0, 231, 345 and 1. Run four at a time, it passes 400 of 400 runs. Of #1272's 53 rows, the triage map keeps 13 declines, each mapped to a filed issue: #1776's 10, #1673's 1 and #1675's 2. A first draft of `crossSyncBlockRefusal` that did not test the caller's type also declined `async/trap-if-done`'s :497 and :511, which pass.
 - **The witnesses**, each against wasmtime 49.0.3's committed reading and each passing `-race -count=20`: `TestASyncStreamCopyWaitsAsThePinDoes` (14 rows), `TestALockEndedThreadsExitLeavesCloseFree` (2) and `TestASyncCancelOfABlockedCalleeMeetsTheSyncTail` (2). Their neuters are named at their sites.
 
 ## Rollback
 
-Restore the refusal in `unbuiltAsyncSurface` and drop 0x10's kept form. The rows return to their decline, and the sync write to the async form's BLOCKED. #1772's repair stands on its own.
+Restore the refusal in `unbuiltAsyncSurface` and drop 0x10's kept form. The rows return to their decline, and the sync write to the async form's BLOCKED. #1772's and #1775's repairs stand on their own, and so does #1776's decline.
