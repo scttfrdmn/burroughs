@@ -26,6 +26,14 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Changed
+
+- **CI's `fuzz-smoke` failsafe is 30 minutes, re-sized from the job's own records**
+  ([#1790](https://github.com/scttfrdmn/burroughs/issues/1790)). It was 15 minutes, about 4 times the 3m26s its
+  comment measured. On the 19 green runs before 812d3af5 the job took 311 s to 758 s, median 590 s, so the failsafe
+  was about 1.5 times the median. On 812d3af5 the runner's stalls alone reached it, and every step ran two to three
+  times its time on the run before, with none hung. The executions budgets are unchanged.
+
 ### Fixed
 
 - **An embedder's sync call that fails with a trap locks the store before its run slot is released, so a Thread it
