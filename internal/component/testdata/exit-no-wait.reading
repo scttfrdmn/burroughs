@@ -1,0 +1,12 @@
+# Committed reading for exit-no-wait.wasm (grave #1789): the $Tester component of the component-model suite's
+# async/exit-without-resolving.wast lines 6 to 76, whose no-wait is called twice on one instance.
+# Built:       wasm-tools parse exit-no-wait.wat -o exit-no-wait.wasm   (wasm-tools 1.258.0; validates --features all)
+# Authority:   the suite's own assertions, exit-without-resolving.wast:91 and :92, each (u32.const 42), and the
+#              reference's order: def:Task.exit_implicit_thread clears `inst.exclusive_thread` before the implicit
+#              Thread's function returns, so the hold is free when control is back in the caller's lower.
+# wasmtime:    49.0.3 (f96eabaa1 2026-10-14) does not implement this file. Upstream lists it in test/nyi.txt, and
+#              `wasmtime wast -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y`
+#              traps the first call with "async-lifted export failed to produce a result", 10 of 10, darwin/arm64,
+#              taken 2026-12-19. So no wasmtime reading is the oracle here.
+no-wait: 42
+no-wait: 42
