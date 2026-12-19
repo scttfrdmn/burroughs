@@ -1205,9 +1205,20 @@ func (tt *threadTable) switchTarget(op byte, name string, self *cmThread, i uint
 		// NEUTER, run (2026-12-18, darwin/arm64): drop this, and the lane's during-sync-scheduling-candidates:237 fails
 		// on `unreachable` in 5 of 5 runs. Drop the
 		// hold's test, and switch-to-ready-callback:359 and :361 decline here, where they pass.
+		//
+		// **A full semaphore with no holder named is the target's own while its take is in flight** (grave #1787). The
+		// holder is named only at admission (`enterTask`), so the re-entry's take left the hold held by no one this test
+		// knew, and a promote read there took the plain yield and trapped, 1 run in 200 under -race. While the target is
+		// `entryTaking` the span is its own, or a leaving holder's that is about to free it, or another entry's unnamed
+		// take. The first two are the reference's ready Thread. The third is not, and is declined too, which is a decline
+		// where the reference answers, not a wrong answer.
+		//
+		// NEUTER, run: drop the `entryTaking` arm, and TestAPromoteReadsAYieldArmsReentryAsItsOwn's first iteration reads
+		// run-promote's `unreachable` trap in 5 of 5 runs, and in 3 of 3 under -race.
 		if t := liftTaskOf(other); other.implicit && t != nil && tt.h != nil {
 			tt.h.mu.Lock()
-			atArm := t.yieldArm && tt.h.entrySync == nil && (len(tt.h.entrySem) == 0 || tt.h.entryHolder == t)
+			free := len(tt.h.entrySem) == 0 || tt.h.entryHolder == t || (tt.h.entryHolder == nil && t.entryTaking)
+			atArm := t.yieldArm && tt.h.entrySync == nil && free
 			tt.h.mu.Unlock()
 			if atArm {
 				return nil, 0, fmt.Errorf("%w: %s of Thread %d, a callback task's implicit Thread at its YIELD arm, "+

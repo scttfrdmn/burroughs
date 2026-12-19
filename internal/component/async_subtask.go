@@ -483,8 +483,18 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 	// The cost, stated: a task queued behind a sibling's *re-entry* waits for that sibling regardless of
 	// its own context. That is not a gap this flag papers over — it is inherent, because delivering a
 	// cancellation needs the slot too.
+	//
+	// **The entry is marked as this task's take before the take** (grave #1787). #1759's refusal (`switchTarget`) reads
+	// the hold as free or this task's own, under `h.mu`, and the holder is named only at admission, below. The take is a
+	// channel operation, which B-MM-3 keeps out of the lock, so a span remains in which the semaphore is full and no
+	// holder is named. A callback task at its YIELD arm re-enters through this take at once, so a promote read in that
+	// span found the target's own re-entry held by no one, took the plain yield, and trapped
+	// (async/during-sync-scheduling-candidates:237, 1 run in 200 under -race locally, 4 in 800 on janus). The mark,
+	// `entryTaking`, lets the refusal read that span as the target's. It is cleared at admission or refusal, so it
+	// covers an entry that waits too (#1791).
 	h.mu.Lock()
 	everEntered := t.everEntered
+	t.entryTaking = true
 	h.mu.Unlock()
 
 	var ctxDone <-chan struct{}
@@ -493,6 +503,9 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 	}
 	select {
 	case h.entrySem <- struct{}{}:
+		if hook := afterEntryTake.Load(); hook != nil {
+			(*hook)()
+		}
 	default:
 		// **A callee that has not started starts late** (ADR 0182): the reference's `enter_implicit_thread` waits here,
 		// before `task.start()` calls the lower's `on_start`. Marked before the first segment ends, so the lower that end
@@ -540,6 +553,7 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 			case <-ctxDone:
 				h.mu.Lock()
 				t.entering = false
+				t.entryTaking = false
 				h.mu.Unlock()
 				// Never acquired the slot, so there is nothing to release and `leaveTask` must not run.
 				return nil, false
@@ -560,6 +574,7 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 		// `cancelTransfer.resumes` promised it, the sync one for the resolution.
 		if pending && t.deliverPendingCancelLocked() {
 			t.cancelledBeforeEntry = true
+			t.entryTaking = false
 			h.mu.Unlock()
 			return nil, false // never acquired the slot, as above
 		}
@@ -572,6 +587,7 @@ func (h *asyncHandles) enterTask(t *liftTask) (prev *liftTask, ok bool) {
 	prev = h.lift
 	h.lift = t
 	h.entryHolder = t
+	t.entryTaking = false // named now, so the refusal reads the holder (#1787)
 	// The entry leaves the arm (ADR 0181). No witness reaches this clear: while an entry is in progress h.lift names
 	// it, so `cancelTransfer.resumes` already reads false through its entry-holder test.
 	t.atArm = false
@@ -943,6 +959,11 @@ func (h *asyncHandles) beginSubtaskCancel(i uint32) (
 // of the canceller's instance could run. TestACancelsHandBackRunsNoOtherCallee sets it. Atomic, because a goroutine
 // left from an earlier test may read it.
 var beforeHandBackRetake atomic.Pointer[func()]
+
+// afterEntryTake is a test seam, nil outside tests. enterTask calls it once an entry that did not wait has taken
+// entrySem, before the block that admits it, so grave #1787's witness can hold open the span in which a promote reads
+// the hold. TestAPromoteReadsAYieldArmsReentryAsItsOwn sets it. Atomic, as beforeHandBackRetake is.
+var afterEntryTake atomic.Pointer[func()]
 
 func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {

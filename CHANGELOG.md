@@ -48,6 +48,27 @@ cut only on Scott's separate word.
     - The lane, with a temporary 50 ms sleep in the same gap on every failed call, read
       `async/during-sync-call-blocking-ops:239` to :247 `fail` in 3 of 3 runs before the fix. After it, all three runs
       read the lane's counts and reasons unchanged.
+- **A promote to a callback task's Thread at its YIELD arm is declined by name in every run, not only when its read
+  misses the task's own re-entry** ([#1787](https://github.com/scttfrdmn/burroughs/issues/1787), `type:grave`).
+  - **What went wrong.** #1759's refusal (`switchTarget`) declines the promote while the instance's entry is free or
+    held by the target's own re-entry. `enterTask` took the entry and named itself its holder only at admission, since
+    the take is a channel operation, which contract §4 B-MM-3 keeps out of the lock. A promote read in between found the
+    entry held by no one it knew, took the plain yield, and resumed before the callback ran. Then
+    `async/during-sync-scheduling-candidates:237`'s `run-promote` trapped on `unreachable`, where the map says
+    `declined`. It read so in 1 run in 200 under `-race` locally, and 4 in 800 on janus. `v0.23.0` carries it.
+  - **The fix.** `enterTask` marks the take as the task's own (`entryTaking`) under the instance's lock, before it
+    makes the take, and clears the mark at admission or refusal. The refusal reads a full semaphore with no holder
+    named as the target's own while the mark is set. The mark spans an entry that waits too, which #1791 had filed as
+    this defect's unwitnessed analog. A span the mark covers can also be another entry's unnamed take, in which the
+    reference's Thread is not ready. The promote is declined there too, which is a decline, not a wrong answer.
+  - **Witness:** `TestAPromoteReadsAYieldArmsReentryAsItsOwn`, over the new `yield-arm-promote` fixture, the
+    component of that `.wast`'s lines 144 to 233. wasmtime 49.0.3 reads `setup` 1 and `run-promote` 42, so the row
+    stays declined. A seam, `afterEntryTake`, holds each re-entry's span between the take and its admission for 50 ms.
+    - Neutered, dropping the refusal's `entryTaking` arm, the first iteration reads run-promote's `unreachable` trap in
+      5 of 5 runs, and in 3 of 3 under `-race`.
+    - With the fix, 20 runs under `-race` pass.
+    - The lane, with a temporary 2 ms sleep at the take, read :237 `fail` in 3 of 3 runs before the fix. After it, all
+      three runs read the lane's counts unchanged, with :237 declined.
 
 ## [0.23.0] - 2026-12-19
 *Implements contract v0.1.*

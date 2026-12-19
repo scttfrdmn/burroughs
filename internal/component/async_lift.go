@@ -192,6 +192,12 @@ type liftTask struct {
 	// 0178's entry mark). Guarded by asyncHandles.mu.
 	entering bool
 
+	// entryTaking says this task is in `enterTask`, from before its take of entrySem to its admission, waiting or not
+	// (grave #1787). The take is a channel operation, so it cannot be made under asyncHandles.mu (contract §4 B-MM-3),
+	// and the semaphore alone cannot say whose take it is. #1759's refusal (`switchTarget`) reads a full semaphore with
+	// no holder named as this task's own while this is set. Guarded by asyncHandles.mu.
+	entryTaking bool
+
 	// atArm says this callback task's implicit Thread is at its WAIT or YIELD arm: an entry returned the code, and the
 	// next entry has not been admitted. It is the pin's `thread.cancellable` (def:canon_lift.thread_func:"thread.cancellable
 	// = True"), which `request_cancellation` reads to decide whether the cancel resumes the callee (ADR 0181). Set by the

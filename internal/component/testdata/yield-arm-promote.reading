@@ -1,0 +1,12 @@
+# Committed reading for yield-arm-promote.wasm (grave #1787): the component of the component-model suite's
+# async/during-sync-scheduling-candidates.wast lines 144 to 233, whose run-promote switches to a callback task's
+# implicit Thread waiting at its YIELD arm. Burroughs declines that promote by name (#1759).
+# Built:       wasm-tools parse yield-arm-promote.wat -o yield-arm-promote.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime wast -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y yield-arm-promote.wast,
+#              where the .wast is the component followed by (assert_return (invoke "setup") (u32.const 1)) and
+#              (assert_return (invoke "run-promote") (u32.const 42)), one instance for both. `wasmtime run --invoke` makes one
+#              call per instance, and run-promote needs setup's Thread.
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 exit 0. A control with run-promote's 42 replaced by 41 fails with "actual 42". Taken 2026-12-19.
+setup: 1
+run-promote: 42
