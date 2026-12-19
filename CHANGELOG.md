@@ -26,6 +26,29 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An embedder's sync call that fails with a trap locks the store before its run slot is released, so a Thread it
+  made ready cannot lock it first** ([#1786](https://github.com/scttfrdmn/burroughs/issues/1786), `type:grave`).
+  - **What went wrong.** A failed embedder call's lock was set only by `storeLock.finish`, after the lift's deferred
+    release had given the run slot up. A Thread the call had made ready with `thread.resume-later` was an orphan once
+    the lift returned, and in that gap the scheduler could run it. Its trap then took the lock, and `finish` reported
+    the call as refused by a lock over the other Thread's trap. The reference locks the store inside the trap
+    (`def:trap`), so nothing runs between the two. Main's CI read this once at e100c5cf, under `-race` on
+    `ubuntu-24.04`. There, `async/during-sync-call-blocking-ops:239`'s decline (#1776) lost the lock to its helper's
+    *"Thread 1 is not suspended"*, and :239 to :247 read `fail` where the map says `declined`. `v0.23.0` carries it.
+  - **The fix.** `invokeSync` sets the lock at each failed return of an embedder's lift that is a trap, before the
+    release, with the error `finish` would set (`lockOnEmbedderTrap`). A call that loses no race reads as before.
+  - **Witness:** `TestAFailedCallsTrapLocksTheStoreBeforeAThreadItReadiedRuns`, over the new `failed-call-orphan`
+    fixture, whose `run` readies a Thread that divides by zero and then executes `unreachable`. wasmtime 49.0.3 reads
+    `unreachable`. A seam, `afterFailedCallReturns`, holds the gap open until the store locks.
+    - Neutered, the first iteration reads `ErrInstanceLocked` over *"integer divide by zero"* in 5 of 5 runs, plain
+      and under `-race`.
+    - With the fix, 20 runs under `-race` pass.
+    - The lane, with a temporary 50 ms sleep in the same gap on every failed call, read
+      `async/during-sync-call-blocking-ops:239` to :247 `fail` in 3 of 3 runs before the fix. After it, all three runs
+      read the lane's counts and reasons unchanged.
+
 ## [0.23.0] - 2026-12-19
 *Implements contract v0.1.*
 

@@ -1,0 +1,11 @@
+# Committed reading for failed-call-orphan.wasm (grave #1786): a sync-typed export readies a Thread it created, then
+# traps. The reference locks the store inside the trap, so the readied Thread never runs, and the call reports its own
+# trap.
+# Built:       wasm-tools parse failed-call-orphan.wat -o failed-call-orphan.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y -S p3=y --invoke 'run()' failed-call-orphan.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical. Taken 2026-12-19.
+#
+# The trap line of the reading, below, is the call's own `unreachable`. The helper's trap would read
+# "integer divide by zero".
+run: wasm trap: wasm `unreachable` instruction executed

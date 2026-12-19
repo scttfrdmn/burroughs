@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	bin "github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/component/canon"
@@ -72,6 +73,11 @@ func (in *Instantiated) CallValuesCtx(ctx context.Context, name string, args ...
 	startedLocked := in.w.lock.trap() != nil
 	ctx, end := in.w.lock.beginCall(ctx) // counted for the deadlock judgement (ADR 0178)
 	res, callErr := in.callValues(ctx, name, args...)
+	if callErr != nil {
+		if hook := afterFailedCallReturns.Load(); hook != nil {
+			(*hook)()
+		}
+	}
 	end()
 	if err := in.w.lock.finish(startedLocked, callErr); err != nil {
 		// An exit is reported as an exit, not as the host trap the interpreter carried it in (#1265). After
@@ -80,6 +86,12 @@ func (in *Instantiated) CallValuesCtx(ctx context.Context, name string, args ...
 	}
 	return res, nil
 }
+
+// afterFailedCallReturns is a test seam, nil outside tests. CallValuesCtx calls it once a failed call's lift has
+// returned, and so has released its run slot, before `finish` maps the failure. Grave #1786's witness holds that window
+// open until a Thread the call readied has run in it. Atomic, because a goroutine left from an earlier test may read
+// it.
+var afterFailedCallReturns atomic.Pointer[func()]
 
 // ExportParamTypes returns the codec types of a callable export's parameters, in order, so a caller can
 // build the arguments [Instantiated.CallValues] takes: a compound value is constructed against its type.
