@@ -659,6 +659,9 @@ func (x *cancelTransfer) release() { x.ackOnce.Do(func() { close(x.ack) }) }
 // is true), report whether the task resolved and, unless ending, wait for the canceller's judgement.
 // Bounded by subtaskCancelBound, so a canceller that never judges cannot hold the callee forever.
 func (h *asyncHandles) handBack(task *liftTask, ending bool) {
+	if hook := afterCancelledCallback.Load(); hook != nil && !ending {
+		(*hook)()
+	}
 	h.mu.Lock()
 	x := task.transfer
 	if x == nil || x.handed {
@@ -1317,6 +1320,12 @@ var ErrLiftParkExpired = errors.New("component: async-lift park expired with no 
 // has not yet run. TestATakenParkIsNotAtRest sets it. Atomic, because a goroutine left from an earlier test may read
 // it.
 var afterParkTake atomic.Pointer[func()]
+
+// afterCancelledCallback is a test seam, nil outside tests. handBack calls it when a TASK_CANCELLED callback has
+// returned and before control goes back to the canceller, so a witness can hold open the hand-back window, in which the
+// callee instance's slot is free and its scheduler may run its ready queue. TestAThreadReadiedInACancelWaitsForItsCaller
+// sets it. Atomic, because a goroutine left from an earlier test may read it.
+var afterCancelledCallback atomic.Pointer[func()]
 
 // awaitEvent parks until a member of waitable set `si` has a pending event, then delivers it (#871).
 //

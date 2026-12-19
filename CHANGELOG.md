@@ -35,8 +35,9 @@ cut only on Scott's separate word.
     own path gives the run slot up, and the yield takes it back by contention. `may_leave` is checked at bind. A
     callback task's re-entry from its YIELD arm, waiting for the slot, runs during a sync-typed task's yield, as the
     reference's ready Thread does.
-  - **A wrong answer the new rows exposed is repaired**, and it was reachable on main without `thread.yield`. It is
-    grave [#1760](https://github.com/scttfrdmn/burroughs/issues/1760), under Fixed.
+  - **Two wrong answers the new rows exposed are repaired**, and each was reachable on main without `thread.yield`.
+    They are graves [#1760](https://github.com/scttfrdmn/burroughs/issues/1760) and
+    [#1778](https://github.com/scttfrdmn/burroughs/issues/1778), under Fixed.
   - **A callee's Thread that waits on the yielder's fence gets its turn**
     ([#1758](https://github.com/scttfrdmn/burroughs/issues/1758), `cancel-targeted-resume:699`). Before the yield
     takes its slot back, it asks the scheduler of each callee instance that has such a Thread ready to run its queue,
@@ -170,6 +171,16 @@ cut only on Scott's separate word.
     `setup` and then `get` on one instance, against wasmtime 49.0.3's 1 and 7. A seam holds the window between the
     caller reading the answer and its own release. On main, `get` was refused in 12 of 30 runs unheld. Without the
     fix, it is refused in 5 of 5 runs, held and unheld.
+- **A Thread that a cancelled callee's callback makes ready no longer runs before the canceller's `subtask.cancel`
+  returns** ([#1778](https://github.com/scttfrdmn/burroughs/issues/1778), `type:grave`, found by #1672's rows).
+  - **What went wrong.** The reference's `request_cancellation` resumes the task's implicit Thread alone, and any other
+    Thread its TASK_CANCELLED callback makes ready runs at a later tick. This engine exempted every Thread of a task
+    in the cancel's hand-back window from its caller's fence. The callback's exit frees the callee's slot before the
+    window ends, and kicks its scheduler, so a scheduler that ran in that gap ran the new Thread inside the cancel.
+    `cancel-targeted-resume:699` trapped on it in 2 of 1000 probe runs under load.
+  - **The fix.** The exemption is the implicit Thread's alone (`cmScheduler.fenceAdmit`).
+  - **Witness.** `TestAThreadReadiedInACancelWaitsForItsCaller`, over `cancel-readied-thread.wasm`, against wasmtime
+    49.0.3's 0. A seam holds the gap open. Without the fix, the held row reads 1 in 5 of 5 runs.
 - **A cross-component callee that returns EXIT before its task resolves ends its first segment before it releases its
   instance, so a Thread it readied runs only after its caller blocks**
   ([#1757](https://github.com/scttfrdmn/burroughs/issues/1757), grave).

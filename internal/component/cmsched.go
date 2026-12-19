@@ -825,6 +825,14 @@ func (tt *threadTable) parkLent(self *cmThread, state threadState) {
 //
 // NEUTER, run: drop the switcher's admission, and TestASwitchContinuesItsSwitchersSegment's in-call row does not return
 // within its bound, as on main.
+//
+// **The hand-back window exempts the task's implicit Thread alone** (grave #1778). `def:Task.request_cancellation`
+// resumes that Thread and no other, and `subtask.cancel` returns once its callback is done, so a Thread the callback
+// made ready runs at a later tick. The callback's entry frees this instance's slot before `handBack` ends the window,
+// and the free kicks this scheduler when a Thread is ready, so a created Thread exempted here ran inside the cancel.
+//
+// NEUTER, run (2026-12-18, darwin/arm64): exempt every Thread of the task, as before, and
+// TestAThreadReadiedInACancelWaitsForItsCaller's held row reads 1 where wasmtime 49.0.3 reads 0, in 5 of 5 runs.
 func (s *cmScheduler) fenceAdmit(t, via *cmThread) bool {
 	task := liftTaskOf(t)
 	a := task.fenceOf()
@@ -832,7 +840,7 @@ func (s *cmScheduler) fenceAdmit(t, via *cmThread) bool {
 		return true
 	}
 	s.h.mu.Lock()
-	exempt := task.inHandBackLocked()
+	exempt := task.inHandBackLocked() && t.implicit
 	key := t.saved.chain
 	if key == nil {
 		key = t.chain

@@ -1,0 +1,9 @@
+# Committed reading for cancel-readied-thread.wasm (#1778): a Thread that a callee's TASK_CANCELLED callback makes
+# ready, with thread.resume-later, does not run before the caller's subtask.cancel returns, so the caller reads its
+# flag as 0.
+# Built:       wasm-tools parse cancel-readied-thread.wat -o cancel-readied-thread.wasm   (wasm-tools 1.258.0;
+#              validates --features all)
+# Invocation:  wasmtime run -W component-model-async=y,component-model-more-async-builtins=y,component-model-async-stackful=y,component-model-threading=y --invoke 'run()' cancel-readied-thread.wasm
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10, each identical, each exiting 0. Taken 2026-12-18.
+run: 0
