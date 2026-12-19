@@ -41,6 +41,9 @@ order: the six divergences, #1620's bound, then the largest declines. The plan i
   components (#1674, ADR 0187). The component-model lane's declined rows fall from 243 to 71, with 0 `fail`.
 - **Nine graves the new rows exposed are repaired:** #1734, #1757, #1760, #1765, #1767, #1772, #1773, #1775 and #1778.
   Each was reachable on main before this release.
+- **A tenth, grave [#1781](https://github.com/scttfrdmn/burroughs/issues/1781), was found by the cut's own re-check**
+  of `make ci` on the release PR's merge commit, and is repaired before the tag: the scheduler panicked when `Close`'s
+  sweep killed the Thread it had just requeued.
 
 No gate flips, and `DefaultFeatures` does not move.
 
@@ -79,8 +82,8 @@ unchanged at go1.26.12.
 - **The cross-agent payload fixture's join is a stall bound** (#1620): it returns no progress only after 60 s with
   neither agent's iteration word advancing, so a slow row under `-race` is not read as a lost event.
 - **Test seams that hold a window open,** so that an order is witnessed every run: `afterInlineFutureRead`,
-  `afterInlineFutureWrite`, `afterCancelledCallback`, `beforeHandBackRetake`, `afterCloseSweep`, `afterExitUnresolved`
-  and `afterAnsweredResolution`.
+  `afterInlineFutureWrite`, `afterCancelledCallback`, `beforeHandBackRetake`, `afterCloseSweep`, `afterExitUnresolved`,
+  `afterAnsweredResolution` and `afterFenceRequeue`.
 
 **Platforms:** unchanged from v0.22.0. 64-bit Linux and macOS are built and tested. Windows is measured and
 unsupported, with each recurring failure mapped to an open issue in the triage map.
@@ -413,6 +416,20 @@ unsupported, with each recurring failure mapped to an open issue in the triage m
 
 ### Fixed
 
+- **A Thread `Close`'s sweep kills inside the scheduler's fence retry is not run, where the scheduler panicked**
+  ([#1781](https://github.com/scttfrdmn/burroughs/issues/1781), `type:grave`).
+  - **What went wrong.** A fenced Thread whose reader is refused goes back to the head of the ready queue, and its
+    reader is tried again (#1106). On success the scheduler popped the head and panicked unless it was the same
+    Thread, which assumed nothing else touched the queue while it held the slot. `Close`'s sweep (`closeParked`) runs
+    from another goroutine under the table's lock alone, and kills ready Threads out of the queue. The v0.23.0 cut's
+    re-check of `make ci` on cc09a209 panicked so, once: *"the ready queue's head changed while the scheduler held the
+    slot (#1106's retry)"*.
+  - **The fix.** The requeued Thread is claimed by identity, and only from READY (`claimReady`). One killed in the
+    window is not run: the reader the retry took is dropped, and the chain goes on.
+  - **Witness:** `TestAThreadCloseKillsInTheRetryWindowIsNotRun`, over #1106's `cancel-suspended` fixture. A seam,
+    `afterFenceRequeue`, runs `Close`'s sweep in the window after the requeue. Neutered, the first run that reaches the
+    window panics with the cut's message. With the fix, a swept run ends as a call `Close` ends at a parked wait does
+    (#1508's named limit), and 20 runs under `-race` pass.
 - **A sync `subtask.cancel` of a cross-component callee blocked inside its entry traps at the canceller's sync tail,
   as the reference does, where it hung** ([#1775](https://github.com/scttfrdmn/burroughs/issues/1775), `type:grave`).
   - **What went wrong.** The sync form waited for the callee's hand-back (#726) whether or not the request resumed

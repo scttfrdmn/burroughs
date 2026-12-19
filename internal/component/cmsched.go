@@ -121,6 +121,11 @@ var afterCloseSweep atomic.Pointer[func()]
 // caller's last writer leaves inside it every run, not one run in thousands.
 var fenceSkipWindow func()
 
+// afterFenceRequeue is a test seam, nil outside tests. `drive` calls it with its table once a fenced Thread whose
+// reader was refused is back at the head of the ready queue, before the reader is tried again. Grave #1781's witness
+// runs Close's sweep there, as a Close made from another goroutine can land in that window.
+var afterFenceRequeue atomic.Pointer[func(*threadTable)]
+
 // scheduler returns the instance's scheduler, starting it on first use.
 func (tt *threadTable) scheduler(h *asyncHandles) *cmScheduler {
 	tt.mu.Lock()
@@ -382,6 +387,9 @@ func (s *cmScheduler) drive(first, via *cmThread) (idle bool) {
 				fenceSkipWindow() // a test seam: holds open the window between the refused reader and the requeue
 			}
 			s.tt.requeueFront(cur)
+			if hook := afterFenceRequeue.Load(); hook != nil {
+				(*hook)(s.tt)
+			}
 			// **Try the reader once more, now that `cur` is queued** (#1106). The refused reader registered this
 			// instance for a kick. If the caller's last writer left before the requeue, its kick read an empty
 			// ready queue and sent nothing, and `free` does not kick. Nothing would then run `cur`. A writer still
@@ -391,8 +399,19 @@ func (s *cmScheduler) drive(first, via *cmThread) (idle bool) {
 				s.fenceSkipped = true
 				return true
 			}
-			if head := s.tt.popReady(); head != cur {
-				panic("component: the ready queue's head changed while the scheduler held the slot (#1106's retry)")
+			// **`cur` is claimed by identity, and only from READY** (grave #1781). Close's sweep (`closeParked`) runs from
+			// another goroutine and takes only the table's lock, so it can kill `cur` out of the queue between the
+			// requeue and here. This popped the head and panicked unless it was `cur`. A Thread killed there is not run:
+			// the reader the retry took is dropped, and the chain goes on as it does when a claim after a handoff fails.
+			// Not `claim`, which also takes a SUSPENDED Thread, as `takeReady` leaves one for its promoter.
+			//
+			// NEUTER, run: pop the head and compare, as before, and TestAThreadCloseKillsInTheRetryWindowIsNotRun panics
+			// with "the ready queue's head changed while the scheduler held the slot (#1106's retry)" at the first run
+			// that reaches the window.
+			if !s.tt.claimReady(cur) {
+				fenceRelease(cur)
+				cur, via = nil, nil
+				continue
 			}
 		}
 		s.giveTo(cur)
@@ -890,6 +909,20 @@ func (tt *threadTable) claim(t *cmThread) bool {
 	default:
 		return false
 	}
+	t.state = threadRunning
+	return true
+}
+
+// claimReady is claim for a Thread the scheduler itself put in the ready queue: it moves `t` to running and out of
+// the queue only if `t` is still READY there. False when something else moved it first, which is Close's sweep killing
+// it or a promote's `takeReady` leaving it SUSPENDED for its promoter (grave #1781).
+func (tt *threadTable) claimReady(t *cmThread) bool {
+	tt.mu.Lock()
+	defer tt.mu.Unlock()
+	if t.state != threadReady {
+		return false
+	}
+	tt.unreadyLocked(t)
 	t.state = threadRunning
 	return true
 }
