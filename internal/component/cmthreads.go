@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 
@@ -916,6 +917,7 @@ func threadResumeLater(tt *threadTable) interp.CanonFunc {
 		if err := tt.markReady(uint32(args[0].Bits)); err != nil {
 			return nil, err
 		}
+		tt.noteFencedReady(tt.get(uint32(args[0].Bits)))
 		return nil, nil
 	}
 }
@@ -1002,7 +1004,8 @@ func threadSwitch(op byte, h *asyncHandles, tt *threadTable) interp.CanonFunc {
 // take the waits' own arms for them, which for a readiness that holds return at once.
 //
 // **A callee's Thread that waits on this instance's fence gets its turn** (#1758). Such a Thread runs only while this
-// instance executes nothing (F1), and its scheduler, refused, registered a kick (`fenceReaderTry`). The yield's release
+// instance executes nothing (F1), and its scheduler, refused, registered a kick (`fenceReaderTry`), as
+// `thread.resume-later` does when it readies one (`noteFencedReady`). The yield's release
 // fires that kick, but the yield's re-take is a few steps and the kicked scheduler's try is many, so the yield won
 // every time and the Thread never ran: cancel-targeted-resume.wast:699's caller gives up after 32 yields and traps,
 // where wasmtime 49.0.3 runs the Thread. So the yield's wait asks each scheduler its kicks name to run its queue, and
@@ -1101,6 +1104,27 @@ func (h *asyncHandles) giveTurns(c *interp.CanonCaller, turns []*asyncHandles, a
 		}
 	}
 	return nil
+}
+
+// noteFencedReady registers this instance with the fence of t's task, when that fence has a writer: t, just made
+// ready, runs only once the fenced instance executes nothing (F1), and a yield there gives a turn to the instances its
+// fence names (#1758). The scheduler's own refusal registers the same name (`fenceReaderTry`), but only once its
+// goroutine has tried, which under load can be after the guest has yielded and found no name to give a turn to.
+//
+// NEUTER, run (2026-12-18, darwin/arm64): drop the registration, and a probe of cancel-targeted-resume.wast:699's
+// component, run 150 times beside three lane loops, needs more than its 32 yields in 25 runs and 2 or more in 87; with
+// it, every run needs 1. Without it, the lane run four at a time fails :699 in 6 of 100 runs.
+func (tt *threadTable) noteFencedReady(t *cmThread) {
+	a := liftTaskOf(t).fenceOf()
+	if a == nil || tt.h == nil || a == tt.h {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fence.writers == 0 || slices.Contains(a.fence.kicks, tt.h) {
+		return
+	}
+	a.fence.kicks = append(a.fence.kicks, tt.h)
 }
 
 // switchTarget resolves a switching form's operand to the Thread to run next (nil for none) and the state

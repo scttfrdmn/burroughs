@@ -39,10 +39,11 @@ cut only on Scott's separate word.
     grave [#1760](https://github.com/scttfrdmn/burroughs/issues/1760), under Fixed.
   - **A callee's Thread that waits on the yielder's fence gets its turn**
     ([#1758](https://github.com/scttfrdmn/burroughs/issues/1758), `cancel-targeted-resume:699`). Before the yield
-    takes its slot back, it asks the scheduler of each callee instance that such a Thread's refusal named to run its
-    queue, and waits for the reply. The Thread runs as a reader while the yielder executes nothing, as the
-    reference's `Store.tick` runs it. The row was first declined by name, at a check that a slow scheduler never
-    tripped, and on CI's runners it read `fail`.
+    takes its slot back, it asks the scheduler of each callee instance that has such a Thread ready to run its queue,
+    and waits for the reply. The Thread runs as a reader while the yielder executes nothing, as the reference's
+    `Store.tick` runs it. `thread.resume-later` names its instance to the fence when it readies such a Thread, so a
+    yield finds the name even before that instance's scheduler has tried. The row was first declined by name, at a
+    check that a slow scheduler never tripped, and on CI's runners it read `fail`.
   - **Declined by name, mapped to a filed issue:** a promote of a callback task's implicit Thread at its YIELD arm,
     where that Thread would be ready ([#1759](https://github.com/scttfrdmn/burroughs/issues/1759),
     `during-sync-scheduling-candidates:237`).
