@@ -52,3 +52,16 @@ In the tracker, milestone 4 closes once #1559, #1563 and #1592 have left it, eac
 **No code changes.** This is a records decision. The check is that the five places agree.
 
 **This ADR is the thing to supersede** when the phase changes again, for ADR 0099's reason: a phase claim needs a citable home with a number.
+
+## Superseded, 2026-12-19: the project is in the v4 phase, the Go port's host contract (ADR 0190)
+
+**This record is superseded** by
+[ADR 0190](0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md),
+as its own Consequences said a phase change would do. Scott moved the phase line from v3 to v4 in session on
+2026-12-19, after the `v0.23.0` cut, ruling on [#1777](https://github.com/scttfrdmn/burroughs/issues/1777). v3 was the
+ladder's last rung, so the ruling also drew v4's.
+
+The body above and its `Status:` are kept as written. It was true from 2026-12-11 to 2026-12-19, and the record shows
+what was decided and on what premise. Its *"v3 has no closing conditions yet"* was overtaken before this supersession:
+the v0.21.0 plan ([#1617](https://github.com/scttfrdmn/burroughs/issues/1617)) proposed them, and they were read as met
+at `v0.22.0` and again at `v0.23.0`. Its *"now reads from v3, the ladder's last rung"* is overtaken by v4's rung.

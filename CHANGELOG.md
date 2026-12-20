@@ -28,6 +28,21 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **The phase line moves from v3 to v4, the Go port's host contract**
+  ([ADR 0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md)).
+  Scott ruled on [#1777](https://github.com/scttfrdmn/burroughs/issues/1777) in session on 2026-12-19, after the
+  `v0.23.0` cut: *"recommendation accepted"*. v3 was the ladder's last rung, so the ruling drew v4's as well.
+  - **v4's end point is running programs.** Each clause of contract §§2–8 is either a reference host requirement,
+    which a Go program the fork builds exercises on a public path with stock Go's output as its oracle, or a Burroughs
+    extension recorded with its reason. The engine changes only where such a program finds a missing mechanism.
+  - **v4 has no closing conditions yet.** They need their own plan on milestone 23. #15, contract §10.6's own
+    decision, is its first issue. Resolving §10.6 is contract text, and needs Scott's sign-off.
+  - **A compiler tier is the candidate for the rung after v4,** and is not drawn on the ladder until it is ruled.
+  - ADR 0190 supersedes ADR 0168, which gains a section saying so, with its body kept as written. `CLAUDE.md`'s
+    ladder and *Current phase* and the README's status name v4, and the `v0.23.0` block's phase sentence gains a
+    marker.
+  - Milestone 5 is closed. Its last open issue, #15, moved to milestone 23.
+  - No gate flips. `v1.0.0` still waits for Scott's separate word (ADR 0004).
 - **CI's `fuzz-smoke` failsafe is 30 minutes, re-sized from the job's own records**
   ([#1790](https://github.com/scttfrdmn/burroughs/issues/1790)). It was 15 minutes, about 4 times the 3m26s its
   comment measured. On the 19 green runs before 812d3af5 the job took 311 s to 758 s, median 590 s, so the failsafe
@@ -157,6 +172,11 @@ No gate flips, and `DefaultFeatures` does not move.
 **v3's closing conditions are read again against main on #1731, and all five are met.** The successor rung's options
 are set out on [#1777](https://github.com/scttfrdmn/burroughs/issues/1777), in Scott's queue. Moving the phase line is
 Scott's.
+
+> **Superseded on 2026-12-19, after the cut, by [ADR
+> 0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md).**
+> Scott ruled on #1777 in session that day, and moved the phase line to v4, the Go port's host contract. The sentences
+> above are left exactly as written. They were true when the tag was cut, and the tag's copy is unchanged.
 
 **What changes by default.** With no configuration, a component:
 - **runs `resource.new`, `resource.rep` and a guest type's destructor** (ADR 0188). A guest type is minted per
