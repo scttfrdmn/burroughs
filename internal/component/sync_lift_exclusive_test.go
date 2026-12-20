@@ -88,7 +88,15 @@ func TestCloseEndsAnEntryWaitingForTheExclusiveHold(t *testing.T) {
 	_, want := typedStreamRows(t, "sync-lift-exclusive")
 	var returned atomic.Int32
 	both := make(chan struct{})
+	// **A return before Close records every goroutine** (#1797), so a failure names the callee that returned and where
+	// the other waits. Once: the first early return is the one the assertion below reads.
+	var closing atomic.Bool
+	var early atomic.Pointer[string]
 	hook := func() {
+		if !closing.Load() {
+			s := goroutineStacks()
+			early.CompareAndSwap(nil, &s)
+		}
 		if returned.Add(1) == 2 {
 			close(both)
 		}
@@ -122,8 +130,15 @@ func TestCloseEndsAnEntryWaitingForTheExclusiveHold(t *testing.T) {
 	}
 	// Asserted, because a Close that had nothing to end would pass for the wrong reason.
 	if n := returned.Load(); n != 0 {
-		t.Fatalf("%d of the two callees' calls returned before Close: they are not the suspended holder and its waiter", n)
+		stacks := "(none recorded)"
+		if s := early.Load(); s != nil {
+			stacks = *s
+		}
+		in.Close()
+		t.Fatalf("%d of the two callees' calls returned before Close: they are not the suspended holder and its waiter. "+
+			"Every goroutine at the first return:\n%s", n, stacks)
 	}
+	closing.Store(true)
 	in.Close()
 	select {
 	case <-both:
