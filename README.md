@@ -109,8 +109,8 @@ it does not show.
 - **The Go port's host contract**, v4, since 2026-12-19 (decision 0190). Contract §10.6 asks which of §§2–8 a Go port
   needs from its host. v4 answers it clause by clause. A clause is a reference requirement when a Go program built by
   the Phase 4 fork exercises it on a public path, judged by stock Go's output, and the witness shows the clause was
-  reached. Every other mechanism a Go port could use instead must also be ruled out, since the fork's bindings are its
-  own choices. Otherwise it is a Burroughs extension, recorded with its reason. v4's plan is not yet written, and no
+  reached. Every other mechanism a Go port could use instead must also be enumerated and ruled out, each with its
+  reason, since the fork's bindings are its own choices. Otherwise it is a Burroughs extension, recorded with its reason. v4's plan is not yet written, and no
   clause is classified yet.
 - **v3, the component model and WASI 0.3, closed with `v0.23.0`**, after the phase from 2026-12-11 (decision 0168). Its
   artifacts were built ahead of the phase line, and they are the WASI 0.3 bullets below. Both upstream suites are read on lanes in CI, with every non-pass
