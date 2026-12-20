@@ -1,0 +1,8 @@
+# Committed reading for reentrant-ready-close.wasm (grave #1783): the component of the component-model suite's
+# async/reentrance.wast lines 674 to 785, whose run is called once and the instance then closed.
+# Built:       wasm-tools parse reentrant-ready-close.wat -o reentrant-ready-close.wasm   (wasm-tools 1.258.0; validates --features all)
+# Authority:   the suite's own assertion, reentrance.wast:786, (u32.const 42).
+# wasmtime:    49.0.3 (f96eabaa1 2026-10-14), `wasmtime wast -W component-model-async=y,component-model-more-async-builtins=y,component-model-threading=y`
+#              over lines 674 to 786, passes the assertion 10 of 10, darwin/arm64, taken 2026-12-19. A Close has no
+#              reading of its own: it returns, which is what the witness asks.
+run: 42

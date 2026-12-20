@@ -161,12 +161,21 @@ func (s *cmScheduler) loop() {
 		case reply := <-s.yield:
 			s.acquireAndRun([]chan error{reply})
 		case <-s.tick:
+			if hook := beforeTickRun.Load(); hook != nil {
+				(*hook)()
+			}
 			s.acquireAndRun(nil)
 		case <-s.stop:
 			return
 		}
 	}
 }
+
+// beforeTickRun is a test seam, nil outside tests. The scheduler loop calls it on each `tick`, before it takes the run
+// slot for the ready queue, so a witness can hold a ready Thread unrun while Close's sweep ends it (grave #1783).
+// TestACreatedThreadsExitWithNoSlotLeavesCloseFree sets it. Atomic, because a scheduler left from an earlier test may
+// read it.
+var beforeTickRun atomic.Pointer[func()]
 
 // acquireAndRun takes the run slot for the ready queue and runs it, then answers every YIELD request it was
 // holding. That is the answer to a `tick` or a YIELD arm (ADR 0101's Option A, points 3 and 5).
@@ -749,10 +758,18 @@ func (s *cmScheduler) giveBack(c *interp.CanonCaller, self, next *cmThread, stat
 		case err := <-self.resume:
 			return err
 		case <-self.kill:
+			if hook := afterParkKill.Load(); hook != nil {
+				(*hook)()
+			}
 			return errThreadKilled
 		}
 	})
 }
+
+// afterParkKill is a test seam, nil outside tests. giveBack calls it when the wake ends a Thread parked in a handoff,
+// before the kill's error unwinds the Thread's call stack, so a witness can let a core instance's Close reach that
+// stack first (grave #1783). TestACreatedThreadsExitWithNoSlotLeavesCloseFree sets it. Atomic, as beforeTickRun is.
+var afterParkKill atomic.Pointer[func()]
 
 // park records `self` giving the slot up: its state, its place in the ready queue for a yield, and the
 // channels a resume or the wake reaches it by. An implicit Thread's channels are made here, on its first

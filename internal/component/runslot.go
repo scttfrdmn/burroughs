@@ -526,9 +526,8 @@ func (h *asyncHandles) suspending(c *interp.CanonCaller, ready func() bool, judg
 			rec.state = threadRunning
 			rec.retaking = true // a candidate until it holds the slot again (judge)
 		}
-		// Both arms below unwind holding no level of the slot, which a created Thread's exit must not report as a
-		// handoff carrying one (grave #1772, cmThread.run).
-		rec.slotless = aborted || lockEnded
+		// Both arms below unwind holding no level of the slot, so a created Thread's exit after either reports no handoff
+		// carrying one: cmThread.run reads the hold itself (graves #1772 and #1783).
 		abortErr := rec.abortErr
 		tt.mu.Unlock()
 		retaken := func() {
