@@ -32,12 +32,41 @@ Ask the instrument: `go test ./internal/spec/ -run TestPhase1Files -v` prints th
   engine-native epochs/STW, the §4 boundary memory model with its litmus battery.
 - **v2 — stack switching.** Contract §7: growable continuations, morestack analog.
 - **v3 — component model + WASI 0.3.** Contract §6.
+- **v4 — the Go port's host contract.** Contract §10.6: each clause of §§2–8 is either a reference host
+  requirement or a Burroughs extension recorded with its reason. A clause is a requirement when a Go program the fork
+  builds exercises it on a public path, with stock Go's output as its oracle, the witness shows the clause was
+  reached, and every other mechanism a Go port could use instead is ruled out with its reason
+  ([0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md)).
 
-Current phase: **v3**, by Scott's word in session on 2026-12-11. The signed `v0.20.0` tag discharged every closing
-condition of v2's plan ([#1570](https://github.com/scttfrdmn/burroughs/issues/1570)), and his ruling on
-[#1598](https://github.com/scttfrdmn/burroughs/issues/1598) counts §7 S-3 as held by the engine-maintained map
+Current phase: **v4**, by Scott's word in session on 2026-12-19, ruling on
+[#1777](https://github.com/scttfrdmn/burroughs/issues/1777) after the `v0.23.0` cut
+([0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md),
+superseding 0168). v3 was the ladder's last rung, so the ruling drew v4's as well. **v4's end point is running programs,
+not a classification.** A clause of §§2–8 is a reference requirement only when a Go program the fork builds
+([0087](docs/decisions/0087-the-threaded-p3-fork-charter-a-geoexperiment-over-an-async-base-whose-threaded-tier-has-no-independent-engine.md))
+exercises it on a public path, judged by stock Go's output, **and** two more conditions hold, both amended in before
+the ADR merged, on Scott's word of 2026-12-20. **The witness shows the clause was reached**, because stock Go's `wasip1`
+port is single-threaded, so matching output alone cannot tell a §2 thread from a serialised one. **Every other
+mechanism a Go port could use instead is enumerated and ruled out**, because the fork's bindings are its own choices,
+and without this the classification flatters Burroughs. Otherwise the clause is recorded as a Burroughs extension,
+with its reason and, where the fork exercises it, the fork's choice named. The engine changes only where such a
+program finds a missing mechanism. **v4 has no closing conditions yet.**
+They need their own plan on milestone 23 (`v4 Go port host contract`), which starts by reading §§2–8 clause by clause
+against main and the fork. [#15](https://github.com/scttfrdmn/burroughs/issues/15), §10.6's own decision, is its first
+issue. §10.6's resolution is contract text, so it needs Scott's sign-off, and anything proposed to Go upstream is his. The
+fork stays private: its witnesses are built programs in this repository's lanes, and its remote is never named. A
+compiler tier (§10.1) is the candidate for the rung after v4, drawn on the ladder when it is ruled. The lane's remaining
+declines go on beside v4 as 0.x releases. Milestone 5 is closed. No gate flipped with the move.
+Do not reach ahead of the phase without a decision doc approving
+it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
+tables are how those artifacts are known to be right; they are never the deliverable.
+
+v3 was the phase from 2026-12-11 to 2026-12-19, by Scott's word in session on 2026-12-11. The signed `v0.20.0` tag
+discharged every closing condition of v2's plan ([#1570](https://github.com/scttfrdmn/burroughs/issues/1570)), and his
+ruling on [#1598](https://github.com/scttfrdmn/burroughs/issues/1598) counts §7 S-3 as held by the engine-maintained map
 ([0168](docs/decisions/0168-the-project-is-in-the-component-model-phase-on-scotts-word-after-v0-20-0-discharged-v2s-closing-conditions-and-adr-0161-is-superseded.md),
-superseding 0161). **v3's artifacts already exist**, built ahead of the phase line by decision doc (below).
+superseding 0161). The paragraph below is v3's record as it stood at the move. **v3's artifacts already exist**, built
+ahead of the phase line by decision doc (below).
 **v3's closing conditions are proposed on the v0.21.0 plan** ([#1617](https://github.com/scttfrdmn/burroughs/issues/1617),
 milestone 20, approved by Scott in plan mode on 2026-12-12). His answer on its end point was *"Read and mapped"*: each §6
 clause is witnessed on a public path or recorded vacuous with its reason. The upstream component-model suite and
@@ -59,10 +88,7 @@ This sentence said *no such plan exists yet* until #1617, *the first lane is was
 that read both, *the zero-wrong-answers condition is open* until the release that repaired them, and *no gate flips
 in either release* until a third release joined them. v2's carried limits are filed issues with their triggers:
 #1559 and #1563 for the walk, and #1592 for the component path's refusal of `FeatureStackSwitching`. Milestone 4 is
-closed. No gate flipped with the move.
-Do not reach ahead of the phase without a decision doc approving
-it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
-tables are how those artifacts are known to be right; they are never the deliverable.
+closed. No gate flipped with the move. Scott moved the line on 2026-12-19, to a rung his ruling on #1777 drew (0190).
 
 v2 was the phase from 2026-12-04 to 2026-12-11, by Scott's word in session on 2026-12-04, after the signed `v0.18.0`
 tag discharged every closing condition of v1's plan ([#1480](https://github.com/scttfrdmn/burroughs/issues/1480)) and
@@ -196,12 +222,12 @@ rested on, not the move.
 
 **GitHub is the tracker.** The repo's markdown footprint is frozen at standard repo files;
 project state lives in issues, milestones, and PRs. Milestones are the phase ladder (`v0
-interpreter`, one `v0.x` per proposal gate, then `v1`, `v2`, `v3`), and **an issue attaches to one
+interpreter`, one `v0.x` per proposal gate, then `v1`, `v2`, `v3`, `v4`), and **an issue attaches to one
 when it is scheduled, not when it is filed** — a milestone is a commitment to do the work in a
 phase, so requiring it at filing time prices filing at the cost of scheduling and the unscheduled
 backlog becomes 32 standing violations of a rule nothing was gaining from (#324, retired by Scott).
 An unmilestoned issue is a filed issue, which is the state most of them should be in. Labels stay
-small: `phase:v0`…`phase:v3`, `gate:<proposal>`, `type:decision`, `type:grave`,
+small: `phase:v0`…`phase:v4`, `gate:<proposal>`, `type:decision`, `type:grave`,
 `type:harness`, `type:contract`, and **`decision-needed:scott`** — that last one, assigned to
 Scott, *is* the decisions-needed queue, now queryable. **Queryable by the issues API, and never by
 `gh issue list --label`**, which answers from a search index that lags the label mutation: a queue you
