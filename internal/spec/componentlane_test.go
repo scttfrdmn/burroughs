@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -214,8 +215,13 @@ func componentID(c node) string {
 	return ""
 }
 
-// bounded runs f under cmCallBound.
-func bounded[T any](f func() (T, error)) (T, error) {
+// bounded runs f under cmCallBound, for lane l's current command.
+//
+// **A call that reaches the bound prints every goroutine** (#1795), to stderr, headed by the file and the command's
+// line. A runner's sighting then says where each goroutine waits, not only which row hung. #1795's one sighting on CI
+// named its row and nothing else, and 0 of about 4000 janus lane runs reproduced it. A hung call is always a `fail`
+// row, so the dump prints only in a run that is already red.
+func bounded[T any](l *cmLane, f func() (T, error)) (T, error) {
 	type out struct {
 		v   T
 		err error
@@ -229,6 +235,10 @@ func bounded[T any](f func() (T, error)) (T, error) {
 	case o := <-ch:
 		return o.v, o.err
 	case <-time.After(cmCallBound):
+		buf := make([]byte, 1<<22)
+		n := runtime.Stack(buf, true)
+		fmt.Fprintf(os.Stderr, "componentlane: %s:%d reached the %v bound; every goroutine:\n%s\ncomponentlane: end of %s:%d's goroutines\n",
+			l.file, l.cmdLine, cmCallBound, buf[:n], l.file, l.cmdLine)
 		var zero T
 		return zero, errCMHang
 	}
@@ -260,7 +270,7 @@ func (l *cmLane) load(c node) (*component.Component, cmVerdict, string) {
 }
 
 func (l *cmLane) instantiate(comp *component.Component) (*component.Instantiated, cmVerdict, string) {
-	in, err := bounded(func() (*component.Instantiated, error) { return comp.Instantiate(l.host()) })
+	in, err := bounded(l, func() (*component.Instantiated, error) { return comp.Instantiate(l.host()) })
 	if err != nil {
 		if r, ok := refusedByName(err); ok {
 			return nil, cmUnsupported, r
@@ -311,7 +321,7 @@ func (l *cmLane) call(inv node) ([]canon.Value, cmVerdict, string, error) {
 	// The lane calls as the suite's driver does, one command at a time, so each call is exclusive (ADR 0178).
 	ctx, cancel := context.WithTimeout(component.WithExclusiveCall(context.Background()), cmCallBound)
 	defer cancel()
-	res, err := bounded(func() ([]canon.Value, error) { return in.CallValuesCtx(ctx, name, args...) })
+	res, err := bounded(l, func() ([]canon.Value, error) { return in.CallValuesCtx(ctx, name, args...) })
 	if err != nil {
 		if r, ok := refusedByName(err); ok {
 			return nil, cmUnsupported, r, nil
@@ -485,7 +495,7 @@ func (l *cmLane) assertTrap(n node) {
 			l.add(n, head, v, r)
 			return
 		}
-		in, err := bounded(func() (*component.Instantiated, error) { return comp.Instantiate(l.host()) })
+		in, err := bounded(l, func() (*component.Instantiated, error) { return comp.Instantiate(l.host()) })
 		if err == nil {
 			l.all = append(l.all, in)
 			l.add(n, head, cmFail, "instantiation succeeded, and the command asserts a trap")
@@ -533,7 +543,7 @@ func (l *cmLane) assertRejected(n node) {
 	comp, err := component.LoadWithFeatures(img, l.feats)
 	if err == nil {
 		// Some rules are checked at instantiation here; a refusal there is still a refusal.
-		in, ierr := bounded(func() (*component.Instantiated, error) { return comp.Instantiate(l.host()) })
+		in, ierr := bounded(l, func() (*component.Instantiated, error) { return comp.Instantiate(l.host()) })
 		if ierr == nil {
 			l.all = append(l.all, in)
 			l.add(n, head, cmFail, "accepted a component the command asserts is "+strings.TrimPrefix(head, "assert_"))
