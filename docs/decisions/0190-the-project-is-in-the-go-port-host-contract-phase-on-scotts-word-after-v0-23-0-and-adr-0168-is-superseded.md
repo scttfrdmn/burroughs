@@ -8,7 +8,8 @@ Date: 2026-12-19 · Status: **accepted**, 2026-12-19, on Scott's word in session
   - (d), no new rung.
 
   Each option's cost was stated on the issue.
-- **Provenance:** both the word and its record are the actor's account of a session, so the commits resting on them are `Ratio-Class: carried`. *Durability is not independence.*
+- **Amended before merge,** on Scott's word in session on 2026-12-20: *"add your two recommended amendments"* ([recorded on #1777](https://github.com/scttfrdmn/burroughs/issues/1777#issuecomment-7893188517)). They are the end point's second and third conditions for a reference requirement, recommended on reading this ADR's draft in #1801.
+- **Provenance:** both words and their records are the actor's account of a session, so the commits resting on them are `Ratio-Class: carried`. *Durability is not independence.*
 
 ## Context
 
@@ -27,8 +28,15 @@ The signed tag `v0.23.0` is on `2569a877`. Its block says that the successor run
 **The project is in the v4 phase, the Go port's host contract** (contract §10.6), and this ADR is where that is recorded.
 
 **v4's end point is running programs, not a classification.** Each clause of contract §§2–8 ends in one of two states:
-- **A reference host requirement:** a Go program built by the fork ([ADR 0087](0087-the-threaded-p3-fork-charter-a-geoexperiment-over-an-async-base-whose-threaded-tier-has-no-independent-engine.md)) exercises it on a public path, and stock Go's output for that program is the oracle. C8's witness ([#1579](https://github.com/scttfrdmn/burroughs/issues/1579), [ADR 0167](0167-gos-wasm-goroutine-switch-parks-through-switch-under-goexperiment-burroughsswitch-keeps-the-unwind-for-a-redirected-gobuf-and-keeps-callersave-so-its-gc-needs-no-walk.md)) already has this shape.
-- **A Burroughs extension:** it is recorded as one, with its reason.
+- **A reference host requirement**, when all three of these hold:
+  - a Go program built by the fork ([ADR 0087](0087-the-threaded-p3-fork-charter-a-geoexperiment-over-an-async-base-whose-threaded-tier-has-no-independent-engine.md)) exercises it on a public path, and stock Go's output for that program is the oracle. C8's witness ([#1579](https://github.com/scttfrdmn/burroughs/issues/1579), [ADR 0167](0167-gos-wasm-goroutine-switch-parks-through-switch-under-goexperiment-burroughsswitch-keeps-the-unwind-for-a-redirected-gobuf-and-keeps-callersave-so-its-gc-needs-no-walk.md)) already has this shape;
+  - **the witness shows that the clause was reached**, not only that the output matches;
+  - **the other mechanisms a Go port could use instead are enumerated, and each is ruled out with its reason.**
+- **A Burroughs extension:** it is recorded as one, with its reason. A clause the fork exercises, but that fails the third condition, is an extension, recorded with the fork's choice named.
+
+**Why the second condition** (amended before merge, below). Stock Go's `wasip1` port is single-threaded, so matching output establishes that the answers are right, not that a §2 thread or a §4 ordering took place. A program that serialised every agent would match. That is the vacuity failure in [`controls.md`](../laws/controls.md#a-comparison-against-an-empty-set-succeeds-so-a-control-that-compares-needs-a-vacuity-check). [#1448](https://github.com/scttfrdmn/burroughs/issues/1448) is the precedent: the guest threads witness asserts the parallelism at a rendezvous.
+
+**Why the third** (amended before merge, below). The fork binds Go's runtime seams to mechanisms it chose: `newosproc` to `thread.spawn`, the GC's stop-the-world to `Stop`, and `netpoll` to the async readiness built-ins. A clause it exercises may be the fork's choice rather than the port's need. Without the third condition, the classification would flatter Burroughs, because every clause it offers would read as required.
 
 The engine changes only where such a program finds a missing mechanism. Stated this way, the rung's product is witnesses and engine repairs, as behaviour 1 requires. Decision docs and contract text are overhead on that product, not the product. Stock Go's output is also an oracle independent of this project, which ADR 0087 says the fork's threaded tier otherwise lacks.
 

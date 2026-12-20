@@ -33,8 +33,9 @@ Ask the instrument: `go test ./internal/spec/ -run TestPhase1Files -v` prints th
 - **v2 — stack switching.** Contract §7: growable continuations, morestack analog.
 - **v3 — component model + WASI 0.3.** Contract §6.
 - **v4 — the Go port's host contract.** Contract §10.6: each clause of §§2–8 is either a reference host
-  requirement, which a Go program the fork builds exercises on a public path with stock Go's output as its oracle,
-  or a Burroughs extension recorded with its reason
+  requirement or a Burroughs extension recorded with its reason. A clause is a requirement when a Go program the fork
+  builds exercises it on a public path, with stock Go's output as its oracle, the witness shows the clause was
+  reached, and every other mechanism a Go port could use instead is ruled out with its reason
   ([0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md)).
 
 Current phase: **v4**, by Scott's word in session on 2026-12-19, ruling on
@@ -43,8 +44,13 @@ Current phase: **v4**, by Scott's word in session on 2026-12-19, ruling on
 superseding 0168). v3 was the ladder's last rung, so the ruling drew v4's as well. **v4's end point is running programs,
 not a classification.** A clause of §§2–8 is a reference requirement only when a Go program the fork builds
 ([0087](docs/decisions/0087-the-threaded-p3-fork-charter-a-geoexperiment-over-an-async-base-whose-threaded-tier-has-no-independent-engine.md))
-exercises it on a public path, judged by stock Go's output. Otherwise it is recorded as a Burroughs extension, with its
-reason. The engine changes only where such a program finds a missing mechanism. **v4 has no closing conditions yet.**
+exercises it on a public path, judged by stock Go's output, **and** two more conditions hold, both amended in before
+the ADR merged, on Scott's word of 2026-12-20. **The witness shows the clause was reached**, because stock Go's `wasip1`
+port is single-threaded, so matching output alone cannot tell a §2 thread from a serialised one. **Every other
+mechanism a Go port could use instead is enumerated and ruled out**, because the fork's bindings are its own choices,
+and without this the classification flatters Burroughs. Otherwise the clause is recorded as a Burroughs extension,
+with its reason and, where the fork exercises it, the fork's choice named. The engine changes only where such a
+program finds a missing mechanism. **v4 has no closing conditions yet.**
 They need their own plan on milestone 23 (`v4 Go port host contract`), which starts by reading §§2–8 clause by clause
 against main and the fork. [#15](https://github.com/scttfrdmn/burroughs/issues/15), §10.6's own decision, is its first
 issue. §10.6's resolution is contract text, so it needs Scott's sign-off, and anything proposed to Go upstream is his. The

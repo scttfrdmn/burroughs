@@ -32,9 +32,16 @@ cut only on Scott's separate word.
   ([ADR 0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md)).
   Scott ruled on [#1777](https://github.com/scttfrdmn/burroughs/issues/1777) in session on 2026-12-19, after the
   `v0.23.0` cut: *"recommendation accepted"*. v3 was the ladder's last rung, so the ruling drew v4's as well.
-  - **v4's end point is running programs.** Each clause of contract §§2–8 is either a reference host requirement,
-    which a Go program the fork builds exercises on a public path with stock Go's output as its oracle, or a Burroughs
-    extension recorded with its reason. The engine changes only where such a program finds a missing mechanism.
+  - **v4's end point is running programs.** Each clause of contract §§2–8 is either a reference host requirement or a
+    Burroughs extension recorded with its reason. A requirement takes three things:
+    - a Go program the fork builds exercises it on a public path, with stock Go's output as its oracle;
+    - the witness shows the clause was reached, since stock Go's `wasip1` port is single-threaded and matching output
+      alone cannot tell a §2 thread from a serialised one;
+    - every other mechanism a Go port could use instead is ruled out with its reason, since the fork's bindings are its
+      own choices.
+
+    The last two were amended in before merge, on Scott's word of 2026-12-20. The engine changes only where such a
+    program finds a missing mechanism.
   - **v4 has no closing conditions yet.** They need their own plan on milestone 23. #15, contract §10.6's own
     decision, is its first issue. Resolving §10.6 is contract text, and needs Scott's sign-off.
   - **A compiler tier is the candidate for the rung after v4,** and is not drawn on the ladder until it is ruled.
