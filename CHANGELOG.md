@@ -94,6 +94,27 @@ cut only on Scott's separate word.
     - Neutered, ending the segment first, the second call traps `unreachable` in 5 of 5 runs.
     - With the fix, 20 runs under `-race` pass, as do #1757's witness's.
     - The lane, with the 2 ms delay in `leaveTask`, reads its counts unchanged in 3 of 3 runs.
+- **A component's `Close` no longer waits for ever on a created Thread that ended holding no run slot**
+  ([#1783](https://github.com/scttfrdmn/burroughs/issues/1783), `type:grave`).
+  - **What went wrong.** A created Thread's exit reported a `back` handoff, which carries the run slot, unless the
+    wake had killed it or its last wait had ended with no re-take (#1772's `slotless`). There is a third way to end
+    holding none. In `async/reentrance.wast`'s component at line 674, the explicit Thread's call re-enters its instance,
+    and the re-entered task gives the slot on and parks, ready. When the call returns before the scheduler runs that
+    task again, Close's sweep kills it in its park. A core instance's Close can then end the explicit Thread at a
+    safepoint with its own error (contract §2 T-5.4) before the kill's error reaches it. The scheduler served the
+    report, and its `free` waited for ever on a slot nobody held, and Close with it. CI's lane hung so at a Close once,
+    and janus' 3 times in about 4000 lane runs under `-race`, at GOMAXPROCS 1 and 2. All four dumps have this shape,
+    and the two that name the file name `reentrance.wast`. `v0.23.0` carries it, and names it under Known limits.
+  - **The fix.** A created Thread reports its exit only when its own chain is the instance's run chain, the test
+    `releaseRunFor` already makes. It replaces #1772's `slotless` mark, whose case the test covers.
+  - **Witness:** `TestACreatedThreadsExitWithNoSlotLeavesCloseFree`, over the new `reentrant-ready-close` fixture, that
+    component verbatim. wasmtime 49.0.3 reads 42. Two seams hold the window. `beforeTickRun` holds the scheduler's
+    first tick, so the re-entered task stays ready after the call. `afterParkKill` holds the killed park until a core
+    instance's Close waits for its host calls.
+    - Neutered, reporting every exit, Close does not return within its bound in 5 of 5 runs, and neither of #1772's
+      witness's rows does.
+    - With the fix, 20 runs of both witnesses under `-race` pass.
+    - The lane passes 20 of 20 runs under `-race`, and reads 1404 / 0 / 191 / 285 / 1 as before.
 
 ## [0.23.0] - 2026-12-19
 *Implements contract v0.1.*

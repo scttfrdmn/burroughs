@@ -215,9 +215,6 @@ type cmThread struct {
 	// guarded by threadTable.mu. It is then the reference's waiting Thread whose `ready_func` is true, which the sync
 	// tail counts as a candidate, though its state already reads running (ADR 0183's point 3).
 	retaking bool
-	// slotless says the Thread's last wait ended with no re-take, by an abort or the store's lock (`suspending`), so it
-	// unwinds holding no level of the run slot (grave #1772). Guarded by threadTable.mu.
-	slotless bool
 	// fault and faulted are an OWNER's: the first trap routed to it, and a channel closed when it is set,
 	// made lazily by `faultChan`, both guarded by threadTable.mu (point 7).
 	fault   error
@@ -919,18 +916,26 @@ func (t *cmThread) run(s *cmScheduler) {
 	if errors.Is(t.err, errThreadKilled) {
 		return // the wake ended it while parked in a handoff; nothing is waiting for its report
 	}
-	// **Nor is an exit with no slot reported** (grave #1772). A `back` handoff carries the run slot, and this Thread's
-	// last wait ended without taking it back (`suspending`), so a report would have the scheduler serve, and free, a
-	// slot nobody holds: `free`'s receive waited for ever, and Close with it. Nothing waits for the report either: the
-	// Thread handed its chain on when it began to wait, and the store's lock, which ended that wait, carries the trap to
-	// every later call (ADR 0105).
+	// **An exit is reported only by a Thread whose chain holds the run slot** (graves #1772 and #1783). A `back` handoff
+	// carries the slot, so a report from a Thread that holds none has the scheduler serve, and free, a slot nobody holds:
+	// `free`'s receive waited for ever, and Close with it. The test is `releaseRunFor`'s: the slot is this Thread's when
+	// its own chain is the instance's run chain, the only chain a created Thread is given (`giveTo`), at whatever depth
+	// its own calls re-entered. Nothing waits for a report from a Thread holding no slot: a scheduler waits on `back`
+	// only for the holder it last gave the slot to.
 	//
-	// NEUTER, run: report it again, and TestALockEndedThreadsExitLeavesCloseFree's rows do not close within their bound,
-	// and the lane's async/trap-if-sync-and-waitable-set.wast hangs at its Close.
-	s.tt.mu.Lock()
-	slotless := t.slotless
-	s.tt.mu.Unlock()
-	if slotless {
+	// The two ways found to end holding none:
+	//   - #1772: the store's lock ended this Thread's wait, and it was not followed by a re-take (`suspending`);
+	//   - #1783: this Thread's call re-entered its instance, and the re-entered task gave the slot on and parked. Close's
+	//     sweep killed it there, and a core instance's Close then ended this Thread at a safepoint with its own error
+	//     (contract §2 T-5.4), before the kill's error reached the test above. reentrance.wast:786's explicit Thread did
+	//     so at the lane's Close.
+	//
+	// NEUTER, run: report every exit, and TestALockEndedThreadsExitLeavesCloseFree's rows and
+	// TestACreatedThreadsExitWithNoSlotLeavesCloseFree do not close within their bounds.
+	s.h.mu.Lock()
+	held := s.h.runChain == t.chain
+	s.h.mu.Unlock()
+	if !held {
 		return
 	}
 	select {
