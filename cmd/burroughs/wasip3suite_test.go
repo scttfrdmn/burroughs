@@ -547,6 +547,32 @@ var reGOOS = regexp.MustCompile(`^os:((darwin|linux|windows)(,(darwin|linux|wind
 
 const expectationsFile = "testdata/wasip3-expectations.tsv"
 
+// closedAddrLane orders the lane's parallel cases around a closed address (#1798).
+var closedAddrLane sync.RWMutex
+
+// closedAddrSerial takes the lane's lock for one case and returns its release. It is exclusive for a case that names a
+// closed address, and shared for every other case.
+//
+// `reserveClosedAddr` is upstream's `_reserve_closed_addr`: a port bound and released, so a connection to it is
+// refused. Upstream's runner runs one case at a time. This lane runs its cases in parallel, and another case's endpoint
+// server or `burroughs serve` child bound the released port once: `http-client-send-errors`'s dead address was
+// `http-client-path-none`'s live one, and its guest reached a server where it expected a refusal. Run alone, such a case
+// meets no listener of this lane's. A process outside the lane, such as another package's test binary, can still bind
+// the port. That window is the one upstream's own runner has, and this lock does not close it.
+//
+// NEUTER: none. Without the lock the race needs a parallel case to draw the same ephemeral port, which a run cannot
+// force.
+func closedAddrSerial(spec wSpec) (unlock func()) {
+	for _, sv := range spec.servers {
+		if sv.closed {
+			closedAddrLane.Lock()
+			return closedAddrLane.Unlock
+		}
+	}
+	closedAddrLane.RLock()
+	return closedAddrLane.RUnlock
+}
+
 func readExpectations(t *testing.T) map[string]expectation {
 	t.Helper()
 	b, err := os.ReadFile(expectationsFile)
@@ -633,8 +659,10 @@ func TestWASIP3SuiteMatchesUpstreamExpectations(t *testing.T) {
 				if err != nil {
 					fails = []string{"the spec is unreadable to this runner: " + err.Error()}
 				} else {
+					unlock := closedAddrSerial(spec)
 					r := &caseRunner{spec: spec, wasm: w, tmp: t.TempDir()}
 					fails = r.run()
+					unlock()
 					t.Logf("argv: burroughs %s", strings.Join(r.argv, " "))
 				}
 				// NEUTER, run: the applies() test dropped, so filesystem-rename's Windows-scoped row maps it on every

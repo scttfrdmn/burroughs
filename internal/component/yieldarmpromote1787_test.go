@@ -45,6 +45,7 @@ func TestAPromoteReadsAYieldArmsReentryAsItsOwn(t *testing.T) {
 	}
 	t.Cleanup(func() { afterEntryTake.Store(nil) })
 	const iterations = 5
+	reached := 0 // iterations whose seam held a re-entry's span
 	for i := range iterations {
 		in, err := Instantiate(b)
 		if err != nil {
@@ -89,12 +90,18 @@ func TestAPromoteReadsAYieldArmsReentryAsItsOwn(t *testing.T) {
 		_, err = call("run-promote")
 		afterEntryTake.Store(nil)
 		in.Close()
-		if n := held.Load(); n < 2 {
-			t.Fatalf("iteration %d: the seam held %d entries, so no re-entry's span was held", i, n)
-		}
 		if !errors.Is(err, ErrUnsupportedForm) || !strings.Contains(err.Error(), "(#1759)") {
 			t.Fatalf("iteration %d: run-promote returned %v; want #1759's decline, since its target's own re-entry "+
 				"holds the entry", i, err)
 		}
+		if held.Load() >= 2 {
+			reached++
+		}
+	}
+	// **The guard is over the iterations, not each one** (#1799). A re-entry that waited in `enterTask`, or that a loaded
+	// runner scheduled after run-promote's read, passes no seam, and that order is lawful: the answer above still holds.
+	// The witness's power is in the iterations that reach the window, and the neuter fails at the first.
+	if reached == 0 {
+		t.Fatalf("no iteration's seam held a re-entry's span in %d iterations, so the window was never reached", iterations)
 	}
 }

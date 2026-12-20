@@ -33,6 +33,22 @@ cut only on Scott's separate word.
   comment measured. On the 19 green runs before 812d3af5 the job took 311 s to 758 s, median 590 s, so the failsafe
   was about 1.5 times the median. On 812d3af5 the runner's stalls alone reached it, and every step ran two to three
   times its time on the run before, with none hung. The executions budgets are unchanged.
+- **Two instruments print every goroutine at the failure they report, for two failures CI read once and no local run
+  reproduced.** Each was checked by forcing the failure for one run.
+  - The component-model lane prints them when a call reaches its 2 s bound, headed by the file and the command's line
+    ([#1795](https://github.com/scttfrdmn/burroughs/issues/1795)). With the bound at 1 µs, it printed 446 headed dumps.
+  - `TestCloseEndsAnEntryWaitingForTheExclusiveHold` records them at a callee's return before Close
+    ([#1797](https://github.com/scttfrdmn/burroughs/issues/1797)). With its `closing` mark unset, the record held the
+    lowers' goroutines.
+- **Two harness flakes are repaired.** Neither is reachable from the engine, and each failed one CI job.
+  - The WASI 0.3 lane runs a case that names a closed address alone
+    ([#1798](https://github.com/scttfrdmn/burroughs/issues/1798)). `reserveClosedAddr` releases the port it binds, as
+    upstream's runner does, but this lane runs its cases in parallel. A parallel case's server bound the released
+    port, and `http-client-send-errors` reached it where it expected a refusal. A process outside the lane can still
+    bind the port.
+  - #1787's witness asserts run-promote's answer in every iteration, and its vacuity guard over the iterations
+    ([#1799](https://github.com/scttfrdmn/burroughs/issues/1799)). A loaded arm64 runner failed the per-iteration
+    guard with the answer unread, in an order that is lawful. Neutered, the witness still fails at iteration 0.
 
 ### Fixed
 
