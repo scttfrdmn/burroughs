@@ -28,6 +28,13 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §4 B-MM-1 and B-MM-3 are requirements on both `wasip3` profiles, witnessed on fork-built Go programs**
+  (W4 of the v0.24.0 plan, [#1816](https://github.com/scttfrdmn/burroughs/issues/1816)).
+  `TestSection4BoundaryOnBothWasip3Profiles` runs p3stdin, stock-shaped on defaults and as a new burroughsspawnp3
+  build with `gate:cm-shared-memory` opted in, on p3cat's stdin in 1000-byte writes. Stock Go, built natively by the
+  test on the same stdin, prints the same stdout. The guest instance counts the stdin bytes the host's producer wrote
+  into the guest's buffer off the reading agent's goroutine, which reach the guest only through the transition's
+  edge, and the `waitable-set.wait`s that resumed their agent, where no engine lock may be held.
 - **Contract §3 SP-3 is a requirement on both `wasip3` profiles, witnessed on fork-built Go programs** (W3 of the
   v0.24.0 plan, [#1815](https://github.com/scttfrdmn/burroughs/issues/1815)).
   `TestSP3TimerWakesArriveAsSetEventsOnBothWasip3Profiles` runs p3sleep, a new fork-built guest, in both builds:

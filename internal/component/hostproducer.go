@@ -81,6 +81,9 @@ type streamProducer struct {
 	reading bool
 	final   *canon.Value
 	done    bool
+	// applyingOffAgent is set for the length of a delivery's apply that runs off the reading agent's goroutine
+	// (deliverStore), so copyIntoLocked can count the bytes it writes there (§4 B-MM-1's witness, #1816).
+	applyingOffAgent bool
 	// refused marks a final that is the call's own answer, set before the stream had a source: a receive before
 	// connecting, or a second one, is `err(invalid-state)` (#1626). The reader's drop leaves that answer standing,
 	// where it otherwise resolves the future `ok`.
@@ -256,6 +259,9 @@ func (p *streamProducer) copyIntoLocked(r *readableStreamEnd) (uint32, error) {
 	if err := r.caller.Write(uint64(r.dstPtr), p.buf[:n]); err != nil {
 		return 0, fmt.Errorf("component: stream copy: writing %d bytes to reader at %#x: %w", n, r.dstPtr, err)
 	}
+	if p.applyingOffAgent {
+		p.h.bytesCopiedOffAgent.Add(uint64(n))
+	}
 	p.buf = p.buf[n:]
 	if len(p.buf) == 0 {
 		p.buf = nil
@@ -347,7 +353,7 @@ func (p *streamProducer) startReadLocked(n uint32) {
 // acceptOne is a listen stream's goroutine body (ADR 0125): one Accept, then its delivery, as read's is.
 func (p *streamProducer) acceptOne() {
 	s, err := p.accept.accept()
-	p.deliverStore(func() { p.applyAccept(s, err) }, func() {
+	p.deliverStore(func(bool) { p.applyAccept(s, err) }, func() {
 		if s != nil {
 			_ = destroyTCPSocket(s) //nolint:errcheck // a *tcpSocket's destructor returns no error
 		}
@@ -370,12 +376,15 @@ func (p *streamProducer) read(buf []byte) {
 // queued for the run slot's holder while it is in host code, and otherwise applied under the slot, taken on a
 // chain of its own and given up if Close stops the table meanwhile.
 func (p *streamProducer) deliver(data []byte, rerr error) {
-	p.deliverStore(func() { p.apply(data, rerr) }, nil)
+	p.deliverStore(func(offAgent bool) { p.apply(data, rerr, offAgent) }, nil)
 }
 
 // deliverStore is deliver over any store: a Read's apply, or an Accept's (ADR 0125). discard, when set, runs with
 // no lock held if the store is given up, so what the store carried is released: an accepted socket's connection.
-func (p *streamProducer) deliverStore(store, discard func()) {
+// The store is told whether it runs off the reading agent's goroutine. It does when it runs here, on the producer's
+// goroutine, under the run slot or in a free instance. It does not once it is queued for the slot's holder, who
+// applies it as it leaves host code (§4 B-MM-1's witness count, #1816).
+func (p *streamProducer) deliverStore(store func(offAgent bool), discard func()) {
 	h := p.h
 	discarded := func() {
 		if discard != nil {
@@ -390,7 +399,7 @@ func (p *streamProducer) deliverStore(store, discard func()) {
 		return
 	}
 	if h.window.inHost > 0 {
-		h.window.hostStores = append(h.window.hostStores, store)
+		h.window.hostStores = append(h.window.hostStores, func() { store(false) })
 		h.mu.Unlock()
 		return
 	}
@@ -398,7 +407,7 @@ func (p *streamProducer) deliverStore(store, discard func()) {
 	// **A free instance's delivery takes no slot** (#1336, ADR 0130's §3), for `onResolve`'s reasons. A delivery
 	// calls no guest code, so it is addressed to no agent's window, and the instance's above is kept as before.
 	if h.agentsRunFree {
-		store()
+		store(true)
 		return
 	}
 	ch := &runChain{}
@@ -410,7 +419,7 @@ func (p *streamProducer) deliverStore(store, discard func()) {
 		return
 	}
 	defer h.releaseRunFor(ch)
-	store()
+	store(true)
 }
 
 // apply is the delivery's store, run under the run slot or on its holder's goroutine as it leaves host code. It
@@ -419,10 +428,12 @@ func (p *streamProducer) deliverStore(store, discard func()) {
 //
 // NEUTER: drop this stop check, deliver's, and deliver's abort channel, and TestCloseAbandonsAProducerBlockedInRead's
 // late bytes are stored into the closed instance: its reader armed, "late" in its buffer.
-func (p *streamProducer) apply(data []byte, rerr error) {
+func (p *streamProducer) apply(data []byte, rerr error, offAgent bool) {
 	h := p.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	p.applyingOffAgent = offAgent // read by copyIntoLocked, under this hold
+	defer func() { p.applyingOffAgent = false }()
 	h.producerReads--
 	p.reading = false
 	if h.producersStopped || p.done {

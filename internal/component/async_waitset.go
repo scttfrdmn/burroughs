@@ -449,6 +449,7 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 		if ev.timer {
 			h.timerEventsByWait.Add(1)
 		}
+		h.waitResumes.Add(1)
 		return []interp.Value{interp.I32(int32(ev.code))}, nil
 	}
 }

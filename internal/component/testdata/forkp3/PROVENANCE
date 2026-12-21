@@ -870,3 +870,29 @@ Readings, darwin/arm64, 2026-12-21, local and unmeasured. Each prints the same 3
   - burroughs run p3sleep-spawn.wasm with BURROUGHS_CM_SHARED_MEMORY=1: exit 0. On defaults it is refused before any
     guest code runs, exit 5, naming gate:cm-shared-memory;
   - stock go1.26.12 darwin/arm64, built natively: exit 0, the same stdout on each of three runs.
+
+p3stdin-spawn, §4 B-MM-1's and B-MM-3's witness guest on the threaded profile (W4 of the v0.24.0 plan, #1816): F5's
+p3stdin.go.txt (above), rebuilt as burroughsspawnp3. The single profile reads F5's committed p3stdin.wasm. Same recipe
+and pins as p3trap's, except:
+
+Guest source: p3stdin.go.txt (sha256 fe8b2bb5fb5c96eb0e10ad3fb3a73a7cfc9e2e95f1d67e0d22ab6f134faa6fdd), unchanged
+              since F5, as main.go of a module whose go.mod is "module p3stdin" and "go 1.28", as F5's was, in two
+              scratch directories outside any VCS checkout.
+Recipe:       BUILDP3_SPAWN=1 phase4/buildp3.sh <dir> <out>/p3stdin-spawn.wasm, from the fork's root
+Order:        NOT reading-first. The wasm was built and passed buildp3.sh before its readings were taken, all on
+              2026-12-21 in one session. Stock Go's reading is not committed: TestSection4BoundaryOnBothWasip3Profiles
+              builds this source natively and runs it on p3cat.stdin every time.
+
+  p3stdin-spawn.wasm
+    sha256: 00d85399be846e6b55d9f1f84e957181e3aacb10af11e248e23f4f81bba80b57
+    bytes:   2536338
+    core:    2528301 bytes, sha256 a424e54262e5949f227eb234b512e90bc9f45681e6eac8b6e904a9cd74d4a341
+
+Built twice, from two directories into two outputs: identical bytes, component and core (cmp).
+
+Readings, darwin/arm64, 2026-12-21, local and unmeasured, on ../p3cat.stdin:
+  - burroughs run p3stdin-spawn.wasm with BURROUGHS_CM_SHARED_MEMORY=1: exit 0, no stderr, and a 144-byte stdout with
+    sha256 4be28a9625ac0a0126378663245926f1b0716e3c4a78a5f9861907401ad0e62b, which is wasmtime 49.0.3's reading of
+    p3stdin.wasm on the same stdin (forkp3.reading). On defaults it is refused before any guest code runs, exit 5,
+    naming gate:cm-shared-memory;
+  - stock go1.26.12 darwin/arm64, built natively: exit 0, the same stdout.
