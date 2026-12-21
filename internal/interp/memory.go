@@ -245,10 +245,13 @@ type memory struct {
 	// one guest's memory, and a process-wide total also counts every test running beside it. Each is
 	// written under `growMu`, and atomic only so that the accessor can read it without taking that lock.
 	//
-	// `grewInPlaceOnASpawnedAgent` is the subset of `grewInPlace` that a spawned agent made. That is the
-	// grow M-1's threaded case is about: the instance's host agent is inside its call while a spawned agent
-	// runs, so a relocating grow there is one ADR 0073 refuses rather than one that strands nobody.
-	grewInPlace, grewInPlaceOnASpawnedAgent, relocated atomic.Uint64
+	// `grewInPlaceOnASpawnedAgent` is the subset of `grewInPlace` that a spawned agent made.
+	//
+	// `grewInPlaceBesideASibling` is the subset made while ADR 0073's predicate held: some other agent of one of
+	// the memory's worlds was inside a call, so a relocating grow would have been refused. That is the grow M-1's
+	// threaded case is about, whichever agent makes it. The witness read the spawned agent's count until grave
+	// #1835, and CI read 0 of 12 there, because which agent calls `memory.grow` is the guest allocator's choice.
+	grewInPlace, grewInPlaceOnASpawnedAgent, grewInPlaceBesideASibling, relocated atomic.Uint64
 
 	// waitsWoken and waitsWokenOnTheHostAgent count the `memory.atomic.wait`s on this memory that a `notify` ended,
 	// for §2 T-2's and T-3's witness (#1813). `countWoken` (futex.go) writes them, and `Instance.MemoryWaits`
@@ -1006,6 +1009,9 @@ func (m *memory) grow(delta uint64, self *thread) int64 {
 		if self != nil && self.spawned {
 			m.grewInPlaceOnASpawnedAgent.Add(1)
 		}
+		if m.siblingCouldHoldTheImage(self) {
+			m.grewInPlaceBesideASibling.Add(1)
+		}
 	case m.noMove:
 		// **Above the reservation a no-move memory refuses to grow, and this is a
 		// deviation from ADR 0051's pre-registered rollback that has to be said out loud.**
@@ -1206,6 +1212,25 @@ func (m *memory) relocate(n uint64, cur []byte, self *thread) bool {
 	}
 	m.publish(n, cur)
 	return true
+}
+
+// siblingCouldHoldTheImage is ADR 0073's predicate asked without relocating: whether some agent other than self, in
+// one of the memory's worlds, is inside a call and so could hold the current image. It is `grewInPlaceBesideASibling`'s
+// test (grave #1835). The caller holds `growMu`, as `relocate`'s does, so the lock order is relocate's: `growMu`, then a
+// world's `mu`. Each world is locked alone, because nothing is published under them, so `relocMu` is not needed.
+//
+// NEUTER, run: return false, and TestM1GrowsInPlaceOnBothWasip3Profiles' threaded arm fails "no grow took the in-place
+// arm while a sibling agent could hold the image".
+func (m *memory) siblingCouldHoldTheImage(self *thread) bool {
+	for _, w := range m.ws {
+		w.mu.Lock()
+		sole := w.soleAgentLocked(self)
+		w.mu.Unlock()
+		if !sole {
+			return true
+		}
+	}
+	return false
 }
 
 // publish allocates the new array, copies the old one into it, and stores the image. `grow`'s
