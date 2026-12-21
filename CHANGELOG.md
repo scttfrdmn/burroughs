@@ -26,6 +26,20 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+
+- **The census of contract §§2–8 for `GOOS=wasip3` has a registry and a control**
+  ([ADR 0191](docs/decisions/0191-the-census-of-contract-2-8-classes-each-clause-for-two-wasip3-profiles-in-a-registry-whose-control-reads-the-contract-and-the-witnesses.md),
+  K0 of the v0.24.0 plan, [#1804](https://github.com/scttfrdmn/burroughs/issues/1804)). This is v4's instrument.
+  - **The registry,** `internal/testenv/testdata/host-clause-census.tsv`, gives every clause and sub-clause of §§2–8 one
+    row per profile. The profiles are the single-agent port on defaults and the threaded port with
+    `gate:cm-shared-memory` opted in, on Scott's answer *"wasip3, two profiles"*.
+  - **The control,** `TestEveryHostClauseIsCensused`, reads the clause IDs from the contract, so an amended §§2–8
+    fails it until the census reads the new clause. A `requirement` row names a witness whose doc comment cites the
+    clause and carries a `NEUTER` line. An `extension` row carries its reason, and every row carries a citation.
+  - **Every row starts `open`,** citing the census reading on [#1807](https://github.com/scttfrdmn/burroughs/issues/1807),
+    which classes them.
+
 ### Changed
 
 - **The phase line moves from v3 to v4, the Go port's host contract**
