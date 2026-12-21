@@ -159,3 +159,24 @@ WHAT IS NOT CLAIMED: that these numbers predict CI's. The earlier "~5x local-to-
 comparing a four-arm local run against a three-arm CI run -- different populations, so the ratio was never a
 measurement. CI is the authority for CI timings, and the fit is being established there rather than argued
 from here.
+
+===============================================================================================
+THE COMMITTED HASHES, RECORDED 2026-12-20 FROM THE COMMITTED BYTES (H1 of the v0.24.0 plan, #1808).
+===============================================================================================
+
+The section above said the committed binaries' sha256 was "recorded by the committing slice". It was not:
+neither b2bc9edc, which committed them, nor any later commit records it, and none of the four hashes above
+names a file in this directory. So until this section, nothing in the tree said which bytes the record
+describes. These are the committed files' own hashes, taken from the files and not from a rebuild:
+
+  c3_stopped.wasm
+    sha256: 7e27f122bbe96367ab04760db98b5aa9c4ddeb86e7a70fe0aa687f52fdfeabc4
+    bytes:   2140186
+  c3_notstopped.wasm
+    sha256: 7188cf9021d6738bfc190a139186e8cbc393f19cd0ac199b2a4d1e3a06d42458
+    bytes:   2139087
+
+WHAT THIS DOES NOT CLAIM: that the recipe above rebuilds these bytes. No rebuild was attempted. The guest
+was built on the preemption branch named at the top, which this project's work does not read, so the
+reproduction is not this record's to make. What the record now does is pin the bytes the witness runs, so a
+later rebuild that changes them fails TestEveryProvenanceRecordsItsCommittedBytes rather than going unseen.
