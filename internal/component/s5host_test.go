@@ -40,7 +40,8 @@ import (
 //     declares no post-return. AgentStarts is each spawned M's start, on a goroutine of its own and not a caller's
 //     stack: 0 on single, at least 1 on threaded. Reallocs, the entries made inside host calls, is at least 1.
 //     interp's TestEveryGuestEntryIsCounted pins that these three are every entry a run makes, so the read is the
-//     clause's: every entry made during a host call was the realloc. internal/component's
+//     clause's: every entry made during a host call was the realloc. interp's TestAHostFunctionHasNoPathBackIntoTheGuest
+//     pins that no method a host function holds enters guest code but `Realloc`, and
 //     TestTheAdapterEntersOnlyItsNamedGuestFunctions pins this package's sites.
 //   - **H-4 and H-1, threaded:** at least one `waitable-set.wait` during which another agent finished a host call
 //     (`waitSuspendsOvertaken`). So a sibling ran Go code to a host call and back while one M was suspended.
