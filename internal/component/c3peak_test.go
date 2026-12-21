@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/scttfrdmn/burroughs/internal/interp"
 )
 
 // c3Guard bounds each wait of TestC3MultiMRunsOnAtLeastFourAgents: READY, each request, and run's return. A harness
@@ -95,7 +97,8 @@ func c3Get(client *http.Client, port, path, want string) error {
 // TestC3MultiMRunsOnAtLeastFourAgents is C3's in-process arm (#1345): p3multim.wasm, the fork's burroughsspawnp3
 // build, run through the engine (InstantiateWithHost and CallRun, not the CLI) with the network granted and
 // gate:cm-shared-memory on, so the test holds the instance and reads **the engine's own count**:
-// `interp.Instance.PeakLiveAgents` on the core instance that exports `mstart`, the most agents its world has had
+// `interp.Instance.PeakLiveAgents` on the guest's core instance (the one exporting `mstart` and `memory`; since W8,
+// #1811, runC3InProcess finds it by `memory`, which p3multim-1m exports too), the most agents its world has had
 // alive at once, which must be at least 4. It is a high-water mark kept by the engine under the world's lock, read
 // once after run has returned, not a sample: no window can miss it.
 //
@@ -121,6 +124,31 @@ func c3Get(client *http.Client, port, path, want string) error {
 func TestC3MultiMRunsOnAtLeastFourAgents(t *testing.T) {
 	t.Setenv(cmSharedMemoryGateEnv, "1")
 	t.Setenv(asyncGateEnv, "1")
+	r := runC3InProcess(t, "p3multim")
+	peak := r.core.PeakLiveAgents()
+	t.Logf("PeakLiveAgents %d; ExecutingAgents sampled max %d (logged, not asserted)", peak, r.executing)
+	if peak < 4 {
+		t.Errorf("PeakLiveAgents = %d, want at least 4: the engine's world never had four agents alive at once", peak)
+	}
+	if !regexp.MustCompile(`(?m)^rendezvous 4 of 4$`).MatchString(r.stderr) {
+		t.Errorf("the guest's stderr does not place its rendezvous at 4 of 4: %q", r.stderr)
+	}
+}
+
+// c3Run is what runC3InProcess hands back: the core instance holding the guest's memory and agents, the guest's
+// stderr, and `ExecutingAgents`' sampled maximum, which a caller logs and never asserts (grave #1360).
+type c3Run struct {
+	core      *interp.Instance
+	stderr    string
+	executing int
+}
+
+// runC3InProcess is C3's in-process arm for one build of p3multim.go.txt (`name`, under forkp3/): instantiated with
+// the network granted, driven by a client outside the instance, and required to exit 0 with its stdout after READY
+// equal to p3multim.reading's, which arm N took from stock Go. The caller sets the gates its profile runs with. It
+// returns once run has returned and the instance is closed. The engine's counts stay readable on the core instance.
+func runC3InProcess(t *testing.T, name string) c3Run {
+	t.Helper()
 	reading := filepath.Join(forkP3Dir, "p3multim.reading")
 	wantOut := ""
 	b, err := os.ReadFile(reading)
@@ -141,16 +169,17 @@ func TestC3MultiMRunsOnAtLeastFourAgents(t *testing.T) {
 	pr, pw := io.Pipe()
 	var errb lockedBuffer
 	h := NewHost(pw, &errb, nil)
-	h.Args = []string{"p3multim.wasm"}
+	h.Args = []string{name + ".wasm"}
 	h.InheritNetwork = true
-	in, err := InstantiateWithHost(readForkP3(t, "p3multim"), h)
+	in, err := InstantiateWithHost(readForkP3(t, name), h)
 	if err != nil {
-		t.Fatalf("p3multim did not instantiate: %v", err)
+		t.Fatalf("%s did not instantiate: %v", name, err)
 	}
 	defer in.Close()
-	core := coreInstanceWithExport(in, "mstart")
+	// The guest's own core instance is the one that exports its memory. p3multim-1m has no mstart to find it by.
+	core := coreInstanceWithExport(in, "memory")
 	if core == nil {
-		t.Fatal("no core instance exports mstart")
+		t.Fatalf("no core instance of %s exports memory", name)
 	}
 
 	stop := make(chan struct{})
@@ -196,7 +225,7 @@ func TestC3MultiMRunsOnAtLeastFourAgents(t *testing.T) {
 		p, ok := strings.CutPrefix(line, "READY ")
 		if !ok {
 			stopSampler()
-			t.Fatalf("p3multim printed %q where its READY line belongs (stderr %q)", line, errb.String())
+			t.Fatalf("%s printed %q where its READY line belongs (stderr %q)", name, line, errb.String())
 		}
 		port = strings.TrimSuffix(p, "\n")
 	case <-time.After(c3Guard):
@@ -247,31 +276,24 @@ func TestC3MultiMRunsOnAtLeastFourAgents(t *testing.T) {
 		t.Fatalf("run did not return within %v after /quit (stderr %q); %s", c3Guard, errb.String(), c3Place(core))
 	}
 	executing := stopSampler()
-	peak := core.PeakLiveAgents()
 	stderr := errb.String()
 	if r.err != nil || r.code != 0 {
-		t.Fatalf("run: exit %d, %v (stderr %q)", r.code, r.err, stderr)
+		t.Fatalf("%s: run: exit %d, %v (stderr %q)", name, r.code, r.err, stderr)
 	}
-	t.Logf("PeakLiveAgents %d; ExecutingAgents sampled max %d (logged, not asserted)", peak, executing)
 	for _, ln := range strings.Split(stderr, "\n") {
 		if strings.HasPrefix(ln, "gomaxprocs ") || strings.HasPrefix(ln, "rendezvous ") || strings.Contains(ln, "ms ran ") {
 			t.Logf("guest: %s", ln)
 		}
 	}
-	if peak < 4 {
-		t.Errorf("PeakLiveAgents = %d, want at least 4: the engine's world never had four agents alive at once", peak)
-	}
-	if !regexp.MustCompile(`(?m)^rendezvous 4 of 4$`).MatchString(stderr) {
-		t.Errorf("the guest's stderr does not place its rendezvous at 4 of 4: %q", stderr)
-	}
 	select {
 	case out := <-rest:
 		if out != wantOut {
-			t.Errorf("stdout after READY = %q, want p3multim.reading's %q", out, wantOut)
+			t.Errorf("%s: stdout after READY = %q, want p3multim.reading's %q", name, out, wantOut)
 		}
 	case <-time.After(c3Guard):
-		t.Fatal("the stdout's EOF did not arrive after run returned")
+		t.Fatalf("%s: the stdout's EOF did not arrive after run returned", name)
 	}
 	in.Close()
 	requireNoSocketGoroutines(t)
+	return c3Run{core: core, stderr: stderr, executing: executing}
 }

@@ -1456,6 +1456,40 @@ func (in *Instance) PeakExecutingAgents() int {
 	return in.world.peakExecuting
 }
 
+// MemoryGrowth is contract §8 M-1's reading of one memory: whether it is a reservation, how far it has grown,
+// and which of `grow`'s arms its grows took. It is the witness's place-read for W8 of the v0.24.0 plan
+// ([#1811](https://github.com/scttfrdmn/burroughs/issues/1811)). Like `PeakLiveAgents` it is for witnesses, and
+// it is not on the public API.
+type MemoryGrowth struct {
+	// Mapped is true when the memory is an address-space reservation (ADR 0076), M-1's primitive, rather than
+	// the allocator's fallback.
+	Mapped bool
+	// MinPages is the declared minimum, and Pages the current size, both in 64 KiB pages.
+	MinPages, Pages uint64
+	// InPlace counts the grows that resliced into the reservation, so the base never moved and nothing was
+	// copied. InPlaceOnASpawnedAgent is the part of InPlace that a spawned agent made.
+	InPlace, InPlaceOnASpawnedAgent uint64
+	// Relocated counts the grows that copied the memory into a fresh array.
+	Relocated uint64
+}
+
+// MemoryGrowth reads memory idx of this instance's memory index space, imports first. It reports false where
+// the index names no memory. It takes no lock, and a grow running beside it may or may not be counted.
+func (in *Instance) MemoryGrowth(idx int) (MemoryGrowth, bool) {
+	if idx < 0 || idx >= len(in.mems) || in.mems[idx] == nil {
+		return MemoryGrowth{}, false
+	}
+	m := in.mems[idx]
+	return MemoryGrowth{
+		Mapped:                 m.mapped,
+		MinPages:               m.limits.Min,
+		Pages:                  m.size(),
+		InPlace:                m.grewInPlace.Load(),
+		InPlaceOnASpawnedAgent: m.grewInPlaceOnASpawnedAgent.Load(),
+		Relocated:              m.relocated.Load(),
+	}, true
+}
+
 // Close is contract §5 H-3's engine shutdown and §2 T-5.4's: terminal, cancelling, *ending every thread*,
 // and waiting for the unwinds.
 //

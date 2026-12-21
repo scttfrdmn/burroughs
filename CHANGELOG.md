@@ -28,6 +28,16 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §8 M-1 is the census's first requirement, on both `wasip3` profiles** (W8 of the v0.24.0 plan,
+  [#1811](https://github.com/scttfrdmn/burroughs/issues/1811)). `TestM1GrowsInPlaceOnBothWasip3Profiles` runs the fork's
+  two builds of p3multim, single-agent on defaults and threaded with `gate:cm-shared-memory` opted in. Each run's
+  stdout must equal stock Go's reading.
+  - **The place-read** is the engine's own count of `grow`'s arms, read through `interp.Instance.MemoryGrowth`. Each
+    guest memory must be a mapped reservation, have grown past its 88-page minimum in place, and never have relocated.
+    On the threaded profile, spawned agents must have made some of those grows.
+  - **The single profile's requirement rests on the place-read alone:** with every grow forced to copy the memory,
+    p3multim-1m still prints stock Go's output, and only the witness fails.
+
 - **Every built fixture's PROVENANCE must record the committed bytes** (H1 of the v0.24.0 plan,
   [#1808](https://github.com/scttfrdmn/burroughs/issues/1808)). `TestEveryProvenanceRecordsItsCommittedBytes`
   hashes every `.wasm` beside a PROVENANCE and requires that file's text to hold its sha256 and its byte count. v4's
