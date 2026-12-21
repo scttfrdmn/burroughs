@@ -27,24 +27,11 @@ async/dtor-context-is-zero:53	assert_return	declined	#1763
 async/dtor-context-is-zero:158	assert_return	declined	#1763
 async/during-sync-scheduling-candidates:78	component	refused	ADR 0086
 async/during-sync-scheduling-candidates:237	assert_return	declined	#1759
-async/idle-drop:572	assert_trap	declined	#1673
 async/partial-stream-copies:238	assert_return	declined	#1746
 async/passing-resources:175	assert_return	declined	#1747
 async/passing-resources:176	assert_trap	declined	#1747
 async/sync-barges-in:322	component instance	refused	ADR 0086
 async/sync-streams:208	assert_return	declined	#1746
-async/trap-if-done:501	assert_trap	declined	#1673
-async/trap-if-done:503	assert_trap	declined	#1673
-async/trap-if-done:505	assert_trap	declined	#1673
-async/trap-if-done:507	assert_trap	declined	#1673
-async/trap-if-done:513	assert_trap	declined	#1673
-async/trap-if-done:515	assert_trap	declined	#1673
-async/trap-if-done:517	assert_trap	declined	#1673
-async/trap-if-done:519	assert_trap	declined	#1673
-async/trap-if-done:521	assert_trap	declined	#1673
-async/trap-if-done:523	assert_trap	declined	#1673
-async/trap-if-transfer-in-waitable-set:49	assert_trap	declined	#1673
-async/trap-if-transfer-in-waitable-set:51	assert_trap	declined	#1673
 async/zero-length:223	assert_return	declined	#1746
 binary/binary:404	component	declined	#1669
 binary/binary:596	assert_malformed	declined	#1670

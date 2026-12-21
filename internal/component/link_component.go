@@ -384,6 +384,17 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 			lifted = &v
 		}
 	}
+	// **A host call's stream or future result is lifted here, inside the slot and before `post-return`** (ADR 0193),
+	// as def:canon_lift lifts the result before the Thread's exit. The lift's traps are the call's own, so a failed one
+	// locks the store before the release, as every embedder trap does.
+	//
+	// NEUTER, run: skip the lift, and every trapping row of TestAHostCallOfAStreamOrFutureResultLiftsItsEnd that
+	// traps at the lift returns callValues's engine error instead.
+	if r := hostResultEndFor(ctx, f); r != nil {
+		if lerr := r.liftAndDrop(f, flat); lerr != nil {
+			return liftResult{}, f.lockOnEmbedderTrap(embedderEntry, lerr)
+		}
+	}
 	// **An async lower's caller is resolved here, inside the slot and before `post-return`** (ADR 0183's point 2), as
 	// the reference's `task.return_(result)` precedes `post_return` and the Thread's exit (def:canon_lift). Resolved
 	// after the release, a caller resumed by that release could read its subtask unresolved: the store landed under a
