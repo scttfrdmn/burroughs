@@ -74,8 +74,8 @@ S-3	single	extension	-	#1807	no continuation exists and no public path stops a c
 S-3	threaded	extension	-	#1807	no continuation exists and no public path stops a component
 S-4	single	extension	-	#1807	no wasip3 Go program reaches a continuation
 S-4	threaded	extension	-	#1807	no wasip3 Go program reaches a continuation
-M-1	single	open	-	#1811	K1's §8 reading (#1807): the door, memory.grow, is required and its alternatives are ruled out; the mechanism, a grow in place, waits on W8's reached-assertion
-M-1	threaded	open	-	#1811	K1's §8 reading (#1807): required, since a shared memory cannot relocate under a live sibling; waits on W8's witness
+M-1	single	requirement	internal/component/m1grow_test.go:TestM1GrowsInPlaceOnBothWasip3Profiles	#1807	Go's allocator calls memory.grow and every alternative is ruled out; the witness reads a mapped reservation grown in place, never relocated, since a relocating grow gives this program the same output
+M-1	threaded	requirement	internal/component/m1grow_test.go:TestM1GrowsInPlaceOnBothWasip3Profiles	#1807	a shared memory cannot relocate under a live sibling, so the output depends on it; the witness reads grows in place made on spawned agents, and none relocated
 M-2	single	extension	-	#1807	no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809
 M-2	threaded	extension	-	#1807	no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809
 M-3	single	extension	-	#1807	GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance
