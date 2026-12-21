@@ -220,9 +220,19 @@ jobs:
         # rule above holds again for every package left in this one: the slowest here was `internal/component`
         # at 837 s on #1366, against 30m.
         #
+        # ## `internal/component` is not in this step either (#1827)
+        #
+        # The same shape, a second time. v4's witnesses run fork-built Go guests in `internal/component`, and the
+        # package grew to 1047.735 s and 1385.690 s here (runs 50770937474 and 50737736651), a headroom of 1.3x to
+        # 1.7x. On #1826's run 50795098398 a runner about half as fast timed it out at 1800.362 s, with nothing
+        # hung: the running test was 1s in, and every test after it went unrun. So it runs alone too, two steps
+        # down, and the slowest package left here is again well inside the rule.
+        #
         # `-tags burroughs_noreserve` keeps guest memory on the Go heap, where the detector sees it (the header,
-        # and ADR 0153). The other two steps of this job carry it too, so all three share one build.
-        run: go test -race -tags burroughs_noreserve -timeout 30m $(go list ./... | grep -v '/internal/spec$')
+        # and ADR 0153). The job's other steps carry it too, so all of them share one build.
+        run: >-
+          go test -race -tags burroughs_noreserve -timeout 30m
+          $(go list ./... | grep -v -e '/internal/spec$' -e '/internal/component$')
 
       - name: go test -race (internal/spec, alone)
         # **`if: always()`**, so a failure in the step above does not hide this package's result, which is the
@@ -234,6 +244,17 @@ jobs:
         # 60m is 2.7x that reading. If it ever reaches 60m, that is a hang to diagnose, not a bound to raise.
         if: always()
         run: go test -race -tags burroughs_noreserve -timeout 60m ./internal/spec/
+
+      - name: go test -race (internal/component, alone)
+        # **`if: always()`**, as the step above, and for #1827's reason: a timeout here must not hide the other
+        # packages' results, nor theirs this one's.
+        #
+        # Its bound is the same rule's. Beside the other packages it took 1047.735 s to 1385.690 s, so 60m is 2.6x
+        # to 3.4x those readings. Its time alone is read on #1827's own run, and if it ever reaches 60m, that is a
+        # hang to diagnose, not a bound to raise. A timeout here is red in ciwatch's reading whatever else the
+        # package printed, since #1827, because the map can classify only a test's failure.
+        if: always()
+        run: go test -race -tags burroughs_noreserve -timeout 60m ./internal/component/
 
       - name: the confinement witness — a scratch grant is not escapable through a junction
         id: witness
