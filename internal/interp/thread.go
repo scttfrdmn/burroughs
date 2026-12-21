@@ -936,7 +936,7 @@ func (in *Instance) runEntry(t *thread, fn *binary.Func, ft *binary.FuncType, ar
 	// function that already has an open-coded one takes both off that path, at 25–29 ns/call. The one
 	// error path below is `invoke`'s return, which this already covers by uncounting after it.
 	// The panic case is the flag in the `defer` above rather than a second `defer` here — ADR 0070.
-	t.enterCall(st)
+	t.enterCall(st, true)
 	running = st
 	// Assigned to the named result rather than declared, which is not a style choice: the `defer` above
 	// writes `err` on the sentinel path, and a `:=` here would shadow nothing but would make the two

@@ -28,6 +28,20 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §5 H-2 is a requirement on both `wasip3` profiles, and H-1 and H-4 on the threaded one, witnessed on
+  fork-built Go programs** (W5 of the v0.24.0 plan, [#1817](https://github.com/scttfrdmn/burroughs/issues/1817)).
+  `TestSection5OnBothWasip3Profiles` runs p3stdin, stock-shaped on defaults and burroughsspawnp3 with
+  `gate:cm-shared-memory` opted in, on an empty stdin. Stock Go, built natively by the test, prints the same stdout.
+  - **H-2:** the core instance now counts every guest entry by its kind: an embedder's call, a spawned agent's start,
+    and a canon lower's realloc on its caller's stack. interp's new `TestEveryGuestEntryIsCounted` pins those three as
+    the only ways guest code starts once an instance exists. Each run made one call, its `run`, and its other entries
+    were spawned agents' starts and reallocs. So the only entries made inside host calls were the realloc.
+  - **H-4 and H-1, threaded:** the guest instance counts its `waitable-set.wait` suspensions, the ones during which
+    another agent finished a host call, and the ones that ended with no event. An M suspended there while a sibling ran
+    Go code to a host call and back, and Close ended it after run returned.
+  - **H-3 is an extension on the threaded profile, as on single.** The fork's threaded runtime parks in futex waits and
+    waitable-set suspensions, which H-4 does not bring under H-3. Its one blocking import, usleep's sync-lowered
+    `wait-for`, is bounded by its duration, and the witnessed runs did not call it.
 - **Contract §4 B-MM-1 and B-MM-3 are requirements on both `wasip3` profiles, witnessed on fork-built Go programs**
   (W4 of the v0.24.0 plan, [#1816](https://github.com/scttfrdmn/burroughs/issues/1816)).
   `TestSection4BoundaryOnBothWasip3Profiles` runs p3stdin, stock-shaped on defaults and as a new burroughsspawnp3
