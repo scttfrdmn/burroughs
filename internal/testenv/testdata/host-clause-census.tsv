@@ -55,7 +55,7 @@ H-2	threaded	requirement	internal/component/s5host_test.go:TestSection5OnBothWas
 H-3	single	extension	-	#1807	a run ends with no agent parked, and a served instance's shutdown is the embedder's own lifecycle
 H-3	threaded	extension	-	#1807	the fork's choice: its Ms park in futex waits (T-5.4) and waitable-set suspensions (H-4's, which Close ends), and its one blocking import, usleep's sync wait-for, is bounded by its duration
 H-4	single	extension	-	#1807	the fork's choice: the run guest suspends its one agent in waitable-set.wait, where a callback lift, its serve shape, suspends nothing
-H-4	threaded	requirement	internal/component/s5host_test.go:TestSection5OnBothWasip3Profiles	#1807	a spawned M has no callback of its own, so its readiness waits suspend: one did while a sibling ran, and Close ended it; spinning on poll is ruled out
+H-4	threaded	requirement	internal/component/s5host_test.go:TestSection5OnBothWasip3Profiles	#1807	a spawned M has no callback of its own, so its readiness waits suspend: under load, one M suspends in the shared netpoller's set while siblings run; spinning on poll is ruled out
 R-1	single	open	-	#1818	the waitable set is the component model's only readiness substrate, read by both the run and the callback shapes; waits on W6
 R-1	threaded	open	-	#1818	adds netpollBreak's cross-agent wake on the one shared set; waits on W6
 R-2	single	open	-	#1818	every Go guest pulls, from findRunnable or through a callback after a wait; waits on W6

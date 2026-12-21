@@ -417,9 +417,9 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 		// The wait's readiness, which the sync tail's candidate test reads (#1005), is `waitTake.readyLocked`:
 		// the reference's `ready_func`, plus the event this wait has already taken (#1031).
 		wt := &waitTake{set: set}
-		// §5's counts (`asyncHandles.waitSuspends`) are taken inside the suspension, which is exactly the window the
-		// agent is suspended for. After `Blocking` would miss a wait Close ended, since a closed world's agent unwinds
-		// at `leaveBlocked`'s poll and never returns to this function.
+		// §5's counts (`asyncHandles.waitSuspends`). The overtaken one is read inside the suspension, which is exactly
+		// the window the agent is suspended for. After `Blocking` would miss a wait Close ended, since a closed world's
+		// agent unwinds at `leaveBlocked`'s poll and never returns to this function.
 		h.waitSuspends.Add(1)
 		// `true`: both oracles trap this wait at the sync tail with no candidate, gate on or off (syncTail).
 		err := c.Blocking(h.suspending(c, wt.readyLocked, true, func(abort <-chan struct{}) error {
@@ -441,13 +441,10 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 				select {
 				case <-wake: // a member resolved (or another waiter's cycle) — re-check
 				case <-c.Context().Done(): // Close: tear the agent down (H-3)
-					h.waitSuspendsAborted.Add(1)
 					return c.Context().Err()
 				case <-abort: // a trap in this Thread's task ended it (ADR 0101's Option A, point 7)
-					h.waitSuspendsAborted.Add(1)
 					return nil // `suspending` returns the abort's error
 				case <-h.lock.wait(): // another call's trap locked the store (#1040): end at this suspension
-					h.waitSuspendsAborted.Add(1)
 					return h.lock.locked()
 				}
 			}
