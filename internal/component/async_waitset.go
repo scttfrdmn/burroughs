@@ -58,6 +58,11 @@ type event struct {
 	// timer marks a clock wait's RETURNED event, which only its timer makes (`subtask.clockWait`). It never reaches
 	// the guest: storeEvent writes p1 and p2. Only §3 SP-3's witness counts read it (#1815).
 	timer bool
+	// armedBy is the agent whose `stream.read` or `stream.write` started the copy this event ends. readiedBy is the
+	// agent whose `stream.write` completed the read, for a STREAM_READ that a guest's own write made. Each is zero for
+	// any other event: a future's, a subtask's, a copy a host started or completed. Neither reaches the guest, and
+	// only §6's witness counts read them (#1818).
+	armedBy, readiedBy interp.ThreadID
 }
 
 // waitable is a member of a waitable set: a thing that, once its async operation resolves, has a pending
@@ -113,6 +118,36 @@ type waitableSet struct {
 	// excursion. Counting only one of them would make `drop`'s trap depend on which park a guest happened
 	// to use.
 	waiting int
+	// drainBy is the agent whose `waitable-set.poll`s last took events from this set, and drainRun how many it took in
+	// a row: §6's batch count (`asyncHandles.longestDrain`, #1818). A poll by another agent, a poll that finds NONE,
+	// or a wait by the same agent ends the run.
+	drainBy  interp.ThreadID
+	drainRun uint64
+}
+
+// noteDrainLocked is §6's batch count (#1818): a poll by agent `by` that took an event extends that agent's run on
+// this set, and one that found none ends whichever run there was, since the set was then empty. The caller holds
+// asyncHandles.mu.
+func (s *waitableSet) noteDrainLocked(h *asyncHandles, by interp.ThreadID, took bool) {
+	if !took {
+		s.drainBy, s.drainRun = 0, 0
+		return
+	}
+	if s.drainBy != by {
+		s.drainBy, s.drainRun = by, 0
+	}
+	s.drainRun++
+	if s.drainRun > h.longestDrain.Load() {
+		h.longestDrain.Store(s.drainRun)
+	}
+}
+
+// countTake is §6's per-event count (#1818): an event that agent `me` took, by wait or by poll, of a stream copy
+// another agent had started.
+func (h *asyncHandles) countTake(ev event, me interp.ThreadID) {
+	if ev.armedBy != 0 && ev.armedBy != me {
+		h.eventsTakenOffArmer.Add(1)
+	}
 }
 
 // pendingEventLocked returns the earliest-ready member's deliverable event, or (event{}, false) if none is
@@ -391,10 +426,14 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 		// one agent at a time could not tell apart. With several, another agent's `waitable-set.drop` between them
 		// removed a set this one then waited on, and neither call trapped: the two operations were not
 		// linearizable, as R-4's append requires of a handle table its agents share.
+		me := c.Thread()
 		h.mu.Lock()
 		set, ok := handleAt[*waitableSet](h, si)
 		if ok {
 			set.waiting++
+			if set.drainBy == me { // a wait ends this agent's run of polls (§6's batch count)
+				set.drainBy, set.drainRun = 0, 0
+			}
 		}
 		h.mu.Unlock()
 		// def:canon_waitable_set_wait:"trap_if(not isinstance(wset, WaitableSet))" (#1282).
@@ -421,6 +460,8 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 		// the window the agent is suspended for. After `Blocking` would miss a wait Close ended, since a closed world's
 		// agent unwinds at `leaveBlocked`'s poll and never returns to this function.
 		h.waitSuspends.Add(1)
+		// parked is whether this wait waited for a wake before it took its event: §6's cross-agent count.
+		parked := false
 		// `true`: both oracles trap this wait at the sync tail with no candidate, gate on or off (syncTail).
 		err := c.Blocking(h.suspending(c, wt.readyLocked, true, func(abort <-chan struct{}) error {
 			ended := c.HostCallsEnded()
@@ -440,6 +481,7 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 				h.mu.Unlock()
 				select {
 				case <-wake: // a member resolved (or another waiter's cycle) — re-check
+					parked = true
 				case <-c.Context().Done(): // Close: tear the agent down (H-3)
 					return c.Context().Err()
 				case <-abort: // a trap in this Thread's task ended it (ADR 0101's Option A, point 7)
@@ -460,6 +502,12 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 			h.timerEventsByWait.Add(1)
 		}
 		h.waitResumes.Add(1)
+		// §6's counts (#1818). A wait that parked and took an event another agent's write made ready was woken by that
+		// agent: the event was not there at its first look.
+		if parked && ev.readiedBy != 0 && ev.readiedBy != me {
+			h.crossAgentWakes.Add(1)
+		}
+		h.countTake(ev, me)
 		return []interp.Value{interp.I32(int32(ev.code))}, nil
 	}
 }
@@ -508,6 +556,7 @@ func waitableSetPoll(h *asyncHandles) interp.CanonFunc {
 			return nil, wrongKindTrap("waitable-set.poll", si, "a waitable set", "def:canon_waitable_set_poll")
 		}
 		ev, ready := set.pendingEventLocked() // the SAME readiness path wait uses
+		set.noteDrainLocked(h, c.Thread(), ready)
 		h.mu.Unlock()
 		if !ready {
 			ev = event{} // (NONE=0, 0, 0) — nothing ready, and poll does not park
@@ -517,6 +566,10 @@ func waitableSetPoll(h *asyncHandles) interp.CanonFunc {
 		}
 		if ev.timer {
 			h.timerEventsByPoll.Add(1)
+		}
+		if ready { // §6's counts (#1818)
+			h.pollEvents.Add(1)
+			h.countTake(ev, c.Thread())
 		}
 		return []interp.Value{interp.I32(int32(ev.code))}, nil
 	}

@@ -143,6 +143,8 @@ type c3Run struct {
 	async     *asyncHandles
 	stderr    string
 	executing int
+	// entries is the core instance's guest entries made during run: `GuestEntries` after it, less before it.
+	entries interp.GuestEntries
 }
 
 // runC3InProcess is C3's in-process arm for one build of p3multim.go.txt (`name`, under forkp3/): instantiated with
@@ -210,8 +212,11 @@ func runC3InProcess(t *testing.T, name string) c3Run {
 		err  error
 	}
 	done := make(chan result, 1)
+	before := core.GuestEntries()
+	var after interp.GuestEntries
 	go func() {
 		code, err := in.CallRun()
+		after = core.GuestEntries()
 		_ = pw.Close()
 		done <- result{code, err}
 	}()
@@ -315,5 +320,9 @@ func runC3InProcess(t *testing.T, name string) c3Run {
 		t.Fatalf("%s: Close did not return within %v after run returned; %s", name, c3Guard, c3Place(core))
 	}
 	requireNoSocketGoroutines(t)
-	return c3Run{core: core, async: in.w.async, stderr: stderr, executing: executing}
+	return c3Run{core: core, async: in.w.async, stderr: stderr, executing: executing, entries: interp.GuestEntries{
+		Boundary:    after.Boundary - before.Boundary,
+		AgentStarts: after.AgentStarts - before.AgentStarts,
+		Reallocs:    after.Reallocs - before.Reallocs,
+	}}
 }

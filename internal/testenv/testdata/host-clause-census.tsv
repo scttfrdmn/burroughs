@@ -56,16 +56,16 @@ H-3	single	extension	-	#1807	a run ends with no agent parked, and a served insta
 H-3	threaded	extension	-	#1807	the fork's choice: its Ms park in futex waits (T-5.4) and waitable-set suspensions (H-4's, which Close ends), and its one blocking import, usleep's sync wait-for, is bounded by its duration
 H-4	single	extension	-	#1807	the fork's choice: the run guest suspends its one agent in waitable-set.wait, where a callback lift, its serve shape, suspends nothing
 H-4	threaded	requirement	internal/component/s5host_test.go:TestSection5OnBothWasip3Profiles	#1807	a spawned M has no callback of its own, so its readiness waits suspend: under load, one M suspends in the shared netpoller's set while siblings run; spinning on poll is ruled out
-R-1	single	open	-	#1818	the waitable set is the component model's only readiness substrate, read by both the run and the callback shapes; waits on W6
-R-1	threaded	open	-	#1818	adds netpollBreak's cross-agent wake on the one shared set; waits on W6
-R-2	single	open	-	#1818	every Go guest pulls, from findRunnable or through a callback after a wait; waits on W6
-R-2	threaded	open	-	#1818	every Go guest pulls, from findRunnable or through a callback after a wait; waits on W6
-R-3	single	open	-	#1818	every guest reads stream payloads the host copied; waits on W6, which may share W4's run
-R-3	threaded	open	-	#1818	every guest reads stream payloads the host copied; waits on W6, which may share W4's run
+R-1	single	requirement	internal/component/s6loop_test.go:TestSection6OnBothWasip3Profiles	#1807	the waitable set is the component model's only readiness substrate: the netpoller drains several ready events by consecutive polls, and sync-lowering every call is ruled out by a program that waits on a timer and I/O at once
+R-1	threaded	requirement	internal/component/s6loop_test.go:TestSection6OnBothWasip3Profiles	#1807	as single, and netpollBreak's write from one M ends another M's parked wait on the one shared set; a bounded wait with no break is the fork's fallback, not a replacement
+R-2	single	requirement	internal/component/s6loop_test.go:TestSection6OnBothWasip3Profiles	#1807	the run's scheduler pulls from findRunnable, and the run makes no entry but its call and reallocs inside host calls; the component model has no push path, and a host that pushed would re-enter the guest (H-2)
+R-2	threaded	requirement	internal/component/s6loop_test.go:TestSection6OnBothWasip3Profiles	#1807	as single, and each spawned M's start is its only other entry
+R-3	single	requirement	internal/component/bmm_test.go:TestSection4BoundaryOnBothWasip3Profiles	#1807	B-MM-1's reason: a stdin payload the host copied off the agent is read after the event reports it ready, and a payload landing after its event changes the output
+R-3	threaded	requirement	internal/component/bmm_test.go:TestSection4BoundaryOnBothWasip3Profiles	#1807	as single, on the threaded build of the same guest
 R-4	single	extension	-	#1807	a Go program is one component instance, and no Go program composes with a second
-R-4	threaded	open	-	#1818	every M uses the one shared waitable set, so the table is shared by agents; waits on W6
-R-5	single	open	-	#1818	R-1's surface, reached by every guest that waits; waits on W6
-R-5	threaded	open	-	#1818	R-1's surface, reached by every guest that waits; waits on W6
+R-4	threaded	requirement	internal/component/s6loop_test.go:TestSection6OnBothWasip3Profiles	#1807	every M uses the one shared waitable set, so an M takes events of copies other Ms started; per-agent tables would confine the netpoller to one M, a scheduler redesign and not a port binding
+R-5	single	requirement	internal/component/s6loop_test.go:TestSection6OnBothWasip3Profiles	#1807	R-1's surface: the netpoller takes events by both waitable-set.wait and waitable-set.poll
+R-5	threaded	requirement	internal/component/s6loop_test.go:TestSection6OnBothWasip3Profiles	#1807	as single, with every M's events taken through the one shared set
 S-1	single	extension	-	#1807	the component path refuses stack switching (#1592), and Go's own stacks in linear memory grow by its morestack
 S-1	threaded	extension	-	#1807	the component path refuses stack switching (#1592), and Go's own stacks in linear memory grow by its morestack
 S-2	single	extension	-	#1807	no wasip3 Go program reaches a continuation

@@ -99,9 +99,21 @@ func (e *writableStreamEnd) pendingEventLocked() (event, bool) {
 		if e.result == copyDropped {
 			e.done = true // an IDLE writer's notice goes DONE here, at the take (armIdleDroppedLocked)
 		}
-		return event{code: eventStreamWrite, p1: uint32(e.index), p2: uint32(e.result) | (e.progress << 4)}, true
+		return event{
+			code: eventStreamWrite, p1: uint32(e.index), p2: uint32(e.result) | (e.progress << 4),
+			armedBy: callerThread(e.caller),
+		}, true
 	}
 	return event{}, false
+}
+
+// callerThread is the agent a stored caller belongs to, or zero if there is none: §6's witness counts (`event.armedBy`,
+// #1818).
+func callerThread(c *interp.CanonCaller) interp.ThreadID {
+	if c == nil {
+		return 0
+	}
+	return c.Thread()
 }
 
 // hasPendingEventLocked is pendingEventLocked's test without the take (#1005).
@@ -342,6 +354,7 @@ func streamWriteLocked(h *asyncHandles, elem *elemType, async bool) func(c *inte
 			// consumes its own event inline and returns the packed payload — the guest gets no waitable event.
 			// The reader's event carries every element copied into its buffer (def:End.copy:
 			// "self.other.notify(self.other.buffer.progress)", #1702), the writer's this copy's.
+			r.readiedBy = c.Thread() // §6's cross-agent count (#1818)
 			r.armLocked(filled+progress, copyCompleted)
 			e.completeWriteLocked(progress, copyCompleted)
 			ev, _ := e.pendingEventLocked()
@@ -405,6 +418,9 @@ type readableStreamEnd struct {
 	readN         uint32              // how many elements the read requested
 	hasRead       bool                // a read is pending on this end
 	caller        *interp.CanonCaller // the reader's caller, for the completion's memory write (guest reader)
+	// readiedBy is the agent whose `stream.write` completed the pending read, until the read's event is taken. Only
+	// §6's witness counts read it (`event.readiedBy`, #1818).
+	readiedBy interp.ThreadID
 	// A HOST consumer (write-via-stream) reads into a host sink rather than guest memory — the #763
 	// divergence: hostReadLocked's guest-ptr destination was a stand-in for a guest-side reader, and the
 	// real consumer's sink is host-side. When hostSink != nil the copy hands the bytes here; onHostComplete
@@ -465,7 +481,15 @@ func (e *readableStreamEnd) pendingEventLocked() (event, bool) {
 		} else {
 			e.state = copyStateIdle
 		}
-		return event{code: eventStreamRead, p1: uint32(e.index), p2: uint32(e.result) | (e.progress << 4)}, true
+		ev := event{
+			code: eventStreamRead, p1: uint32(e.index), p2: uint32(e.result) | (e.progress << 4),
+			readiedBy: e.readiedBy,
+		}
+		if e.hostSink == nil { // a guest's read: its caller is the agent that started it
+			ev.armedBy = callerThread(e.caller)
+		}
+		e.readiedBy = 0
+		return ev, true
 	}
 	return event{}, false
 }

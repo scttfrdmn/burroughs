@@ -24,6 +24,12 @@ const bmmPiece = 1000
 //   - **B-MM-3:** no engine lock is held across a guest resume. Every Go program on `wasip3` resumes after every
 //     `waitable-set.wait`.
 //
+// **It is also §6 R-3's witness** (W6 of the plan, #1818; the census's rows `R-3`, single and threaded): readiness
+// delivery observes B-MM-1, so a stream read's payload is visible to the agent that takes its event. The guest's read
+// ends in a STREAM_READ event, which its netpoller takes by `waitable-set.wait` or `waitable-set.poll`, and it reads
+// its buffer only after that. The B-MM-1 neuter
+// below is R-3's violation: the payload lands after its event is published, and the output changes.
+//
 // The guest is p3stdin.go.txt, F5's stdin witness, which reads all of stdin and prints its byte count, a checksum, its
 // line count and its first line. It is fed p3cat.stdin through an io.Pipe in bmmPiece-byte writes, so each host Read is
 // short and returns only after the guest's read has parked. It runs in process, through InstantiateWithHost and
