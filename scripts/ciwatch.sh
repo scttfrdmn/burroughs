@@ -635,20 +635,47 @@ names = sorted(set(re.findall(r"--- FAIL: (Test[A-Za-z0-9_]+)", text)))
 # tests but prints no `--- FAIL:`. Go prints a package's names before its result line, so a `FAIL<tab><pkg>`
 # with no name since the previous result line is a package failure the map cannot classify, even when every
 # other failing name is mapped.
-unnamed, block = [], 0
+#
+# **A timeout is read by its panic, not by the absence of names** (#1827). A package whose earlier tests failed by
+# name and which then timed out printed both, so it was not unnamed. Every failure it named was mapped, and the run
+# read GREEN with every test after the cutoff unrun (run 50795098398: `internal/component` at 1800.362s, its running
+# test 1s in, so §5's new witness never ran). A timeout is no test's failure for the map to classify, and the race
+# step's own rule calls it a hang to diagnose, so a package that timed out is red whatever else it printed. It is
+# reported with the tests its panic lists as running.
+#
+# NEUTER, run: drop the `timed` arm, so the result line falls through to the unnamed test. The new
+# a_package_timeout_beside_mapped_names_is_red arm of TestCIWatchTakesEachJobClassFromItsOwnRun reads green, as run
+# 50795098398 did, and a_package_timeout_is_red still fails as unnamed.
+unnamed, timeouts, block, timed, running, listing = [], [], 0, False, [], False
 for line in text.splitlines():
     # `gh run view --log-failed` prefixes each line with the job, the step and a timestamp ending in `Z `.
     content = re.sub(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ", "", line)
     if content.lstrip().startswith("--- FAIL: Test"):
         block += 1
+    if content.startswith("panic: test timed out"):
+        timed, running = True, []
+    elif timed and content.strip() == "running tests:":
+        listing = True
+    elif listing:
+        t = re.match(r"\t\t(Test\S+) \(", content)
+        if t:
+            running.append(t.group(1))
+        else:
+            listing = False
     m = re.match(r"(ok  |FAIL|\?   )\t(\S+)", content)  # a package result line, as `go test` prints it
     if m:
-        if m.group(1) == "FAIL" and block == 0:
+        if m.group(1) == "FAIL" and timed:
+            timeouts.append("%s (running: %s)" % (m.group(2), ", ".join(running) or "none listed"))
+        elif m.group(1) == "FAIL" and block == 0:
             unnamed.append(m.group(2))
-        block = 0
+        block, timed, running, listing = 0, False, [], False
 if not failed:
     print("windows job passed")
     raise SystemExit(0)
+if timeouts:
+    print("%d package(s) timed out, which the map cannot classify, and their later tests did not run: %s"
+          % (len(timeouts), "; ".join(timeouts)))
+    raise SystemExit(1)
 if not names:
     print("windows job failed (%s) and its log names no failing test, which the map cannot classify" % ", ".join(failed))
     raise SystemExit(1)

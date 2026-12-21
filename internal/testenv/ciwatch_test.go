@@ -650,8 +650,8 @@ func TestCIWatchTakesEachJobClassFromItsOwnRun(t *testing.T) {
 		}
 	})
 
-	// A package can fail with no `--- FAIL:` name, and every other failing name being mapped must not hide it.
-	// Both shapes are appended after the recorded log, whose seven names are all mapped.
+	// A package can fail with no `--- FAIL:` name, or time out after naming some, and every other failing name being
+	// mapped must not hide it. Each shape is appended after the recorded log, whose seven names are all mapped.
 	const pfx = "windows (measured, not a gate)\tgo test -race\t2026-10-20T17:00:00.0000000Z "
 	for _, c := range []struct{ name, tail, pkg string }{
 		{
@@ -663,12 +663,21 @@ func TestCIWatchTakesEachJobClassFromItsOwnRun(t *testing.T) {
 				pfx + "\t\tTestSlow (30m0s)\n" + pfx + "FAIL\tgithub.com/scttfrdmn/burroughs/internal/y\t1800.012s\n",
 			"internal/y",
 		},
+		{
+			// #1827, run 50795098398's shape: the package's earlier tests failed by name, every name is mapped, and
+			// then it timed out. The named failures made it not unnamed, so the run read GREEN.
+			"a_package_timeout_beside_mapped_names_is_red", pfx + "--- FAIL: TestCILockAllowsOneGateAtATime (1.00s)\n" +
+				pfx + "panic: test timed out after 30m0s\n" + pfx + "\trunning tests:\n" + pfx + "\t\tTestSlow (1s)\n" +
+				pfx + "\n" + pfx + "goroutine 1 [running]:\n" + pfx + "\t\tTestNotRunning (2s)\n" +
+				pfx + "FAIL\tgithub.com/scttfrdmn/burroughs/internal/z\t1800.362s\n",
+			"internal/z (running: TestSlow)",
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			code, out, v := winRun(t, winFailed, string(recorded)+c.tail)
 			if code == 0 || v["ciwatch_verdict"] != "fail" {
-				t.Fatalf("exit %d, verdict %v: a package failed with no test named, which the map cannot "+
-					"classify:\n%s", code, v["ciwatch_verdict"], out)
+				t.Fatalf("exit %d, verdict %v: a package failed with no test named, or timed out, which the map "+
+					"cannot classify:\n%s", code, v["ciwatch_verdict"], out)
 			}
 			if !strings.Contains(out, c.pkg) {
 				t.Errorf("the failure does not name the package %s:\n%s", c.pkg, out)

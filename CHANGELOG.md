@@ -162,6 +162,16 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **`ciwatch.sh` reads a Windows package that timed out as red, even when the package also printed mapped
+  failures,** and `internal/component` runs alone on the Windows race job
+  ([#1827](https://github.com/scttfrdmn/burroughs/issues/1827)).
+  - **What went wrong.** A timeout panic prints no `--- FAIL:` line. ciwatch caught one only in a package that named
+    no failing test. On #1826's run 50795098398, `internal/component` failed mapped tests by name, then timed out at
+    1800.362 s with its running test 1s in. ciwatch read GREEN, and §5's new witness had never run on that job.
+  - **Now** a package whose log shows the timeout panic is reported red, with the tests the panic lists as running.
+    `TestCIWatchTakesEachJobClassFromItsOwnRun` gains that shape as an arm, and its neuter was run.
+  - **`internal/component` gets its own step with a 60m bound,** as `internal/spec` has since #1358. Beside the other
+    packages it took 1047.735 s to 1385.690 s against 30m, and a slow runner crossed that bound with nothing hung.
 - **An embedder's sync call that fails with a trap locks the store before its run slot is released, so a Thread it
   made ready cannot lock it first** ([#1786](https://github.com/scttfrdmn/burroughs/issues/1786), `type:grave`).
   - **What went wrong.** A failed embedder call's lock was set only by `storeLock.finish`, after the lift's deferred
