@@ -244,8 +244,8 @@ type walker struct {
 	// reason and a stated trigger ("when something needs the compaction"); Threads are that trigger,
 	// because the committed wasmtime reading measures index reuse as observable guest behaviour.
 	threads *threadTable
-	// lock is the store lockdown, shared by every walker of one `Instantiated` (lockdown.go, #1040). Nil
-	// until `shareLock` installs it after the walk, so the guards read it at call time.
+	// lock is the store lockdown, shared by every walker of one `Instantiated` (lockdown.go, #1040). Set when the
+	// walker is made, before any of its guest code runs (ADR 0192's point 8).
 	lock *storeLock
 	// The spawn door's walk state (spawndoor.go, #1337, ADR 0131). canonMems is every canonical memory option the
 	// walk admitted, which an importer of the door must use one of. doorLowered is the first lowered door's
@@ -595,12 +595,12 @@ func (w *walker) coreInstanceStep(ci CoreInstance) error {
 	w.toClose = append(w.toClose, in)
 	// **A failure instantiation recorded rather than trapped fails it too.** `interp` puts one on `Deferred`,
 	// and this read neither it nor anything else: a lowered import's refusal in a start function
-	// (ErrUnsupportedForm, for a sync lower of an async lift) left the component instantiated, with nothing
+	// (ErrUnsupportedForm, then for a sync lower of an async lift) left the component instantiated, with nothing
 	// reporting that its start never ran (dont-block-start.wast:24, where wasmtime 49.0.3 traps). Appended to
 	// toClose first, so the walk's close on this error closes it.
 	//
-	// NEUTER, run: drop this check, and dont-block-start:24 fails "instantiation succeeded" and
-	// TestAStartFunctionsRefusalFailsInstantiation instantiates.
+	// NEUTER, run: drop this check, and TestAStartFunctionsRefusalFailsInstantiation instantiates. Since ADR 0192
+	// dont-block-start:24 passes either way: its start's call runs, and the sync tail's trap ends it.
 	if derr := in.Deferred(); derr != nil {
 		w.pendingDoors = nil
 		return fmt.Errorf("component: instantiate core module %d did not complete: %w", ci.ModuleIdx, derr)
