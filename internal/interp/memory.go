@@ -249,6 +249,11 @@ type memory struct {
 	// grow M-1's threaded case is about: the instance's host agent is inside its call while a spawned agent
 	// runs, so a relocating grow there is one ADR 0073 refuses rather than one that strands nobody.
 	grewInPlace, grewInPlaceOnASpawnedAgent, relocated atomic.Uint64
+
+	// waitsWoken and waitsWokenOnTheHostAgent count the `memory.atomic.wait`s on this memory that a `notify` ended,
+	// for §2 T-2's and T-3's witness (#1813). `countWoken` (futex.go) writes them, and `Instance.MemoryWaits`
+	// reads them.
+	waitsWoken, waitsWokenOnTheHostAgent atomic.Uint64
 }
 
 // newMemory allocates a memory at its declared minimum.

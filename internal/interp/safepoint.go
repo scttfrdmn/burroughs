@@ -123,6 +123,12 @@ type world struct {
 	// struct.
 	exited map[ThreadID]error
 
+	// endedByShutdown counts the spawned threads that `Close` ended, those that `retire` recorded with
+	// `ErrTerminated`. It is §2 T-5.4's place-read for its witness, W2 of the v0.24.0 plan
+	// ([#1813](https://github.com/scttfrdmn/burroughs/issues/1813)), read through `Instance.EndedByShutdown`. A
+	// count rather than the records, because `Close` drops the records (T-5.2) and the count is what survives it.
+	endedByShutdown int
+
 	// joining counts, per tid, the joins waiting on a live thread's `done`, and dropped marks that `Close` has
 	// dropped the records. Together they are [ADR 0152]'s repair of the Join/Close race.
 	//
@@ -517,6 +523,9 @@ func (w *world) retire(t *thread, err error) {
 		w.exited = make(map[ThreadID]error)
 	}
 	w.exited[t.id] = err
+	if errors.Is(err, ErrTerminated) {
+		w.endedByShutdown++
+	}
 	// T-5.3's retention, and the two exclusions are both load-bearing: a shutdown-induced termination
 	// is not a guest fault (see `world.fault`), and a later trap does not displace the first cause.
 	if err != nil && w.fault == nil && !errors.Is(err, ErrTerminated) {

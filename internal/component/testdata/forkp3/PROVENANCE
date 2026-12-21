@@ -807,3 +807,32 @@ F5's four neuters (forkp3_test.go, at TestForkWasip3PollMatchesWasmtime) are NOT
 fork's runtime or syscall package, and this rebuild changes only the guest program's phases 5 and 6. The fourth neuter, a
 Close that drops a read end without cancelling its read, depends on phase 6's read being in flight, which the 50 ms
 deadline now makes the common case rather than leaves to the host's speed.
+
+p3trap, §2 T-5.3's witness guest (W2 of the v0.24.0 plan, #1813). main locks itself to the first M and parks in an
+empty select, and a goroutine, which therefore runs on another M, panics under debug.SetTraceback("crash"). On wasm the
+runtime's crash is abort, an unreachable, so the spawned agent traps. Natively it is SIGABRT. Same recipe and pins as
+p3poll's (the entry above), except:
+
+Fork SHA:     1b803994eda83b36665ef2dffb62a190708510d7 (branch wasip3/e3fx, clean throughout)
+Toolchain:    go version go1.28-devel_c2c179140a Thu Nov 26 13:25:33 2026 -0800 darwin/arm64 (p3poll's)
+Built on:     darwin/arm64 (Apple M4 Pro), 2026-12-21
+Guest source: p3trap.go.txt (sha256 fd9130b0f28de74e84d607582d34dc8eb9d8fe0edb939e6fed128d2dbb847338), as main.go of a
+              module whose go.mod is "module p3trap" and "go 1.26", in two scratch directories outside any VCS checkout.
+              It imports fmt, os, runtime and runtime/debug. No linkname.
+Recipe:       BUILDP3_SPAWN=1 phase4/buildp3.sh <dir> <out>/p3trap.wasm, from the fork's root
+Order:        NOT reading-first. The wasm was built and passed buildp3.sh before its readings were taken, all on
+              2026-12-21 in one session. Stock Go's reading is not committed: TestThreadedProfileReachesT53 builds this
+              source natively and runs it every time, as TestGoRuntimeTortureExpectationsAreStockGos does for torture406.
+
+  p3trap.wasm
+    sha256: 1b7acf78a2aa8888518b671e3b3b99fb0144e36dbb5ec414bb1e6d8ac8e235d0
+    bytes:   2478651
+    core:    2470614 bytes, sha256 58d336830136f3238b416d5c906d4721f15071685056ba67ca0cd4215fa96b10
+
+Built twice, from two directories into two outputs: identical bytes, component and core (cmp).
+
+Readings, darwin/arm64, 2026-12-21, local and unmeasured:
+  - burroughs run with BURROUGHS_CM_SHARED_MEMORY=1: exit 4, stdout "p3trap: main is locked to the first M\n", stderr
+    opening "panic: p3trap: a spawned M panics" on a goroutine at m=1, and ending "burroughs: trap: unreachable".
+  - stock go1.26.12 darwin/arm64, built natively: killed by SIGABRT (exit 134), the same stdout, and stderr opening
+    with the same panic line, on a goroutine at m=3.

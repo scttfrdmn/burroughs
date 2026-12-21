@@ -1490,6 +1490,34 @@ func (in *Instance) MemoryGrowth(idx int) (MemoryGrowth, bool) {
 	}, true
 }
 
+// EndedByShutdown is how many of this instance's spawned threads `Close` ended: §2 T-5.4's place-read for W2 of the
+// v0.24.0 plan ([#1813](https://github.com/scttfrdmn/burroughs/issues/1813)). Read after `Close` has returned, it is
+// complete, because `Close` waits for every unwind. It takes `world.mu`, and like `PeakLiveAgents` it is for
+// witnesses.
+func (in *Instance) EndedByShutdown() int {
+	in.world.mu.Lock()
+	defer in.world.mu.Unlock()
+	return in.world.endedByShutdown
+}
+
+// MemoryWaits is §2 T-2's and T-3's reading of one memory's futex: how many `memory.atomic.wait`s on it a `notify`
+// ended, and how many of those the instance's host agent made. It is the place-read for W2 of the v0.24.0 plan
+// ([#1813](https://github.com/scttfrdmn/burroughs/issues/1813)). Like `MemoryGrowth` it is for witnesses.
+type MemoryWaits struct {
+	// Woken counts the waits a notify ended, and WokenOnTheHostAgent the part of Woken the host agent made.
+	Woken, WokenOnTheHostAgent uint64
+}
+
+// MemoryWaits reads memory idx's futex counts, as `MemoryGrowth` reads its growth. It reports false where the index
+// names no memory.
+func (in *Instance) MemoryWaits(idx int) (MemoryWaits, bool) {
+	if idx < 0 || idx >= len(in.mems) || in.mems[idx] == nil {
+		return MemoryWaits{}, false
+	}
+	m := in.mems[idx]
+	return MemoryWaits{Woken: m.waitsWoken.Load(), WokenOnTheHostAgent: m.waitsWokenOnTheHostAgent.Load()}, true
+}
+
 // Close is contract §5 H-3's engine shutdown and §2 T-5.4's: terminal, cancelling, *ending every thread*,
 // and waiting for the unwinds.
 //
