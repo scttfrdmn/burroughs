@@ -129,6 +129,22 @@ type world struct {
 	// count rather than the records, because `Close` drops the records (T-5.2) and the count is what survives it.
 	endedByShutdown int
 
+	// boundaryEntries and agentStarts count the callers `enterCall` admitted into guest code: an embedder's call
+	// through `invokeIndex`, and a spawned agent's entry through `runEntry`. reallocEntries counts the entries
+	// `CanonCaller.Realloc` made, each on the stack of an agent inside a canon call. Those are the three ways guest
+	// code is entered once an instance exists, so their sum over a run is every entry the run made. It is §5 H-2's
+	// place-read for W5 of the v0.24.0 plan ([#1817](https://github.com/scttfrdmn/burroughs/issues/1817)), read
+	// through `Instance.GuestEntries`. The two ints are under `mu`, which `enterCall` already holds, and the realloc
+	// count is atomic, since `Realloc` takes no lock.
+	boundaryEntries, agentStarts int
+	reallocEntries               atomic.Uint64
+
+	// hostCallsEnded counts the host and canon calls of this world that have ended (`endHostCall`), under the `mu`
+	// that function already holds. A call that ends while an agent is blocked in one of its own is a sibling's, so a
+	// rise across a blocking excursion is a sibling that ran guest code to a call and back while that agent waited:
+	// §5 H-1's and H-4's place-read for W5, through `CanonCaller.HostCallsEnded`.
+	hostCallsEnded uint64
+
 	// joining counts, per tid, the joins waiting on a live thread's `done`, and dropped marks that `Close` has
 	// dropped the records. Together they are [ADR 0152]'s repair of the Join/Close race.
 	//
@@ -480,6 +496,7 @@ func (w *world) beginHostCall() error {
 func (w *world) endHostCall() {
 	w.mu.Lock()
 	w.hostCalls--
+	w.hostCallsEnded++
 	idle := w.releaseIfQuiescent()
 	w.mu.Unlock()
 
@@ -1251,8 +1268,11 @@ func (t *thread) unmarkLocked() {
 // **It lists st, the stack the caller runs on, in the same critical section** (ADR 0165 (f)), so the stacks a
 // walk at a stop presents are exactly the callers the stop counted (`thread.stacks`).
 //
+// **And it counts the entry, by kind** (`world.boundaryEntries`): agentStart is true for a spawned agent's entry
+// and false for an embedder's call.
+//
 // [0074]: ../../docs/decisions/0074-stop-waits-on-sp-1s-own-predicate-over-the-caller-marks-because-an-arrival-is-a-caller-and-the-protocol-named-neither-end-of-it.md
-func (t *thread) enterCall(st *stack) {
+func (t *thread) enterCall(st *stack, agentStart bool) {
 	if t == nil || t.w == nil {
 		return
 	}
@@ -1263,6 +1283,11 @@ func (t *thread) enterCall(st *stack) {
 	t.callers++
 	t.stacks = append(t.stacks, st)
 	w.noteExecutingLocked(t, was)
+	if agentStart {
+		w.agentStarts++
+	} else {
+		w.boundaryEntries++
+	}
 	w.mu.Unlock()
 }
 

@@ -1048,6 +1048,9 @@ func (c *CanonCaller) Realloc(origPtr, origSize, align, newSize uint32) (uint32,
 	// `Invoke`'s path. E1's first build counted in `invoke`, eight instructions there, and its A/B on #1526 broke a
 	// null forecast at invokebench `Empty` +2.10% (p=0.035), a line the frame loop's arm and `popCall` were also on
 	// (ADR 0164's postscript).
+	if w := c.t.world(); w != nil {
+		w.reallocEntries.Add(1) // `world.reallocEntries`, §5 H-2's count
+	}
 	saved := c.st.ctxSlots
 	c.st.ctxSlots = [2]uint32{}
 	c.st.mayNotLeave++
@@ -1498,6 +1501,43 @@ func (in *Instance) EndedByShutdown() int {
 	in.world.mu.Lock()
 	defer in.world.mu.Unlock()
 	return in.world.endedByShutdown
+}
+
+// GuestEntries is every entry into this instance's guest code since it was instantiated, by the three ways one is
+// made: §5 H-2's place-read for W5 of the v0.24.0 plan ([#1817](https://github.com/scttfrdmn/burroughs/issues/1817)).
+// Like `PeakLiveAgents` it is for witnesses, and it is not on the public API.
+type GuestEntries struct {
+	// Boundary counts an embedder's calls (`invokeIndex`), and AgentStarts the spawned agents' entries (`runEntry`).
+	Boundary, AgentStarts int
+	// Reallocs counts the canon lowers' realloc calls (`CanonCaller.Realloc`), each made on the stack of an agent
+	// inside a canon call. It is the one entry H-2's amendment admits there beside post-return, which this engine
+	// runs after the lifted call returns, as a Boundary entry.
+	Reallocs uint64
+}
+
+// GuestEntries reads the instance's entry counts. It takes `world.mu`. A start function, which runs before
+// instantiation returns, is in none of them.
+func (in *Instance) GuestEntries() GuestEntries {
+	in.world.mu.Lock()
+	defer in.world.mu.Unlock()
+	return GuestEntries{
+		Boundary:    in.world.boundaryEntries,
+		AgentStarts: in.world.agentStarts,
+		Reallocs:    in.world.reallocEntries.Load(),
+	}
+}
+
+// HostCallsEnded is how many host and canon calls of the caller's instance have ended (`world.hostCallsEnded`). A
+// rise across a blocking excursion is a sibling agent's call, since the agent in the excursion ends none of its own:
+// §5 H-1's and H-4's place-read for W5. Zero for a caller with no world. It takes `world.mu`.
+func (c *CanonCaller) HostCallsEnded() uint64 {
+	w := c.t.world()
+	if w == nil {
+		return 0
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.hostCallsEnded
 }
 
 // MemoryWaits is §2 T-2's and T-3's reading of one memory's futex: how many `memory.atomic.wait`s on it a `notify`

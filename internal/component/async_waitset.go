@@ -417,8 +417,18 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 		// The wait's readiness, which the sync tail's candidate test reads (#1005), is `waitTake.readyLocked`:
 		// the reference's `ready_func`, plus the event this wait has already taken (#1031).
 		wt := &waitTake{set: set}
+		// §5's counts (`asyncHandles.waitSuspends`). The overtaken one is read inside the suspension, which is exactly
+		// the window the agent is suspended for. After `Blocking` would miss a wait Close ended, since a closed world's
+		// agent unwinds at `leaveBlocked`'s poll and never returns to this function.
+		h.waitSuspends.Add(1)
 		// `true`: both oracles trap this wait at the sync tail with no candidate, gate on or off (syncTail).
 		err := c.Blocking(h.suspending(c, wt.readyLocked, true, func(abort <-chan struct{}) error {
+			ended := c.HostCallsEnded()
+			defer func() {
+				if c.HostCallsEnded() > ended {
+					h.waitSuspendsOvertaken.Add(1)
+				}
+			}()
 			for {
 				h.mu.Lock()
 				if e, ready := wt.takeLocked(); ready {

@@ -23,8 +23,9 @@ var callerSurface = map[string]map[string]bool{ // type -> method -> enters gues
 	"*interp.CanonCaller": {
 		"CheckRange": false, "Context": false, "Read": false, "Thread": false, "Write": false,
 		"Blocking": false, "CMThreadIndex": false, "ContextGet": false, "ContextSet": false, "MayLeave": false,
-		"Poll":    false,
-		"Realloc": true, // the canon options' realloc, and only it (H-2's carve-out)
+		"Poll":           false,
+		"HostCallsEnded": false, // a count read under the world's lock (W5, #1817)
+		"Realloc":        true,  // the canon options' realloc, and only it (H-2's carve-out)
 	},
 }
 

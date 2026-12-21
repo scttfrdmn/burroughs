@@ -135,10 +135,12 @@ func TestC3MultiMRunsOnAtLeastFourAgents(t *testing.T) {
 	}
 }
 
-// c3Run is what runC3InProcess hands back: the core instance holding the guest's memory and agents, the guest's
-// stderr, and `ExecutingAgents`' sampled maximum, which a caller logs and never asserts (grave #1360).
+// c3Run is what runC3InProcess hands back: the core instance holding the guest's memory and agents, the component
+// instance's async table with its counts, the guest's stderr, and `ExecutingAgents`' sampled maximum, which a caller
+// logs and never asserts (grave #1360).
 type c3Run struct {
 	core      *interp.Instance
+	async     *asyncHandles
 	stderr    string
 	executing int
 }
@@ -313,5 +315,5 @@ func runC3InProcess(t *testing.T, name string) c3Run {
 		t.Fatalf("%s: Close did not return within %v after run returned; %s", name, c3Guard, c3Place(core))
 	}
 	requireNoSocketGoroutines(t)
-	return c3Run{core: core, stderr: stderr, executing: executing}
+	return c3Run{core: core, async: in.w.async, stderr: stderr, executing: executing}
 }

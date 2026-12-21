@@ -167,6 +167,7 @@ func (h *asyncHandles) awaitSyncLower(c *interp.CanonCaller, call *syncLowerCall
 	if !resolved {
 		// `ready` is wait_until's predicate, read under h.mu by the sync tail (#1005).
 		ready := func() bool { return call.st.resolved }
+		h.syncLowerBlocks.Add(1) // §5's count (`asyncHandles.syncLowerBlocks`)
 		if err := c.Blocking(h.suspending(c, ready, true, func(abort <-chan struct{}) error {
 			select {
 			case <-call.wake: // resolved, or closed by Close's stop, before this wait or during it

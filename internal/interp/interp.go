@@ -1136,7 +1136,7 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	// repaired by the flag in this function's existing `defer` above. An *embedder* panic is not an engine
 	// bug and is recoverable above `Invoke`, which is #650 — and a *terminal safepoint* is neither, which
 	// is #12: [ADR 0071]'s sentinel is the one panic this boundary converts rather than re-throws.
-	st.t.enterCall(st)
+	st.t.enterCall(st, false)
 	running = st
 	runErr := in.run(fn, &root.frame, st, numResults, refResults)
 	running = nil

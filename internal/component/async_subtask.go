@@ -310,6 +310,12 @@ type asyncHandles struct {
 	// payload crosses to the agent only through the delivery's edge, and B-MM-3's resumes are where no engine lock
 	// may be held.
 	bytesCopiedOffAgent, waitResumes atomic.Uint64
+	// waitSuspends counts the `waitable-set.wait`s whose agent suspended, and waitSuspendsOvertaken the part during
+	// which another agent of the instance finished a host call (`CanonCaller.HostCallsEnded` rose). syncLowerBlocks
+	// counts the blocking sync-lowered calls whose agent blocked for the resolution (`awaitSyncLower`). They are §5's
+	// witness counts (#1817): H-4's suspension, under H-1's guarantee, leaves its siblings running, and a Go
+	// program's blocking sync lowers are how many H-1's own case had.
+	waitSuspends, waitSuspendsOvertaken, syncLowerBlocks atomic.Uint64
 
 	// producerReads counts this instance's host stream producers' reads that have started and whose delivery
 	// has not yet been applied or discarded (hostproducer.go, ADR 0122). Each is a waker for any park in the
