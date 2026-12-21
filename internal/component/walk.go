@@ -789,7 +789,17 @@ func (w *walker) resolverFor(m *bin.Module, args []CoreInstantiateArg) interp.Im
 					return nil, serr
 				}), true
 			}
-			return w.lowerExtern(aft, mayLeaveGuard(d.lowerName, asyncLowerFuncSpilled(r.async(w.async, w.hostRes), hasResult, spill, w.async)), interp.CanonOptions{
+			impl := r.async(w.async, w.hostRes)
+			lower := asyncLowerFuncSpilled(impl, hasResult, spill, w.async)
+			// A clock wait's subtask is marked before it is shared, so a delivered event can say it is a
+			// timer's (§3 SP-3's witness, #1815).
+			if _, ok, _ := lookupHost(clockWaits, d.lowerName); ok {
+				lower = asyncLowerFuncWith(func(st *subtask) asyncLowerImpl {
+					st.clockWait = true
+					return impl
+				}, hasResult, spill, w.async)
+			}
+			return w.lowerExtern(aft, mayLeaveGuard(d.lowerName, lower), interp.CanonOptions{
 				Memory:  d.lowerMem,
 				Realloc: d.lowerRealloc,
 			}), true

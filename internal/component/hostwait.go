@@ -79,6 +79,7 @@ func (w *hostWait) fire() {
 		return // cancelled, or stopped by Close
 	}
 	w.resolve(canon.Value{}) // no result: the store writes nothing and marks RETURNED
+	h.timersFired.Add(1)
 	h.mu.Lock()
 	h.hostWaitsResolving--
 	h.mu.Unlock()

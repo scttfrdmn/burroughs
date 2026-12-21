@@ -52,6 +52,9 @@ type subtask struct {
 	// guestCallee says the callee is a guest lift of this store (liftAsAsyncImpl), whose progress a deadlock scan
 	// reads from the callee's own records; any other unresolved subtask is host work to it (ADR 0178's G3).
 	guestCallee bool
+	// clockWait says the callee is one of the host's two clock waits, set by the walk's lower before the subtask is
+	// shared (#1815). Only a wait's timer resolves it RETURNED (hostwait.go), so its RETURNED event is a timer's.
+	clockWait bool
 	// storeChain is the chain a cross-component callee's result store runs on: its last segment's, whose
 	// reader the fence admits as a writer (F1). nil for any other store. Written and read on the callee's
 	// goroutine, before and inside `onResolve`.
@@ -296,6 +299,11 @@ type asyncHandles struct {
 	// hostWaitsResolving is the same count as a number the park bound can read under mu: a callback past its
 	// claim has left the registry and not yet resolved its subtask, and is still a waker. Guarded by mu.
 	hostWaitsResolving int
+	// timersFired counts the host waits whose timer resolved its subtask (`hostWait.fire`). timerEventsByWait and
+	// timerEventsByPoll count those subtasks' events as `waitable-set.wait` and `waitable-set.poll` delivered them.
+	// They are §3 SP-3's witness counts (#1815): a timer's wake reaches the guest as an event on a set, written only
+	// where the guest asked for it.
+	timersFired, timerEventsByWait, timerEventsByPoll atomic.Uint64
 
 	// producerReads counts this instance's host stream producers' reads that have started and whose delivery
 	// has not yet been applied or discarded (hostproducer.go, ADR 0122). Each is a waker for any park in the
@@ -761,7 +769,10 @@ func (st *subtask) pendingEventLocked() (event, bool) {
 	if st.resolved && !st.delivered {
 		st.delivered = true
 		st.progressed = false
-		return event{code: eventSubtask, p1: uint32(st.index), p2: uint32(st.state)}, true
+		return event{
+			code: eventSubtask, p1: uint32(st.index), p2: uint32(st.state),
+			timer: st.clockWait && st.state == subtaskReturned,
+		}, true
 	}
 	if st.progressed {
 		st.progressed = false

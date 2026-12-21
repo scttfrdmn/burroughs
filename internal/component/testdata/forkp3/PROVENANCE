@@ -836,3 +836,37 @@ Readings, darwin/arm64, 2026-12-21, local and unmeasured:
     opening "panic: p3trap: a spawned M panics" on a goroutine at m=1, and ending "burroughs: trap: unreachable".
   - stock go1.26.12 darwin/arm64, built natively: killed by SIGABRT (exit 134), the same stdout, and stderr opening
     with the same panic line, on a goroutine at m=3.
+
+p3sleep and p3sleep-spawn, §3 SP-3's witness guests (W3 of the v0.24.0 plan, #1815). One source, built two ways: a
+goroutine parks reading an os.Pipe while main sleeps five times for 20 ms, then main writes the pipe. Each sleep is a
+Go timer with I/O outstanding, so only the timer can end the netpoller's wait. Same recipe and pins as p3trap's (the
+entry above), except:
+
+Guest source: p3sleep.go.txt (sha256 de1feff2b1079a2b552cd869146fba611f3c45dfdf69caa1921a6e60a32ba85e), as main.go of a
+              module whose go.mod is "module p3sleep" and "go 1.26", in two scratch directories outside any VCS
+              checkout. It imports fmt, os, sync/atomic and time. No linkname.
+Recipe:       phase4/buildp3.sh <dir> <out>/p3sleep.wasm (stock-shaped, no spawn door), and
+              BUILDP3_SPAWN=1 phase4/buildp3.sh <dir> <out>/p3sleep-spawn.wasm, from the fork's root
+Order:        NOT reading-first. Both wasms were built and passed buildp3.sh before their readings were taken, all on
+              2026-12-21 in one session. Stock Go's reading is not committed:
+              TestSP3TimerWakesArriveAsSetEventsOnBothWasip3Profiles builds this source natively and runs it every
+              time.
+
+  p3sleep.wasm
+    sha256: 00f0802f6dd55eab72d20d47730da6d80400f9ad63429677209bb2de94c411d5
+    bytes:   2533392
+    core:    2525800 bytes, sha256 d7c7bb699a4fac8fa1ba756b5c06fab5c2534d5bdb586adac856182a30e755fe
+
+  p3sleep-spawn.wasm
+    sha256: 53774595c110d781e5d657dc9a9e1b88551fda5c3e04036746e6fc9f2fd1bccf
+    bytes:   2548364
+    core:    2540275 bytes, sha256 4c8527d95940ab57962640fd390a07820e56fc15a87fb96d5e364fc1a827ba55
+
+Each built twice, from two directories into two outputs: identical bytes, component and core (cmp).
+
+Readings, darwin/arm64, 2026-12-21, local and unmeasured. Each prints the same 381-byte stdout (sha256
+8d0b66da279faf59cb4d0e6c8a806809b3e5b41f31c2a3a70411d844470a781b), every line a property holding, and no stderr:
+  - burroughs run p3sleep.wasm, on defaults: exit 0;
+  - burroughs run p3sleep-spawn.wasm with BURROUGHS_CM_SHARED_MEMORY=1: exit 0. On defaults it is refused before any
+    guest code runs, exit 5, naming gate:cm-shared-memory;
+  - stock go1.26.12 darwin/arm64, built natively: exit 0, the same stdout on each of three runs.
