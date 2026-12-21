@@ -438,18 +438,25 @@ func futureDrop(h *asyncHandles, elem *elemType) interp.CanonFunc {
 		if fe.completeErr != nil { // a deferred host-completion failure surfaces here rather than being lost
 			return nil, fmt.Errorf("component: future.drop-readable: end %d had a failed completion: %w", i, fe.completeErr)
 		}
-		// **A dropped end leaves its waitable set** (grave #1296): every drop is def:Waitable.drop, which is
-		// `self.join(None)`. Without it the set kept the end as a member, and a later waitable-set.drop trapped
-		// "still has N joined waitable(s)" where the pin and wasmtime 49.0.3 succeed.
-		//
-		// NEUTER: drop this line, and TestADroppedWaitableLeavesItsSet's future row traps at the set's drop.
-		joinWaitableLocked(fe, nil)
-		if w := fe.writer; w != nil {
-			dropReaderOfWriterLocked(w)
-			fe.writer = nil
-		}
+		dropReadableFutureLocked(fe)
 		h.removeLocked(i)
 		return nil, nil
+	}
+}
+
+// dropReadableFutureLocked is def:End.drop for a readable future end, once its drop is lawful: it leaves its waitable
+// set, and its writer is told and unlinked. `future.drop-readable` calls it, and so does a host call that lifted the
+// end and cannot hold it (ADR 0193). It does not remove the end from a table. The caller holds asyncHandles.mu.
+func dropReadableFutureLocked(fe *readableFutureEnd) {
+	// **A dropped end leaves its waitable set** (grave #1296): every drop is def:Waitable.drop, which is
+	// `self.join(None)`. Without it the set kept the end as a member, and a later waitable-set.drop trapped
+	// "still has N joined waitable(s)" where the pin and wasmtime 49.0.3 succeed.
+	//
+	// NEUTER: drop this line, and TestADroppedWaitableLeavesItsSet's future row traps at the set's drop.
+	joinWaitableLocked(fe, nil)
+	if w := fe.writer; w != nil {
+		dropReaderOfWriterLocked(w)
+		fe.writer = nil
 	}
 }
 

@@ -146,9 +146,20 @@ func (in *Instantiated) callValues(ctx context.Context, name string, args ...can
 	//
 	// The facts are the compFunc's, resolved on its first call (sigTypes, ADR 0144).
 	facts := fn.sigTypes()
+	// **A sync lift whose result is a stream or future runs** (ADR 0193): its end is lifted in the callee's slot with
+	// the reference's traps, and dropped, and the call is declined after it. Every other unmodeled signature is
+	// refused before the call, as before.
+	//
+	// NEUTER, run: refuse it here as before, and TestAHostCallOfAStreamOrFutureResultLiftsItsEnd's trapping rows
+	// read this refusal.
+	var resultEnd *hostResultEnd
 	if facts.unmodeled {
-		return nil, fmt.Errorf("%w: export %q carries %s, which this engine's Canonical ABI does not model",
-			ErrUnsupportedForm, name, valKindName(facts.unmodeledKind))
+		resultEnd = hostResultEndOf(fn)
+		if resultEnd == nil {
+			return nil, fmt.Errorf("%w: export %q carries %s, which this engine's Canonical ABI does not model",
+				ErrUnsupportedForm, name, valKindName(facts.unmodeledKind))
+		}
+		ctx = withHostResultEnd(ctx, resultEnd)
 	}
 	// **An own in an async export's result is refused before the call** (ADR 0136). Its `task.return` moves the
 	// own out of the guest's table into its caller's, and this caller has none (a host call has one, through
@@ -177,7 +188,86 @@ func (in *Instantiated) callValues(ctx context.Context, name string, args ...can
 	if err != nil {
 		return nil, err
 	}
+	if resultEnd != nil {
+		if !resultEnd.dropped.Load() {
+			return nil, fmt.Errorf("component: export %q returned without its result's %s end being lifted (ADR 0193)",
+				name, valKindName(resultEnd.end.kind))
+		}
+		return nil, fmt.Errorf("%w: export %q returns a %s end, which a host call cannot hold: the end was lifted, "+
+			"with the reference's traps, and dropped (ADR 0193)", ErrUnsupportedForm, name, valKindName(resultEnd.end.kind))
+	}
 	return liftFlatResultAs(name, fn.sig, facts.result, facts.resultErr, resolved)
+}
+
+// hostResultEnd is a host call's plan for its result's stream or future end (ADR 0193). `invokeSync` lifts the end
+// in the callee's slot, after the core function returns, with def:lift_async_value's traps (`takeEndLocked`), and
+// drops it, since a host call has no table to hold it in. `dropped` says the lift ran and passed.
+type hostResultEnd struct {
+	fn      *compFunc
+	end     crossEnd
+	claimed atomic.Bool
+	dropped atomic.Bool
+}
+
+type hostResultEndKey struct{}
+
+// hostResultEndOf is the plan for a host call of fn, or nil when fn's signature is not one ADR 0193 runs: a sync lift
+// whose result is a top-level stream or future of a number element or none, and whose parameters the codec carries.
+// An async (callback) lift is not: its `task.return` cannot lift the end, so running it would trap the guest for the
+// host's limit, which is ADR 0136's reason for an own.
+func hostResultEndOf(fn *compFunc) *hostResultEnd {
+	sig := fn.sig
+	if fn.async || fn.h == nil || sig == nil || sig.Result == nil ||
+		(sig.Result.Kind != VStream && sig.Result.Kind != VFuture) {
+		return nil
+	}
+	for _, p := range sig.Params {
+		if _, bad := canonUnmodeled(p.Type); bad {
+			return nil
+		}
+	}
+	e, err := crossEndOf("result", *sig.Result, 0)
+	if err != nil {
+		return nil
+	}
+	return &hostResultEnd{fn: fn, end: e}
+}
+
+func withHostResultEnd(ctx context.Context, r *hostResultEnd) context.Context {
+	return context.WithValue(ctx, hostResultEndKey{}, r)
+}
+
+// hostResultEndFor is the plan ctx carries for a call of f, claimed by its first entry, or nil.
+func hostResultEndFor(ctx context.Context, f *compFunc) *hostResultEnd {
+	r, ok := ctx.Value(hostResultEndKey{}).(*hostResultEnd)
+	if !ok || r.fn != f || !r.claimed.CompareAndSwap(false, true) {
+		return nil
+	}
+	return r
+}
+
+// liftAndDrop is def:lift_async_value of the end the core function returned, from the callee's table, and then a
+// readable end's drop (def:End.drop): its writer is told, and the two ends are unlinked. Both run under the store's one
+// async lock, which the writer's table shares (ADR 0187). A failed lift is the call's own trap.
+func (r *hostResultEnd) liftAndDrop(f *compFunc, flat []interp.Value) error {
+	if len(flat) != 1 {
+		return &interp.Trap{Reason: fmt.Sprintf("a host call's %s result arrived as %d flat value(s), want 1",
+			valKindName(r.end.kind), len(flat))}
+	}
+	f.h.mu.Lock()
+	defer f.h.mu.Unlock()
+	end, err := f.h.takeEndLocked("a host call's result", r.end, uint32(flat[0].Int32()))
+	if err != nil {
+		return err
+	}
+	switch e := end.(type) {
+	case *readableStreamEnd:
+		dropReadableStreamLocked(e)
+	case *readableFutureEnd:
+		dropReadableFutureLocked(e)
+	}
+	r.dropped.Store(true)
+	return nil
 }
 
 // liftedOrFlat is the rule `liftResult` exists to state: **an eagerly-lifted value wins.**

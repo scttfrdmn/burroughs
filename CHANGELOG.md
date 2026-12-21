@@ -28,6 +28,18 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **A host call of a sync lift whose result is a stream or future runs, and its end is lifted with the reference's
+  traps** (B2 of the v0.24.0 plan, [ADR 0193](docs/decisions/0193-a-host-call-of-a-sync-lift-whose-result-is-a-stream-or-future-runs-and-lifts-the-end-with-the-references-traps-and-a-lifted-end-is-dropped-and-declined-by-name.md)).
+  `CallValues` refused such an export before it ran, so the traps the reference raises in it and at its result's lift
+  were never reached ([#1673](https://github.com/scttfrdmn/burroughs/issues/1673)).
+  - **What happens now:** the end is lifted in the callee's slot through `def:lift_async_value`'s four traps. A host
+    call has no table to hold it, so an end that lifts cleanly is dropped as a guest drop drops it, and the call is
+    declined by name. An async (callback) lift with such a result is still refused before the call.
+  - **The component-model lane:** all 13 of #1673's rows pass. The unsupported ceiling falls from 169 to 156, and
+    the pass floor rises from 1424 to 1437.
+  - **The witness** is `TestAHostCallOfAStreamOrFutureResultLiftsItsEnd`. Its `idle` row reads the drop from the
+    writer's side.
+
 - **A sync `canon lower` of another component's async lift, or of its async-typed sync lift that blocks, runs and waits
   for the resolution** (B1 and B3 of the v0.24.0 plan, [ADR 0192](docs/decisions/0192-a-sync-lower-of-a-cross-component-callee-that-can-block-waits-for-its-resolution-as-adr-0126s-blocking-sync-lower-does-judged-by-the-callers-sync-tail.md)).
   Both were declined by name: the first at the bind, *"a sync canon lower cannot target an async lift"*
