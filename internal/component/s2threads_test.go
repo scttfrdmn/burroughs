@@ -190,6 +190,12 @@ func TestThreadedProfileReachesT53(t *testing.T) {
 // for a clean exit.
 func runNativeGoTxt(t *testing.T, name string) (stdout, stderr string, runErr error) {
 	t.Helper()
+	return runNativeGoTxtOn(t, name, nil)
+}
+
+// runNativeGoTxtOn is runNativeGoTxt with stdin as the run's standard input, or none when it is nil.
+func runNativeGoTxtOn(t *testing.T, name string, stdin []byte) (stdout, stderr string, runErr error) {
+	t.Helper()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatalf("no go toolchain on PATH, so stock Go cannot compute arm N: %v", err)
@@ -218,6 +224,9 @@ func runNativeGoTxt(t *testing.T, name string) (stdout, stderr string, runErr er
 	var o, e bytes.Buffer
 	run := exec.Command(bin)
 	run.Stdout, run.Stderr = &o, &e
+	if stdin != nil {
+		run.Stdin = bytes.NewReader(stdin)
+	}
 	if err = run.Start(); err != nil {
 		t.Fatal(err)
 	}

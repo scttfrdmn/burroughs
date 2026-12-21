@@ -304,6 +304,12 @@ type asyncHandles struct {
 	// They are §3 SP-3's witness counts (#1815): a timer's wake reaches the guest as an event on a set, written only
 	// where the guest asked for it.
 	timersFired, timerEventsByWait, timerEventsByPoll atomic.Uint64
+	// bytesCopiedOffAgent counts the stream bytes a host producer's delivery wrote into a pending read's guest buffer
+	// from its own goroutine, not the reading agent's (hostproducer.go's copyIntoLocked). waitResumes counts the
+	// `waitable-set.wait`s that returned an event to their agent. They are §4's witness counts (#1816): B-MM-1's
+	// payload crosses to the agent only through the delivery's edge, and B-MM-3's resumes are where no engine lock
+	// may be held.
+	bytesCopiedOffAgent, waitResumes atomic.Uint64
 
 	// producerReads counts this instance's host stream producers' reads that have started and whose delivery
 	// has not yet been applied or discarded (hostproducer.go, ADR 0122). Each is a waker for any park in the

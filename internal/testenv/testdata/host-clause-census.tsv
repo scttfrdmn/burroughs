@@ -38,12 +38,12 @@ SP-5	single	extension	-	#1807	no wasip3 Go program has a stop
 SP-5	threaded	extension	-	#1807	no wasip3 Go program has a stop
 SP-6	single	extension	-	#1807	no wasip3 Go program has a stop
 SP-6	threaded	extension	-	#1807	no wasip3 Go program has a stop; Go's own restart after a collection is a futex wake, read under B-MM-2
-B-MM-1	single	open	-	#1816	the host copies a payload off the agent's goroutine and the guest reads it after its wait; a guest fence cannot reach the host's write; waits on W4
-B-MM-1	threaded	open	-	#1816	the host copies a payload off the agent's goroutine and the guest reads it after its wait; a guest fence cannot reach the host's write; waits on W4
+B-MM-1	single	requirement	internal/component/bmm_test.go:TestSection4BoundaryOnBothWasip3Profiles	#1807	the host copies stdin into the guest's buffer off the agent's goroutine and the guest reads it after its wait; a guest fence cannot reach the host's write; the witness counts those bytes, and a late write changes the output
+B-MM-1	threaded	requirement	internal/component/bmm_test.go:TestSection4BoundaryOnBothWasip3Profiles	#1807	the same on p3stdin's burroughsspawnp3 build over its shared memory, where a free instance's delivery takes no run slot
 B-MM-2	single	extension	-	#1807	there is no second agent, and a host's wake is B-MM-1's
 B-MM-2	threaded	extension	-	#1807	Go synchronizes through the futex word's own atomics, an Xchg before the wake and a Load after it, so no Go program relies on the wake publishing more than the word
-B-MM-3	single	open	-	#1816	every Go guest resumes after every blocking call and wait; waits on W4, or a reading again if no place-read exists
-B-MM-3	threaded	open	-	#1816	every Go guest resumes after every blocking call and wait; waits on W4, or a reading again if no place-read exists
+B-MM-3	single	requirement	internal/component/bmm_test.go:TestSection4BoundaryOnBothWasip3Profiles	#1807	every Go guest resumes after every waitable-set.wait, and a port cannot avoid being resumed; the witness counts the resumes, and the table's lock held across one hangs the run; the source control covers every other engine lock
+B-MM-3	threaded	requirement	internal/component/bmm_test.go:TestSection4BoundaryOnBothWasip3Profiles	#1807	the same on every agent of p3stdin's burroughsspawnp3 build
 B-MM-4	single	extension	-	#1807	every host call a Go program makes is a WASI import, which carries no annotation and takes the SC default; the rule binds embedder host functions, which #804 declined
 B-MM-4	threaded	extension	-	#1807	every host call a Go program makes is a WASI import, which carries no annotation and takes the SC default; the rule binds embedder host functions, which #804 declined
 B-MM-5	single	extension	-	#1807	a property of Burroughs's own conformance suite, not of the host a Go port runs on
