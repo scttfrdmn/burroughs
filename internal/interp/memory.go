@@ -236,6 +236,19 @@ type memory struct {
 	// having to know that instances exist. Nil until the first waiter — a memory nobody waits on
 	// pays one word, not a map.
 	waiters map[uint64][]*waiter
+
+	// grewInPlace, grewInPlaceOnASpawnedAgent and relocated count which of `grow`'s arms this memory's
+	// successful grows took. They are contract §8 M-1's reading for its witness, W8 of the v0.24.0 plan
+	// ([#1811](https://github.com/scttfrdmn/burroughs/issues/1811)), read through `Instance.MemoryGrowth`.
+	//
+	// Per memory and not package-level, as `growthRefusedPastReservation` is, because a witness asks about
+	// one guest's memory, and a process-wide total also counts every test running beside it. Each is
+	// written under `growMu`, and atomic only so that the accessor can read it without taking that lock.
+	//
+	// `grewInPlaceOnASpawnedAgent` is the subset of `grewInPlace` that a spawned agent made. That is the
+	// grow M-1's threaded case is about: the instance's host agent is inside its call while a spawned agent
+	// runs, so a relocating grow there is one ADR 0073 refuses rather than one that strands nobody.
+	grewInPlace, grewInPlaceOnASpawnedAgent, relocated atomic.Uint64
 }
 
 // newMemory allocates a memory at its declared minimum.
@@ -984,6 +997,10 @@ func (m *memory) grow(delta uint64, self *thread) int64 {
 			return -1
 		}
 		m.img.Store(&memImage{bytes: cur[:n]})
+		m.grewInPlace.Add(1)
+		if self != nil && self.spawned {
+			m.grewInPlaceOnASpawnedAgent.Add(1)
+		}
 	case m.noMove:
 		// **Above the reservation a no-move memory refuses to grow, and this is a
 		// deviation from ADR 0051's pre-registered rollback that has to be said out loud.**
@@ -1083,6 +1100,7 @@ func (m *memory) grow(delta uint64, self *thread) int64 {
 			growthRefusedWithASiblingAgent.Add(1)
 			return -1
 		}
+		m.relocated.Add(1)
 	}
 	// **The declared type does not grow with the memory, and this function no longer writes
 	// it** — decision 0078, the repair for #663. It used to end `m.limits.Min = newSize`, with

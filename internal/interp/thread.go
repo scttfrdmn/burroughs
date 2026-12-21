@@ -105,6 +105,11 @@ type thread struct {
 	// id is T-1's tid, assigned once at creation and never written again.
 	id ThreadID
 
+	// spawned marks a thread T-1's spawn made (`newThread`), as against an instance's host thread
+	// (link.go). Set at creation, before the thread is admitted, and never written again. Its one reader
+	// is `grow`, which counts a grow a spawned agent made apart from the rest for §8 M-1's witness (#1811).
+	spawned bool
+
 	// globals is the thread's own global storage — contract §2 **T-6**, [ADR 0089]. Indexed exactly
 	// like `Instance.globals` (imports first, then definitions), and `globalFor` resolves against
 	// *this* slice rather than the instance's, which is what makes a guest's per-thread register state
@@ -559,7 +564,7 @@ func (t *thread) terminate() {
 // [ADR 0151]: ../../docs/decisions/0151-a-spawn-made-from-inside-a-host-call-waits-out-a-stop-round-rather-than-refusing-because-its-spawner-is-already-at-a-safepoint-and-the-refusal-reached-the-guest-as-a-trap.md
 // [ADR 0152]: ../../docs/decisions/0152-a-wasi-preview-1-run-returns-a-handle-that-joins-faults-stops-and-closes-the-threads-its-guest-starts-a-thread-is-named-by-its-tid-a-fault-is-a-method-and-a-join-that-close-wakes-answers-its-threads-own-status.md
 func (in *Instance) newThread(waitOutStop bool) (*thread, error) {
-	t := &thread{done: make(chan struct{})}
+	t := &thread{done: make(chan struct{}), spawned: true}
 	var err error
 	if waitOutStop {
 		err = in.world.admitWaiting(t, &in.nextTID)
