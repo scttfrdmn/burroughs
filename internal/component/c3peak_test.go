@@ -175,7 +175,12 @@ func runC3InProcess(t *testing.T, name string) c3Run {
 	if err != nil {
 		t.Fatalf("%s did not instantiate: %v", name, err)
 	}
-	defer in.Close()
+	closing := false
+	defer func() {
+		if !closing {
+			in.Close()
+		}
+	}()
 	// The guest's own core instance is the one that exports its memory. p3multim-1m has no mstart to find it by.
 	core := coreInstanceWithExport(in, "memory")
 	if core == nil {
@@ -293,7 +298,20 @@ func runC3InProcess(t *testing.T, name string) c3Run {
 	case <-time.After(c3Guard):
 		t.Fatalf("%s: the stdout's EOF did not arrive after run returned", name)
 	}
-	in.Close()
+	// Close is bounded, because its waiting is T-5.4's subject: a shutdown that never ends a parked agent fails here,
+	// naming the place, rather than hanging the test binary. On that path the deferred Close above is skipped, since it
+	// would hang the same way.
+	closing = true
+	closed := make(chan struct{})
+	go func() {
+		in.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(c3Guard):
+		t.Fatalf("%s: Close did not return within %v after run returned; %s", name, c3Guard, c3Place(core))
+	}
 	requireNoSocketGoroutines(t)
 	return c3Run{core: core, stderr: stderr, executing: executing}
 }

@@ -5,27 +5,27 @@
 # carries its reason. Every row cites its census reading on #1807, or, while open, the issue that settles it.
 # Clauses are in the contract's order. The state of an open row is its issue's, on GitHub.
 T-1	single	extension	-	#1807	the profile starts no thread: GOMAXPROCS is 1 and newosproc is never reached
-T-1	threaded	open	-	#1813	the mechanism is required and the door, burroughs:threads/spawn, is an extension; waits on W2's two-agents-executing witness
+T-1	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesSection2	#1807	the mechanism, an agent per M on its own OS thread over the shared memory, is required: four execute guest code at once; the door, burroughs:threads/spawn, is an extension
 T-2	single	extension	-	#1807	the fork's choice: a sync lift of the async-typed run that blocks in waitable-set.wait; a callback lift, the fork's own serve shape, blocks nothing
-T-2	threaded	open	-	#1813	every M, the first included, sleeps in memory.atomic.wait32; js's m0 carve-out is ruled out; waits on W2
+T-2	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesSection2	#1807	every M, the first included, sleeps in memory.atomic.wait32, and js's m0 carve-out is ruled out; the host agent's waits are woken by notify
 T-3	single	extension	-	#1807	the memory is unshared and the lock layer never waits on a futex
-T-3	threaded	open	-	#1813	the lock layer's futexsleep and futexwakeup are wait32 and notify; waits on W2
+T-3	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesSection2	#1807	the lock layer's futexsleep and futexwakeup are wait32 and notify, and waits are ended by notifies; latency is not asserted
 T-4	single	extension	-	#1807	with one agent the slot is the module's g global, which core wasm provides
-T-4	threaded	open	-	#1813	g is a global that T-6 makes per-agent; waits on W2 with T-6
+T-4	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesSection2	#1807	g is a global that T-6 makes per-agent, read at a global's cost; witnessed with T-6
 T-5	single	extension	-	#1807	the profile has no second thread
-T-5	threaded	extension	-	#1807	the fork's choice: stock wasm's gdestroy carve-out reuses a locked goroutine's M, so no Go M ends before shutdown
+T-5	threaded	extension	-	#1807	the fork's choice: stock wasm's gdestroy carve-out reuses a locked goroutine's M, so no Go M returns before shutdown; one that traps ends the run, which is T-5.3's row
 T-5.1	single	extension	-	#1807	the profile has no second thread
-T-5.1	threaded	extension	-	#1807	no Go M ends before shutdown, so no exit goes unobserved
+T-5.1	threaded	extension	-	#1807	no Go M returns before shutdown, and one that traps is reported by T-5.3's channels, so no exit goes unobserved
 T-5.2	single	extension	-	#1807	an embedder's API: no Go program calls a host-side join
 T-5.2	threaded	extension	-	#1807	an embedder's API: no Go program calls a host-side join, and Go never joins an M
 T-5.3	single	extension	-	#1807	a trap there is the task's own, reported as the call's
-T-5.3	threaded	open	-	#1813	a spawned M's trap must reach the host or the run hangs; waits on W2
+T-5.3	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesT53	#1807	a spawned M's trap must reach the host or the run hangs with the first M parked in a wait
 T-5.4	single	extension	-	#1807	the profile has no thread to end
-T-5.4	threaded	open	-	#1813	every threaded run ends with spawned Ms parked in a wait; waits on W2
+T-5.4	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesSection2	#1807	every threaded run ends with spawned Ms parked in a wait, which shutdown ends
 T-5.5	single	extension	-	#1807	the component door returns no tid, so no Go program sees one
 T-5.5	threaded	extension	-	#1807	the component door returns no tid, so no Go program sees one
 T-6	single	extension	-	#1807	the profile has one agent
-T-6	threaded	open	-	#1813	Go keeps its register bank in mutable globals, so two Ms sharing them share a stack pointer; waits on W2
+T-6	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesSection2	#1807	Go keeps its register bank in mutable globals, so two Ms sharing them share a stack pointer
 SP-1	single	extension	-	#1807	no wasip3 Go program asks the engine to stop or preempt it, and no public path stops a component; the hang this leaves is #1814
 SP-1	threaded	extension	-	#1807	no wasip3 Go program asks the engine to stop or preempt it, and no public path stops a component; the hang this leaves is #1814
 SP-2	single	extension	-	#1807	the guarantee is the engine half of an engine stop, which no wasip3 Go program has

@@ -182,6 +182,7 @@ func (m *memory) wait(t *thread, ea uint64, c atomicCell, expected uint64, timeo
 	}
 	select {
 	case <-w.ch:
+		m.countWoken(t)
 		return waitWoken
 	case <-t.context().Done():
 		// T-5.4. Leave the queue first, so no later `notify` spends part of its `count` on a waiter that
@@ -201,7 +202,24 @@ func (m *memory) wait(t *thread, ea uint64, c atomicCell, expected uint64, timeo
 		t.terminate()
 	case <-expiry:
 	}
-	return m.resolveExpiry(ea, w)
+	r := m.resolveExpiry(ea, w)
+	if r == waitWoken {
+		m.countWoken(t)
+	}
+	return r
+}
+
+// countWoken counts a wait that a `notify` ended, and whether the instance's host agent made it. They are §2
+// T-2's and T-3's place-read for their witness, W2 of the v0.24.0 plan
+// ([#1813](https://github.com/scttfrdmn/burroughs/issues/1813)), read through `Instance.MemoryWaits`. A woken wait is
+// a notify reaching a waiter, which is T-3's pair. One the host agent made is T-2's first thread blocking in
+// `memory.atomic.wait`. Both arms of `wait` that answer *woken* call it: the channel's, and a timer that lost the
+// race to a notify that had already claimed the waiter.
+func (m *memory) countWoken(t *thread) {
+	m.waitsWoken.Add(1)
+	if !t.spawned {
+		m.waitsWokenOnTheHostAgent.Add(1)
+	}
 }
 
 // abandon takes a terminating thread's waiter out of the queue. T-5.4's dequeue, and `resolveExpiry`

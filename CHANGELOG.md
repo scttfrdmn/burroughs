@@ -28,6 +28,19 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §2's seven threaded rows are requirements, each witnessed on a fork-built Go program** (W2 of the v0.24.0
+  plan, [#1813](https://github.com/scttfrdmn/burroughs/issues/1813)). They are T-1, T-2, T-3, T-4, T-5.3, T-5.4 and
+  T-6.
+  - **`TestThreadedProfileReachesSection2`** runs p3multim with `gate:cm-shared-memory` opted in, against stock Go's
+    reading, and reads each clause's place from the engine's own counts. Four or more agents executed guest code at
+    once. The host agent's `memory.atomic.wait`s were woken by notifies. `Close` ended the spawned agents left parked
+    in a wait. Two new witness accessors, `interp.Instance.MemoryWaits` and `EndedByShutdown`, carry the counts.
+  - **`TestThreadedProfileReachesT53`** runs p3trap, a new fork-built guest whose spawned M panics under
+    `GOTRACEBACK=crash`. The trap reaches `run`'s return and `Instance.Fault`, and stock Go, built natively by the
+    test, prints the same stdout and panic line.
+  - **One neuter is invisible to the output:** refusing the host agent a real wait leaves p3multim's output equal to
+    stock Go's, and only T-2's count fails.
+
 - **Contract §8 M-1 is the census's first requirement, on both `wasip3` profiles** (W8 of the v0.24.0 plan,
   [#1811](https://github.com/scttfrdmn/burroughs/issues/1811)). `TestM1GrowsInPlaceOnBothWasip3Profiles` runs the fork's
   two builds of p3multim, single-agent on defaults and threaded with `gate:cm-shared-memory` opted in. Each run's

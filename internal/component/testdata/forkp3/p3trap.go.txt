@@ -1,0 +1,24 @@
+// p3trap: contract §2 T-5.3's guest (W2 of the v0.24.0 plan, #1813). main stays on the first M and parks, and a
+// goroutine on another M panics with GOTRACEBACK=crash. On wasm, the runtime's crash is abort, an unreachable,
+// so the spawned agent traps. Natively it is SIGABRT.
+package main
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"runtime/debug"
+)
+
+func main() {
+	debug.SetTraceback("crash")
+	runtime.LockOSThread()
+	fmt.Fprintln(os.Stdout, "p3trap: main is locked to the first M")
+	ready := make(chan struct{})
+	go func() {
+		<-ready
+		panic("p3trap: a spawned M panics")
+	}()
+	close(ready)
+	select {}
+}
