@@ -28,6 +28,14 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Every built fixture's PROVENANCE must record the committed bytes** (H1 of the v0.24.0 plan,
+  [#1808](https://github.com/scttfrdmn/burroughs/issues/1808)). `TestEveryProvenanceRecordsItsCommittedBytes`
+  hashes every `.wasm` beside a PROVENANCE and requires that file's text to hold its sha256 and its byte count. v4's
+  witnesses rest on these fixtures, and before this nothing checked a record against its bytes.
+  - **Its first run found clause3's record stale.** Its two guests matched none of the hashes it recorded, and no
+    commit recorded the committed ones. The PROVENANCE now records the committed files' own hashes, and says that no
+    rebuild was tried.
+
 - **The census of contract §§2–8 for `GOOS=wasip3` has a registry and a control**
   ([ADR 0191](docs/decisions/0191-the-census-of-contract-2-8-classes-each-clause-for-two-wasip3-profiles-in-a-registry-whose-control-reads-the-contract-and-the-witnesses.md),
   K0 of the v0.24.0 plan, [#1804](https://github.com/scttfrdmn/burroughs/issues/1804)). This is v4's instrument.

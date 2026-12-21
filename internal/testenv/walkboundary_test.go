@@ -70,11 +70,16 @@ func skipWalkDir(d fs.DirEntry, also ...string) bool {
 // overran the boundary here would report a nested copy's imports as this tree's, which is grave #369's
 // false red in the one control whose whole value is the message it prints when it goes red.
 //
+// **Nine** since #1808: provenance_test.go's fixture walk, the first whose roots are `testdata`
+// directories, which every other walk here skips. It walks each `internal/*/testdata` from its root and
+// routes every directory below that through skipWalkDir, so the boundary holds inside a root as it does
+// everywhere else.
+//
 // A floor and not an equality, because another walk site is a normal thing to add and the check that
 // matters is the routing one; if this number ever needs *lowering*, a walk site was deleted and that
 // is worth noticing deliberately. It tracks the known count for exactly that reason — left behind
 // when a new site lands, the floor stops being able to notice a deletion.
-const walkBoundaryFloor = 8
+const walkBoundaryFloor = 9
 
 // TestEveryTreeWalkStopsAtTheRepoBoundary is grave #369's control, and it guards the general shape
 // rather than the specific name.
