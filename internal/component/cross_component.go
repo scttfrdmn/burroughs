@@ -67,40 +67,32 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	}
 
 	if !d.async {
-		// A sync cross-component call: the caller blocks for the callee, which is what sync means, so no
-		// goroutine and no subtask. `invokeWith` dispatches on the callee's own `async` flag, so a sync
-		// lower of an ASYNC lift still runs the callback loop to completion — which is the correct
-		// reading of a sync lower (the model's `canon_lower` with `async_` false asserts the subtask
-		// reached RETURNED before returning, def:canon_lower:"assert(ft.async_ or subtask.state == Subtask.State.RETURNED)").
-		// # A sync lower of an ASYNC lift is refused by name, and there is deliberately no excursion here
+		// A sync cross-component call. A sync-typed sync callee runs inline, below: the caller blocks for it on this
+		// goroutine, which is what sync means, so no goroutine and no subtask.
 		//
-		// The transitive half of the `c.Blocking` audit (§5 H-1, grave #892's slice) flagged this arm: a
-		// lexical scan finds no `select`, but `invokeWith` dispatches on the **callee's** `async` flag, so
-		// a sync lower of an async lift would run the whole callback loop — `awaitEvent`'s park included,
-		// up to `liftParkBound` — on this goroutine with the agent inside guest execution and unmarked.
+		// # A callee that can block runs off this goroutine, and the caller waits for it (ADR 0192)
 		//
-		// **Checking the premise retired the finding rather than confirming it.** A sync `canon lower`
-		// cannot target an async lift in a well-formed component: the lower must match the import's
-		// asyncness, which is recorded as a measured refusal in `testdata/compose/parent-supplied.wat`
-		// (*"The `canon lower` must carry **`async`** to match"*). So the path is unreachable upstream.
+		// An async lift, and an async-typed sync lift, may not resolve in their first segment. The reference's
+		// `canon_lower` then waits, `thread.wait_until(subtask.resolved)` (def:canon_lower), judged by the caller's
+		// sync tail. syncLowerOfAsyncLift starts the callee as an async lower starts it and waits as ADR 0126's
+		// blocking sync lower waits.
 		//
-		// **And wrapping it in `c.Blocking` would have been wrong, not merely unnecessary.** A sync
-		// cross-component call runs *guest* code; `Blocking` means "this agent is in host code", and the
-		// mark tells a concurrent `Stop` the agent is at a safepoint. Marking it while a callee guest
-		// executes would let a stop round report a stopped world over running guest code — the opposite
-		// of the property the audit was protecting. A first attempt did add the wrapper here, on the
-		// strength of the finding and before checking either of these.
+		// **Running the callee here was what the earlier refusal guarded against, and it was right to.** The
+		// transitive half of the `c.Blocking` audit (§5 H-1, grave #892's slice) found that `invokeWith` would run an
+		// async callee's whole callback loop on this goroutine, its park included, with the agent inside guest
+		// execution and unmarked. Wrapping that in `c.Blocking` would have marked running guest code as host code
+		// for a concurrent `Stop`. So the arm refused an async callee by name. Its stated premise, *"the lower must
+		// match the import's asyncness"*, was not the reference's rule: the suite's `sync-calls-async-*` rows assert
+		// the opposite (#1675). The wait's arm runs no guest code on this agent, so neither hazard arises.
 		//
-		// So the arm **refuses an async callee by name** instead. That is cheaper than an excursion and
-		// strictly more honest: it says the component is ill-formed rather than running a loop on a
-		// goroutine that must not park. Refused at call rather than at bind because the resolver has no
-		// error channel — the same shape `refuse` uses.
-		if callee.async {
-			return w.lowerExtern(ft, func(_ *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) {
-				return nil, fmt.Errorf("%w: a sync canon lower cannot target an async lift — the lower "+
-					"must match its import's asyncness, and running the callee's callback loop here "+
-					"would park an agent that is inside guest execution (§5 H-1)", ErrUnsupportedForm)
-			}, opts), true
+		// An async-typed sync lift whose signature moves an own, or returns a stream or future end, stays on the
+		// inline arm, which moves both and the wait's arm does not. Its block is declined by crossSyncBlockRefusal.
+		//
+		// NEUTER, run: send every async-typed sync lift to the wait's arm, and async/cancel-stream:222 and five rows
+		// of async/trap-if-done, which pass on the inline arm, are declined by name over their stream or future result.
+		asyncTyped := callee.sig != nil && callee.sig.Async
+		if callee.async || (asyncTyped && herr == nil && !handles.moves() && handles.resultEnd == nil) {
+			return w.syncLowerOfAsyncLift(callee, ft, handles, herr, opts)
 		}
 		// A parameter list past MAX_FLAT_PARAMS crosses through the adapter (#1701), which loads it from the caller's
 		// memory and stores it into the callee's. It was refused by name here as ADR 0103's unmodelled list.
@@ -145,8 +137,8 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 			// `TASK_CANCELLED`, its drop code issues `subtask.cancel`, and that reaches the child through
 			// ADR 0095's `onCancel`. One route, witnessed by effect, rather than two of which one was
 			// imaginary.
-			// The sync arm hands back flat core values: `bindCrossComponent` refuses an async callee on
-			// this arm by name, so there is never an eagerly-lifted value to carry here.
+			// The sync arm hands back flat core values: an async callee takes the wait's arm (ADR 0192), so
+			// there is never an eagerly-lifted value to carry here.
 			//
 			// **The caller's run chain IS propagated**, and that one is not imaginary: the callee's entry
 			// reads it from the context (`runChainFrom`), so a call back into an instance this chain already
@@ -291,6 +283,65 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	return w.lowerExtern(aft, mayLeaveGuard("cross-component async lower",
 		asyncLowerFuncWith(func(st *subtask) asyncLowerImpl { return liftAsAsyncImpl(callee, st, w.async, args) },
 			hasResult, spill, w.async)), opts), true
+}
+
+// syncLowerOfAsyncLift binds a sync lower whose callee is another component's async (callback) lift, or its
+// async-typed sync lift, either of which may not resolve in its first segment (ADR 0192, #1675 and #1776):
+//   - **the callee starts as an async lower starts it,** liftAsAsyncImpl for a callback lift and syncLiftAsAsyncImpl
+//     for a sync one. Either runs it off this goroutine and returns when its first segment ends;
+//   - **the caller then waits for the resolution,** as ADR 0126's blocking sync lower waits for an async host
+//     import's: inside `c.Blocking` and `h.suspending`, judged by the caller's sync tail (awaitSyncLower);
+//   - **the caller lowers the result,** after the wait, through its own options (lowerSyncResult).
+//
+// The callee's guest code never runs on the caller's agent, so the blocked mark covers host code only (§5 H-1).
+// The async arms' refusals apply, for their reasons: no own moves, and no stream or future result is carried.
+//
+// NEUTER: TestASyncLowerOfACrossComponentAsyncLiftWaitsForItsResolution's doc comment records three, each run.
+func (w *walker) syncLowerOfAsyncLift(callee *compFunc, ft bin.FuncType, handles crossHandles, herr error,
+	opts interp.CanonOptions,
+) (interp.Extern, bool) {
+	refuse := func(err error) (interp.Extern, bool) {
+		return w.lowerExtern(ft, func(_ *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) {
+			return nil, err
+		}, opts), true
+	}
+	// The async arms' refusals, for their reasons: no handle moves, and a stream or future result is not carried.
+	if herr == nil && handles.moves() {
+		herr = crossHandleRefusal("signature", VOwn, "a sync lower of an async lift moves no handle")
+	}
+	if herr == nil && handles.resultEnd != nil {
+		herr = crossHandleRefusal("result", handles.resultEnd.kind, "a sync lower of an async lift lowers its "+
+			"result as a value, which carries no end to add to the caller's table (#1746)")
+	}
+	if _, spills := paramSpill(callee.sig); herr == nil && spills && len(handles.ends) > 0 {
+		herr = crossHandleRefusal("signature", handles.ends[0].kind, "its parameters spill past MAX_FLAT_PARAMS, "+
+			"and a spilled list is stored as a value, which moves no end")
+	}
+	if herr != nil {
+		return refuse(herr)
+	}
+	sig := callee.sig
+	spill, serr := w.paramSpillTuple(sig, maxFlatParams)
+	if serr != nil {
+		return refuse(serr)
+	}
+	hasResult := sig != nil && sig.Result != nil
+	retptr := false
+	if hasResult {
+		if n, ok := flatWords(*sig.Result); ok {
+			retptr = n > maxFlatResults
+		} else {
+			retptr = len(ft.Results) == 0
+		}
+	}
+	form := syncLowerForm{name: "a cross-component async lift", hasResult: hasResult, retptr: retptr, spill: spill}
+	args := asyncCrossArgsOf(sig, handles.ends, w.async)
+	implFor := func(st *subtask) asyncLowerImpl { return liftAsAsyncImpl(callee, st, w.async, args) }
+	if !callee.async {
+		implFor = func(st *subtask) asyncLowerImpl { return syncLiftAsAsyncImpl(w, callee, st, args) }
+	}
+	return w.lowerExtern(ft, mayLeaveGuard("cross-component sync lower of an async lift",
+		syncLowerOfAsyncWith(implFor, form, w.async)), opts), true
 }
 
 // syncLiftAsAsyncImpl is the async lower of an async-typed SYNC lift (ADR 0183's point 2). The reference's

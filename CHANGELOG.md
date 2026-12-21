@@ -28,6 +28,22 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **A sync `canon lower` of another component's async lift, or of its async-typed sync lift that blocks, runs and waits
+  for the resolution** (B1 and B3 of the v0.24.0 plan, [ADR 0192](docs/decisions/0192-a-sync-lower-of-a-cross-component-callee-that-can-block-waits-for-its-resolution-as-adr-0126s-blocking-sync-lower-does-judged-by-the-callers-sync-tail.md)).
+  Both were declined by name: the first at the bind, *"a sync canon lower cannot target an async lift"*
+  ([#1675](https://github.com/scttfrdmn/burroughs/issues/1675)), the second at its block
+  ([#1776](https://github.com/scttfrdmn/burroughs/issues/1776)). The callee now starts as an async lower starts it, off
+  the caller's goroutine. The caller waits as ADR 0126's blocking sync lower waits, judged by its own sync tail, and
+  lowers the result itself. `gate:async`'s default is unchanged.
+  - **The component-model lane:** 21 more rows pass, and the unsupported ceiling falls from 191 to 169. Three rows move
+    to the stream or future result decline ([#1746](https://github.com/scttfrdmn/burroughs/issues/1746)).
+  - **`async/async-calls-sync.wast:250` and `:251` are mapped `flaky`** ([#1831](https://github.com/scttfrdmn/burroughs/issues/1831)).
+    Their guest asserts an order of work across two instances that wasmtime's first-in-first-out scheduler always
+    makes. The reference's `Store.tick` picks at random, so it allows the order Burroughs sometimes reads.
+  - **The witnesses:** `TestASyncLowerOfACrossComponentAsyncLiftWaitsForItsResolution`, over an async-typed caller, a
+    sync-typed caller the sync tail traps, and a control. `TestAStartFunctionsSyncCallOfABlockingAsyncLiftTraps` holds
+    `dont-block-start.wast:24`'s shape.
+
 - **Contract §6 R-1, R-2, R-3 and R-5 are requirements on both `wasip3` profiles, and R-4 on the threaded one,
   witnessed on fork-built Go programs** (W6 of the v0.24.0 plan, [#1818](https://github.com/scttfrdmn/burroughs/issues/1818)).
   This is the census's last section, so no row is `open`. `TestSection6OnBothWasip3Profiles` runs p3multim, C3's
