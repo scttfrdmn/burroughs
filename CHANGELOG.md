@@ -42,6 +42,19 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **Every row of the §§2–8 census is classed** (K1 of [#1804](https://github.com/scttfrdmn/burroughs/issues/1804)).
+  Each section's reading is a comment on [#1807](https://github.com/scttfrdmn/burroughs/issues/1807).
+  - **49 rows are `extension`, each with its reason.** A clause a profile never reaches is one, and where the fork's
+    choice decides a row, the row names it.
+  - **29 are `open`,** each citing the witness row that will make it a `requirement`:
+    [#1811](https://github.com/scttfrdmn/burroughs/issues/1811), [#1813](https://github.com/scttfrdmn/burroughs/issues/1813),
+    [#1815](https://github.com/scttfrdmn/burroughs/issues/1815), [#1816](https://github.com/scttfrdmn/burroughs/issues/1816),
+    [#1817](https://github.com/scttfrdmn/burroughs/issues/1817) and [#1818](https://github.com/scttfrdmn/burroughs/issues/1818).
+  - **No row is a `requirement` yet:** the control refuses one before its witness exists.
+  - **The reading found that a goroutine spinning with no call hangs a collection** on stock Go's `wasip1` port and on
+    both `wasip3` profiles, where stock Go native prints `ok`. That is
+    [#1814](https://github.com/scttfrdmn/burroughs/issues/1814), and it is SP-1's recorded reason.
+
 - **The phase line moves from v3 to v4, the Go port's host contract**
   ([ADR 0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md)).
   Scott ruled on [#1777](https://github.com/scttfrdmn/burroughs/issues/1777) in session on 2026-12-19, after the

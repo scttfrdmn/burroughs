@@ -4,81 +4,81 @@
 # A requirement names a witness whose doc comment cites the clause and carries a NEUTER line. An extension
 # carries its reason. Every row cites its census reading on #1807, or, while open, the issue that settles it.
 # Clauses are in the contract's order. The state of an open row is its issue's, on GitHub.
-T-1	single	open	-	#1807	K1 reads it
-T-1	threaded	open	-	#1807	K1 reads it
-T-2	single	open	-	#1807	K1 reads it
-T-2	threaded	open	-	#1807	K1 reads it
-T-3	single	open	-	#1807	K1 reads it
-T-3	threaded	open	-	#1807	K1 reads it
-T-4	single	open	-	#1807	K1 reads it
-T-4	threaded	open	-	#1807	K1 reads it
-T-5	single	open	-	#1807	K1 reads it
-T-5	threaded	open	-	#1807	K1 reads it
-T-5.1	single	open	-	#1807	K1 reads it
-T-5.1	threaded	open	-	#1807	K1 reads it
-T-5.2	single	open	-	#1807	K1 reads it
-T-5.2	threaded	open	-	#1807	K1 reads it
-T-5.3	single	open	-	#1807	K1 reads it
-T-5.3	threaded	open	-	#1807	K1 reads it
-T-5.4	single	open	-	#1807	K1 reads it
-T-5.4	threaded	open	-	#1807	K1 reads it
-T-5.5	single	open	-	#1807	K1 reads it
-T-5.5	threaded	open	-	#1807	K1 reads it
-T-6	single	open	-	#1807	K1 reads it
-T-6	threaded	open	-	#1807	K1 reads it
-SP-1	single	open	-	#1807	K1 reads it
-SP-1	threaded	open	-	#1807	K1 reads it
-SP-2	single	open	-	#1807	K1 reads it
-SP-2	threaded	open	-	#1807	K1 reads it
-SP-3	single	open	-	#1807	K1 reads it
-SP-3	threaded	open	-	#1807	K1 reads it
-SP-4	single	open	-	#1807	K1 reads it
-SP-4	threaded	open	-	#1807	K1 reads it
-SP-5	single	open	-	#1807	K1 reads it
-SP-5	threaded	open	-	#1807	K1 reads it
-SP-6	single	open	-	#1807	K1 reads it
-SP-6	threaded	open	-	#1807	K1 reads it
-B-MM-1	single	open	-	#1807	K1 reads it
-B-MM-1	threaded	open	-	#1807	K1 reads it
-B-MM-2	single	open	-	#1807	K1 reads it
-B-MM-2	threaded	open	-	#1807	K1 reads it
-B-MM-3	single	open	-	#1807	K1 reads it
-B-MM-3	threaded	open	-	#1807	K1 reads it
-B-MM-4	single	open	-	#1807	K1 reads it
-B-MM-4	threaded	open	-	#1807	K1 reads it
-B-MM-5	single	open	-	#1807	K1 reads it
-B-MM-5	threaded	open	-	#1807	K1 reads it
-H-1	single	open	-	#1807	K1 reads it
-H-1	threaded	open	-	#1807	K1 reads it
-H-2	single	open	-	#1807	K1 reads it
-H-2	threaded	open	-	#1807	K1 reads it
-H-3	single	open	-	#1807	K1 reads it
-H-3	threaded	open	-	#1807	K1 reads it
-H-4	single	open	-	#1807	K1 reads it
-H-4	threaded	open	-	#1807	K1 reads it
-R-1	single	open	-	#1807	K1 reads it
-R-1	threaded	open	-	#1807	K1 reads it
-R-2	single	open	-	#1807	K1 reads it
-R-2	threaded	open	-	#1807	K1 reads it
-R-3	single	open	-	#1807	K1 reads it
-R-3	threaded	open	-	#1807	K1 reads it
-R-4	single	open	-	#1807	K1 reads it
-R-4	threaded	open	-	#1807	K1 reads it
-R-5	single	open	-	#1807	K1 reads it
-R-5	threaded	open	-	#1807	K1 reads it
-S-1	single	open	-	#1807	K1 reads it
-S-1	threaded	open	-	#1807	K1 reads it
-S-2	single	open	-	#1807	K1 reads it
-S-2	threaded	open	-	#1807	K1 reads it
-S-3	single	open	-	#1807	K1 reads it
-S-3	threaded	open	-	#1807	K1 reads it
-S-4	single	open	-	#1807	K1 reads it
-S-4	threaded	open	-	#1807	K1 reads it
-M-1	single	open	-	#1807	K1 reads it
-M-1	threaded	open	-	#1807	K1 reads it
-M-2	single	open	-	#1807	K1 reads it
-M-2	threaded	open	-	#1807	K1 reads it
-M-3	single	open	-	#1807	K1 reads it
-M-3	threaded	open	-	#1807	K1 reads it
-M-4	single	open	-	#1807	K1 reads it
-M-4	threaded	open	-	#1807	K1 reads it
+T-1	single	extension	-	#1807	the profile starts no thread: GOMAXPROCS is 1 and newosproc is never reached
+T-1	threaded	open	-	#1813	the mechanism is required and the door, burroughs:threads/spawn, is an extension; waits on W2's two-agents-executing witness
+T-2	single	extension	-	#1807	the fork's choice: a sync lift of the async-typed run that blocks in waitable-set.wait; a callback lift, the fork's own serve shape, blocks nothing
+T-2	threaded	open	-	#1813	every M, the first included, sleeps in memory.atomic.wait32; js's m0 carve-out is ruled out; waits on W2
+T-3	single	extension	-	#1807	the memory is unshared and the lock layer never waits on a futex
+T-3	threaded	open	-	#1813	the lock layer's futexsleep and futexwakeup are wait32 and notify; waits on W2
+T-4	single	extension	-	#1807	with one agent the slot is the module's g global, which core wasm provides
+T-4	threaded	open	-	#1813	g is a global that T-6 makes per-agent; waits on W2 with T-6
+T-5	single	extension	-	#1807	the profile has no second thread
+T-5	threaded	extension	-	#1807	the fork's choice: stock wasm's gdestroy carve-out reuses a locked goroutine's M, so no Go M ends before shutdown
+T-5.1	single	extension	-	#1807	the profile has no second thread
+T-5.1	threaded	extension	-	#1807	no Go M ends before shutdown, so no exit goes unobserved
+T-5.2	single	extension	-	#1807	an embedder's API: no Go program calls a host-side join
+T-5.2	threaded	extension	-	#1807	an embedder's API: no Go program calls a host-side join, and Go never joins an M
+T-5.3	single	extension	-	#1807	a trap there is the task's own, reported as the call's
+T-5.3	threaded	open	-	#1813	a spawned M's trap must reach the host or the run hangs; waits on W2
+T-5.4	single	extension	-	#1807	the profile has no thread to end
+T-5.4	threaded	open	-	#1813	every threaded run ends with spawned Ms parked in a wait; waits on W2
+T-5.5	single	extension	-	#1807	the component door returns no tid, so no Go program sees one
+T-5.5	threaded	extension	-	#1807	the component door returns no tid, so no Go program sees one
+T-6	single	extension	-	#1807	the profile has one agent
+T-6	threaded	open	-	#1813	Go keeps its register bank in mutable globals, so two Ms sharing them share a stack pointer; waits on W2
+SP-1	single	extension	-	#1807	no wasip3 Go program asks the engine to stop or preempt it, and no public path stops a component; the hang this leaves is #1814
+SP-1	threaded	extension	-	#1807	no wasip3 Go program asks the engine to stop or preempt it, and no public path stops a component; the hang this leaves is #1814
+SP-2	single	extension	-	#1807	the guarantee is the engine half of an engine stop, which no wasip3 Go program has
+SP-2	threaded	extension	-	#1807	the guarantee is the engine half of an engine stop, which no wasip3 Go program has; Go counts an M in a system call as stopped itself
+SP-3	single	open	-	#1815	every Go timer is a wait-for whose wake arrives through the waitable set; waits on W3
+SP-3	threaded	open	-	#1815	every Go timer is a wait-for whose wake arrives through the waitable set; waits on W3
+SP-4	single	extension	-	#1807	no wasip3 Go program has a stop to compose
+SP-4	threaded	extension	-	#1807	no wasip3 Go program has a stop to compose
+SP-5	single	extension	-	#1807	no wasip3 Go program has a stop
+SP-5	threaded	extension	-	#1807	no wasip3 Go program has a stop
+SP-6	single	extension	-	#1807	no wasip3 Go program has a stop
+SP-6	threaded	extension	-	#1807	no wasip3 Go program has a stop; Go's own restart after a collection is a futex wake, read under B-MM-2
+B-MM-1	single	open	-	#1816	the host copies a payload off the agent's goroutine and the guest reads it after its wait; a guest fence cannot reach the host's write; waits on W4
+B-MM-1	threaded	open	-	#1816	the host copies a payload off the agent's goroutine and the guest reads it after its wait; a guest fence cannot reach the host's write; waits on W4
+B-MM-2	single	extension	-	#1807	there is no second agent, and a host's wake is B-MM-1's
+B-MM-2	threaded	extension	-	#1807	Go synchronizes through the futex word's own atomics, an Xchg before the wake and a Load after it, so no Go program relies on the wake publishing more than the word
+B-MM-3	single	open	-	#1816	every Go guest resumes after every blocking call and wait; waits on W4, or a reading again if no place-read exists
+B-MM-3	threaded	open	-	#1816	every Go guest resumes after every blocking call and wait; waits on W4, or a reading again if no place-read exists
+B-MM-4	single	extension	-	#1807	every host call a Go program makes is a WASI import, which carries no annotation and takes the SC default; the rule binds embedder host functions, which #804 declined
+B-MM-4	threaded	extension	-	#1807	every host call a Go program makes is a WASI import, which carries no annotation and takes the SC default; the rule binds embedder host functions, which #804 declined
+B-MM-5	single	extension	-	#1807	a property of Burroughs's own conformance suite, not of the host a Go port runs on
+B-MM-5	threaded	extension	-	#1807	a property of Burroughs's own conformance suite, not of the host a Go port runs on
+H-1	single	extension	-	#1807	the profile has one agent, so no sibling agent exists for a blocking call to starve
+H-1	threaded	open	-	#1817	an M blocked in a sync-lowered wait-for, or suspended in waitable-set.wait, must leave its siblings running; waits on W5
+H-2	single	open	-	#1817	every guest makes list-returning calls through cabi_realloc, the one entry the clause admits; waits on W5
+H-2	threaded	open	-	#1817	every guest makes list-returning calls through cabi_realloc, the one entry the clause admits; waits on W5
+H-3	single	extension	-	#1807	a run ends with no agent parked, and a served instance's shutdown is the embedder's own lifecycle
+H-3	threaded	open	-	#1817	every threaded run ends with Ms parked in waits and host calls, which teardown must end; waits on W5
+H-4	single	extension	-	#1807	the fork's choice: the run guest suspends its one agent in waitable-set.wait, where a callback lift, its serve shape, suspends nothing
+H-4	threaded	open	-	#1817	a spawned M has no callback of its own, so its readiness waits suspend; waits on W5
+R-1	single	open	-	#1818	the waitable set is the component model's only readiness substrate, read by both the run and the callback shapes; waits on W6
+R-1	threaded	open	-	#1818	adds netpollBreak's cross-agent wake on the one shared set; waits on W6
+R-2	single	open	-	#1818	every Go guest pulls, from findRunnable or through a callback after a wait; waits on W6
+R-2	threaded	open	-	#1818	every Go guest pulls, from findRunnable or through a callback after a wait; waits on W6
+R-3	single	open	-	#1818	every guest reads stream payloads the host copied; waits on W6, which may share W4's run
+R-3	threaded	open	-	#1818	every guest reads stream payloads the host copied; waits on W6, which may share W4's run
+R-4	single	extension	-	#1807	a Go program is one component instance, and no Go program composes with a second
+R-4	threaded	open	-	#1818	every M uses the one shared waitable set, so the table is shared by agents; waits on W6
+R-5	single	open	-	#1818	R-1's surface, reached by every guest that waits; waits on W6
+R-5	threaded	open	-	#1818	R-1's surface, reached by every guest that waits; waits on W6
+S-1	single	extension	-	#1807	the component path refuses stack switching (#1592), and Go's own stacks in linear memory grow by its morestack
+S-1	threaded	extension	-	#1807	the component path refuses stack switching (#1592), and Go's own stacks in linear memory grow by its morestack
+S-2	single	extension	-	#1807	no wasip3 Go program reaches a continuation
+S-2	threaded	extension	-	#1807	no wasip3 Go program reaches a continuation
+S-3	single	extension	-	#1807	no continuation exists and no public path stops a component
+S-3	threaded	extension	-	#1807	no continuation exists and no public path stops a component
+S-4	single	extension	-	#1807	no wasip3 Go program reaches a continuation
+S-4	threaded	extension	-	#1807	no wasip3 Go program reaches a continuation
+M-1	single	open	-	#1811	K1's §8 reading (#1807): the door, memory.grow, is required and its alternatives are ruled out; the mechanism, a grow in place, waits on W8's reached-assertion
+M-1	threaded	open	-	#1811	K1's §8 reading (#1807): required, since a shared memory cannot relocate under a live sibling; waits on W8's witness
+M-2	single	extension	-	#1807	no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809
+M-2	threaded	extension	-	#1807	no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809
+M-3	single	extension	-	#1807	GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance
+M-3	threaded	extension	-	#1807	GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance
+M-4	single	extension	-	#1807	Go brings its own collector in linear memory and declares no GC type; Burroughs implements WasmGC for conformance
+M-4	threaded	extension	-	#1807	Go brings its own collector in linear memory and declares no GC type; Burroughs implements WasmGC for conformance
