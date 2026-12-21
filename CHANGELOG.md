@@ -43,6 +43,9 @@ cut only on Scott's separate word.
   - **The witnesses:** `TestASyncLowerOfACrossComponentAsyncLiftWaitsForItsResolution`, over an async-typed caller, a
     sync-typed caller the sync tail traps, and a control. `TestAStartFunctionsSyncCallOfABlockingAsyncLiftTraps` holds
     `dont-block-start.wast:24`'s shape.
+  - **A store's lock now exists before its walk runs guest code** (ADR 0192's point 8). It was installed after the
+    walk. With a start function's sync call now returning while its callee's goroutine runs on, `-race` caught that
+    goroutine's last read of the lock racing the install. A trap in a start function now locks the store too.
 
 - **Contract §6 R-1, R-2, R-3 and R-5 are requirements on both `wasip3` profiles, and R-4 on the threaded one,
   witnessed on fork-built Go programs** (W6 of the v0.24.0 plan, [#1818](https://github.com/scttfrdmn/burroughs/issues/1818)).

@@ -52,6 +52,11 @@ The refusal's comment gave two reasons. Running the callee's callback loop on th
    - wasmtime 49.0.3's first-in-first-out scheduler never makes that swap. Burroughs runs the two instances' chains at once, so it makes either order.
    - #1640 was repaired by a rule the reference states. Here the reference states none.
 7. **Cancellation and Close are ADR 0126's.** No guest holds an index to cancel the subtask with. Close ends a pending wait, through the Thread's kill and the registry's stop.
+8. **The store's lock exists before the walk runs any guest code.** The root walker makes it, and a nested walker takes its scope's, as ADR 0187's table mutex is taken. `newInstantiated` installed it with `shareLock` after the walk.
+   - **Why it moved:** this arm lets a start function's sync call return while the callee's goroutine runs on to its last step, `resolveEnd`, which reads the callee's lock. Under `-race`, the gate on this PR's first head reported that read racing `shareLock`'s write, in `TestAStartFunctionsSyncCallOfABlockingAsyncLiftTraps`'s control.
+   - **The race had a semantic cost too.** A transit counted on no lock at its begin and on the store's at its end leaves `resolving` below zero, and every later deadlock verdict is withheld.
+   - **The window is older than this arm, by reading.** An async lower in a start function wakes its caller at the first segment's end, before the same read. No witness ran that case.
+   - **A trap in a start function now locks the store** (ADR 0105), where a nil lock ignored it. The walk fails either way, and the lane reads as it did.
 
 ## Readings
 
@@ -67,3 +72,4 @@ On darwin/arm64, against main at 21673cf4:
 - **The lane's board moves.** The unsupported ceiling falls from 191 to 169, and the pass floor rises from 1404 to 1424, the passes read with both flaky rows failing, and those two rows are its slack. #1675 and #1776 are shut by the PR that lands this.
 - **A sync call into an async-typed sync lift now starts a goroutine,** where the inline arm made none. A call that never blocks pays that cost too. No A/B was taken, so this record makes no claim about the size of the cost.
 - **#1831 carries the flaky rows**, with its options and its trigger.
+- **`shareLock` is gone** (point 8). The neuter `TestALockdownEndsATaskInAComposedInstance` records is now a nested walker that makes its own lock, and it fails as before.

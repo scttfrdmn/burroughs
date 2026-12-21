@@ -28,8 +28,10 @@ import (
 //     arm that asserts a refusal fails;
 //   - the entry check removed (`CallValuesCtx` and `Call` not consulting `locked()` before the call): call 2
 //     returns 7 again, because a call that starts after the lock is mapped by nothing else;
-//   - the lock scoped to one instance (`shareLock` not recursing into children): the composed arm fails, because
-//     the child's task never sees the lock and its lift stays in flight.
+//   - the lock scoped to one instance: the composed arm fails, because the child's task never sees the lock and its
+//     lift stays in flight. It was run as `shareLock` not recursing into children, and since ADR 0192's point 8 as a
+//     nested walker making its own lock rather than taking its scope's (walkComponentIn), where
+//     TestACrossComponentResultThatDoesNotLiftLocksTheStore fails too.
 
 // wantLockedBy asserts err is a lockdown refusal wrapping first, the error the trapping call returned, and that
 // the wrapped trap's reason names `reason`.

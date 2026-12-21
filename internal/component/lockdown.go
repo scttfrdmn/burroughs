@@ -18,8 +18,9 @@ import (
 // the store runs: the only scheduler entry makes the same assertion (def:Store.tick:"assert(not self.lockdown)").
 // wasmtime 49.0.3 agrees, refusing a second call with "cannot enter component instance". Burroughs used to run it.
 //
-// **The store is one `Instantiated`**: the root walker and every instance it composes share one lock, installed
-// by `shareLock` after the walk. The first trap anywhere in it sets the lock. From then on:
+// **The store is one `Instantiated`**: the root walker and every instance it composes share one lock, made when the
+// root's walk begins and taken by each nested instance as it is walked (ADR 0192's point 8). The first trap
+// anywhere in it sets the lock, a start function's included. From then on:
 //   - every embedder entry refuses with `ErrInstanceLocked`, wrapping the trap;
 //   - a call already in flight ends with the same error, at its next canon built-in or suspension point, or
 //     when it returns.
@@ -53,7 +54,9 @@ type storeLock struct {
 	done chan struct{} // closed once, when err is set
 
 	// The deadlock judgement's state (ADR 0178, deadlock.go). insts is every instance of the store, in tree order,
-	// written by shareLock before any call and read-only after. gen moves at each event that can begin work
+	// appended on the walk's goroutine as each is walked, before any embedder call, and read-only after. Both of its
+	// readers run only once an embedder call has begun: the judgement, past its gate, and a held kick, which `holdsTick`
+	// records. gen moves at each event that can begin work
 	// without a waker; calls counts the embedder calls in flight, and exclusive those of them marked exclusive
 	// (WithExclusiveCall); resolving counts the cross-component resolves in transit.
 	insts     []*asyncHandles
@@ -161,22 +164,6 @@ func (l *storeLock) finish(startedLocked bool, err error) error {
 		return err // this call's own trap locked the store, and it reports that trap itself
 	}
 	return &lockedError{trap: t}
-}
-
-// shareLock installs l on w and every walker it composes, and on their Thread tables. Read at call time, so the
-// guards bound during the walk see it.
-func (w *walker) shareLock(l *storeLock) {
-	w.lock = l
-	if w.threads != nil {
-		w.threads.lock = l
-	}
-	if w.async != nil {
-		w.async.lock = l
-		l.insts = append(l.insts, w.async)
-	}
-	for _, c := range w.children {
-		c.shareLock(l)
-	}
 }
 
 // lockGuard ends a canon built-in or lowered import with ErrInstanceLocked when the store is locked, before it
