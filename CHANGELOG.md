@@ -28,6 +28,22 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §6 R-1, R-2, R-3 and R-5 are requirements on both `wasip3` profiles, and R-4 on the threaded one,
+  witnessed on fork-built Go programs** (W6 of the v0.24.0 plan, [#1818](https://github.com/scttfrdmn/burroughs/issues/1818)).
+  This is the census's last section, so no row is `open`. `TestSection6OnBothWasip3Profiles` runs p3multim, C3's
+  server: p3multim-1m, stock-shaped on defaults, and p3multim, burroughsspawnp3 with `gate:cm-shared-memory` opted
+  in. Each stdout must equal p3multim's reading, which was taken from stock Go.
+  - **R-1 and R-5:** the guest instance counts the events taken by `waitable-set.poll`, and the longest run of them
+    one agent took from one set. On both profiles the netpoller drained several ready events in one pass, and took
+    events by both `waitable-set.wait` and `waitable-set.poll`.
+  - **R-1, threaded:** stream events now record the agent whose write made a read ready. Waits that parked were ended
+    by another M's write, the fork's netpollBreak.
+  - **R-2:** each run made one call, its `run`. Its other entries were reallocs inside host calls and spawned Ms'
+    starts, so no entry delivered readiness.
+  - **R-4, threaded:** stream events now record the agent whose call started the copy. Ms took events of copies other
+    Ms had started, on the one set they share.
+  - **R-3** is `TestSection4BoundaryOnBothWasip3Profiles`'s, whose B-MM-1 neuter is R-3's violation: a payload that
+    lands after its event is published.
 - **Contract §5 H-2 is a requirement on both `wasip3` profiles, and H-1 and H-4 on the threaded one, witnessed on
   fork-built Go programs** (W5 of the v0.24.0 plan, [#1817](https://github.com/scttfrdmn/burroughs/issues/1817)).
   `TestSection5OnBothWasip3Profiles` runs p3stdin, stock-shaped on defaults and burroughsspawnp3 with

@@ -316,6 +316,13 @@ type asyncHandles struct {
 	// witness counts (#1817): H-4's suspension, under H-1's guarantee, leaves its siblings running, and a Go
 	// program's blocking sync lowers are how many H-1's own case had.
 	waitSuspends, waitSuspendsOvertaken, syncLowerBlocks atomic.Uint64
+	// pollEvents counts the `waitable-set.poll`s that returned an event. longestDrain is the most events one agent took
+	// from one set by consecutive polls, with no NONE and no wait of its own between them (`waitableSet.drainRun`).
+	// crossAgentWakes counts the `waitable-set.wait`s that parked and then took an event another agent's `stream.write`
+	// had made ready (`event.readiedBy`). eventsTakenOffArmer counts the events, by wait or by poll, of a stream copy
+	// another agent had started (`event.armedBy`). They are §6's witness counts (#1818): R-1's batch and its
+	// cross-agent wake, R-4's table shared by an instance's agents, and R-5's two pull calls.
+	pollEvents, longestDrain, crossAgentWakes, eventsTakenOffArmer atomic.Uint64
 
 	// producerReads counts this instance's host stream producers' reads that have started and whose delivery
 	// has not yet been applied or discarded (hostproducer.go, ADR 0122). Each is a waker for any park in the
