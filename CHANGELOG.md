@@ -119,6 +119,14 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **Contract §10 carries §10.6's answer, a table that classes each clause of §§2–8 for both `wasip3` profiles** (D1
+  of the v0.24.0 plan, [#1810](https://github.com/scttfrdmn/burroughs/issues/1810)). Each row gives the clause,
+  profile, class and one-line reason, and the form is Scott's answer on the plan, *"A table under §10.6"*. §§2–8's
+  text is untouched, and the contract stays v0.1.
+  - **The table is the registry's text.** `TestEveryHostClauseIsCensused` now reads the table and fails when a row is
+    missing, added, duplicated, reordered, or differs from the registry in class or reason. Its failure prints the
+    line the registry generates. `TestTheCensusTableControlFailsEachWay` holds each of those failures with a fixture.
+  - **The control refuses `open`.** ADR 0191 allowed the class only while the census was read.
 - **Every row of the §§2–8 census is classed** (K1 of [#1804](https://github.com/scttfrdmn/burroughs/issues/1804)).
   Each section's reading is a comment on [#1807](https://github.com/scttfrdmn/burroughs/issues/1807).
   - **49 rows are `extension`, each with its reason.** A clause a profile never reaches is one, and where the fork's

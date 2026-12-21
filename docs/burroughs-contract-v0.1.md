@@ -618,6 +618,112 @@ commits to that reading.*
    states which contract version it implements. Kept in place for item 3's
    reason.
 
+### §10.6's answer: the census of §§2–8 for `GOOS=wasip3`
+
+Each clause of §§2–8 is classed for two `wasip3` ports (ADR 0191). The
+**single** port is the stock-shaped one an upstream proposal would start
+from: a component the fork builds without `burroughsspawnp3`, run on the
+default path. The **threaded** port is the fork's `burroughsspawnp3` build,
+run through the same entry points with `gate:cm-shared-memory` opted in.
+
+A clause is a **requirement** when three things hold (ADR 0190):
+
+- a Go program the fork builds exercises it on a public path, judged by
+  stock Go's output;
+- its witness shows the clause was reached;
+- every other mechanism a Go port could use instead is ruled out.
+
+Otherwise it is an **extension**, and its reason names the fork's choice
+where the fork exercises the clause. A requirement can need a clause's
+mechanism and not its door, and its reason then says the door is an
+extension.
+
+The table is the registry `internal/testenv/testdata/host-clause-census.tsv`,
+row for row. The registry also names each requirement's witness and cites
+each row's reading on #1807. `TestEveryHostClauseIsCensused` fails when the
+two differ.
+
+| Clause | Profile | Class | Reason |
+|---|---|---|---|
+| T-1 | single | extension | the profile starts no thread: GOMAXPROCS is 1 and newosproc is never reached |
+| T-1 | threaded | requirement | the mechanism, an agent per M on its own OS thread over the shared memory, is required: four execute guest code at once; the door, burroughs:threads/spawn, is an extension |
+| T-2 | single | extension | the fork's choice: a sync lift of the async-typed run that blocks in waitable-set.wait; a callback lift, the fork's own serve shape, blocks nothing |
+| T-2 | threaded | requirement | every M, the first included, sleeps in memory.atomic.wait32, and js's m0 carve-out is ruled out; the host agent's waits are woken by notify |
+| T-3 | single | extension | the memory is unshared and the lock layer never waits on a futex |
+| T-3 | threaded | requirement | the lock layer's futexsleep and futexwakeup are wait32 and notify, and waits are ended by notifies; latency is not asserted |
+| T-4 | single | extension | with one agent the slot is the module's g global, which core wasm provides |
+| T-4 | threaded | requirement | g is a global that T-6 makes per-agent, read at a global's cost; witnessed with T-6 |
+| T-5 | single | extension | the profile has no second thread |
+| T-5 | threaded | extension | the fork's choice: stock wasm's gdestroy carve-out reuses a locked goroutine's M, so no Go M returns before shutdown; one that traps ends the run, which is T-5.3's row |
+| T-5.1 | single | extension | the profile has no second thread |
+| T-5.1 | threaded | extension | no Go M returns before shutdown, and one that traps is reported by T-5.3's channels, so no exit goes unobserved |
+| T-5.2 | single | extension | an embedder's API: no Go program calls a host-side join |
+| T-5.2 | threaded | extension | an embedder's API: no Go program calls a host-side join, and Go never joins an M |
+| T-5.3 | single | extension | a trap there is the task's own, reported as the call's |
+| T-5.3 | threaded | requirement | a spawned M's trap must reach the host or the run hangs with the first M parked in a wait |
+| T-5.4 | single | extension | the profile has no thread to end |
+| T-5.4 | threaded | requirement | every threaded run ends with spawned Ms parked in a wait, which shutdown ends |
+| T-5.5 | single | extension | the component door returns no tid, so no Go program sees one |
+| T-5.5 | threaded | extension | the component door returns no tid, so no Go program sees one |
+| T-6 | single | extension | the profile has one agent |
+| T-6 | threaded | requirement | Go keeps its register bank in mutable globals, so two Ms sharing them share a stack pointer |
+| SP-1 | single | extension | no wasip3 Go program asks the engine to stop or preempt it, and no public path stops a component; the hang this leaves is #1814 |
+| SP-1 | threaded | extension | no wasip3 Go program asks the engine to stop or preempt it, and no public path stops a component; the hang this leaves is #1814 |
+| SP-2 | single | extension | the guarantee is the engine half of an engine stop, which no wasip3 Go program has |
+| SP-2 | threaded | extension | the guarantee is the engine half of an engine stop, which no wasip3 Go program has; Go counts an M in a system call as stopped itself |
+| SP-3 | single | requirement | every Go timer is a wait-for, and spinning or a sync wait-for alone is ruled out; the witness counts timer events delivered by waitable-set.wait, since a sync-shaped wait gives this program the same output |
+| SP-3 | threaded | requirement | the same timer on every M, and a futex timeout cannot also wait on the netpoller's I/O; the witness counts timer events delivered by waitable-set.wait on p3sleep's burroughsspawnp3 build |
+| SP-4 | single | extension | no wasip3 Go program has a stop to compose |
+| SP-4 | threaded | extension | no wasip3 Go program has a stop to compose |
+| SP-5 | single | extension | no wasip3 Go program has a stop |
+| SP-5 | threaded | extension | no wasip3 Go program has a stop |
+| SP-6 | single | extension | no wasip3 Go program has a stop |
+| SP-6 | threaded | extension | no wasip3 Go program has a stop; Go's own restart after a collection is a futex wake, read under B-MM-2 |
+| B-MM-1 | single | requirement | the host copies stdin into the guest's buffer off the agent's goroutine and the guest reads it after its wait; a guest fence cannot reach the host's write; the witness counts those bytes, and a late write changes the output |
+| B-MM-1 | threaded | requirement | the same on p3stdin's burroughsspawnp3 build over its shared memory, where a free instance's delivery takes no run slot |
+| B-MM-2 | single | extension | there is no second agent, and a host's wake is B-MM-1's |
+| B-MM-2 | threaded | extension | Go synchronizes through the futex word's own atomics, an Xchg before the wake and a Load after it, so no Go program relies on the wake publishing more than the word |
+| B-MM-3 | single | requirement | every Go guest resumes after every waitable-set.wait, and a port cannot avoid being resumed; the witness counts the resumes, and the table's lock held across one hangs the run; the source control covers every other engine lock |
+| B-MM-3 | threaded | requirement | the same on every agent of p3stdin's burroughsspawnp3 build |
+| B-MM-4 | single | extension | every host call a Go program makes is a WASI import, which carries no annotation and takes the SC default; the rule binds embedder host functions, which #804 declined |
+| B-MM-4 | threaded | extension | every host call a Go program makes is a WASI import, which carries no annotation and takes the SC default; the rule binds embedder host functions, which #804 declined |
+| B-MM-5 | single | extension | a property of Burroughs's own conformance suite, not of the host a Go port runs on |
+| B-MM-5 | threaded | extension | a property of Burroughs's own conformance suite, not of the host a Go port runs on |
+| H-1 | single | extension | the profile has one agent, so no sibling agent exists for a blocking call to starve |
+| H-1 | threaded | requirement | reached through H-4's reference: an M suspended in waitable-set.wait leaves its siblings running; the runtime's one blocking import, usleep's sync wait-for, is not called in the run |
+| H-2 | single | requirement | the start's get-arguments and get-environment lower lists through cabi_realloc, the run's only entry made inside a host call; a re-entrant callback design has no push path to use |
+| H-2 | threaded | requirement | as single, and each spawned M starts on its own stack, not a caller's; a re-entrant callback design has no push path to use |
+| H-3 | single | extension | a run ends with no agent parked, and a served instance's shutdown is the embedder's own lifecycle |
+| H-3 | threaded | extension | the fork's choice: its Ms park in futex waits (T-5.4) and waitable-set suspensions (H-4's, which Close ends), and its one blocking import, usleep's sync wait-for, is bounded by its duration |
+| H-4 | single | extension | the fork's choice: the run guest suspends its one agent in waitable-set.wait, where a callback lift, its serve shape, suspends nothing |
+| H-4 | threaded | requirement | a spawned M has no callback of its own, so its readiness waits suspend: under load, one M suspends in the shared netpoller's set while siblings run; spinning on poll is ruled out |
+| R-1 | single | requirement | the waitable set is the component model's only readiness substrate: the netpoller drains several ready events by consecutive polls, and sync-lowering every call is ruled out by a program that waits on a timer and I/O at once |
+| R-1 | threaded | requirement | as single, and netpollBreak's write from one M ends another M's parked wait on the one shared set; a bounded wait with no break is the fork's fallback, not a replacement |
+| R-2 | single | requirement | the run's scheduler pulls from findRunnable, and the run makes no entry but its call and reallocs inside host calls; the component model has no push path, and a host that pushed would re-enter the guest (H-2) |
+| R-2 | threaded | requirement | as single, and each spawned M's start is its only other entry |
+| R-3 | single | requirement | B-MM-1's reason: a stdin payload the host copied off the agent is read after the event reports it ready, and a payload landing after its event changes the output |
+| R-3 | threaded | requirement | as single, on the threaded build of the same guest |
+| R-4 | single | extension | a Go program is one component instance, and no Go program composes with a second |
+| R-4 | threaded | requirement | every M uses the one shared waitable set, so an M takes events of copies other Ms started; per-agent tables would confine the netpoller to one M, a scheduler redesign and not a port binding |
+| R-5 | single | requirement | R-1's surface: the netpoller takes events by both waitable-set.wait and waitable-set.poll |
+| R-5 | threaded | requirement | as single, with every M's events taken through the one shared set |
+| S-1 | single | extension | the component path refuses stack switching (#1592), and Go's own stacks in linear memory grow by its morestack |
+| S-1 | threaded | extension | the component path refuses stack switching (#1592), and Go's own stacks in linear memory grow by its morestack |
+| S-2 | single | extension | no wasip3 Go program reaches a continuation |
+| S-2 | threaded | extension | no wasip3 Go program reaches a continuation |
+| S-3 | single | extension | no continuation exists and no public path stops a component |
+| S-3 | threaded | extension | no continuation exists and no public path stops a component |
+| S-4 | single | extension | no wasip3 Go program reaches a continuation |
+| S-4 | threaded | extension | no wasip3 Go program reaches a continuation |
+| M-1 | single | requirement | Go's allocator calls memory.grow and every alternative is ruled out; the witness reads a mapped reservation grown in place, never relocated, since a relocating grow gives this program the same output |
+| M-1 | threaded | requirement | a shared memory cannot relocate under a live sibling, so the output depends on it; the witness reads grows in place made on spawned agents, and none relocated |
+| M-2 | single | extension | no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809 |
+| M-2 | threaded | extension | no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809 |
+| M-3 | single | extension | GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance |
+| M-3 | threaded | extension | GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance |
+| M-4 | single | extension | Go brings its own collector in linear memory and declares no GC type; Burroughs implements WasmGC for conformance |
+| M-4 | threaded | extension | Go brings its own collector in linear memory and declares no GC type; Burroughs implements WasmGC for conformance |
+
 ---
 
 *v0.1 — drafted before the first line of engine code, as required.*

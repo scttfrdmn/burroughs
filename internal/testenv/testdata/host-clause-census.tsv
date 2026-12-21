@@ -1,9 +1,10 @@
 # The census of contract §§2–8 for GOOS=wasip3 (ADR 0191). One row per clause and profile.
 # Read by TestEveryHostClauseIsCensused (internal/testenv/census_test.go). Tab-separated, six fields:
-#   clause  profile (single|threaded)  class (requirement|extension|open)  witness (path_test.go:TestName or -)  citation  reason
+#   clause  profile (single|threaded)  class (requirement|extension)  witness (path_test.go:TestName or -)  citation  reason
 # A requirement names a witness whose doc comment cites the clause and carries a NEUTER line. An extension
-# carries its reason. Every row cites its census reading on #1807, or, while open, the issue that settles it.
-# Clauses are in the contract's order. The state of an open row is its issue's, on GitHub.
+# carries its reason. Every row cites its census reading on #1807. Clauses are in the contract's order.
+# The contract's §10.6 table is these rows' clause, profile, class and reason, in this order, and the control
+# fails when the two differ (D1, #1810): an edit here is an edit there, and §10.6's text is Scott's.
 T-1	single	extension	-	#1807	the profile starts no thread: GOMAXPROCS is 1 and newosproc is never reached
 T-1	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesSection2	#1807	the mechanism, an agent per M on its own OS thread over the shared memory, is required: four execute guest code at once; the door, burroughs:threads/spawn, is an extension
 T-2	single	extension	-	#1807	the fork's choice: a sync lift of the async-typed run that blocks in waitable-set.wait; a callback lift, the fork's own serve shape, blocks nothing
