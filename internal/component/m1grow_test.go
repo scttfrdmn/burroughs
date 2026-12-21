@@ -31,13 +31,20 @@ const m1MinPages = 88
 //   - have grown in place at least once, and never by relocation, which copies the whole memory.
 //
 // The profiles differ in what the output can show:
+//
 //   - **single:** p3multim-1m.wasm, the stock-shaped build with no spawn door and an unshared memory, on defaults. A
 //     relocating grow gives this program the same output, so only the place-read shows M-1 was met. No spawned agent
 //     exists, so none grew the memory.
+//
 //   - **threaded:** p3multim.wasm, the burroughsspawnp3 build, with `gate:cm-shared-memory` opted in. At least one
-//     grow must have been made by a spawned agent, while the host agent was inside run. There a relocation would strand
-//     the other agents on the old image, so ADR 0073 refuses it and the guest cannot go on. In-place growth is what
-//     the output depends on.
+//     grow must have taken the in-place arm while another agent was inside a call (`InPlaceBesideASibling`). There a
+//     relocation would strand the other agents on the old image, so ADR 0073 refuses it and the guest cannot go on.
+//     In-place growth is what the output depends on.
+//
+//     **Which agent makes the grow is not asserted** (grave #1835). This arm required a spawned agent's grow until
+//     CI's ubuntu job read `InPlace:12 InPlaceOnASpawnedAgent:0`: the guest's allocator decides which goroutine,
+//     and so which agent, calls `memory.grow`. Locally, 3 to 8 of each run's grows were a spawned agent's.
+//
 //   - **threaded, gate off:** p3multim.wasm refused before any guest code runs, naming the gate.
 //
 // NEUTER, run (2026-12-21, darwin/arm64): `grow`'s two capacity arms disabled (`case false && n <= uint64(cap(cur))`
@@ -85,14 +92,13 @@ func TestM1GrowsInPlaceOnBothWasip3Profiles(t *testing.T) {
 			}
 			switch c.profile {
 			case "single":
-				if g.InPlaceOnASpawnedAgent != 0 {
-					t.Errorf("M-1 single: %d grow(s) counted on a spawned agent, in a build with no spawn door",
-						g.InPlaceOnASpawnedAgent)
+				if g.InPlaceOnASpawnedAgent != 0 || g.InPlaceBesideASibling != 0 {
+					t.Errorf("M-1 single: %d grow(s) counted on a spawned agent and %d beside a sibling, in a build "+
+						"with no spawn door", g.InPlaceOnASpawnedAgent, g.InPlaceBesideASibling)
 				}
 			case "threaded":
-				if g.InPlaceOnASpawnedAgent == 0 {
-					t.Errorf("M-1 threaded: every grow was the host agent's, so none happened while a sibling agent " +
-						"could hold the image")
+				if g.InPlaceBesideASibling == 0 {
+					t.Errorf("M-1 threaded: no grow took the in-place arm while a sibling agent could hold the image")
 				}
 			}
 		})

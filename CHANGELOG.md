@@ -209,6 +209,15 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **§8 M-1's threaded witness asserts the grow the clause names, an in-place grow while a sibling agent could
+  hold the image, not a spawned agent's grow** (grave [#1835](https://github.com/scttfrdmn/burroughs/issues/1835)).
+  On #1834's CI, `TestM1GrowsInPlaceOnBothWasip3Profiles/threaded` read `InPlace:12 InPlaceOnASpawnedAgent:0` on
+  ubuntu. Which agent calls `memory.grow` is the guest allocator's choice.
+  - **The new counter:** `grow`'s in-place arm counts the grows made while ADR 0073's predicate holds, whichever
+    agent makes them. `MemoryGrowth.InPlaceBesideASibling` reads the count, and the witness asserts it.
+  - **Locally,** 8 to 11 of each run's 12 to 15 grows read beside a sibling, and the single profile reads 0. With
+    the predicate held false, the threaded arm fails.
+
 - **`ciwatch.sh` reads a Windows package that timed out as red, even when the package also printed mapped
   failures,** and `internal/component` runs alone on the Windows race job
   ([#1827](https://github.com/scttfrdmn/burroughs/issues/1827)).
