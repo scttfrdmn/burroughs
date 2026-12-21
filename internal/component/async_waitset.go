@@ -55,6 +55,9 @@ const (
 type event struct {
 	code   eventCode
 	p1, p2 uint32
+	// timer marks a clock wait's RETURNED event, which only its timer makes (`subtask.clockWait`). It never reaches
+	// the guest: storeEvent writes p1 and p2. Only §3 SP-3's witness counts read it (#1815).
+	timer bool
 }
 
 // waitable is a member of a waitable set: a thing that, once its async operation resolves, has a pending
@@ -443,6 +446,9 @@ func waitableSetWait(h *asyncHandles) interp.CanonFunc {
 		if serr := storeEvent(c, "waitable-set.wait", ptr, ev); serr != nil {
 			return nil, serr
 		}
+		if ev.timer {
+			h.timerEventsByWait.Add(1)
+		}
 		return []interp.Value{interp.I32(int32(ev.code))}, nil
 	}
 }
@@ -497,6 +503,9 @@ func waitableSetPoll(h *asyncHandles) interp.CanonFunc {
 		}
 		if serr := storeEvent(c, "waitable-set.poll", ptr, ev); serr != nil {
 			return nil, serr
+		}
+		if ev.timer {
+			h.timerEventsByPoll.Add(1)
 		}
 		return []interp.Value{interp.I32(int32(ev.code))}, nil
 	}

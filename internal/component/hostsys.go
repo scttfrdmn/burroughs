@@ -111,8 +111,8 @@ func (h *Host) mark() uint64 { return uint64(time.Since(h.start).Nanoseconds()) 
 // Close stops it. A sync lower of any of them is the blocking sync lower (ADR 0126).
 func (h *Host) asyncSource() map[string]asyncImplFor {
 	m := map[string]asyncImplFor{}
-	serve(m, wasiP3, "wasi:clocks/monotonic-clock::wait-for", h.waitFor)
-	serve(m, wasiP3, "wasi:clocks/monotonic-clock::wait-until", h.waitUntil)
+	serve(m, wasiP3, waitForName, h.waitFor)
+	serve(m, wasiP3, waitUntilName, h.waitUntil)
 	// wasi:sockets' one async tcp method (ADR 0123, hostsock.go): a method, so its factory lends self from the
 	// instance's resource table.
 	serve(m, wasiP3, "wasi:sockets/types::[method]tcp-socket.connect", h.tcpConnect)
@@ -165,6 +165,22 @@ const spawnDoorName = "burroughs:threads/spawn::spawn"
 var spawnDoors = func() map[string]bool {
 	m := map[string]bool{}
 	serve(m, []string{"0.1"}, spawnDoorName, true)
+	return m
+}()
+
+// The two clock waits' names. asyncSource serves them, and clockWaits answers which lowers are theirs.
+const (
+	waitForName   = "wasi:clocks/monotonic-clock::wait-for"
+	waitUntilName = "wasi:clocks/monotonic-clock::wait-until"
+)
+
+// clockWaits holds the two clock waits under the classes asyncSource serves them in. The walk marks a subtask of
+// either as a clock wait (`subtask.clockWait`), so §3 SP-3's witness can count the timer events a guest is
+// delivered (#1815).
+var clockWaits = func() map[string]bool {
+	m := map[string]bool{}
+	serve(m, wasiP3, waitForName, true)
+	serve(m, wasiP3, waitUntilName, true)
 	return m
 }()
 

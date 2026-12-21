@@ -30,8 +30,8 @@ SP-1	single	extension	-	#1807	no wasip3 Go program asks the engine to stop or pr
 SP-1	threaded	extension	-	#1807	no wasip3 Go program asks the engine to stop or preempt it, and no public path stops a component; the hang this leaves is #1814
 SP-2	single	extension	-	#1807	the guarantee is the engine half of an engine stop, which no wasip3 Go program has
 SP-2	threaded	extension	-	#1807	the guarantee is the engine half of an engine stop, which no wasip3 Go program has; Go counts an M in a system call as stopped itself
-SP-3	single	open	-	#1815	every Go timer is a wait-for whose wake arrives through the waitable set; waits on W3
-SP-3	threaded	open	-	#1815	every Go timer is a wait-for whose wake arrives through the waitable set; waits on W3
+SP-3	single	requirement	internal/component/sp3timer_test.go:TestSP3TimerWakesArriveAsSetEventsOnBothWasip3Profiles	#1807	every Go timer is a wait-for, and spinning or a sync wait-for alone is ruled out; the witness counts timer events delivered by waitable-set.wait, since a sync-shaped wait gives this program the same output
+SP-3	threaded	requirement	internal/component/sp3timer_test.go:TestSP3TimerWakesArriveAsSetEventsOnBothWasip3Profiles	#1807	the same timer on every M, and a futex timeout cannot also wait on the netpoller's I/O; the witness counts timer events delivered by waitable-set.wait on p3sleep's burroughsspawnp3 build
 SP-4	single	extension	-	#1807	no wasip3 Go program has a stop to compose
 SP-4	threaded	extension	-	#1807	no wasip3 Go program has a stop to compose
 SP-5	single	extension	-	#1807	no wasip3 Go program has a stop

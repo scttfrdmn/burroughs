@@ -1,0 +1,44 @@
+// p3sleep: contract §3 SP-3's guest for the single-agent profile (W3 of the v0.24.0 plan, #1815). A goroutine parks
+// reading an os.Pipe that nothing writes yet, while main sleeps five times for 20 ms. Each sleep is a Go timer with
+// I/O outstanding, so the netpoller waits on a timer and a stream at once, and only the timer can end the wait. Then
+// main writes the pipe, and the reader returns. Every line is a property, never a time, so stock Go prints the same.
+package main
+
+import (
+	"fmt"
+	"os"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	sleeps = 5
+	nap    = 20 * time.Millisecond
+)
+
+func main() {
+	r, w, err := os.Pipe()
+	if err != nil {
+		fmt.Println("pipe:", err)
+		os.Exit(1)
+	}
+	var returned atomic.Bool
+	got := make(chan string)
+	go func() {
+		buf := make([]byte, 16)
+		n, err := r.Read(buf)
+		returned.Store(true)
+		got <- fmt.Sprint(string(buf[:n]), err)
+	}()
+	for i := 1; i <= sleeps; i++ {
+		t0 := time.Now()
+		time.Sleep(nap)
+		fmt.Printf("sleep %d of %d lasted at least %v, with the read still parked: %v\n", i, sleeps, nap,
+			time.Since(t0) >= nap && !returned.Load())
+	}
+	if _, err := w.Write([]byte("wake")); err != nil {
+		fmt.Println("write:", err)
+		os.Exit(1)
+	}
+	fmt.Println("the read returned what was written:", <-got == "wake<nil>")
+}

@@ -28,6 +28,14 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Contract §3 SP-3 is a requirement on both `wasip3` profiles, witnessed on fork-built Go programs** (W3 of the
+  v0.24.0 plan, [#1815](https://github.com/scttfrdmn/burroughs/issues/1815)).
+  `TestSP3TimerWakesArriveAsSetEventsOnBothWasip3Profiles` runs p3sleep, a new fork-built guest, in both builds:
+  stock-shaped on defaults, and burroughsspawnp3 with `gate:cm-shared-memory` opted in. A goroutine parks on a pipe
+  read while main sleeps, so each sleep's timer is the only thing that can wake the guest. Stock Go, built natively
+  by the test, prints the same stdout. Every Go timer on `wasip3` is a `wait-for` subtask, and the test counts the
+  guest instance's clock-wait events: each timer's wake reached the guest as a SUBTASK event that `waitable-set.wait`
+  stored where the guest asked. The timer itself writes no guest memory.
 - **Contract §2's seven threaded rows are requirements, each witnessed on a fork-built Go program** (W2 of the v0.24.0
   plan, [#1813](https://github.com/scttfrdmn/burroughs/issues/1813)). They are T-1, T-2, T-3, T-4, T-5.3, T-5.4 and
   T-6.
