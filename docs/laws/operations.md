@@ -385,6 +385,13 @@ The procedure `v0.8.0` and `v0.9.0` were cut by, written down because it lived i
      read the run's verdict.
    - Re-check the site's fact pass (#1146) against the new tag. A page that states what the previous release did
      or did not do is the foreclosing-words shape on a public surface.
+   - **Draft a post on the site's blog at each cut, and at any other event of interest** (Scott, in session on
+     2026-12-22, [#1842](https://github.com/scttfrdmn/burroughs/issues/1842)). Draft it from the records: the
+     CHANGELOG block at the tag, the ADRs, and the issues as read through the API. An independent fact pass reads
+     it and is posted on an engine issue, and the post is pushed on Scott's go, like every site push. A post that
+     names a phase or a rung is re-read at the next move of the phase line, because the blog's own ladder is the
+     foreclosing-words shape too. The blog stopped at `v0.12.0` for twelve releases while the docs moved at every
+     cut, because this list named the docs and not the blog.
    - **The README's status is the same shape on this repository's own front door** (the chair's fifth ruling of
      2026-10-28, item 4b, #1170). Re-read its status section against the tree in the release PR, and move its
      *Written against `vX.Y.Z`* marker to the release being cut. `make markercheck MARKERCHECK=--force` (step 2)
