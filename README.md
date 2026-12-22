@@ -105,24 +105,31 @@ it does not show.
 
 ## Status
 
-*Written against `v0.23.0`.*
+*Written against `v0.24.0`.*
 
 - **The Go port's host contract**, v4, since 2026-12-19 (decision 0190). Contract §10.6 asks which of §§2–8 a Go port
-  needs from its host. v4 answers it clause by clause. A clause is a reference requirement when a Go program built by
-  the Phase 4 fork exercises it on a public path, judged by stock Go's output, and the witness shows the clause was
-  reached. Every other mechanism a Go port could use instead must also be enumerated and ruled out, each with its
-  reason, since the fork's bindings are its own choices. Otherwise it is a Burroughs extension, recorded with its reason. v4's plan is not yet written, and no
-  clause is classified yet.
+  needs from its host, and v0.24.0 answers it for `GOOS=wasip3` (decision 0191). Each clause is classed for two ports:
+  a single-agent one, the stock-shaped port an upstream proposal would start from, and the Phase 4 fork's threaded one,
+  run with `gate:cm-shared-memory` on. A clause is a reference requirement when a Go program built by the fork
+  exercises it on a public path, judged by stock Go's output, and the witness shows the clause was reached. Every
+  other mechanism a Go port could use instead must also be enumerated and ruled out, each with its reason, since the
+  fork's bindings are its own choices. Otherwise it is a Burroughs extension, recorded with its reason. The single
+  port has 9 requirements and the threaded port 19, each witnessed on a fork-built Go program, and the
+  [contract](docs/burroughs-contract-v0.1.md) carries the table under §10.6. v4's closing conditions are read as met
+  on the v0.24.0 plan (#1804). The rung after it is v5, a compiler tier (decision 0194), and moving the phase line is
+  Scott's.
 - **v3, the component model and WASI 0.3, closed with `v0.23.0`**, after the phase from 2026-12-11 (decision 0168). Its
   artifacts were built ahead of the phase line, and they are the WASI 0.3 bullets below. Both upstream suites are read on lanes in CI, with every non-pass
   mapped to a filed defect or to the ruling that refuses it. Those suites are WebAssembly/component-model's `test/`
   (decisions 0172 and 0175) and wasi-testsuite's wasip3 tests, run through the `burroughs` CLI (decision 0169). Since
   v0.22.0, neither lane has a wrong answer in a default-on gate: a component is validated at load (decision 0177), and
-  the async rows answer what the reference model answers. v0.23.0 repairs six divergences found off the lanes' rows,
-  and builds guest-defined resources, nested component types, `thread.yield`, the sync stream copy, and a stream or
+  the async rows answer what the reference model answers. Two of them read, in some runs, an order the reference allows
+  and wasmtime never makes, and are mapped flaky (#1831). v0.23.0 repaired six divergences found off the lanes' rows,
+  and built guest-defined resources, nested component types, `thread.yield`, the sync stream copy, and a stream or
   future end crossing between components. v3's closing conditions are read as met again on the v0.23.0 plan (#1731).
   Contract §6 is witnessed on public paths or recorded vacuous with the reason, and §10.2 is resolved
-  (decision 0173).
+  (decision 0173). The lane's declines go on beside v4: v0.24.0 builds the three largest, and the component-model
+  lane's declined rows fall from 71 to 37.
 - **v2, stack switching, closed with `v0.20.0`.** Its engine half is built, behind
   `gate:stack-switching`, which is off by default. Behind it, the stack-switching proposal decodes, validates and runs,
   and its own suite is green on its lane. Since v0.20.0, a `wasip1` guest reaches it by naming one capability,
