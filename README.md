@@ -83,7 +83,8 @@ whose output `go test` asserts.
   expects of its host: OS threads, engine-driven safepoints, a boundary memory model, and growable stacks. Threads
   are built. Growable stacks are the v2 rung: a `wasip1` guest opts into them, and a Go program built by the Phase 4
   fork parks its goroutines on them.
-- **Pure Go, and an interpreter.** No cgo, no compiler, and no rung on the published ladder adds one.
+- **Pure Go, and an interpreter.** No cgo and no compiler. The rung after v4 is a compiler tier behind a gate, with
+  the interpreter kept as its oracle (decision 0194), and none of it is built.
 - **Every outcome is told apart.** Malformed, invalid, declined, unsupported and gated are separate errors with separate
   exit codes, and a trap is a type a caller can match.
 - **Correctness-neutral.** The spec suite is the oracle, and nothing defaults on without its own suite green.

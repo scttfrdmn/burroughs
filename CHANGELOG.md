@@ -150,6 +150,18 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **The rung after v4 is v5, a compiler tier, drawn on Scott's word of 2026-12-21** (N1 of the v0.24.0 plan,
+  [#1833](https://github.com/scttfrdmn/burroughs/issues/1833),
+  [ADR 0194](docs/decisions/0194-the-rung-after-v4-is-v5-a-compiler-tier-behind-a-gate-with-the-interpreter-as-its-oracle-and-the-phase-line-stays-at-v4.md)).
+  It is contract §10.1, behind a gate, with the interpreter kept as its oracle. Its end point is #1833's:
+  - every suite and lane green on the tier, with no answer differing between the two tiers;
+  - every census requirement witness passing on it, on both `wasip3` profiles;
+  - the reference set's programs faster under it than under the interpreter, by a benchstat threshold pre-registered
+    in its first decision doc.
+
+  **The phase line stays at v4** until Scott moves it. Nothing of the tier is built, no gate flips, and §10.1 stays
+  open until the tier's first decision doc answers it. `CLAUDE.md`'s ladder and label list gain v5, and the README no
+  longer says no rung adds a compiler.
 - **Contract §10 carries §10.6's answer, a table that classes each clause of §§2–8 for both `wasip3` profiles** (D1
   of the v0.24.0 plan, [#1810](https://github.com/scttfrdmn/burroughs/issues/1810)). Each row gives the clause,
   profile, class and one-line reason, and the form is Scott's answer on the plan, *"A table under §10.6"*. §10's
@@ -194,7 +206,8 @@ cut only on Scott's separate word.
   - **v4 had no closing conditions at the move.** The v0.24.0 plan
     ([#1804](https://github.com/scttfrdmn/burroughs/issues/1804)) proposes them. #15, contract §10.6's own decision,
     was its first issue, and §10.6 is resolved by Scott's stamp on it (the table above).
-  - **A compiler tier is the candidate for the rung after v4,** and is not drawn on the ladder until it is ruled.
+  - **A compiler tier was the candidate for the rung after v4** at the move, not drawn on the ladder until it was
+    ruled. It is drawn now, as v5 (ADR 0194, above).
   - ADR 0190 supersedes ADR 0168, which gains a section saying so, with its body kept as written. `CLAUDE.md`'s
     ladder and *Current phase* and the README's status name v4, and the `v0.23.0` block's phase sentence gains a
     marker.
