@@ -37,6 +37,11 @@ Ask the instrument: `go test ./internal/spec/ -run TestPhase1Files -v` prints th
   builds exercises it on a public path, with stock Go's output as its oracle, the witness shows the clause was
   reached, and every other mechanism a Go port could use instead is ruled out with its reason
   ([0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md)).
+- **v5 — a compiler tier.** Contract §10.1, behind a gate, with the interpreter kept as its oracle. Its end point:
+  every suite and lane green on the tier with no answer differing between tiers, every census requirement witness
+  passing on it on both `wasip3` profiles, and the reference set's programs faster under it than under the
+  interpreter, by a benchstat threshold pre-registered in its first decision doc
+  ([0194](docs/decisions/0194-the-rung-after-v4-is-v5-a-compiler-tier-behind-a-gate-with-the-interpreter-as-its-oracle-and-the-phase-line-stays-at-v4.md)).
 
 Current phase: **v4**, by Scott's word in session on 2026-12-19, ruling on
 [#1777](https://github.com/scttfrdmn/burroughs/issues/1777) after the `v0.23.0` cut
@@ -60,8 +65,11 @@ and every row is classed. **§10.6 is resolved** by Scott's stamp on
 holds equal to the registry. The same stamp amended §8 M-2's MUST to a SHOULD with its trigger
 ([#1809](https://github.com/scttfrdmn/burroughs/issues/1809)). Anything proposed to Go upstream is Scott's. This
 sentence said *v4 has no closing conditions yet* until #1804, and *§10.6's resolution needs Scott's sign-off* until his
-stamp. The fork stays private: its witnesses are built programs in this repository's lanes, and its remote is never named. A
-compiler tier (§10.1) is the candidate for the rung after v4, drawn on the ladder when it is ruled. The lane's remaining
+stamp. The fork stays private: its witnesses are built programs in this repository's lanes, and its remote is never named. **The
+rung after v4 is v5, a compiler tier (§10.1)**, drawn by Scott's word on
+[#1833](https://github.com/scttfrdmn/burroughs/issues/1833) of 2026-12-21 (0194). The phase line stays at v4 until he
+moves it, and §10.1's form is v5's first decision doc. This sentence named a compiler tier *the candidate for the rung
+after v4, drawn on the ladder when it is ruled* until that ruling. The lane's remaining
 declines go on beside v4 as 0.x releases. Milestone 5 is closed. No gate flipped with the move.
 Do not reach ahead of the phase without a decision doc approving
 it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
@@ -228,12 +236,12 @@ rested on, not the move.
 
 **GitHub is the tracker.** The repo's markdown footprint is frozen at standard repo files;
 project state lives in issues, milestones, and PRs. Milestones are the phase ladder (`v0
-interpreter`, one `v0.x` per proposal gate, then `v1`, `v2`, `v3`, `v4`), and **an issue attaches to one
+interpreter`, one `v0.x` per proposal gate, then `v1`, `v2`, `v3`, `v4`, `v5`), and **an issue attaches to one
 when it is scheduled, not when it is filed** — a milestone is a commitment to do the work in a
 phase, so requiring it at filing time prices filing at the cost of scheduling and the unscheduled
 backlog becomes 32 standing violations of a rule nothing was gaining from (#324, retired by Scott).
 An unmilestoned issue is a filed issue, which is the state most of them should be in. Labels stay
-small: `phase:v0`…`phase:v4`, `gate:<proposal>`, `type:decision`, `type:grave`,
+small: `phase:v0`…`phase:v5`, `gate:<proposal>`, `type:decision`, `type:grave`,
 `type:harness`, `type:contract`, and **`decision-needed:scott`** — that last one, assigned to
 Scott, *is* the decisions-needed queue, now queryable. **Queryable by the issues API, and never by
 `gh issue list --label`**, which answers from a search index that lags the label mutation: a queue you
