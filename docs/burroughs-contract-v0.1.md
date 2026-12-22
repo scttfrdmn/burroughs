@@ -444,6 +444,15 @@ commits to that reading.*
   `memory.decommit(offset, len)` or equivalent host call — mapping to
   `madvise(DONTNEED)`-class behavior, so the guest scavenger can return
   memory to the OS and the RSS high-water mark is not a ratchet.
+  *Amended by Scott's stamp on #1809, dated 2026-12-21. The MUST above reads
+  as SHOULD: the engine SHOULD provide the hook. No Go program on wasm
+  returns memory today. Stock Go's `sysUnusedOS` is empty on wasm, and so is
+  the fork's `wasip3` runtime's, so a hook now would be a door no program
+  uses. The only standards-track door is memory control's `memory.discard`,
+  which is at Phase 1. **The SHOULD reads as MUST again when either trigger
+  fires:** memory control reaches Phase 3, or a Go port's runtime calls a
+  decommit. The text above stays as the record of what was required before
+  §10.6's census read §8.*
 - **M-3.** memory64 and multiple memories are supported (§9 gates).
 - **M-4.** WasmGC is implemented for conformance (§9) and deliberately
   unoptimized. Go brings its own collector; that is the point.
@@ -612,7 +621,10 @@ commits to that reading.*
    Kept in place for item 3's reason.
 6. **GOOS=wasip3 ABI negotiation**: which of §§2–8 become the reference
    host requirements in an eventual Go port proposal, and which stay
-   Burroughs extensions.
+   Burroughs extensions — **resolved** by Scott's stamp on #15 (ADR 0191):
+   each clause is classed for a single-agent and a threaded `wasip3` port in
+   [§10.6's answer](#106s-answer-the-census-of-28-for-gooswasip3), below.
+   Kept in place for item 3's reason.
 7. Contract versioning — **resolved** by decision 0004 (Scott, 2026-07-30):
    the contract versions independently of the engine, and every release
    states which contract version it implements. Kept in place for item 3's
@@ -716,9 +728,9 @@ two differ.
 | S-4 | single | extension | no wasip3 Go program reaches a continuation |
 | S-4 | threaded | extension | no wasip3 Go program reaches a continuation |
 | M-1 | single | requirement | Go's allocator calls memory.grow and every alternative is ruled out; the witness reads a mapped reservation grown in place, never relocated, since a relocating grow gives this program the same output |
-| M-1 | threaded | requirement | a shared memory cannot relocate under a live sibling, so the output depends on it; the witness reads grows in place made on spawned agents, and none relocated |
-| M-2 | single | extension | no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809 |
-| M-2 | threaded | extension | no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809 |
+| M-1 | threaded | requirement | a shared memory cannot relocate under a live sibling, so the output depends on it; the witness reads grows in place made while a sibling agent could hold the image, and none relocated |
+| M-2 | single | extension | no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; by Scott's stamp on #1809 the MUST reads SHOULD until memory control reaches Phase 3 or a Go port's runtime calls a decommit |
+| M-2 | threaded | extension | no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; by Scott's stamp on #1809 the MUST reads SHOULD until memory control reaches Phase 3 or a Go port's runtime calls a decommit |
 | M-3 | single | extension | GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance |
 | M-3 | threaded | extension | GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance |
 | M-4 | single | extension | Go brings its own collector in linear memory and declares no GC type; Burroughs implements WasmGC for conformance |
