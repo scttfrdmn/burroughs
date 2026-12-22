@@ -384,6 +384,17 @@ func (f *compFunc) invokeSync(ctx context.Context, params []interp.Value, pend [
 			lifted = &v
 		}
 	}
+	// **A host call's stream or future result is lifted here, inside the slot and before `post-return`** (ADR 0193),
+	// as def:canon_lift lifts the result before the Thread's exit. The lift's traps are the call's own, so a failed one
+	// locks the store before the release, as every embedder trap does.
+	//
+	// NEUTER, run: skip the lift, and every trapping row of TestAHostCallOfAStreamOrFutureResultLiftsItsEnd that
+	// traps at the lift returns callValues's engine error instead.
+	if r := hostResultEndFor(ctx, f); r != nil {
+		if lerr := r.liftAndDrop(f, flat); lerr != nil {
+			return liftResult{}, f.lockOnEmbedderTrap(embedderEntry, lerr)
+		}
+	}
 	// **An async lower's caller is resolved here, inside the slot and before `post-return`** (ADR 0183's point 2), as
 	// the reference's `task.return_(result)` precedes `post_return` and the Thread's exit (def:canon_lift). Resolved
 	// after the release, a caller resumed by that release could read its subtask unresolved: the store landed under a
@@ -1210,6 +1221,23 @@ func (c *Component) walkComponentIn(parent *walker, h host, wasiHost map[string]
 	w := &walker{c: c, parent: parent, coreSpace: map[Space][]coreDef{}, host: h, wasiHost: wasiHost, asyncWasiHost: asyncWasiHost, streamConsumers: streamConsumers, resourceSrc: resourceSrc, hostRes: newHostResources(), async: async, threads: newThreadTable()}
 	w.async.threads = w.threads // a suspension point finds its caller's chain through the table (runslot.go)
 	w.threads.h = w.async       // the append assertion reads the slot's holder (ADR 0101, Option A, point 5)
+	// **The store's lock exists before any of its guest code runs** (ADR 0192's point 8). The root makes it, and a
+	// nested instance takes its scope's, as the table's mutex above does, so every instance of one store shares it.
+	// It was installed by a `shareLock` after the walk until ADR 0192 let a start function's sync call of an async
+	// lift return while the callee's goroutine ran on. The goroutine's last step, `resolveEnd`, read the callee's lock
+	// as `shareLock` wrote it, and -race reported it on TestAStartFunctionsSyncCallOfABlockingAsyncLiftTraps's control.
+	// A transit counted on no lock at its begin and on the store's at its end also leaves `resolving` below zero,
+	// which withholds every deadlock verdict after it. By reading, an async lower in a start function, which wakes its
+	// caller at the first segment's end, had the same window; no witness ran it.
+	//
+	// NEUTER, run: install the lock after the walk as before, and `go test -race` fails that test at once.
+	if parent != nil {
+		w.lock = parent.lock
+	} else {
+		w.lock = newStoreLock()
+	}
+	w.threads.lock, w.async.lock = w.lock, w.lock
+	w.lock.insts = append(w.lock.insts, w.async)
 	for _, d := range c.Defs {
 		if err := w.stepAll(d); err != nil {
 			w.close()
@@ -1873,10 +1901,9 @@ func Instantiate(bytes []byte) (*Instantiated, error) {
 	return newInstantiated(w), nil
 }
 
-// newInstantiated wraps a walked root as the embedder's handle, with the one store lock its whole tree of
-// instances shares (lockdown.go, #1040).
+// newInstantiated wraps a walked root as the embedder's handle. The one store lock its whole tree of instances
+// shares (lockdown.go, #1040) was made when the walk began (walkComponentIn).
 func newInstantiated(w *walker) *Instantiated {
-	w.shareLock(newStoreLock())
 	return &Instantiated{w: w, export: w.exportInstance()}
 }
 

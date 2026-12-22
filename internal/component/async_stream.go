@@ -813,47 +813,55 @@ func streamDropReadable(h *asyncHandles, elem *elemType) interp.CanonFunc {
 		if e.state == copyStateCopying {
 			return nil, &interp.Trap{Reason: fmt.Sprintf("stream.drop-readable: end %d is mid-copy (COPYING); consume its event before dropping", i)}
 		}
-		// **The writer is notified unless it is DONE or already has an event, whether or not a write is pending**
-		// (def:End.drop:"if self.other.state != End.State.DONE and not self.other.has_pending_event():"), as
-		// dropWriterLocked notifies an IDLE reader and dropReaderOfWriterLocked a future's writer. This notified only a
-		// pending write, so an IDLE writer joined to a set never took its STREAM_WRITE DROPPED: the lane's
-		// async/idle-drop.wast:556, whose writer is in another instance once its reader can move there (ADR 0187). A
-		// host producer is told below instead, since it is in no table.
-		//
-		// **An IDLE writer stays IDLE until it takes the event** (def:StreamEnd.notify.stream_event sets DONE at the
-		// take), so its next `stream.write` is lawful and takes the DROPPED inline (def:End.copy:"assert(
-		// self.has_pending_event())"), as the write's readerDropped arm does. A pending write is completed as before.
-		//
-		// NEUTER, run: notify only a pending write again, and async/idle-drop.wast:556 traps `unreachable` at its
-		// writer's poll. Make the IDLE writer DONE at the notice (completeWriteLocked), and
-		// TestAWritersDropUnlinksItsReader's write after the reader's drop traps "not IDLE".
-		if w := e.conn; w != nil && w.producer == nil && !w.done && !w.hasPendingEventLocked() {
-			w.delivered = false // a new event: an IDLE writer may still carry its last write's taken one
-			if w.hasWrite {
-				w.completeWriteLocked(0, copyDropped)
-			} else {
-				w.armIdleDroppedLocked()
-			}
-		}
-		// **The drop unlinks both ends** (def:End.drop:"self.other.other = None", ADR 0122), so the writer's next
-		// write completes DROPPED inline rather than parking for a reader that is gone. A host producer learns
-		// here that its reader is gone: it stops, and its future resolves `ok`, as `wasi:cli/stdin` states.
-		//
-		// NEUTER: drop the producer's notice, and TestAGuestDropOfTheProducedStreamResolvesTheFutureOK's future
-		// never resolves.
-		if w := e.conn; w != nil {
-			if w.producer != nil {
-				w.producer.readerDroppedLocked()
-			}
-			w.readerDropped, w.conn, e.conn = true, nil, nil
-		}
-		// A dropped end leaves its waitable set, as def:Waitable.drop does (grave #1296).
-		//
-		// NEUTER: drop this line, and TestADroppedWaitableLeavesItsSet's readable-stream row traps at the set's drop.
-		joinWaitableLocked(e, nil)
+		dropReadableStreamLocked(e)
 		h.removeLocked(i)
 		return nil, nil
 	}
+}
+
+// dropReadableStreamLocked is def:End.drop for a readable stream end, once its drop is lawful: its writer is told, both
+// ends are unlinked, and it leaves its waitable set. `stream.drop-readable` calls it, and so does a host call that
+// lifted the end and cannot hold it (ADR 0193). It does not remove the end from a table. The caller holds
+// asyncHandles.mu.
+func dropReadableStreamLocked(e *readableStreamEnd) {
+	// **The writer is notified unless it is DONE or already has an event, whether or not a write is pending**
+	// (def:End.drop:"if self.other.state != End.State.DONE and not self.other.has_pending_event():"), as
+	// dropWriterLocked notifies an IDLE reader and dropReaderOfWriterLocked a future's writer. This notified only a
+	// pending write, so an IDLE writer joined to a set never took its STREAM_WRITE DROPPED: the lane's
+	// async/idle-drop.wast:556, whose writer is in another instance once its reader can move there (ADR 0187). A
+	// host producer is told below instead, since it is in no table.
+	//
+	// **An IDLE writer stays IDLE until it takes the event** (def:StreamEnd.notify.stream_event sets DONE at the
+	// take), so its next `stream.write` is lawful and takes the DROPPED inline (def:End.copy:"assert(
+	// self.has_pending_event())"), as the write's readerDropped arm does. A pending write is completed as before.
+	//
+	// NEUTER, run: notify only a pending write again, and async/idle-drop.wast:556 traps `unreachable` at its
+	// writer's poll. Make the IDLE writer DONE at the notice (completeWriteLocked), and
+	// TestAWritersDropUnlinksItsReader's write after the reader's drop traps "not IDLE".
+	if w := e.conn; w != nil && w.producer == nil && !w.done && !w.hasPendingEventLocked() {
+		w.delivered = false // a new event: an IDLE writer may still carry its last write's taken one
+		if w.hasWrite {
+			w.completeWriteLocked(0, copyDropped)
+		} else {
+			w.armIdleDroppedLocked()
+		}
+	}
+	// **The drop unlinks both ends** (def:End.drop:"self.other.other = None", ADR 0122), so the writer's next
+	// write completes DROPPED inline rather than parking for a reader that is gone. A host producer learns
+	// here that its reader is gone: it stops, and its future resolves `ok`, as `wasi:cli/stdin` states.
+	//
+	// NEUTER: drop the producer's notice, and TestAGuestDropOfTheProducedStreamResolvesTheFutureOK's future
+	// never resolves.
+	if w := e.conn; w != nil {
+		if w.producer != nil {
+			w.producer.readerDroppedLocked()
+		}
+		w.readerDropped, w.conn, e.conn = true, nil, nil
+	}
+	// A dropped end leaves its waitable set, as def:Waitable.drop does (grave #1296).
+	//
+	// NEUTER: drop this line, and TestADroppedWaitableLeavesItsSet's readable-stream row traps at the set's drop.
+	joinWaitableLocked(e, nil)
 }
 
 // takeCancelledCopyLocked is the result a cancel takes from a copy that completed before it, whose event was not

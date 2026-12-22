@@ -76,6 +76,13 @@ type syncLowerCall struct {
 
 // syncLowerOfAsync adapts an async host impl to the sync lower's flat ABI, blocking until the impl resolves.
 func syncLowerOfAsync(impl asyncLowerImpl, form syncLowerForm, h *asyncHandles) interp.CanonFunc {
+	return syncLowerOfAsyncWith(func(*subtask) asyncLowerImpl { return impl }, form, h)
+}
+
+// syncLowerOfAsyncWith is syncLowerOfAsync with the impl made per call, from the call's subtask, as
+// asyncLowerFuncWith makes it: a cross-component callee's impl reads the caller's words and records its progress
+// there (liftAsAsyncImpl, ADR 0192).
+func syncLowerOfAsyncWith(implFor func(*subtask) asyncLowerImpl, form syncLowerForm, h *asyncHandles) interp.CanonFunc {
 	return func(c *interp.CanonCaller, args []interp.Value) ([]interp.Value, error) {
 		params := args
 		var retptr uint32
@@ -101,6 +108,7 @@ func syncLowerOfAsync(impl asyncLowerImpl, form syncLowerForm, h *asyncHandles) 
 		// sentinel, ADR 0071) leaves through the wait's Blocking, past every statement after it. A first build
 		// removed the call in line, and TestCloseEndsAPendingSyncLoweredCall found it still registered after Close.
 		defer h.endSyncLower(call)
+		call.st.words = params // read-only from here, as the async lower's (subtask.words)
 		onStart := func() []interp.Value {
 			h.mu.Lock()
 			call.st.state = subtaskStarted
@@ -117,7 +125,7 @@ func syncLowerOfAsync(impl asyncLowerImpl, form syncLowerForm, h *asyncHandles) 
 		}
 		agent := h.freeAgentOf(c) // a free agent's own window (#1336, ADR 0130), nil for a slot holder
 		h.enterHost(agent)
-		_, err = impl(c, onStart, onResolve)
+		_, err = implFor(call.st)(c, onStart, onResolve)
 		h.leaveHost(agent)
 		if err != nil {
 			return nil, err

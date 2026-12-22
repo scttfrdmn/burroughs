@@ -343,7 +343,9 @@ func (h *asyncHandles) splitLent(rec *cmThread) bool {
 const errCrossSyncBlock = "the implicit Thread of an async-typed function that another instance's sync lower " +
 	"called blocks before returning: the reference returns control to that lower, whose caller's sync tail judges " +
 	"the wait against the caller's own instance (def:canon_lift:\"candidates = { t for t in inst.threads if " +
-	"t.ready() }\"), and this engine would judge it in the callee's, or not at all (#1776)"
+	"t.ready() }\"), and this engine would judge it in the callee's, or not at all. A sync lower whose wait the " +
+	"caller's sync tail judges (ADR 0192) moves no own and carries no stream or future result (#1746), and this " +
+	"call's signature has one of them"
 
 // crossSyncBlockRefusal declines, by name, a block of t when t is the implicit Thread of an async-typed sync lift that
 // another instance's guest entered through a sync lower, from a Thread of a sync-typed sync lift (`judgedCaller`):
@@ -359,8 +361,13 @@ const errCrossSyncBlock = "the implicit Thread of an async-typed function that a
 // (async/trap-if-block-and-sync.wast:316). Both rows reached the engine once ADR 0189 built the sync stream.read
 // their components carry. Called by `suspending` and `giveBack`, before the wait or the handoff changes anything.
 //
-// NEUTER, run: return nil, and the lane's async/during-sync-call-blocking-ops.wast:239 traps "cannot block a
-// synchronous task" where wasmtime 49.0.3 returns 42, and async/trap-if-block-and-sync.wast:316 hangs where it traps.
+// **Since ADR 0192 those rows take the sync lower's wait, and this refusal keeps a narrower domain**: an async-typed
+// sync lift whose signature moves an own or returns a stream or future end. Those calls keep the inline arm, which
+// moves both (bindCrossComponent), where the wait's arm moves neither.
+//
+// NEUTER, run (2026-12-21): return nil, and nothing fails, in the component-model lane or in this package. Before ADR
+// 0192, async/during-sync-call-blocking-ops.wast:239 trapped "cannot block a synchronous task" where wasmtime 49.0.3
+// returns 42, and async/trap-if-block-and-sync.wast:316 hung where it traps. No witness reaches the domain left.
 func crossSyncBlockRefusal(t *cmThread) error {
 	if t == nil || !t.implicit || !t.asyncTyped || !t.judgedCaller || t.embedder || t.seg != nil || t.task != nil {
 		return nil

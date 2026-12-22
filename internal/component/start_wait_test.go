@@ -94,17 +94,61 @@ func TestAStartFunctionsWaitOnAnEmptySetTraps(t *testing.T) {
 	}
 }
 
-// TestAStartFunctionsRefusalFailsInstantiation is A3's witness for dont-block-start.wast:24 (#1637): a core
-// start function's call of a sync lower of an async lift is refused (bindCrossComponent), and the refusal fails
-// the instantiation by name. It used to be dropped on the core instance's Deferred, which nothing read, and the
-// component instantiated as though its start had run.
+// TestAStartFunctionsRefusalFailsInstantiation is A3's witness (#1637): a core start function's call of a lowered
+// import that the bind refuses by name fails the instantiation by name. The refusal used to be dropped on the core
+// instance's Deferred, which nothing read, and the component instantiated as though its start had run. The refused
+// call was a sync lower of an async lift, dont-block-start.wast:24's, until ADR 0192 ran that form, so it is now
+// one whose result is a stream, which no cross-component lower of an async lift carries (#1746).
 func TestAStartFunctionsRefusalFailsInstantiation(t *testing.T) {
 	const wat = `(component
   (component $C
+    (type $s (stream u8))
     (core module $M
       (func (export "f") (result i32) unreachable)
       (func (export "f_cb") (param i32 i32 i32) (result i32) unreachable))
     (core instance $i (instantiate $M))
+    (func (export "f") async (result $s) (canon lift (core func $i "f") async (callback (core func $i "f_cb")))))
+  (component $D
+    (type $s (stream u8))
+    (import "f" (func $f async (result $s)))
+    (core module $M
+      (import "" "f" (func $f (result i32)))
+      (func $start (drop (call $f)))
+      (start $start))
+    (canon lower (func $f) (core func $f'))
+    (core instance $m (instantiate $M (with "" (instance (export "f" (func $f')))))))
+  (instance $c (instantiate $C))
+  (instance $d (instantiate $D (with "f" (func $c "f")))))`
+	err := instantiateWithin(t, "a refused start", wat)
+	if !errors.Is(err, ErrUnsupportedForm) || !strings.Contains(err.Error(), "#1746") {
+		t.Errorf("%v; want the sync lower's refusal to fail instantiation", err)
+	}
+}
+
+// TestAStartFunctionsSyncCallOfABlockingAsyncLiftTraps is dont-block-start.wast:24's witness since ADR 0192. A core
+// start function sync-lowers a sibling's async lift, whose first segment waits on an empty waitable set. The start
+// waits for the callee's resolution as a sync-typed task's code does, so its sync tail judges the wait, finds no
+// candidate, and traps with the reference's text, as wasmtime 49.0.3 does. The control's callee returns in its
+// first segment, so the start never waits and the component instantiates.
+func TestAStartFunctionsSyncCallOfABlockingAsyncLiftTraps(t *testing.T) {
+	const wat = `(component
+  (component $C
+    (core module $Memory (memory (export "mem") 1))
+    (core instance $memory (instantiate $Memory))
+    (core module $M
+      (import "" "waitable-set.new" (func $waitable-set.new (result i32)))
+      (import "" "waitable-set.wait" (func $waitable-set.wait (param i32 i32) (result i32)))
+      (import "" "task.return" (func $task.return))
+      (func (export "f") (result i32)
+        %s)
+      (func (export "f_cb") (param i32 i32 i32) (result i32) unreachable))
+    (canon waitable-set.new (core func $waitable-set.new))
+    (canon waitable-set.wait (memory (core memory $memory "mem")) (core func $waitable-set.wait))
+    (canon task.return (core func $task.return))
+    (core instance $i (instantiate $M (with "" (instance
+      (export "waitable-set.new" (func $waitable-set.new))
+      (export "waitable-set.wait" (func $waitable-set.wait))
+      (export "task.return" (func $task.return))))))
     (func (export "f") async (canon lift (core func $i "f") async (callback (core func $i "f_cb")))))
   (component $D
     (import "f" (func $f async))
@@ -116,8 +160,15 @@ func TestAStartFunctionsRefusalFailsInstantiation(t *testing.T) {
     (core instance $m (instantiate $M (with "" (instance (export "f" (func $f')))))))
   (instance $c (instantiate $C))
   (instance $d (instantiate $D (with "f" (func $c "f")))))`
-	err := instantiateWithin(t, "a refused start", wat)
-	if !errors.Is(err, ErrUnsupportedForm) || !strings.Contains(err.Error(), "a sync canon lower cannot target an async lift") {
-		t.Errorf("%v; want the sync lower's refusal to fail instantiation", err)
+	const waits = `(drop (call $waitable-set.wait (call $waitable-set.new) (i32.const 0)))
+        unreachable`
+	const returns = `(call $task.return)
+        (i32.const 0)`
+	err := instantiateWithin(t, "a start that waits", strings.Replace(wat, "%s", waits, 1))
+	if err == nil || !strings.Contains(err.Error(), "cannot block a synchronous task before returning") {
+		t.Errorf("a start that waits: %v; want the sync tail's trap", err)
+	}
+	if err := instantiateWithin(t, "a callee that returns", strings.Replace(wat, "%s", returns, 1)); err != nil {
+		t.Errorf("a callee that returns: %v; want the start to run and the component to instantiate", err)
 	}
 }

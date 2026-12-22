@@ -1470,8 +1470,9 @@ type MemoryGrowth struct {
 	// MinPages is the declared minimum, and Pages the current size, both in 64 KiB pages.
 	MinPages, Pages uint64
 	// InPlace counts the grows that resliced into the reservation, so the base never moved and nothing was
-	// copied. InPlaceOnASpawnedAgent is the part of InPlace that a spawned agent made.
-	InPlace, InPlaceOnASpawnedAgent uint64
+	// copied. InPlaceOnASpawnedAgent is the part of InPlace that a spawned agent made. InPlaceBesideASibling is the
+	// part made while another agent was inside a call, so that ADR 0073 would have refused a relocation (grave #1835).
+	InPlace, InPlaceOnASpawnedAgent, InPlaceBesideASibling uint64
 	// Relocated counts the grows that copied the memory into a fresh array.
 	Relocated uint64
 }
@@ -1489,6 +1490,7 @@ func (in *Instance) MemoryGrowth(idx int) (MemoryGrowth, bool) {
 		Pages:                  m.size(),
 		InPlace:                m.grewInPlace.Load(),
 		InPlaceOnASpawnedAgent: m.grewInPlaceOnASpawnedAgent.Load(),
+		InPlaceBesideASibling:  m.grewInPlaceBesideASibling.Load(),
 		Relocated:              m.relocated.Load(),
 	}, true
 }

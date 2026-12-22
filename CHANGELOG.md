@@ -28,6 +28,37 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **A host call of a sync lift whose result is a stream or future runs, and its end is lifted with the reference's
+  traps** (B2 of the v0.24.0 plan, [ADR 0193](docs/decisions/0193-a-host-call-of-a-sync-lift-whose-result-is-a-stream-or-future-runs-and-lifts-the-end-with-the-references-traps-and-a-lifted-end-is-dropped-and-declined-by-name.md)).
+  `CallValues` refused such an export before it ran, so the traps the reference raises in it and at its result's lift
+  were never reached ([#1673](https://github.com/scttfrdmn/burroughs/issues/1673)).
+  - **What happens now:** the end is lifted in the callee's slot through `def:lift_async_value`'s four traps. A host
+    call has no table to hold it, so an end that lifts cleanly is dropped as a guest drop drops it, and the call is
+    declined by name. An async (callback) lift with such a result is still refused before the call.
+  - **The component-model lane:** all 13 of #1673's rows pass. The unsupported ceiling falls from 169 to 156, and
+    the pass floor rises from 1424 to 1437.
+  - **The witness** is `TestAHostCallOfAStreamOrFutureResultLiftsItsEnd`. Its `idle` row reads the drop from the
+    writer's side.
+
+- **A sync `canon lower` of another component's async lift, or of its async-typed sync lift that blocks, runs and waits
+  for the resolution** (B1 and B3 of the v0.24.0 plan, [ADR 0192](docs/decisions/0192-a-sync-lower-of-a-cross-component-callee-that-can-block-waits-for-its-resolution-as-adr-0126s-blocking-sync-lower-does-judged-by-the-callers-sync-tail.md)).
+  Both were declined by name: the first at the bind, *"a sync canon lower cannot target an async lift"*
+  ([#1675](https://github.com/scttfrdmn/burroughs/issues/1675)), the second at its block
+  ([#1776](https://github.com/scttfrdmn/burroughs/issues/1776)). The callee now starts as an async lower starts it, off
+  the caller's goroutine. The caller waits as ADR 0126's blocking sync lower waits, judged by its own sync tail, and
+  lowers the result itself. `gate:async`'s default is unchanged.
+  - **The component-model lane:** 21 more rows pass, and the unsupported ceiling falls from 191 to 169. Three rows move
+    to the stream or future result decline ([#1746](https://github.com/scttfrdmn/burroughs/issues/1746)).
+  - **`async/async-calls-sync.wast:250` and `:251` are mapped `flaky`** ([#1831](https://github.com/scttfrdmn/burroughs/issues/1831)).
+    Their guest asserts an order of work across two instances that wasmtime's first-in-first-out scheduler always
+    makes. The reference's `Store.tick` picks at random, so it allows the order Burroughs sometimes reads.
+  - **The witnesses:** `TestASyncLowerOfACrossComponentAsyncLiftWaitsForItsResolution`, over an async-typed caller, a
+    sync-typed caller the sync tail traps, and a control. `TestAStartFunctionsSyncCallOfABlockingAsyncLiftTraps` holds
+    `dont-block-start.wast:24`'s shape.
+  - **A store's lock now exists before its walk runs guest code** (ADR 0192's point 8). It was installed after the
+    walk. With a start function's sync call now returning while its callee's goroutine runs on, `-race` caught that
+    goroutine's last read of the lock racing the install. A trap in a start function now locks the store too.
+
 - **Contract §6 R-1, R-2, R-3 and R-5 are requirements on both `wasip3` profiles, and R-4 on the threaded one,
   witnessed on fork-built Go programs** (W6 of the v0.24.0 plan, [#1818](https://github.com/scttfrdmn/burroughs/issues/1818)).
   This is the census's last section, so no row is `open`. `TestSection6OnBothWasip3Profiles` runs p3multim, C3's
@@ -185,6 +216,15 @@ cut only on Scott's separate word.
     guard with the answer unread, in an order that is lawful. Neutered, the witness still fails at iteration 0.
 
 ### Fixed
+
+- **§8 M-1's threaded witness asserts the grow the clause names, an in-place grow while a sibling agent could
+  hold the image, not a spawned agent's grow** (grave [#1835](https://github.com/scttfrdmn/burroughs/issues/1835)).
+  On #1834's CI, `TestM1GrowsInPlaceOnBothWasip3Profiles/threaded` read `InPlace:12 InPlaceOnASpawnedAgent:0` on
+  ubuntu. Which agent calls `memory.grow` is the guest allocator's choice.
+  - **The new counter:** `grow`'s in-place arm counts the grows made while ADR 0073's predicate holds, whichever
+    agent makes them. `MemoryGrowth.InPlaceBesideASibling` reads the count, and the witness asserts it.
+  - **Locally,** 8 to 11 of each run's 12 to 15 grows read beside a sibling, and the single profile reads 0. With
+    the predicate held false, the threaded arm fails.
 
 - **`ciwatch.sh` reads a Windows package that timed out as red, even when the package also printed mapped
   failures,** and `internal/component` runs alone on the Windows race job
