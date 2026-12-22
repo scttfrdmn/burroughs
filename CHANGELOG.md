@@ -26,6 +26,13 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Changed
+- **A release drafts a post for the site's blog**, and so does any other event of interest (Scott, in session on
+  2026-12-22, [#1842](https://github.com/scttfrdmn/burroughs/issues/1842)). Step 6 of
+  [the cut procedure](docs/laws/operations.md#cutting-a-release) adds it: the post is drafted from the records,
+  read by an independent fact pass posted on an engine issue, and pushed on Scott's go. The blog stopped at
+  `v0.12.0` for twelve releases because the procedure named the docs and not the blog.
+
 ## [0.24.0] - 2026-12-22
 *Implements contract v0.1.*
 
