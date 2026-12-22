@@ -1,9 +1,10 @@
 # The census of contract §§2–8 for GOOS=wasip3 (ADR 0191). One row per clause and profile.
 # Read by TestEveryHostClauseIsCensused (internal/testenv/census_test.go). Tab-separated, six fields:
-#   clause  profile (single|threaded)  class (requirement|extension|open)  witness (path_test.go:TestName or -)  citation  reason
+#   clause  profile (single|threaded)  class (requirement|extension)  witness (path_test.go:TestName or -)  citation  reason
 # A requirement names a witness whose doc comment cites the clause and carries a NEUTER line. An extension
-# carries its reason. Every row cites its census reading on #1807, or, while open, the issue that settles it.
-# Clauses are in the contract's order. The state of an open row is its issue's, on GitHub.
+# carries its reason. Every row cites its census reading on #1807. Clauses are in the contract's order.
+# The contract's §10.6 table is these rows' clause, profile, class and reason, in this order, and the control
+# fails when the two differ (D1, #1810): an edit here is an edit there, and §10.6's text is Scott's.
 T-1	single	extension	-	#1807	the profile starts no thread: GOMAXPROCS is 1 and newosproc is never reached
 T-1	threaded	requirement	internal/component/s2threads_test.go:TestThreadedProfileReachesSection2	#1807	the mechanism, an agent per M on its own OS thread over the shared memory, is required: four execute guest code at once; the door, burroughs:threads/spawn, is an extension
 T-2	single	extension	-	#1807	the fork's choice: a sync lift of the async-typed run that blocks in waitable-set.wait; a callback lift, the fork's own serve shape, blocks nothing
@@ -75,9 +76,9 @@ S-3	threaded	extension	-	#1807	no continuation exists and no public path stops a
 S-4	single	extension	-	#1807	no wasip3 Go program reaches a continuation
 S-4	threaded	extension	-	#1807	no wasip3 Go program reaches a continuation
 M-1	single	requirement	internal/component/m1grow_test.go:TestM1GrowsInPlaceOnBothWasip3Profiles	#1807	Go's allocator calls memory.grow and every alternative is ruled out; the witness reads a mapped reservation grown in place, never relocated, since a relocating grow gives this program the same output
-M-1	threaded	requirement	internal/component/m1grow_test.go:TestM1GrowsInPlaceOnBothWasip3Profiles	#1807	a shared memory cannot relocate under a live sibling, so the output depends on it; the witness reads grows in place made on spawned agents, and none relocated
-M-2	single	extension	-	#1807	no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809
-M-2	threaded	extension	-	#1807	no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; the MUST the engine does not meet is #1809
+M-1	threaded	requirement	internal/component/m1grow_test.go:TestM1GrowsInPlaceOnBothWasip3Profiles	#1807	a shared memory cannot relocate under a live sibling, so the output depends on it; the witness reads grows in place made while a sibling agent could hold the image, and none relocated
+M-2	single	extension	-	#1807	no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; by Scott's stamp on #1809 the MUST reads SHOULD until memory control reaches Phase 3 or a Go port's runtime calls a decommit
+M-2	threaded	extension	-	#1807	no Go program on wasm decommits: stock Go's and the fork's sysUnusedOS are empty, and memory control's memory.discard is Phase 1; by Scott's stamp on #1809 the MUST reads SHOULD until memory control reaches Phase 3 or a Go port's runtime calls a decommit
 M-3	single	extension	-	#1807	GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance
 M-3	threaded	extension	-	#1807	GOARCH=wasm emits one i32 memory, so no Go program reaches memory64 or a second memory; Burroughs supports both for Wasm 3.0's conformance
 M-4	single	extension	-	#1807	Go brings its own collector in linear memory and declares no GC type; Burroughs implements WasmGC for conformance

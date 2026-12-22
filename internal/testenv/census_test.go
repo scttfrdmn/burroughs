@@ -26,8 +26,12 @@ import (
 //     `NEUTER` line. A requirement cannot be recorded before the witness exists, and a witness renamed after
 //     it was cited fails the PR that renames it;
 //   - **an `extension` carries its reason;**
-//   - **every row carries a citation,** the census reading on #1807 or the issue that will settle an `open`
-//     row.
+//   - **every row carries a citation,** its census reading on #1807;
+//   - **no row is `open`.** The class existed only while the census was read, and D1 (#1810) refused it when
+//     §10.6 was answered;
+//   - **the §10.6 table in the contract equals the registry,** row for row and in order, by clause, profile,
+//     class and reason. The table is the contract's answer, and the registry is what this control verifies,
+//     so neither can move without the other (ADR 0191's fifth choice).
 //
 // **What it cannot check, stated up front:** whether the witness's place-read really shows its clause was
 // reached, and whether the reading's enumeration of alternatives is complete. Both are judgments. The
@@ -55,8 +59,16 @@ var (
 	// censusProfiles are ADR 0191's two `wasip3` profiles, on Scott's answer *"wasip3, two profiles"*.
 	censusProfiles = []string{"single", "threaded"}
 
-	censusClasses = map[string]bool{"requirement": true, "extension": true, "open": true}
+	// censusClasses refuses `open`, which ADR 0191 allowed only while the census was read (D1, #1810).
+	censusClasses = map[string]bool{"requirement": true, "extension": true}
 )
+
+// censusTableHeading is the contract heading the §10.6 table sits under (D1, #1810). The table is read from
+// under it, so a renamed heading fails this control rather than leaving the table unread.
+const censusTableHeading = "### §10.6's answer: the census of §§2–8 for `GOOS=wasip3`"
+
+// censusTableHeader is the table's header and separator, in that order.
+var censusTableHeader = []string{"| Clause | Profile | Class | Reason |", "|---|---|---|---|"}
 
 // censusRow is one registry line.
 type censusRow struct {
@@ -204,11 +216,11 @@ func censusFindings(domain map[string]bool, rows []censusRow, doc func(path, nam
 			bad(r, "profile %q is not one of ADR 0191's two, %v", r.profile, censusProfiles)
 		}
 		if !censusClasses[r.class] {
-			bad(r, "class %q is not requirement, extension or open", r.class)
+			bad(r, "class %q is not requirement or extension. `open` existed only while the census was read, "+
+				"and §10.6's answer classes every row (D1, #1810)", r.class)
 		}
 		if blank(r.citation) {
-			bad(r, "carries no citation: a classed row cites its census reading, and an open row the issue "+
-				"that will settle it")
+			bad(r, "carries no citation: a row cites its census reading")
 		}
 		switch r.class {
 		case "extension":
@@ -262,12 +274,139 @@ func censusFindings(domain map[string]bool, rows []censusRow, doc func(path, nam
 
 func blank(s string) bool { s = strings.TrimSpace(s); return s == "" || s == "-" }
 
-// TestEveryHostClauseIsCensused is ADR 0191's control over the registry. It prints the registry's classes
-// per profile on every run, so the census's state is read from the instrument rather than written down.
+// censusTableRow is one row of the §10.6 table, with its contract line.
+type censusTableRow struct {
+	line                           int
+	clause, profile, class, reason string
+}
+
+// readCensusTable parses the table under censusTableHeading: the first table after the heading, which ends at
+// its first line that is not a table line. A missing heading is fatal, and a header that is not
+// censusTableHeader is a finding, so a reformatted table is not read as having no rows.
+func readCensusTable(tb testing.TB) []censusTableRow {
+	tb.Helper()
+
+	blob, err := os.ReadFile(filepath.Join(repoRoot, contractDoc))
+	if err != nil {
+		tb.Fatalf("reading the contract at %s: %v", contractDoc, err)
+	}
+	lines := strings.Split(string(blob), "\n")
+	at := -1
+	for i, l := range lines {
+		if l == censusTableHeading {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		tb.Fatalf("%s: no heading %q, which the §10.6 table sits under (D1, #1810). Renaming it is a "+
+			"contract edit, and this constant moves with it", contractDoc, censusTableHeading)
+	}
+	i := at + 1
+	for i < len(lines) && !strings.HasPrefix(lines[i], "|") && !strings.HasPrefix(lines[i], "#") {
+		i++
+	}
+	if i+len(censusTableHeader) > len(lines) {
+		tb.Fatalf("%s:%d: no table under %q", contractDoc, at+1, censusTableHeading)
+	}
+	for k, h := range censusTableHeader {
+		if lines[i+k] != h {
+			tb.Errorf("%s:%d: the §10.6 table's header line reads %q, want %q", contractDoc, i+k+1, lines[i+k], h)
+		}
+	}
+	var rows []censusTableRow
+	for i += len(censusTableHeader); i < len(lines) && strings.HasPrefix(lines[i], "|"); i++ {
+		inner, okL := strings.CutPrefix(lines[i], "| ")
+		inner, okR := strings.CutSuffix(inner, " |")
+		f := strings.Split(inner, " | ")
+		if !okL || !okR || len(f) != 4 {
+			tb.Errorf("%s:%d: a §10.6 table line that is not `| clause | profile | class | reason |`: %q",
+				contractDoc, i+1, lines[i])
+			continue
+		}
+		rows = append(rows, censusTableRow{i + 1, f[0], f[1], f[2], f[3]})
+	}
+	return rows
+}
+
+// censusTableLine is the table line the registry row r generates.
+func censusTableLine(r censusRow) string {
+	return fmt.Sprintf("| %s | %s | %s | %s |", r.clause, r.profile, r.class, r.reason)
+}
+
+// censusTableFindings is the table half of the control's judgment, a pure function of the registry's rows and
+// the table's. Rows are matched by clause and profile, so a dropped or added row is named once rather than
+// shifting every row after it. Order is compared only when the two sets agree.
+func censusTableFindings(rows []censusRow, table []censusTableRow) []string {
+	if len(table) == 0 {
+		return []string{fmt.Sprintf("%s: the §10.6 table under %q has no rows, and the registry has %d",
+			contractDoc, censusTableHeading, len(rows))}
+	}
+	var out []string
+	key := func(clause, profile string) string { return clause + "\t" + profile }
+
+	byKey := map[string]censusTableRow{}
+	for _, tr := range table {
+		k := key(tr.clause, tr.profile)
+		if first, dup := byKey[k]; dup {
+			out = append(out, fmt.Sprintf("%s:%d: %s %s: a second §10.6 table row; the first is at line %d",
+				contractDoc, tr.line, tr.clause, tr.profile, first.line))
+			continue
+		}
+		byKey[k] = tr
+	}
+	inRegistry := map[string]bool{}
+	for _, r := range rows {
+		k := key(r.clause, r.profile)
+		inRegistry[k] = true
+		tr, ok := byKey[k]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("%s:%d: %s %s: no row in the §10.6 table (%s). The registry's row "+
+				"generates\n\t%s", censusPath, r.line, r.clause, r.profile, contractDoc, censusTableLine(r)))
+		case tr.class != r.class:
+			out = append(out, fmt.Sprintf("%s:%d: %s %s: the §10.6 table's class is %q and the registry's "+
+				"(%s:%d) is %q. The registry's row generates\n\t%s", contractDoc, tr.line, r.clause, r.profile,
+				tr.class, censusPath, r.line, r.class, censusTableLine(r)))
+		case tr.reason != r.reason:
+			out = append(out, fmt.Sprintf("%s:%d: %s %s: the §10.6 table's reason differs from the "+
+				"registry's (%s:%d). The registry's row generates\n\t%s", contractDoc, tr.line, r.clause,
+				r.profile, censusPath, r.line, censusTableLine(r)))
+		}
+	}
+	for _, tr := range table {
+		if !inRegistry[key(tr.clause, tr.profile)] {
+			out = append(out, fmt.Sprintf("%s:%d: %s %s: a §10.6 table row with no registry row in %s",
+				contractDoc, tr.line, tr.clause, tr.profile, censusPath))
+		}
+	}
+	if len(out) == 0 && len(table) == len(rows) {
+		for i, r := range rows {
+			if tr := table[i]; key(tr.clause, tr.profile) != key(r.clause, r.profile) {
+				out = append(out, fmt.Sprintf("%s:%d: %s %s is out of the registry's order, which has %s %s "+
+					"there (%s:%d)", contractDoc, tr.line, tr.clause, tr.profile, r.clause, r.profile, censusPath,
+					r.line))
+				break
+			}
+		}
+	}
+	return out
+}
+
+// TestEveryHostClauseIsCensused is ADR 0191's control over the registry, and since D1 (#1810) over the §10.6
+// table that is the registry's text in the contract. It prints the registry's classes per profile on every
+// run, so the census's state is read from the instrument rather than written down.
+//
+// NEUTER, run against the real registry and contract (2026-12-21, darwin/arm64): change the §10.6 table's
+// `M-2 threaded` class to requirement, and the control fails with *"M-2 threaded: the §10.6 table's class is
+// "requirement" and the registry's … is "extension""*, printing the line the registry generates.
 func TestEveryHostClauseIsCensused(t *testing.T) {
 	domain := censusClauses(t)
 	rows := readCensus(t)
 	for _, f := range censusFindings(domain, rows, witnessDoc) {
+		t.Error(f)
+	}
+	for _, f := range censusTableFindings(rows, readCensusTable(t)) {
 		t.Error(f)
 	}
 
@@ -279,8 +418,8 @@ func TestEveryHostClauseIsCensused(t *testing.T) {
 		counts[r.profile][r.class]++
 	}
 	for _, p := range censusProfiles {
-		t.Logf("census %s: %d clauses; requirement %d, extension %d, open %d", p, len(domain),
-			counts[p]["requirement"], counts[p]["extension"], counts[p]["open"])
+		t.Logf("census %s: %d clauses; requirement %d, extension %d", p, len(domain),
+			counts[p]["requirement"], counts[p]["extension"])
 	}
 }
 
@@ -293,7 +432,7 @@ func TestTheCensusControlFailsEachWay(t *testing.T) {
 		n := 1
 		for _, c := range []string{"T-1", "T-5", "T-5.1"} {
 			for _, p := range censusProfiles {
-				rows = append(rows, censusRow{n, c, p, "open", "-", "#1807", "K1 reads it"})
+				rows = append(rows, censusRow{n, c, p, "extension", "-", "#1807", "the fixture's reason"})
 				n++
 			}
 		}
@@ -337,6 +476,7 @@ func TestTheCensusControlFailsEachWay(t *testing.T) {
 		{"an unknown clause", with(0, func(r *censusRow) { r.clause = "Q-1" }), "does not define"},
 		{"an unknown profile", with(0, func(r *censusRow) { r.profile = "wasip1" }), "is not one of"},
 		{"an unknown class", with(0, func(r *censusRow) { r.class = "vacuous" }), "is not requirement"},
+		{"an open row", with(0, func(r *censusRow) { r.class = "open" }), `class "open" is not requirement`},
 		{"no citation", with(0, func(r *censusRow) { r.citation = "-" }), "no citation"},
 		{
 			"an extension with no reason", with(0, func(r *censusRow) { r.class, r.reason = "extension", "" }),
@@ -369,6 +509,74 @@ func TestTheCensusControlFailsEachWay(t *testing.T) {
 	}
 	for _, c := range cases {
 		f := censusFindings(domain, c.rows, doc)
+		hit := false
+		for _, s := range f {
+			hit = hit || strings.Contains(s, c.want)
+		}
+		if !hit {
+			t.Errorf("%s: no finding contains %q; findings: %v", c.name, c.want, f)
+		}
+	}
+}
+
+// TestTheCensusTableControlFailsEachWay holds each of censusTableFindings' failures with a fixture, one bad
+// table per failure, so the table half's neuters are permanent rather than runs recorded once.
+func TestTheCensusTableControlFailsEachWay(t *testing.T) {
+	rows := []censusRow{
+		{1, "T-1", "single", "extension", "-", "#1807", "one agent"},
+		{2, "T-1", "threaded", "requirement", "w_test.go:TestGood", "#1807", "an agent per M"},
+		{3, "T-2", "single", "extension", "-", "#1807", "no futex"},
+	}
+	good := func() []censusTableRow {
+		var tbl []censusTableRow
+		for i, r := range rows {
+			tbl = append(tbl, censusTableRow{100 + i, r.clause, r.profile, r.class, r.reason})
+		}
+		return tbl
+	}
+	with := func(i int, edit func(*censusTableRow)) []censusTableRow {
+		tbl := good()
+		edit(&tbl[i])
+		return tbl
+	}
+
+	if f := censusTableFindings(rows, good()); len(f) != 0 {
+		t.Fatalf("the good fixture has findings, so every case below proves nothing: %v", f)
+	}
+	if got, want := censusTableLine(rows[1]), "| T-1 | threaded | requirement | an agent per M |"; got != want {
+		t.Errorf("censusTableLine = %q, want %q", got, want)
+	}
+
+	swapped := good()
+	swapped[0], swapped[1] = swapped[1], swapped[0]
+	cases := []struct {
+		name string
+		tbl  []censusTableRow
+		want string
+	}{
+		{"no table rows", nil, "has no rows"},
+		{"a dropped table row", good()[1:], "T-1 single: no row in the §10.6 table"},
+		{
+			"an extra table row", append(good(), censusTableRow{200, "T-3", "single", "extension", "x"}),
+			"T-3 single: a §10.6 table row with no registry row",
+		},
+		{"a duplicate table row", append(good(), good()[0]), "T-1 single: a second §10.6 table row"},
+		{
+			"a class differs", with(0, func(r *censusTableRow) { r.class = "requirement" }),
+			`T-1 single: the §10.6 table's class is "requirement"`,
+		},
+		{
+			"a reason differs", with(2, func(r *censusTableRow) { r.reason = "no futex." }),
+			"T-2 single: the §10.6 table's reason differs",
+		},
+		{
+			"an open table row", with(0, func(r *censusTableRow) { r.class = "open" }),
+			`the §10.6 table's class is "open"`,
+		},
+		{"rows out of order", swapped, "T-1 threaded is out of the registry's order"},
+	}
+	for _, c := range cases {
+		f := censusTableFindings(rows, c.tbl)
 		hit := false
 		for _, s := range f {
 			hit = hit || strings.Contains(s, c.want)

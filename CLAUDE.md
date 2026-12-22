@@ -50,11 +50,17 @@ port is single-threaded, so matching output alone cannot tell a §2 thread from 
 mechanism a Go port could use instead is enumerated and ruled out**, because the fork's bindings are its own choices,
 and without this the classification flatters Burroughs. Otherwise the clause is recorded as a Burroughs extension,
 with its reason and, where the fork exercises it, the fork's choice named. The engine changes only where such a
-program finds a missing mechanism. **v4 has no closing conditions yet.**
-They need their own plan on milestone 23 (`v4 Go port host contract`), which starts by reading §§2–8 clause by clause
-against main and the fork. [#15](https://github.com/scttfrdmn/burroughs/issues/15), §10.6's own decision, is its first
-issue. §10.6's resolution is contract text, so it needs Scott's sign-off, and anything proposed to Go upstream is his. The
-fork stays private: its witnesses are built programs in this repository's lanes, and its remote is never named. A
+program finds a missing mechanism. **v4's closing conditions are proposed on the v0.24.0 plan**
+([#1804](https://github.com/scttfrdmn/burroughs/issues/1804), milestone 24, approved by Scott in plan mode on
+2026-12-20), with its work rows on milestone 23 (`v4 Go port host contract`). Its census reads §§2–8 clause by clause
+against main and the fork
+([0191](docs/decisions/0191-the-census-of-contract-2-8-classes-each-clause-for-two-wasip3-profiles-in-a-registry-whose-control-reads-the-contract-and-the-witnesses.md)),
+and every row is classed. **§10.6 is resolved** by Scott's stamp on
+[#15](https://github.com/scttfrdmn/burroughs/issues/15) of 2026-12-21: the census table under §10.6, which a control
+holds equal to the registry. The same stamp amended §8 M-2's MUST to a SHOULD with its trigger
+([#1809](https://github.com/scttfrdmn/burroughs/issues/1809)). Anything proposed to Go upstream is Scott's. This
+sentence said *v4 has no closing conditions yet* until #1804, and *§10.6's resolution needs Scott's sign-off* until his
+stamp. The fork stays private: its witnesses are built programs in this repository's lanes, and its remote is never named. A
 compiler tier (§10.1) is the candidate for the rung after v4, drawn on the ladder when it is ruled. The lane's remaining
 declines go on beside v4 as 0.x releases. Milestone 5 is closed. No gate flipped with the move.
 Do not reach ahead of the phase without a decision doc approving

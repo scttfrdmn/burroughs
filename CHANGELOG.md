@@ -150,6 +150,20 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **Contract §10 carries §10.6's answer, a table that classes each clause of §§2–8 for both `wasip3` profiles** (D1
+  of the v0.24.0 plan, [#1810](https://github.com/scttfrdmn/burroughs/issues/1810)). Each row gives the clause,
+  profile, class and one-line reason, and the form is Scott's answer on the plan, *"A table under §10.6"*. §10's
+  item 6 reads **resolved**, by Scott's stamp on #15 of 2026-12-21. §§2–8's text is untouched except for M-2's
+  appended marker, below, and the contract stays v0.1, as it did through earlier stamped amendments.
+  - **§8 M-2's MUST reads as SHOULD** ([#1809](https://github.com/scttfrdmn/burroughs/issues/1809)), by Scott's stamp
+    of 2026-12-21, in an appended marker that keeps the clause's text. The engine has no decommit hook, and the census
+    found no Go program on wasm that would call one: stock Go's `sysUnusedOS` is empty on wasm, and so is the fork's.
+    The SHOULD reads as MUST again when memory control's `memory.discard` reaches Phase 3, or when a Go port's runtime
+    calls a decommit. Both M-2 rows carry the amended reason. The engine is unchanged.
+  - **The table is the registry's text.** `TestEveryHostClauseIsCensused` now reads the table and fails when a row is
+    missing, added, duplicated, reordered, or differs from the registry in class or reason. Its failure prints the
+    line the registry generates. `TestTheCensusTableControlFailsEachWay` holds each of those failures with a fixture.
+  - **The control refuses `open`.** ADR 0191 allowed the class only while the census was read.
 - **Every row of the §§2–8 census is classed** (K1 of [#1804](https://github.com/scttfrdmn/burroughs/issues/1804)).
   Each section's reading is a comment on [#1807](https://github.com/scttfrdmn/burroughs/issues/1807).
   - **49 rows are `extension`, each with its reason.** A clause a profile never reaches is one, and where the fork's
@@ -177,8 +191,9 @@ cut only on Scott's separate word.
 
     The last two were amended in before merge, on Scott's word of 2026-12-20. The engine changes only where such a
     program finds a missing mechanism.
-  - **v4 has no closing conditions yet.** They need their own plan on milestone 23. #15, contract §10.6's own
-    decision, is its first issue. Resolving §10.6 is contract text, and needs Scott's sign-off.
+  - **v4 had no closing conditions at the move.** The v0.24.0 plan
+    ([#1804](https://github.com/scttfrdmn/burroughs/issues/1804)) proposes them. #15, contract §10.6's own decision,
+    was its first issue, and §10.6 is resolved by Scott's stamp on it (the table above).
   - **A compiler tier is the candidate for the rung after v4,** and is not drawn on the ladder until it is ruled.
   - ADR 0190 supersedes ADR 0168, which gains a section saying so, with its body kept as written. `CLAUDE.md`'s
     ladder and *Current phase* and the README's status name v4, and the `v0.23.0` block's phase sentence gains a
