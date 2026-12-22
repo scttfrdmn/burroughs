@@ -41,7 +41,7 @@ v0.24.0 plan ([#1804](https://github.com/scttfrdmn/burroughs/issues/1804)), appr
   threaded port 19 and 20. Each section's reading is a comment on
   [#1807](https://github.com/scttfrdmn/burroughs/issues/1807).
 - **Each requirement is witnessed on a Go program the fork builds,** on a public path, judged by stock Go's output,
-  with a reached-assertion that a neuter fails (W2 to W8). The requirements are M-1, SP-3, B-MM-1, B-MM-3, H-2, R-1,
+  with a reached-assertion that a neuter fails (W2 to W6, and W8). The requirements are M-1, SP-3, B-MM-1, B-MM-3, H-2, R-1,
   R-2, R-3 and R-5 on both profiles, and T-1, T-2, T-3, T-4, T-5.3, T-5.4, T-6, H-1, H-4 and R-4 on the threaded one.
 - **§10.6 is resolved, on Scott's stamp of 2026-12-21** ([#15](https://github.com/scttfrdmn/burroughs/issues/15)).
   Contract §10 carries the census as a table that a control holds equal to the registry. **The same stamp amended §8
@@ -51,13 +51,18 @@ v0.24.0 plan ([#1804](https://github.com/scttfrdmn/burroughs/issues/1804)), appr
   component's async lift (#1675) and of its async-typed sync lift that blocks (#1776), both by ADR 0192, and a host
   call of a sync lift whose result is a stream or future (#1673, ADR 0193). The lane's declined rows fall from 71 to
   37, with 0 `fail` outside two rows mapped `flaky` ([#1831](https://github.com/scttfrdmn/burroughs/issues/1831)).
-- **Five graves are repaired.** Four were found on main after the v0.23.0 tag: #1783, #1786, #1787 and #1789. The
-  fifth, #1835, was found during this plan: §8 M-1's threaded witness asserted the actor that usually grows the memory
+- **Five graves are repaired.** Four were repaired on main after the v0.23.0 tag: #1783, which v0.23.0's Known limits
+  named, and #1786, #1787 and #1789, found after it. The fifth, #1835, was found during this plan: §8 M-1's threaded witness asserted the actor that usually grows the memory
   rather than the event the clause names. A harness defect, #1827, is repaired too: `ciwatch` read a Windows package
   that had timed out as green.
 - **The rung after v4 is drawn:** v5, a compiler tier behind a gate, with the interpreter kept as its oracle, on
   Scott's word of 2026-12-21 ([#1833](https://github.com/scttfrdmn/burroughs/issues/1833), ADR 0194). Nothing of it
   is built.
+
+> **Corrected on main on 2026-12-22, after the tag ([#1839](https://github.com/scttfrdmn/burroughs/issues/1839)).**
+> The tag's copy reads *"Four were found on main after the v0.23.0 tag"*, *"(W2 to W8)"*, and in B1's entry *"21 more
+> rows pass"*, and its Known limits list #1791 as a live defect. #1783 was filed before the tag, no W7 exists, 19 of
+> B1's 24 rows pass stably, and #1791 is a property with no witness. The tag's copy is unchanged.
 
 No gate flips, and `DefaultFeatures` does not move.
 
@@ -145,14 +150,14 @@ amendment marker, both on Scott's stamp of 2026-12-21.
     ([#1670](https://github.com/scttfrdmn/burroughs/issues/1670)).
 - **The lane's order rows:** `async/async-calls-sync.wast:250` and `:251` read an order the reference allows and
   wasmtime never makes, in some runs ([#1831](https://github.com/scttfrdmn/burroughs/issues/1831)).
-- **Off the lane's rows, in `gate:async`:**
-  - a first segment's switch to another task's implicit Thread, whose return ends the chain, is refused by name
-    ([#1743](https://github.com/scttfrdmn/burroughs/issues/1743));
-  - an entry that waited is unnamed between its take and its admission, so #1759's refusal can read a YIELD arm's
-    re-entry as held by no one ([#1791](https://github.com/scttfrdmn/burroughs/issues/1791)).
-- **Properties with no witness yet:** a fenced Thread's reader, keyed by its caller's chain, admits the caller's own
-  writer mid-segment through the re-entry rule. No row is known to reach it
-  ([#1768](https://github.com/scttfrdmn/burroughs/issues/1768)).
+- **Off the lane's rows, in `gate:async`:** a first segment's switch to another task's implicit Thread, whose return
+  ends the chain, is refused by name ([#1743](https://github.com/scttfrdmn/burroughs/issues/1743)).
+- **Properties with no witness yet:**
+  - a fenced Thread's reader, keyed by its caller's chain, admits the caller's own writer mid-segment through the
+    re-entry rule. No row is known to reach it ([#1768](https://github.com/scttfrdmn/burroughs/issues/1768));
+  - an entry's take is marked, on the wait branch as well as the fast path, until its admission or refusal, so
+    #1759's refusal reads a YIELD arm's re-entry in that span as the target's own. No test reaches the
+    wait branch's span with a promote in it yet ([#1791](https://github.com/scttfrdmn/burroughs/issues/1791)).
 - **Two CI reads not reproduced,** each once under `-race`, for which the instruments now print every goroutine at the
   failure:
   - `async/cancel-targeted-resume:97` hung ([#1795](https://github.com/scttfrdmn/burroughs/issues/1795));
@@ -349,8 +354,9 @@ amendment marker, both on Scott's stamp of 2026-12-21.
   ([#1776](https://github.com/scttfrdmn/burroughs/issues/1776)). The callee now starts as an async lower starts it, off
   the caller's goroutine. The caller waits as ADR 0126's blocking sync lower waits, judged by its own sync tail, and
   lowers the result itself. `gate:async`'s default is unchanged.
-  - **The component-model lane:** 21 more rows pass, and the unsupported ceiling falls from 191 to 169. Three rows move
-    to the stream or future result decline ([#1746](https://github.com/scttfrdmn/burroughs/issues/1746)).
+  - **The component-model lane:** 19 of the two issues' 24 rows pass, 2 are mapped `flaky` (below), and 3 move to the
+    stream or future result decline ([#1746](https://github.com/scttfrdmn/burroughs/issues/1746)). With one more row
+    in `nyi.txt`'s files, the pass floor rises from 1404 to 1424, and the unsupported ceiling falls from 191 to 169.
   - **`async/async-calls-sync.wast:250` and `:251` are mapped `flaky`** ([#1831](https://github.com/scttfrdmn/burroughs/issues/1831)).
     Their guest asserts an order of work across two instances that wasmtime's first-in-first-out scheduler always
     makes. The reference's `Store.tick` picks at random, so it allows the order Burroughs sometimes reads.
