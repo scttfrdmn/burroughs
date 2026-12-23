@@ -1375,6 +1375,73 @@ def emit_flags_bounds():
     return rows
 
 
+# The string encodings (#1663): every destination encoding against every source hint, over strings that reach
+# each arm of def:store_string_into_range (ASCII only, latin-1, the BMP past latin-1, and a surrogate pair), and
+# a lift of what was stored. Then def:load_string_from_range's traps and arms over hand-made memory images. A
+# DYNAMIC_LATIN1 source exists only for a string whose every code point fits latin-1.
+STRING_ENCODING_VALUES = ["", "hello", "caf\u00e9", "\u00ff\u00e9x", "x\u2603", "h\u00f6\u2603\U0001F370", "\U0001F370"]
+STRING_HINTS = [StringHint.UTF8, StringHint.UTF16, StringHint.DYNAMIC_LATIN1, StringHint.DYNAMIC_UTF16]
+
+
+def source_units(s, hint):
+    if hint == StringHint.UTF8:
+        return len(s.encode("utf-8"))
+    if hint == StringHint.DYNAMIC_LATIN1:
+        return len(s)
+    return len(s.encode("utf-16-le")) // 2
+
+
+def emit_string_encodings():
+    stores = []
+    for enc in ("utf8", "utf16", "latin1+utf16"):
+        for hint in STRING_HINTS:
+            for s in STRING_ENCODING_VALUES:
+                if hint == StringHint.DYNAMIC_LATIN1 and any(ord(c) >= 256 for c in s):
+                    continue
+                units = source_units(s, hint)
+                heap = TracingHeap(256)
+                cx = mk_cx(heap, enc)
+                ptr = heap.realloc([0, 0, 4, 8])[0]
+                definitions.store_string(cx, (s, hint, units), ptr)
+                image = heap.memory.hex()
+                calls = list(heap.calls)
+                got, got_hint, got_units = definitions.load_string(cx, ptr)
+                stores.append({
+                    "encoding": enc, "hint": int(hint.value), "value": s, "units": units, "ptr": ptr,
+                    "memory_hex": image, "realloc": calls,
+                    "lifted": {"value": got, "hint": int(got_hint.value), "units": got_units},
+                })
+    tag = 1 << 31
+    load_cases = [
+        ("utf16-misaligned", "utf16", "6800", 1, 1),
+        ("utf16-pair", "utf16", "3cd870df", 0, 2),
+        ("utf16-lone-high-at-end", "utf16", "41003cd8", 0, 2),
+        ("utf16-lone-high-then-letter", "utf16", "3cd84100", 0, 2),
+        ("utf16-lone-low", "utf16", "70df", 0, 1),
+        ("utf16-out-of-range", "utf16", "", 250, 10),
+        ("utf16-too-long", "utf16", "", 0, 1 << 27),
+        ("latin1-bytes", "latin1+utf16", "e9ff41", 0, 3),
+        ("latin1-misaligned", "latin1+utf16", "00e9ff", 1, 2),
+        ("latin1-tagged-utf16", "latin1+utf16", "03263cd870df", 0, tag | 3),
+        ("latin1-tagged-misaligned", "latin1+utf16", "0003260000", 1, tag | 1),
+        ("latin1-tagged-lone-low", "latin1+utf16", "70df", 0, tag | 1),
+        ("latin1-empty-tagged", "latin1+utf16", "", 0, tag),
+    ]
+    loads = []
+    for name, enc, data_hex, ptr, tagged in load_cases:
+        heap = TracingHeap(256)
+        data = bytes.fromhex(data_hex)
+        heap.memory[0:len(data)] = data
+        cx = mk_cx(heap, enc)
+        status, v = trapping(lambda: definitions.load_string_from_range(cx, ptr, tagged))
+        row = {"name": name, "encoding": enc, "memory_hex": heap.memory.hex(), "ptr": ptr, "tagged": tagged,
+               "trap": status == "trap"}
+        if status == "ok":
+            row["lifted"] = {"value": v[0], "hint": int(v[1].value), "units": v[2]}
+        loads.append(row)
+    return {"stores": stores, "loads": loads}
+
+
 def main():
     with open(os.path.join(os.path.dirname(__file__), "cases.json")) as f:
         cases = json.load(f)
@@ -1400,6 +1467,7 @@ def main():
         "stream_new": emit_stream_new(),  # gate:async increment 4: stream.new (the guest->host inversion)
         "shapes": emit_shapes(),
         "flags_bounds": emit_flags_bounds(),  # ADR 0116: the model's flags label bound, refused rows included
+        "string_encodings": emit_string_encodings(),  # #1663: utf16 and latin1+utf16, every hint, and the load traps
     }
     json.dump(out, sys.stdout, indent=2)
     sys.stdout.write("\n")

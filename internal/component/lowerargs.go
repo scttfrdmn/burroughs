@@ -84,11 +84,20 @@ type allocRequest struct {
 	kind    canon.Kind // the argument's kind, for the cap
 	align   int
 	byteLen int
+	// origPtr and origSize are a reallocation's (def:LiftLowerContext.reallocate): a transcoding store grows or
+	// shrinks the allocation it made (#1663). Both zero for an allocation, which every other store makes.
+	origPtr, origSize int
 }
 
-func (a argHeap) Realloc(_, _, align, newSize int) (int, error) {
-	return a.f.guestAlloc(allocRequest{param: a.param, kind: a.kind, align: align, byteLen: newSize})
+func (a argHeap) Realloc(origPtr, origSize, align, newSize int) (int, error) {
+	return a.f.guestAlloc(allocRequest{
+		param: a.param, kind: a.kind, align: align, byteLen: newSize,
+		origPtr: origPtr, origSize: origSize,
+	})
 }
+
+// StringEncoding is the lift's `string-encoding` (#1663): an argument's strings are written in it.
+func (a argHeap) StringEncoding() canon.StringEncoding { return a.f.enc }
 
 func (a argHeap) WriteBytes(ptr int, data []byte) error {
 	pollCaller(a.caller)
@@ -120,6 +129,9 @@ func (l liftHeap) ReadBytes(ptr, n int) ([]byte, error) {
 	pollCaller(l.caller)
 	return interp.ReadBoundaryMemory(l.f.mem, uint64(uint32(ptr)), uint64(uint32(n)))
 }
+
+// StringEncoding is the lift's `string-encoding` (#1663): a spilled result's strings are read in it.
+func (l liftHeap) StringEncoding() canon.StringEncoding { return l.f.enc }
 
 func (l liftHeap) CheckRange(ptr, n int) error {
 	if ptr < 0 || n < 0 {
@@ -168,6 +180,9 @@ func (a adapterHeap) ReadBytes(ptr, n int) ([]byte, error) {
 }
 
 func (a adapterHeap) CheckRange(ptr, n int) error { return guestHeap(a).CheckRange(ptr, n) }
+
+// StringEncoding is the caller's lower's `string-encoding` (#1663), as `guestHeap`'s is.
+func (a adapterHeap) StringEncoding() canon.StringEncoding { return guestHeap(a).StringEncoding() }
 
 // underCallerMark runs a sync callee's own code (its core invocation, or its `post-return`) with the waiting
 // caller's agent marked blocked, through `CanonCaller.Blocking`, and runs it plainly when there is no caller
@@ -316,12 +331,13 @@ func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller
 		)
 		switch p.val.Type.Kind {
 		case canon.KindString:
-			s, ok := p.val.Str()
-			if !ok {
+			if _, ok := p.val.Str(); !ok {
 				return fmt.Errorf("%w: argument %q is tagged string but does not read as one",
 					ErrUnsupportedForm, p.param)
 			}
-			ptr, length, err = canon.StoreStringIntoRange(h, s)
+			// The value, not its Go string, so a lifted string keeps its source encoding and code-unit count
+			// (def:store_string's `src_encoding`, #1663): a utf16 caller's string is sized by its units.
+			ptr, length, err = canon.StoreStringValueIntoRange(h, p.val)
 		case canon.KindList:
 			// The element store is **injected**, and it is `StoreVia` — the same composable store the
 			// host's WASI lowerings use and the differential verifies. So `list<u32>` today and
@@ -499,8 +515,8 @@ func (f *compFunc) guestAlloc(p allocRequest) (int, error) {
 	}
 	// Through `InvokeMayNotLeave` (#990): the reference's `reallocate` clears `may_leave` for the call, so a
 	// built-in or lowered import the realloc calls traps.
-	res, err := f.reallocCore.inst.InvokeMayNotLeave(f.reallocCore.name,
-		interp.I32(0), interp.I32(0), interp.I32(int32(p.align)), interp.I32(int32(p.byteLen)))
+	res, err := f.reallocCore.inst.InvokeMayNotLeave(f.reallocCore.name, interp.I32(int32(uint32(p.origPtr))),
+		interp.I32(int32(uint32(p.origSize))), interp.I32(int32(p.align)), interp.I32(int32(p.byteLen)))
 	if err != nil {
 		// A realloc that traps is the guest refusing the allocation, and the reference's answer is that trap
 		// (#1660): it passes through as itself, with no `ErrUnsupportedForm` beside it, so the call traps

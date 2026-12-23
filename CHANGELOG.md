@@ -64,6 +64,24 @@ cut only on Scott's separate word.
     import is refused by name at its instantiation, as before.
   - **The lane:** all ten rows pass, and 39 commands they blocked now answer. The lane reads 1486 pass (with both of
     #1831's flaky rows failing), 146 unsupported and 246 blocked, where it read 1437, 156 and 285, with 0 fail.
+- **A string crosses from one component to another in utf16 and latin1+utf16, as well as utf8** (A4 of the v0.25.0
+  plan, [#1663](https://github.com/scttfrdmn/burroughs/issues/1663)).
+  - **The codec** loads and stores both encodings as the reference model's `load_string_from_range` and
+    `store_string` do. That includes the model's transcoding reallocations, its shrink to the encoded length, and
+    its latin-1 compaction of a dynamic string.
+  - **A lifted string keeps its source encoding and code-unit count**, as the model's `(string, encoding, units)`
+    triple does. So a store sizes its first allocation as the model's does.
+  - **The differential:** a new `string_encodings` fixture set from the pinned `definitions.py`. It holds 75 stores
+    (every destination encoding against every source hint) and 13 loads, and each is compared byte for byte, with
+    each realloc call compared too. A second witness round-trips strings longer than a chunk, with a surrogate
+    pair straddling a chunk's end.
+  - **Where it reaches:** a canon lift and a lower of a sibling component's lift. #1638 declined these by name.
+    - **A lower of a host import is still declined** when it is not utf8. The host's string reads go through the
+      codec, but no witness runs a host import under utf16, and no suite row lowers one in anything but utf8.
+  - **The component-model lane:** its 8 `#1663` rows pass, and their triage rows are deleted.
+    - Pass rises from 1437 to 1453, with the 2 flaky rows failing.
+    - Unsupported falls from 156 to 146, and blocked from 285 to 277.
+    - Fail stays at 0 outside the flaky rows.
 
 ### Changed
 - **The open queue is read against main** (A0 of the v0.25.0 plan, [#1844](https://github.com/scttfrdmn/burroughs/issues/1844),

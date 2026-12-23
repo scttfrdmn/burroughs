@@ -110,6 +110,9 @@ type coreDef struct {
 	// the guest allocator the adapter invokes as agent execution to lower a host-produced list/string
 	// (ADR 0084 / §5 H-2 amended). Bound into the adapter so CanonCaller.Realloc can reach it.
 	lowerRealloc *interp.Extern
+	// lowerEnc is a cross-component lower's `string-encoding` canonopt (#1663), bound into its adapter so every string
+	// it reads from or writes to the caller's memory is in that encoding (guestHeap.StringEncoding). "" for utf8.
+	lowerEnc string
 	// resourceDrop, resourceNew and resourceRep mark the three resource built-ins. resType is the resource type
 	// their operand names: a host type (ADR 0117), whose drop is real, or a type a guest defines (ADR 0188), whose
 	// three built-ins are. nil for a type the walk resolves to neither, whose drop traps on an index the table does
@@ -356,9 +359,12 @@ func (w *walker) step(d Def) error {
 					if err := refuseAsyncLowerOfSyncType(cn, cf.sig, fmt.Sprintf("func %d", cn.FuncIdx)); err != nil {
 						return err
 					}
-					if err := refuseStringEncoding(cn, cf.sig, fmt.Sprintf("func %d", cn.FuncIdx)); err != nil {
-						return err
-					}
+					// The lower's string-encoding is bound into its adapter (#1663), where #1638 refused any but utf8.
+					//
+					// NEUTER, run: bind "" in its place, and values/transcode.wast:113 and :319 trap reading a utf16 and a
+					// latin1+utf16 caller's bytes as utf8, :432 traps on a byte length with utf16's tag bit set, :534 traps
+					// `unreachable`, and values/alignment.wast:139 and :171 return where a utf16 and a latin1+utf16 caller's
+					// misaligned string must trap.
 					realloc, err := w.lowerRealloc(cn)
 					if err != nil {
 						return err
@@ -367,6 +373,7 @@ func (w *walker) step(d Def) error {
 						lowerCallee:  cf,
 						lowerMem:     w.lowerMemory(cn),
 						lowerRealloc: realloc,
+						lowerEnc:     cn.Opts.StringEncoding,
 						async:        cn.Opts.Async,
 					})
 					return nil
@@ -1032,18 +1039,19 @@ func (w *walker) refuseSharedCanonMemory(cn Canon) error {
 		"accepts (gate:cm-shared-memory, ADR 0129)", ErrUnsupportedForm, *cn.Opts.Memory, cmSharedMemoryGateEnv)
 }
 
-// refuseStringEncoding refuses, by name, a canon lift or lower whose `string-encoding` is not utf8 when a string
-// crosses its signature (#1638). The option was decoded and read by nothing, so every string was read and
-// written as UTF-8 whatever the encoding said: a utf16 caller's string reached its callee as invalid UTF-8, or
-// as the wrong characters. The codec has no utf16 or latin1+utf16 load or store (def:load_string_from_range,
-// def:store_string), so the canon is declined rather than mis-encoded. A signature with no string in it reads
-// no encoding, and keeps binding.
+// refuseStringEncoding refuses, by name, a canon lower **of a host import** whose `string-encoding` is not utf8
+// when a string crosses its signature (#1638). A canon lift, and a lower of a sibling component's lift, carry
+// their encoding into the codec since #1663 (def:load_string_from_range, def:store_string), and this refused
+// both until then. A host import's implementations are the engine's WASI and resource tables. Their string reads
+// go through the codec's `LoadStringFromRange` over `guestHeap`, which carries the lower's encoding, but no witness
+// has run one under utf16, and no suite row lowers a host import in anything but utf8. So the canon is declined
+// there until a witness can say its strings arrive whole. A signature with no string in it reads no encoding, and
+// keeps binding.
 //
 // `sig` nil, or a signature whose strings cannot be seen behind an unresolved reference, is not refused: that
 // is the binding it had.
 //
-// NEUTER THIS refusal, and the component-model lane's values/transcode.wast rows give wrong answers again, and
-// values/alignment.wast:139 and :171 return where the model traps on the utf16 pointer's alignment.
+// It has no lane row: every component-model suite row that lowers utf16 or latin1+utf16 lowers a sibling's lift.
 func refuseStringEncoding(cn Canon, sig *FuncType, what string) error {
 	enc := cn.Opts.StringEncoding
 	if enc == "" || enc == "utf8" || sig == nil {

@@ -26,6 +26,7 @@ var callerSurface = map[string]map[string]bool{ // type -> method -> enters gues
 		"Poll":           false,
 		"HostCallsEnded": false, // a count read under the world's lock (W5, #1817)
 		"Realloc":        true,  // the canon options' realloc, and only it (H-2's carve-out)
+		"StringEncoding": false, // the lower's string-encoding canonopt, a field read (#1663)
 	},
 }
 

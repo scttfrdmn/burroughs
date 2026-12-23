@@ -65,6 +65,9 @@ type compFunc struct {
 	// because `cabi_realloc` can grow the memory on its way to returning the pointer.
 	mem         *interp.Extern
 	reallocCore coreDef
+	// enc is the lift's `string-encoding` canonopt (#1663): a string lowered into the callee's memory as an argument
+	// (argHeap) or lifted from it as a result (liftHeap) is in this encoding. Zero, utf8, for a lift that names none.
+	enc canon.StringEncoding
 	// postReturnCore is the lift's `(post-return $f)` canonopt, run after a sync lift's result is lifted
 	// (`def:canon_lift`, #1058). Zero when the lift has none.
 	postReturnCore coreDef
@@ -1298,9 +1301,15 @@ func (w *walker) funcStep(d Def) error {
 			core: w.coreSpace[SpaceCoreFunc][cn.FuncIdx], sig: w.liftSignature(cn),
 			threads: w.threads, h: w.async, res: w.hostRes, resAt: w.hostResourceAt,
 		}
-		if err := refuseStringEncoding(cn, lf.sig, fmt.Sprintf("core func %d", cn.FuncIdx)); err != nil {
-			return err
+		// The lift's string-encoding (#1663), where #1638 refused any but utf8 when a string crossed the lift.
+		//
+		// NEUTER, run: leave it utf8, and values/transcode.wast:432 traps reading its latin1+utf16 callee's result as
+		// utf8, and :201 traps `unreachable`, its utf16 callee handed a utf8 argument.
+		enc, err := canon.ParseStringEncoding(cn.Opts.StringEncoding)
+		if err != nil {
+			return fmt.Errorf("%w: canon lift of core func %d: %w", ErrUnsupportedForm, cn.FuncIdx, err)
 		}
+		lf.enc = enc
 		// The lift's memory and realloc (#902). Captured for every lift, used only by an argument that
 		// needs guest memory; a lift carrying neither canonopt leaves them zero and the lowering refuses
 		// by name rather than dereferencing nothing.

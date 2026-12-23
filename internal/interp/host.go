@@ -780,7 +780,7 @@ func (in *Instance) callAdapter(h *hostFunc, st *stack, depth int) error {
 			mem, memErr = nil, fmt.Errorf("%w: a canon lower's bound memory is nil", ErrEngineInvariant)
 		}
 	}
-	cc := st.canonCaller(t.context(), t.threadID(), mem, memErr, h.realloc, t, depth)
+	cc := st.canonCaller(t.context(), t.threadID(), mem, memErr, h.realloc, h.stringEncoding, t, depth)
 
 	results, callErr := h.canon(cc, args)
 	st.giveArgs(argMark)
@@ -829,20 +829,20 @@ func (in *Instance) callAdapter(h *hostFunc, st *stack, depth int) error {
 //     another agent's context, and under -race reports a data race in this function.
 //
 // [ADR 0144]: ../../docs/decisions/0144-a-canon-calls-caller-is-built-once-per-stack-depth-and-never-written-a-type-its-signature-fixes-is-resolved-once-and-a-served-bodys-buffer-is-pooled.md
-func (s *stack) canonCaller(ctx context.Context, tid ThreadID, mem *memory, memErr error, realloc *Extern, t *thread, depth int) *CanonCaller {
+func (s *stack) canonCaller(ctx context.Context, tid ThreadID, mem *memory, memErr error, realloc *Extern, enc string, t *thread, depth int) *CanonCaller {
 	if memErr != nil {
-		return newCanonCaller(ctx, tid, mem, memErr, realloc, t, s, depth)
+		return newCanonCaller(ctx, tid, mem, memErr, realloc, enc, t, s, depth)
 	}
 	if depth < len(s.canonCallers) {
 		if c := s.canonCallers[depth]; c != nil && c.mem == mem && c.memErr == nil && c.realloc == realloc &&
-			c.t == t && c.tid == tid && c.ctx == ctx {
+			c.enc == enc && c.t == t && c.tid == tid && c.ctx == ctx {
 			return c
 		}
 	}
 	for len(s.canonCallers) <= depth {
 		s.canonCallers = append(s.canonCallers, nil)
 	}
-	c := newCanonCaller(ctx, tid, mem, memErr, realloc, t, s, depth)
+	c := newCanonCaller(ctx, tid, mem, memErr, realloc, enc, t, s, depth)
 	s.canonCallers[depth] = c
 	return c
 }
@@ -895,19 +895,32 @@ func (s *stack) giveArgs(mark int) {
 type CanonCaller struct {
 	Caller
 	realloc *Extern
-	t       *thread
-	st      *stack
-	depth   int
+	// enc is the lower's `string-encoding` (CanonOptions.StringEncoding, #1663), which every string the adapter
+	// reads from or writes to the caller's memory is read and written in. "" is the canonopt's default, utf8.
+	enc   string
+	t     *thread
+	st    *stack
+	depth int
+}
+
+// StringEncoding is the canon lower's `string-encoding` canonopt, by its text name: "", "utf8", "utf16" or
+// "latin1+utf16" (#1663).
+func (c *CanonCaller) StringEncoding() string {
+	if c == nil {
+		return ""
+	}
+	return c.enc
 }
 
 // newCanonCaller builds the canonical-ABI adapter's caller. `callAdapter` (through `stack.canonCaller`) and the test
 // harness (NewCanonCallerForTest) both go through it, so a test drives the *same* caller shape production does —
 // same options bundle, same memory binding — rather than a parallel convenience constructor that could
 // pass tests against a caller no guest produces.
-func newCanonCaller(ctx context.Context, tid ThreadID, mem *memory, memErr error, realloc *Extern, t *thread, st *stack, depth int) *CanonCaller {
+func newCanonCaller(ctx context.Context, tid ThreadID, mem *memory, memErr error, realloc *Extern, enc string, t *thread, st *stack, depth int) *CanonCaller {
 	return &CanonCaller{
 		Caller:  Caller{ctx: ctx, tid: tid, mem: mem, memErr: memErr},
 		realloc: realloc,
+		enc:     enc,
 		t:       t,
 		st:      st,
 		depth:   depth,
@@ -925,7 +938,7 @@ func NewCanonCallerForTest(minPages uint32) (*CanonCaller, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newCanonCaller(context.Background(), 0, mem, nil, nil, nil, nil, 0), nil
+	return newCanonCaller(context.Background(), 0, mem, nil, nil, "", nil, nil, 0), nil
 }
 
 // Realloc invokes the canon lower's `cabi_realloc(orig_ptr, orig_size, align, new_size) -> i32` on the

@@ -345,8 +345,12 @@ type heap struct {
 	mem       []byte
 	lastAlloc int
 	calls     []reallocCall
-	table     *HandleTable // the instance's handle table (own/borrow), CanonicalABI.md's Table
+	table     *HandleTable   // the instance's handle table (own/borrow), CanonicalABI.md's Table
+	enc       StringEncoding // the context's string-encoding (#1663), utf8 unless a fixture names another
 }
+
+// StringEncoding is the model heap's encoding, so the differential drives the string arms an [EncodedHeap] chooses.
+func (h *heap) StringEncoding() StringEncoding { return h.enc }
 
 func newHeap(size int) *heap { return &heap{mem: make([]byte, size), table: NewHandleTable()} }
 
@@ -452,9 +456,13 @@ const MaxStringByteLength = (1 << 28) - 1
 // worse than a wrong answer: an out-of-range slice panics, and invalid bytes produce a Go string that
 // silently is not UTF-8.
 //
-// The `utf8` encoding is the only one this engine carries; a component declaring `utf16` or
-// `latin1+utf16` is refused by name at the canonopt, not here.
+// **The range's length is the model's tagged code units**, which is the byte length for utf8. A heap whose canon
+// names utf16 or latin1+utf16 ([EncodedHeap]) is read by those arms (loadEncodedString, #1663), with the same
+// four traps at alignment 2.
 func LoadStringFromRange(h ReadHeap, ptr, byteLength int) (Value, error) {
+	if enc := encodingOf(h); enc != UTF8 {
+		return loadEncodedString(h, enc, ptr, byteLength)
+	}
 	if byteLength < 0 || byteLength > MaxStringByteLength {
 		return Value{}, fmt.Errorf("canon: string byte length %d is out of range (max %d)",
 			byteLength, MaxStringByteLength)
@@ -1247,8 +1255,17 @@ func LoadString(h ReadHeap, ptr int) (Value, error) {
 // string lowering — the codec's `store` calls it for `KindString`, so the definitions.py string fixtures
 // (`string-hello`/`-empty`/`-utf8`) verify it, and the host's canon adapter calls it against guest memory
 // (#719), so the bytes the guest reads are lowered by the same verified code, not a hand path.
+//
+// s is a host's string, so its hint is utf8, and it is written in the heap's encoding ([EncodedHeap], #1663).
 func StoreString(h Heap, s string, ptr int) error {
-	p, n, err := StoreStringIntoRange(h, s)
+	return StoreStringValue(h, Str(s), ptr)
+}
+
+// StoreStringValue is [StoreString] for a string value, whose hint and code units choose the store's arm as the
+// model's String does (def:store_string_into_range): a string lifted from utf16 is written by the arm for a utf16
+// source.
+func StoreStringValue(h Heap, v Value, ptr int) error {
+	p, n, err := storeStringValueIntoRange(h, v)
 	if err != nil {
 		return err
 	}
@@ -1256,6 +1273,11 @@ func StoreString(h Heap, s string, ptr int) error {
 		return err
 	}
 	return h.StoreInt(uint64(n), ptr+ptrSize, ptrSize)
+}
+
+// StoreStringValueIntoRange is [StoreStringIntoRange] for a string value (StoreStringValue's reason).
+func StoreStringValueIntoRange(h Heap, v Value) (ptr, taggedCodeUnits int, err error) {
+	return storeStringValueIntoRange(h, v)
 }
 
 // StoreStringIntoRange allocates a string's bytes and writes them, returning the `(pointer, byte-length)`
@@ -1271,8 +1293,18 @@ func StoreString(h Heap, s string, ptr int) error {
 // Extracted rather than copied, so there is **one** string lowering: `StoreString` is now this plus two
 // `StoreInt`s, and the differential's `string-hello`/`-empty`/`-utf8` fixtures verify both through it.
 //
-// The allocation is at **alignment 1**, which is the model's for utf-8 string data.
+// s is a host's string, whose hint is utf8, and a heap whose canon names another encoding writes it in that one
+// (#1663), so the second word is the model's tagged code units rather than a byte length.
 func StoreStringIntoRange(h Heap, s string) (ptr, byteLen int, err error) {
+	if encodingOf(h) != UTF8 {
+		return storeStringValueIntoRange(h, Str(s))
+	}
+	return storeUTF8Copy(h, s)
+}
+
+// storeUTF8Copy is def:store_string_copy for a utf8 source and destination, [StoreStringIntoRange]'s arm. The
+// allocation is at **alignment 1**, which is the model's for utf-8 string data.
+func storeUTF8Copy(h Heap, s string) (ptr, byteLen int, err error) {
 	p, err := h.Realloc(0, 0, 1, len(s))
 	if err != nil {
 		return 0, 0, err
@@ -1369,7 +1401,7 @@ func StoreVia(h Heap, v Value, ptr int) error {
 		// trips fail, and `async/cross-abi-calls`' seven f64-carrying rows fail at the retptr store.
 		return h.StoreInt(canonicalizeNaN64(v.u), ptr, 8)
 	case KindString:
-		return StoreString(h, v.s, ptr)
+		return StoreStringValue(h, v, ptr) // the value's hint chooses the arm (#1663)
 	case KindList:
 		return StoreList(h, v, ptr, func(e Value, p int) error { return StoreVia(h, e, p) })
 	case KindRecord:
@@ -1807,7 +1839,7 @@ func (h *heap) store(v Value, ptr int) error {
 	case KindString:
 		// The one string lowering, shared with the host's canon adapter (#719): `*heap` is a Heap, so
 		// this is the same code the guest-memory heap runs, verified by the string fixtures.
-		return StoreString(h, v.s, ptr)
+		return StoreStringValue(h, v, ptr)
 	case KindList:
 		// The one list framing, shared with the host's canon adapter (#718): `*heap` is a Heap and
 		// `h.store` is the full element store, so this is the same StoreList the guest-memory heap runs,

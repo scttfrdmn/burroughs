@@ -140,13 +140,5 @@ validation/version-suffix:184	assert_invalid	refused	ADR 0171
 validation/version-suffix:189	assert_invalid	refused	ADR 0171
 validation/version-suffix:197	component definition	refused	ADR 0171
 validation/version-suffix:208	assert_invalid	refused	ADR 0171
-values/alignment:138	component instance	declined	#1663
-values/alignment:170	component instance	declined	#1663
-values/alignment:172	component instance	declined	#1663
 values/concat:463	component	refused	#1370
-values/transcode:7	component	declined	#1663
-values/transcode:117	component	declined	#1663
-values/transcode:205	component	declined	#1663
-values/transcode:323	component	declined	#1663
-values/transcode:437	component	declined	#1663
 values/variants:83	component	refused	ADR 0086
