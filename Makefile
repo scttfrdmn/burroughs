@@ -61,7 +61,7 @@ SHELL := /bin/bash -o pipefail
 # anything globally.
 TOOL = $(GO) tool -modfile=tools/go.mod
 
-.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test xbench lab-xbench ratio cite close spec-tests wasi-tests cm-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus cmcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
+.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test xbench lab-xbench xthreads lab-xthreads ratiocite close spec-tests wasi-tests cm-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus cmcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
 
 # The default gate. `check` is what must be green before a report — it is the
 # local mirror of CI, so a surprise in CI means a bug in this line, not a bug in
@@ -985,6 +985,17 @@ xbench:
 
 lab-xbench:
 	XCHECK_HOST=$(LABHOST) XCHECK_GROUP=measured ./scripts/xcheck-amd64.sh ./scripts/xbench.sh run $(XBENCH)
+
+# ADR 0199's thread-scaling run (C1 of #1845, #1853), the same pair for one fork-built module at GOMAXPROCS 1, 2,
+# 4 and 8, and at 8 on one host core where taskset exists. `xthreads` checks every arm's output and mark against
+# stock Go's native build, and times nothing. `lab-xthreads` is the measurement, as ONE task in janus's `measured`
+# group. The copied tree must hold the Game (scripts/game-fetch.sh), for its expected outputs.
+XTHREADS ?=
+xthreads:
+	./scripts/xthreads.sh check $(XTHREADS)
+
+lab-xthreads:
+	XCHECK_HOST=$(LABHOST) XCHECK_GROUP=measured ./scripts/xcheck-amd64.sh ./scripts/xthreads.sh run $(XTHREADS)
 
 # The engine/instrument ratio every PR's Board line quotes (#117). RATIO defaults to
 # the trailing window; pass a rev or a range for one PR:

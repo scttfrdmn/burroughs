@@ -1,0 +1,44 @@
+C1's thread-scaling module (ADR 0199, C1 of #1845, #1853): provenance, per threads012's. The binary is not
+reproducible from this repository alone: it comes from the Phase 4 fork.
+
+Fork commit:  1b803994eda83b36665ef2dffb62a190708510d7
+Toolchain:    go version go1.28-devel_c2c179140a Thu Nov 26 13:25:33 2026 -0800 darwin/arm64
+              (the fork's bin/go, built at c2c179140a; the guest's runtime is compiled from the fork tree's src/,
+              which was at the fork commit above for both builds below)
+Built on:     darwin/arm64, 2026-12-23
+Guest source: guest.go.txt in this directory, sha256 5dfde10ed279cacf1ae869673feed279c273ea02a3731c60b914a6fb15db05cb,
+              copied to main.go beside a go.mod reading `module c1threads` and `go 1.26`, in a scratch directory
+              outside any checkout
+
+  c1threads.wasm
+    GOEXPERIMENT=burroughsspawn GOOS=wasip1 GOARCH=wasm $(fork)/bin/go build -trimpath -o c1threads.wasm .
+    sha256: 55bd40635dfcd732b324498caddcda5f63906705892dadb1a8fd09b3eaa9b8e1
+    bytes:  2618750
+    Built twice, in two scratch directories, from the same source; the two outputs were byte-identical (cmp).
+
+It imports "burroughs" "spawn", exports mstart, and declares a shared memory: the fork's spawn door, which the
+public WASIP1 path serves (internal/wasi/spawn.go). It takes `mandelbrot|spectralnorm|fannkuchredux N`.
+
+EXPECTED OUTPUT, at the Game's test sizes (mandelbrot 200, spectralnorm 100, fannkuchredux 7). Each is
+byte-identical to the Game's expected-output file at the commit scripts/game-fetch.sh pins
+(40296663ed350d5fe4a6ab5e367bab61cb77c219), whose sha256s are:
+    mandelbrot: 97610473750700638fc63d13cfa49d339b67c18e7f26b3f9c9acb61e746472d5
+    spectralnorm: a95e11fa07f7b196ef488e73f67afbbbc16cf6a2c6de5f8d54ea49821fe604e6
+    fannkuchredux: 2dc0a3cd4a547ba69389f97f3b447bd4d487fe6216c3cacd2f9bf8c908dc127f
+That was checked, with cmp, for:
+  - stock Go natively, from the same source (go1.26.12 darwin/arm64), at its default GOMAXPROCS and at 1;
+  - this module, under `burroughs run --env GOMAXPROCS=N` at N = 1 and 4, on the engine of the branch that
+    committed it.
+The expected-output files are the Game's, so they are fetched, never committed; the test holds only their sums.
+
+THE CHUNK FUNCTIONS' CALLS, read from `wasm-tools print` (1.258.0) of the committed module, per function:
+  - main.mandelbrotRows, main.productRows and main.fannkuchChunks call runtime.morestack_noctxt (the prologue's,
+    at entry), the panic paths (goPanicIndex, goPanicSliceAcap, goPanicSliceB, panicdivide, sigpanic), and
+    runtime.wasmSafepointYield at loop back-edges. main.fannkuchChunks also calls runtime.wasmDiv, a leaf with no
+    prologue and no call (i64.div_s behind the MinInt64 / -1 test).
+  - main.enter and main.leave are not functions in the module: the compiler inlined them, and their atomics with
+    them.
+So a chunk makes no call it executes but those polls. On this fork a goroutine that neither allocates nor yields is
+descheduled only when a stop-the-world is requested (testdata/threads012/guest.go.txt), and nothing in a chunk
+requests one. The width-1 runs above are the measured half of that premise: eight workers on one P read a mark of 1
+on every run, which a poll that yielded unrequested would have raised.

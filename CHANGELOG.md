@@ -129,6 +129,25 @@ cut only on Scott's separate word.
   - **The oracle:** the notebook's native build at n=500, with each number within 1e-9, since a native fused
     multiply-add moves the last bits. At the timed size every arm must equal the first exactly.
   - No threshold changes.
+- **Threads are measured for throughput for the first time** (C1 of the v0.25.0 plan,
+  [#1853](https://github.com/scttfrdmn/burroughs/issues/1853), ADR 0199). One module runs at GOMAXPROCS 1, 2, 4 and 8,
+  and at 8 on one host core.
+  - **The module:** `internal/wasi/testdata/c1threads`, built by the Phase 4 fork and committed with its PROVENANCE.
+    It computes three of the Benchmarks Game's benchmarks: mandelbrot, spectral-norm and fannkuch-redux.
+    - **Why it is written here:** the Game's own parallel Go programs set their own `GOMAXPROCS` or size themselves
+      by `NumCPU()`, and a fork-built module of the Game's source would commit upstream material.
+    - **Its outputs:** at the Game's test sizes they are byte-identical to the Game's expected files, natively and on
+      the engine.
+    - **Its reached-witness:** its eight workers take chunks that neither allocate nor yield, and its stderr reports
+      the most chunks in flight at once.
+  - **The witness:** `TestAForkBuiltModuleRunsItsChunksOnAsManyAgentsAsGOMAXPROCSGivesIt` runs it at GOMAXPROCS 1 and
+    4.
+    - Every output has the Game's sha256.
+    - At width 1, one chunk is in flight at a time.
+    - At width 4, at least two are, and the engine's `PeakExecutingAgents` is at least the module's count.
+  - **The runner:** `make xthreads` checks every arm against stock Go's native build of the same source.
+    `make lab-xthreads` is the measurement: one task in janus's `measured` group, with interleaved, rotated rounds and
+    a benchstat for each width against width 1. Its `pin8` arm, under `taskset -c 0`, is the speedup's neuter.
 
 ### Changed
 - **The open queue is read against main** (A0 of the v0.25.0 plan, [#1844](https://github.com/scttfrdmn/burroughs/issues/1844),

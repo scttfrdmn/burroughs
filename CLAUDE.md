@@ -66,8 +66,10 @@ plan**, and its v5 rows are on milestone 25 (`v5 compiler tier`):
 
 Its other tracks measure threads for throughput for the first time (C), and recon a browser host for the fork's
 threaded port (D). That host is *"Separate host, outside Burroughs"*, by Scott's answer, so §1's second non-goal
-stands, and nothing in the engine module runs in a browser. **v4's remainder runs beside v5** on milestone 23: the
-open-queue sweep (#1844), #1498, #1831, and the declines #1668, #1663 and #1763. **Go assembly counts as pure Go**
+stands, and nothing in the engine module runs in a browser. **v4's remainder runs beside v5** on milestone 23, and
+#1831 is what is left of it. The open-queue sweep (#1844), #1498 and the declines #1668, #1663 and #1763 are shut, and
+what #1763 left refused is filed as #1869 with its triggers. This sentence listed all six as running until they were
+shut. **Go assembly counts as pure Go**
 (Conventions, below). No rung is drawn after v5. No gate flipped with the move. Do not reach ahead of the phase without
 a decision doc approving it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls,
 and the generated tables are how those artifacts are known to be right; they are never the deliverable.

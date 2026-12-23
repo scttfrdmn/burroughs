@@ -974,10 +974,10 @@ func ownsInto(to, from *hostResources, resAt func(uint32) *hostResource) ownLift
 				ErrUnsupportedForm, ct.RT)
 		}
 		// A guest-defined type resolves since ADR 0188, and its own moves on a sync call's arm only: the async arm
-		// stays refused by name until it is witnessed there.
+		// stays refused by name until it is witnessed there (ADR 0198's point 5, #1869).
 		if t.guest != nil {
 			return canon.Value{}, fmt.Errorf("%w: task.return's result carries an own of a guest-defined resource, "+
-				"which an async call does not move yet (#1763)", ErrUnsupportedForm)
+				"which an async call does not move yet (#1869)", ErrUnsupportedForm)
 		}
 		moved, err := from.give(t, idx, to)
 		if err != nil {
