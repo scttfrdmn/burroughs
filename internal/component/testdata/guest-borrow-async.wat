@@ -146,16 +146,20 @@
       ;; undelivered: the caller yields until the callee's callback has resolved the call ("done", a sync call into the
       ;; callee's instance, so no read of this memory races the result's write), and then drops its own before any wait
       ;; has delivered that resolution. The lend ends at the delivery, not the resolution, so this traps.
-      (func (export "undelivered") (result i32) (local $h i32) (local $i i32)
+      ;; Its two ways not to reach the drop answer values rather than trap, so a failing reading names which it was: a
+      ;; lower that does not answer STARTED reads 0x100 plus its answer, and the spin's guard reads 0x200. The guard is
+      ;; a hang guard, 2^22 yields: it was 100000 until a loaded Windows runner spent them all in 1.5 s with the
+      ;; callback not yet run (run 51363901666, #1870), so a count of yields bounds a timing, not a hang.
+      (func (export "undelivered") (result i32) (local $h i32) (local $i i32) (local $ret i32)
         (local.set $h (call $make (i32.const 5)))
-        (if (i32.ne (i32.and (call $yield-async (local.get $h) (i32.const 16)) (i32.const 0xf))
-            (i32.const 1 (; STARTED ;)))
-          (then unreachable))
+        (local.set $ret (i32.and (call $yield-async (local.get $h) (i32.const 16)) (i32.const 0xf)))
+        (if (i32.ne (local.get $ret) (i32.const 1 (; STARTED ;)))
+          (then (return (i32.or (i32.const 0x100) (local.get $ret)))))
         (block $resolved
           (loop $spin
             (br_if $resolved (call $done))
             (local.set $i (i32.add (local.get $i) (i32.const 1)))
-            (if (i32.gt_u (local.get $i) (i32.const 100000)) (then unreachable))
+            (if (i32.gt_u (local.get $i) (i32.const 0x400000)) (then (return (i32.const 0x200))))
             (drop (call $yield))
             (br $spin)))
         (call $drop (local.get $h))

@@ -205,6 +205,16 @@ cut only on Scott's separate word.
   `v0.12.0` for twelve releases because the procedure named the docs and not the blog.
 
 ### Fixed
+- **A caller's `thread.yield` gives its callee's waiting segment a turn**
+  (grave [#1872](https://github.com/scttfrdmn/burroughs/issues/1872)). The callee is a callback lift in another
+  instance, past its first suspension, whose next segment waits on the caller's fence as a reader.
+  - **Before:** the yield's release woke that reader, and its re-take counted a writer again before the reader ran. So
+    on one P the callee never ran, and a caller that yielded until the callee had resolved its call yielded forever.
+    #1868's lend witness read its spin's guard in 11 of 30 runs at `-test.cpu 1`, and it failed once on Windows CI
+    under load.
+  - **Now:** the yield counts the readers waiting at its start, and waits until one is admitted before it re-takes
+    the slot, as #1758's turns do for a callee's scheduler. The reference's yield blocks so `Store.tick` can choose
+    among the ready Threads, and the callee's segment is one of them.
 - **A preview-1 read checks every guest buffer before it reads**
   ([ADR 0197](docs/decisions/0197-a-preview-1-read-checks-every-guest-buffer-before-it-reads-so-its-host-allocation-is-bounded-by-guest-memory-and-a-refused-buffer-consumes-nothing.md),
   A1 of the v0.25.0 plan, grave [#1498](https://github.com/scttfrdmn/burroughs/issues/1498)). The reads repaired are
