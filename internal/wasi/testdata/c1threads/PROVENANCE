@@ -22,9 +22,9 @@ public WASIP1 path serves (internal/wasi/spawn.go). It takes `mandelbrot|spectra
 EXPECTED OUTPUT, at the Game's test sizes (mandelbrot 200, spectralnorm 100, fannkuchredux 7). Each is
 byte-identical to the Game's expected-output file at the commit scripts/game-fetch.sh pins
 (40296663ed350d5fe4a6ab5e367bab61cb77c219), whose sha256s are:
-    mandelbrot     97610473750700638fc63d13cfa49d339b67c18e7f26b3f9c9acb61e746472d5
-    spectralnorm   a95e11fa07f7b196ef488e73f67afbbbc16cf6a2c6de5f8d54ea49821fe604e6
-    fannkuchredux  2dc0a3cd4a547ba69389f97f3b447bd4d487fe6216c3cacd2f9bf8c908dc127f
+    mandelbrot: 97610473750700638fc63d13cfa49d339b67c18e7f26b3f9c9acb61e746472d5
+    spectralnorm: a95e11fa07f7b196ef488e73f67afbbbc16cf6a2c6de5f8d54ea49821fe604e6
+    fannkuchredux: 2dc0a3cd4a547ba69389f97f3b447bd4d487fe6216c3cacd2f9bf8c908dc127f
 That was checked, with cmp, for:
   - stock Go natively, from the same source (go1.26.12 darwin/arm64), at its default GOMAXPROCS and at 1;
   - this module, under `burroughs run --env GOMAXPROCS=N` at N = 1 and 4, on the engine of the branch that
