@@ -74,7 +74,27 @@ group=${XCHECK_GROUP:-measured}
 # those exit from inside run_native.
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/xcheck-XXXXXX") ||
 	{ echo "xcheck: NOT RUN — mktemp failed, so nothing could be captured." >&2; exit 4; }
-trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+# **A signal ends the script, and says what it left behind (#1874).** A trap action that does not exit
+# returns to the script under /bin/sh. So a TERM to a waiting xcheck once removed the scratch and went on:
+# the delivery check below then read a capture that no longer existed and reported *"NOT RUN — never
+# queued"* for a task that was queued and running. Now the signal's report names the task labrun
+# submitted, when its line was captured, and exits 128 plus the signal's number.
+labout=""
+interrupted() {
+	if [ -n "$labout" ] && [ -f "$labout" ] && grep -q '^submitted ' "$labout"; then
+		echo "xcheck: INTERRUPTED by SIG$1 while waiting. The command was queued, and its task may still be running:" >&2
+		echo "  $(grep '^submitted ' "$labout" | head -1). Read its result with pueue on that host." >&2
+	else
+		echo "xcheck: INTERRUPTED by SIG$1 before labrun reported a task id, so whether a task was queued is" >&2
+		echo "  not known here. Check pueue on $host before re-running." >&2
+	fi
+	rm -rf "$scratch"
+	exit "$2"
+}
+trap 'rm -rf "$scratch"' EXIT
+trap 'interrupted HUP 129' HUP
+trap 'interrupted INT 130' INT
+trap 'interrupted TERM 143' TERM
 # Quote each argument for exactly one round of re-parsing on the far side. See the
 # header: this is #344's fix, and the single-quote escape (`'` -> `'\''`) is what makes
 # it total rather than merely usually-right.

@@ -205,6 +205,17 @@ cut only on Scott's separate word.
   `v0.12.0` for twelve releases because the procedure named the docs and not the blog.
 
 ### Fixed
+- **A terminated `xcheck` reports that it was interrupted, and names the task it left running**
+  ([#1874](https://github.com/scttfrdmn/burroughs/issues/1874)).
+  - **What went wrong:** under `/bin/sh`, its TERM trap removed the scratch directory and returned to the script. The
+    delivery check then read a capture that was gone, and reported *"NOT RUN — the command was never queued"*. B3's
+    waiter printed exactly that when its bound fired, while janus task 398 was running.
+  - **What it does now:** HUP, INT and TERM each print what is known and exit 128 plus the signal's number.
+    - If labrun's `submitted` line was captured, that line is printed.
+    - If it was not, the report says that whether a task was queued is not known.
+  - **The witness:** a stub `ssh` and `labrun` under `scripts/detach.sh` with a 5 s bound. On main's script it
+    reproduces the specimen. The repaired script reads *INTERRUPTED* in 4 of 4 runs, and the no-id branch reads it
+    once.
 - **A caller's `thread.yield` gives its callee's waiting segment a turn**
   (grave [#1872](https://github.com/scttfrdmn/burroughs/issues/1872)). The callee is a callback lift in another
   instance, past its first suspension, whose next segment waits on the caller's fence as a reader.
