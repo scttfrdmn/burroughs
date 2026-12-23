@@ -4,6 +4,7 @@ package component
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -147,6 +148,35 @@ func TestAnAsyncCallsLendEndsWhereItsResolutionIsDelivered(t *testing.T) {
 			if got := readingOf(res, err); got != want[row] {
 				t.Errorf("%s() = %s; the reading is %s", row, got, want[row])
 			}
+		}
+	}
+}
+
+// TestAYieldGivesItsCalleesWaitingSegmentATurn is #1872's witness: a caller that yields until its callee's callback has
+// resolved the call gets there on one P. The callee is a callback lift in another instance, past its first suspension,
+// so its next segment waits on the caller's fence as a reader (F1), and the yield lets it in before re-taking the slot
+// (`giveReaderTurn`). It runs guest-borrow-async's `undelivered` 30 times at GOMAXPROCS 1 and asserts the pin's trap,
+// the caller's drop after the resolution and before its delivery. The row answers 0x200 (512) at its spin's hang guard
+// of 2^22 yields, and 0x100 plus the lower's answer where the lower did not answer STARTED.
+//
+// Not parallel: GOMAXPROCS is the process's, and it is restored before any parallel test resumes.
+//
+// NEUTER, run (2026-12-23, darwin/arm64): read `readers` as 0 in threadYield, so the yield gives no reader its turn, and
+// this fails at "undelivered() = 512", the guard, in 3 of 3 runs. Before the repair the existing lend witness read 512
+// in 11 of 30 runs at `-test.cpu 1`, and passed 40 of 40 at the default.
+func TestAYieldGivesItsCalleesWaitingSegmentATurn(t *testing.T) {
+	_, want := typedStreamRows(t, "guest-borrow-async")
+	b := readFixture(t, "guest-borrow-async.wasm")
+	text := strings.TrimPrefix(want["undelivered"], "trap: ")
+	if text == want["undelivered"] {
+		t.Fatalf("the reading's undelivered row is %q, not a trap", want["undelivered"])
+	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	for i := range 30 {
+		res, err := runTypedStreamRow(t, b, "undelivered")
+		var trap *interp.Trap
+		if !errors.As(err, &trap) || !strings.Contains(trap.Reason, "is lent to a call in progress") {
+			t.Fatalf("run %d at GOMAXPROCS 1: undelivered() = %s; the pin traps %q", i, readingOf(res, err), text)
 		}
 	}
 }
