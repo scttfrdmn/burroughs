@@ -83,8 +83,8 @@ whose output `go test` asserts.
   expects of its host: OS threads, engine-driven safepoints, a boundary memory model, and growable stacks. Threads
   are built. Growable stacks are the v2 rung: a `wasip1` guest opts into them, and a Go program built by the Phase 4
   fork parks its goroutines on them.
-- **Pure Go, and an interpreter.** No cgo and no compiler. The rung after v4 is a compiler tier behind a gate, with
-  the interpreter kept as its oracle (decision 0194), and none of it is built.
+- **Pure Go, and an interpreter.** No cgo, and Go assembly counts as pure Go (decision 0195). The phase is v5, a
+  compiler tier behind a gate with the interpreter kept as its oracle (decision 0194), and none of the tier is built.
 - **Every outcome is told apart.** Malformed, invalid, declined, unsupported and gated are separate errors with separate
   exit codes, and a trap is a type a caller can match.
 - **Correctness-neutral.** The spec suite is the oracle, and nothing defaults on without its own suite green.
@@ -107,7 +107,13 @@ it does not show.
 
 *Written against `v0.24.0`.*
 
-- **The Go port's host contract**, v4, since 2026-12-19 (decision 0190). Contract §10.6 asks which of §§2–8 a Go port
+- **A compiler tier**, v5, since 2026-12-22 (decision 0195, superseding 0190), on Scott's word at the approval of the
+  v0.25.0 plan (#1845). The tier runs behind a gate with the interpreter kept as its oracle, and it is judged by every
+  suite and lane, the census's requirement witnesses, and a speedup over the interpreter pre-registered before the
+  first measurement (decision 0194). Scott's bar beside it is parity with wazero's compiler, single-threaded. None of
+  the tier is built yet: the method, a cross-engine harness and the baselines come first, and then the tier's form,
+  which resolves contract §10.1 on his sign-off. v4's remainder runs beside it.
+- **The Go port's host contract**, v4, from 2026-12-19 to 2026-12-22 (decision 0190). Contract §10.6 asks which of §§2–8 a Go port
   needs from its host, and v0.24.0 answers it for `GOOS=wasip3` (decision 0191). Each clause is classed for two ports:
   a single-agent one, the stock-shaped port an upstream proposal would start from, and the Phase 4 fork's threaded one,
   run with `gate:cm-shared-memory` on. A clause is a reference requirement when a Go program built by the fork
@@ -116,8 +122,7 @@ it does not show.
   fork's bindings are its own choices. Otherwise it is a Burroughs extension, recorded with its reason. The single
   port has 9 requirements and the threaded port 19, each witnessed on a fork-built Go program, and the
   [contract](docs/burroughs-contract-v0.1.md) carries the table under §10.6. v4's closing conditions are read as met
-  on the v0.24.0 plan (#1804). The rung after it is v5, a compiler tier (decision 0194), and moving the phase line is
-  Scott's.
+  on the v0.24.0 plan (#1804).
 - **v3, the component model and WASI 0.3, closed with `v0.23.0`**, after the phase from 2026-12-11 (decision 0168). Its
   artifacts were built ahead of the phase line, and they are the WASI 0.3 bullets below. Both upstream suites are read on lanes in CI, with every non-pass
   mapped to a filed defect or to the ruling that refuses it. Those suites are WebAssembly/component-model's `test/`

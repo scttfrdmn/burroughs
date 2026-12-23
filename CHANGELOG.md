@@ -27,6 +27,24 @@ cut only on Scott's separate word.
 ## [Unreleased]
 
 ### Changed
+- **The phase line moves from v4 to v5, a compiler tier**
+  ([ADR 0195](docs/decisions/0195-the-project-is-in-the-compiler-tier-phase-on-scotts-word-at-the-v0-25-0-plans-approval-go-assembly-is-pure-go-and-adr-0190-is-superseded.md),
+  superseding ADR 0190). Scott answered *"Move to v5 at approval"* in plan mode on 2026-12-22, approving the v0.25.0
+  plan ([#1845](https://github.com/scttfrdmn/burroughs/issues/1845)).
+  - **v5's end point is ADR 0194's:**
+    - every suite and lane green on the tier, with no answer differing from the interpreter's;
+    - the census's requirement witnesses passing on it;
+    - the reference set faster than under the interpreter, by a threshold pre-registered before the first
+      measurement.
+
+    Scott's bar is registered beside the third condition: parity, single-threaded, with wazero's compiler, with
+    wasmtime as context.
+  - **v4's remainder runs beside v5 on milestone 23:** the open-queue sweep, #1498, #1831, and the declines #1668,
+    #1663 and #1763.
+  - **Go assembly counts as pure Go,** on Scott's answer *"Yes, assembly allowed, no cgo"*. cgo, a C toolchain and any
+    dependency in the engine's `go.mod` stay excluded. ADR 0001's words are kept, with a dated marker.
+  - Nothing of the tier is built, and no gate flips. §10.1 stays open until the tier's form is chosen by decision
+    doc, and its text is Scott's. `v1.0.0` still waits for Scott's separate word (ADR 0004).
 - **A release drafts a post for the site's blog**, and so does any other event of interest (Scott, in session on
   2026-12-22, [#1842](https://github.com/scttfrdmn/burroughs/issues/1842)). Step 6 of
   [the cut procedure](docs/laws/operations.md#cutting-a-release) adds it: the post is drafted from the records,
@@ -74,6 +92,11 @@ v0.24.0 plan ([#1804](https://github.com/scttfrdmn/burroughs/issues/1804)), appr
 No gate flips, and `DefaultFeatures` does not move.
 
 **v4's closing conditions are read against main on #1804.** Moving the phase line is Scott's.
+
+> **Superseded on 2026-12-22, after the cut, by [ADR
+> 0195](docs/decisions/0195-the-project-is-in-the-compiler-tier-phase-on-scotts-word-at-the-v0-25-0-plans-approval-go-assembly-is-pure-go-and-adr-0190-is-superseded.md).**
+> Scott approved the v0.25.0 plan in plan mode that day, and moved the phase line to v5, a compiler tier. The sentence
+> above is left exactly as written. It was true when the tag was cut, and the tag's copy is unchanged.
 
 **What changes by default.** With no configuration, a component:
 - **runs a sync `canon lower` of another component's async lift,** where it was declined at the bind. The callee

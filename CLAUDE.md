@@ -43,10 +43,39 @@ Ask the instrument: `go test ./internal/spec/ -run TestPhase1Files -v` prints th
   interpreter, by a benchstat threshold pre-registered in its first decision doc
   ([0194](docs/decisions/0194-the-rung-after-v4-is-v5-a-compiler-tier-behind-a-gate-with-the-interpreter-as-its-oracle-and-the-phase-line-stays-at-v4.md)).
 
-Current phase: **v4**, by Scott's word in session on 2026-12-19, ruling on
+Current phase: **v5**, by Scott's word in plan mode on 2026-12-22, approving the v0.25.0 plan
+([#1845](https://github.com/scttfrdmn/burroughs/issues/1845), milestone 26) after the `v0.24.0` cut
+([0195](docs/decisions/0195-the-project-is-in-the-compiler-tier-phase-on-scotts-word-at-the-v0-25-0-plans-approval-go-assembly-is-pure-go-and-adr-0190-is-superseded.md),
+superseding 0190). Asked whether the line should move at approval with v4's remainder beside it, he answered *"Move to
+v5 at approval"*. **v5's end point is 0194's:**
+- every suite and lane green on the tier, with no answer differing from the interpreter's;
+- every census requirement witness passing on it;
+- the reference set faster under it than under the interpreter, by a threshold pre-registered in its first decision
+  doc;
+- its flip its own stamp-tier event.
+
+**Scott's bar is registered beside the speedup, not instead of it:** parity, single-threaded, with wazero's compiler,
+with wasmtime as context. That is consistent with §1's first non-goal, which stands. **v5's first plan is the v0.25.0
+plan**, and its v5 rows are on milestone 25 (`v5 compiler tier`):
+- B1, the method's decision doc, which pre-registers both thresholds
+  ([#1848](https://github.com/scttfrdmn/burroughs/issues/1848));
+- B2, a cross-engine harness;
+- B3, the baselines;
+- B4, §10.1's form by decision doc, its contract text on Scott's sign-off;
+- B5, `gate:compiler`, off, with a differential lane.
+
+Its other tracks measure threads for throughput for the first time (C), and recon a browser host for the fork's
+threaded port (D). That host is *"Separate host, outside Burroughs"*, by Scott's answer, so §1's second non-goal
+stands, and nothing in the engine module runs in a browser. **v4's remainder runs beside v5** on milestone 23: the
+open-queue sweep (#1844), #1498, #1831, and the declines #1668, #1663 and #1763. **Go assembly counts as pure Go**
+(Conventions, below). No rung is drawn after v5. No gate flipped with the move. Do not reach ahead of the phase without
+a decision doc approving it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls,
+and the generated tables are how those artifacts are known to be right; they are never the deliverable.
+
+v4 was the phase from 2026-12-19 to 2026-12-22, by Scott's word in session on 2026-12-19, ruling on
 [#1777](https://github.com/scttfrdmn/burroughs/issues/1777) after the `v0.23.0` cut
 ([0190](docs/decisions/0190-the-project-is-in-the-go-port-host-contract-phase-on-scotts-word-after-v0-23-0-and-adr-0168-is-superseded.md),
-superseding 0168). v3 was the ladder's last rung, so the ruling drew v4's as well. **v4's end point is running programs,
+superseding 0168). The paragraph below is v4's record as it stood at the move. v3 was the ladder's last rung, so the ruling drew v4's as well. **v4's end point is running programs,
 not a classification.** A clause of §§2–8 is a reference requirement only when a Go program the fork builds
 ([0087](docs/decisions/0087-the-threaded-p3-fork-charter-a-geoexperiment-over-an-async-base-whose-threaded-tier-has-no-independent-engine.md))
 exercises it on a public path, judged by stock Go's output, **and** two more conditions hold, both amended in before
@@ -71,9 +100,7 @@ rung after v4 is v5, a compiler tier (§10.1)**, drawn by Scott's word on
 moves it, and §10.1's form is v5's first decision doc. This sentence named a compiler tier *the candidate for the rung
 after v4, drawn on the ladder when it is ruled* until that ruling. The lane's remaining
 declines go on beside v4 as 0.x releases. Milestone 5 is closed. No gate flipped with the move.
-Do not reach ahead of the phase without a decision doc approving
-it. The ladder is a sequence of *artifacts*, not of instruments: the harness, the controls, and the generated
-tables are how those artifacts are known to be right; they are never the deliverable.
+Scott moved the line on 2026-12-22, at the v0.25.0 plan's approval (0195).
 
 v3 was the phase from 2026-12-11 to 2026-12-19, by Scott's word in session on 2026-12-11. The signed `v0.20.0` tag
 discharged every closing condition of v2's plan ([#1570](https://github.com/scttfrdmn/burroughs/issues/1570)), and his
@@ -388,7 +415,11 @@ prose can still name a law that does not exist.
 ## Conventions
 
 - Module `github.com/scttfrdmn/burroughs` (the vanity `burroughs.run` path is a later decision —
-  [0001](docs/decisions/0001-project-genesis.md) records this). Go ≥ 1.26. **No cgo. Pure Go.**
+  [0001](docs/decisions/0001-project-genesis.md) records this). Go ≥ 1.26. **No cgo. Pure Go.** Go assembly, meaning
+  `.s` files the Go toolchain assembles, counts as pure Go, on Scott's answer *"Yes, assembly allowed, no cgo"*
+  ([0195](docs/decisions/0195-the-project-is-in-the-compiler-tier-phase-on-scotts-word-at-the-v0-25-0-plans-approval-go-assembly-is-pure-go-and-adr-0190-is-superseded.md)).
+  cgo, a C toolchain and any dependency in the engine's `go.mod` stay excluded. Where assembly is used, and what an
+  architecture without it falls back to, is §10.1's form's decision doc.
 - **`make ci` is the gate, and `make check` is not** — `check` is the fast inner loop (fmt-check,
   build, vet, lint, test, test-endtable, deadcode); **`ci` is what must be green before any report**,
   and it is `check`'s gates plus the nine CI runs that `check` does not. The split was ordered on the

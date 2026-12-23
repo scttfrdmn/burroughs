@@ -18,6 +18,10 @@ whole project.
    `burroughs.run/...` import path deferred until the domain serves
    go-import meta tags.
 4. **Pure Go, no cgo.** Go ≥ 1.26.
+   *Read on 2026-12-22, words kept:* Go assembly (`.s` files the Go toolchain assembles) counts as pure Go, on
+   Scott's answer *"Yes, assembly allowed, no cgo"*
+   ([ADR 0195](0195-the-project-is-in-the-compiler-tier-phase-on-scotts-word-at-the-v0-25-0-plans-approval-go-assembly-is-pure-go-and-adr-0190-is-superseded.md)).
+   cgo, a C toolchain and any dependency in the engine's `go.mod` stay excluded.
 5. **Genesis commit is Scott's, signed** — the scaffold is handed over
    uncommitted so the history starts with his key.
 
