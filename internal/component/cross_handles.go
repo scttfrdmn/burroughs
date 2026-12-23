@@ -289,6 +289,46 @@ func crossHandleRefusal(where string, k ValKind, why string) error {
 		ErrUnsupportedForm, where, valKindName(k), why)
 }
 
+// firstHandleParam is the kind of the first handle parameter p moves or lends, and false when it carries none.
+func (p crossHandles) firstHandleParam() (ValKind, bool) {
+	switch {
+	case len(p.ends) > 0:
+		return p.ends[0].kind, true
+	case len(p.params) > 0:
+		return VOwn, true
+	case len(p.borrows) > 0:
+		return VBorrow, true
+	}
+	return 0, false
+}
+
+// spilledHandleRefusal refuses an async cross-component call whose parameters spill past MAX_FLAT_PARAMS and carry a
+// handle (ADR 0187, ADR 0198): a spilled list is stored as a value, which moves no end and no own and lends no borrow.
+// nil when it carries none.
+func spilledHandleRefusal(p crossHandles) error {
+	k, ok := p.firstHandleParam()
+	if !ok {
+		return nil
+	}
+	return crossHandleRefusal("signature", k, "its parameters spill past MAX_FLAT_PARAMS, and a spilled list is "+
+		"stored as a value, which moves no handle")
+}
+
+// asyncTypedSyncHandleRefusal refuses an own or borrow parameter of an async-typed sync lift called on an async arm
+// (ADR 0198's point 5). Its caller is resolved inside invokeSync once its core function returns (ADR 0183's point 2),
+// so the callee's borrows have no point at which a count read at its return could trap it. nil when it carries none.
+func asyncTypedSyncHandleRefusal(p crossHandles) error {
+	if len(p.params)+len(p.borrows) == 0 {
+		return nil
+	}
+	k := VOwn
+	if len(p.params) == 0 {
+		k = VBorrow
+	}
+	return crossHandleRefusal("signature", k, "its callee is an async-typed sync lift, which resolves its caller "+
+		"before a count of its borrows could be read at its return (ADR 0198)")
+}
+
 // moveParams moves each own parameter from the caller's table into the callee's (def:lift_own, then def:add_own),
 // and each stream or future end from the caller's async table into the callee's (def:lift_async_value, then
 // def:lower_async_value, ADR 0187), and lends each borrow of a guest-defined resource (def:lift_borrow, then
@@ -342,9 +382,10 @@ func (p crossHandles) moveParams(from, to *hostResources, fromA, toA *asyncHandl
 	return out, lends, nil
 }
 
-// crossLends is one sync cross-component call's borrows (ADR 0188): the caller's handles lent to the call
-// (def:Subtask.add_lender), and the scope that counts the borrow handles added to the callee's table
-// (def:add_borrow), nil while none was. Each table's part is touched under that table's lock only.
+// crossLends is one cross-component call's borrows (ADR 0188, and for an async call ADR 0198): the caller's handles lent
+// to the call (def:Subtask.add_lender), and the scope that counts the borrow handles added to the callee's table
+// (def:add_borrow), nil while none was. Each table's part is touched under that table's lock only. A sync call releases
+// them as its lower returns; an async one where its resolution is delivered (subtask.deliverLocked).
 type crossLends struct {
 	from, to *hostResources
 	lent     []*canon.ResourceHandle
@@ -388,8 +429,16 @@ func (l *crossLends) lend(t *hostResource, idx uint32) (interp.Value, error) {
 //
 // It runs after the callee's post-return, where the reference's runs before it. No post-return can drop a borrow
 // handle, since a drop checks may_leave and a post-return runs with it false, so the count it reads is the same, and
-// the trap locks the instance either way.
-func (l *crossLends) returned() error {
+// the trap locks the instance either way. An async callee's task.return reads it before it resolves, as the model does
+// (ADR 0198).
+func (l *crossLends) returned() error { return l.heldAt("returned", "def:Task.return_") }
+
+// cancelled is task.cancel's same check (def:Task.cancel:"trap_if(self.num_borrows > 0)", ADR 0198).
+func (l *crossLends) cancelled() error { return l.heldAt("cancelled", "def:Task.cancel") }
+
+// heldAt traps when the callee's table still holds a borrow handle the call's scope counts, as the callee ends the call
+// in the way `how` names. A nil crossLends, or one that added no borrow handle, holds none.
+func (l *crossLends) heldAt(how, def string) error {
 	if l == nil || l.scope == nil {
 		return nil
 	}
@@ -398,7 +447,7 @@ func (l *crossLends) returned() error {
 	l.to.mu.Unlock()
 	if live > 0 {
 		return &interp.Trap{Reason: fmt.Sprintf("borrow handles still remain at the end of the call: the callee "+
-			"returned holding %d (def:Task.return_)", live)}
+			"%s holding %d (%s)", how, live, def)}
 	}
 	return nil
 }

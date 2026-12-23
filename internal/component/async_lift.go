@@ -130,6 +130,12 @@ type liftTask struct {
 	// out. Set before the task's goroutine starts and only read after.
 	held *hostResources
 
+	// lends are the borrows a cross-component caller's async call lent this task (ADR 0198): the scope that counts the
+	// borrow handles its lower added to this instance's table, read by task.return and task.cancel
+	// (def:Task.return_:"trap_if(self.num_borrows > 0)"). nil for every other caller, and for a call that lent none.
+	// Set before the task's goroutine starts and only read after.
+	lends *crossLends
+
 	// watch is a host caller's view of this task's loop (ADR 0148): told at each WAIT park's start and end, and when
 	// TASK_CANCELLED is delivered. nil for every caller but a served request. Set before the task's goroutine starts
 	// and only read after.
@@ -733,6 +739,13 @@ func (t *liftTask) cancelLocked() error {
 		return &interp.Trap{Reason: fmt.Sprintf(
 			"task.cancel called by a task that has not been cancelled (task is %s)", t.state)}
 	}
+	// def:Task.cancel:"trap_if(self.num_borrows > 0)", after the state's trap as the model orders them (ADR 0198).
+	//
+	// NEUTER, run (2026-12-23, darwin/arm64): skip it, and TestAnAsyncCallsLendEndsWhereItsResolutionIsDelivered's
+	// cancel-keep() reads 4 where wasmtime traps "borrow handles still remain at the end of the call".
+	if err := t.lends.cancelled(); err != nil {
+		return err
+	}
 	t.result = nil
 	t.cancelledResolution = true
 	t.resolveLocked()
@@ -886,6 +899,16 @@ func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt fun
 			h.mu.Unlock()
 			return nil, &interp.Trap{Reason: "task.return called on a task that is already resolved"}
 		}
+		// def:Task.return_:"trap_if(self.num_borrows > 0)": a borrow a cross-component caller lent this task, still
+		// held in this instance's table when it returns, traps the return (ADR 0198). It reads the callee's
+		// hostResources.mu, a leaf lock, under h.mu.
+		//
+		// NEUTER, run (2026-12-23, darwin/arm64): skip it, and the lane's async/drop-cross-task-borrow:309 returns where
+		// the suite asserts "borrow handles still remain at the end of the call".
+		if err := task.lends.returned(); err != nil {
+			h.mu.Unlock()
+			return nil, err
+		}
 		task.result = append([]interp.Value(nil), args...)
 		task.lifted = lifted
 		task.cancelledResolution = false
@@ -961,6 +984,48 @@ func ownsInto(to, from *hostResources, resAt func(uint32) *hostResource) ownLift
 			return canon.Value{}, err
 		}
 		return canon.Own(ct.RT, uint32(moved)), nil
+	}
+}
+
+// ownsRefused is the own lift for a call whose caller holds no table, an embedder's call of a sync export, over the
+// callee's table `from` (#1763). It applies def:lift_own's traps before it refuses the own by name, because the model's
+// lift reads the handle before anything is handed on: an index the table does not hold, a handle of another resource
+// type, one lent to a call in progress, or a borrow, is the guest's fault and traps. A handle that passes is left in
+// the table, since no caller can take it, and refused as liftFlatValue refuses an own with no lift. nil when `from`
+// or `resAt` is, so the refusal is liftFlatValue's own.
+//
+// NEUTER, run: answer nil here, and the component-model lane's resources/handle-table.wast:324 is declined again
+// where the suite asserts the wrong type's trap.
+func ownsRefused(from *hostResources, resAt func(uint32) *hostResource) ownLift {
+	if from == nil || resAt == nil {
+		return nil
+	}
+	return func(ct canon.Type, idx int32) (canon.Value, error) {
+		if t := resAt(uint32(ct.RT)); t != nil {
+			from.mu.Lock()
+			h, err := from.table.Get(int(idx))
+			switch {
+			case err != nil:
+				err = &interp.Trap{Reason: fmt.Sprintf("an own result: unknown handle index %d: the callee's table "+
+					"holds no handle there (def:lift_own:\"h = cx.inst.handles.remove(i)\")", idx)}
+			case h.RT() != t.rt:
+				err = &interp.Trap{Reason: fmt.Sprintf("an own result: handle index %d used with the wrong type: it "+
+					"holds another resource type than the %s the result names (def:lift_own:\"trap_if(h.rt is not "+
+					"ownt.rt)\")", idx, t.name)}
+			case h.Lends() != 0:
+				err = &interp.Trap{Reason: fmt.Sprintf("an own result: handle index %d is lent to a call in progress "+
+					"(def:lift_own:\"trap_if(h.num_lends != 0)\")", idx)}
+			case !h.Own():
+				err = &interp.Trap{Reason: fmt.Sprintf("an own result: handle index %d is a borrow, not an own "+
+					"(def:lift_own:\"trap_if(not h.own)\")", idx)}
+			}
+			from.mu.Unlock()
+			if err != nil {
+				return canon.Value{}, err
+			}
+		}
+		return canon.Value{}, fmt.Errorf("%w: an own<%d> result, and its caller has no table to move it into: an own "+
+			"leaves a task.return only for a host call (ADR 0136)", ErrUnsupportedForm, ct.RT)
 	}
 }
 
@@ -1212,8 +1277,11 @@ func liftFlatValue(h canon.ReadHeap, label string, ct canon.Type, words []interp
 		// caller's table, so it is lifted where the pin lifts it, inside `task.return` (def:lift_own:"h =
 		// cx.inst.handles.remove(i)"), and a `result<own<R>, E>` reaches a host caller with its own already
 		// out of the guest's hands. A caller with no table is refused by name rather than handed the guest's
-		// index, which would name whatever its own table holds there: CallValues refuses such a signature
-		// before the call, and the cross-component adapter refuses it at bind (#1281), so this is a guard.
+		// index, which would name whatever its own table holds there. CallValues refuses an async export's such
+		// signature before the call, and the cross-component adapter refuses it at bind (#1281). A sync export's
+		// one-word own reaches here after its call, and CallValues passes ownsRefused, which traps a handle the
+		// model's lift would trap before it refuses the rest (#1763). This said CallValues refused every such
+		// signature before the call, which a sync export's never was.
 		//
 		// NEUTER, run: refuse every own here, and TestAHostCallIsAnsweredAtTaskReturnWhileTheTaskRuns' call ends
 		// before it is answered, its task.return trapping on this refusal (the variant arm makes it a trap).

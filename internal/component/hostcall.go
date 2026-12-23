@@ -106,7 +106,7 @@ func (in *Instantiated) callReturningBody(ctx context.Context, name string, held
 	// and the host is not answered.
 	var answerErr error
 	task.onReturn = func(r liftResult, _ *cmThread) {
-		vals, lerr := liftFlatResultAs(name, fn.sig, facts.result, facts.resultErr, r)
+		vals, lerr := liftFlatResultAs(name, fn.sig, facts.result, facts.resultErr, r, nil) // an async lift's own moved at its task.return
 		if lerr != nil {
 			answerErr = lerr
 			return

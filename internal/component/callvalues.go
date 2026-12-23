@@ -196,7 +196,7 @@ func (in *Instantiated) callValues(ctx context.Context, name string, args ...can
 		return nil, fmt.Errorf("%w: export %q returns a %s end, which a host call cannot hold: the end was lifted, "+
 			"with the reference's traps, and dropped (ADR 0193)", ErrUnsupportedForm, name, valKindName(resultEnd.end.kind))
 	}
-	return liftFlatResultAs(name, fn.sig, facts.result, facts.resultErr, resolved)
+	return liftFlatResultAs(name, fn.sig, facts.result, facts.resultErr, resolved, ownsRefused(fn.res, fn.resAt))
 }
 
 // hostResultEnd is a host call's plan for its result's stream or future end (ADR 0193). `invokeSync` lifts the end
@@ -282,13 +282,15 @@ func liftFlatResult(name string, sig *FuncType, res liftResult) ([]canon.Value, 
 	if res.lifted != nil && sig != nil && sig.Result != nil {
 		want, werr = canonTypeOf(*sig.Result)
 	}
-	return liftFlatResultAs(name, sig, want, werr, res)
+	return liftFlatResultAs(name, sig, want, werr, res, nil)
 }
 
 // liftFlatResultAs is liftFlatResult with the declared result's codec type, and the error converting it, resolved by
 // the caller: an export call's are its compFunc's, resolved once (sigTypes, ADR 0144). They are read only for a lifted
-// value.
-func liftFlatResultAs(name string, sig *FuncType, want canon.Type, werr error, res liftResult) ([]canon.Value, error) {
+// value. `owns` lifts an own among flat words (liftFlatCoreResult).
+func liftFlatResultAs(name string, sig *FuncType, want canon.Type, werr error, res liftResult,
+	owns ownLift,
+) ([]canon.Value, error) {
 	if res.lifted != nil {
 		// The declared result still has to agree with what arrived — a lifted value of the wrong type
 		// would be the mis-typing this whole path exists to refuse, just sourced from the guest.
@@ -316,7 +318,7 @@ func liftFlatResultAs(name string, sig *FuncType, want canon.Type, werr error, r
 		}
 		return []canon.Value{*res.lifted}, nil
 	}
-	return liftFlatCoreResult(name, sig, res.flat)
+	return liftFlatCoreResult(name, sig, res.flat, owns)
 }
 
 // resolveValueExport finds the callable function an export name denotes.
@@ -667,7 +669,10 @@ func coreKindName(t bin.ValType) string {
 // of a `u32`, whose value *is* its flat word, and it is the precise sentence that hid the defect: for
 // anything whose payload lives in guest memory, "already in hand" was false. The words were in hand; the
 // bytes they pointed at were the guest's to overwrite.
-func liftFlatCoreResult(name string, sig *FuncType, res []interp.Value) ([]canon.Value, error) {
+//
+// `owns` is the own lift for a one-word own result: an embedder's call passes ownsRefused, which traps a handle the
+// model's lift would trap and refuses the rest by name (#1763). nil refuses every own by name.
+func liftFlatCoreResult(name string, sig *FuncType, res []interp.Value, owns ownLift) ([]canon.Value, error) {
 	if sig.Result == nil {
 		if len(res) != 0 {
 			return nil, fmt.Errorf("%w: export %q declares no result but the guest returned %d flat value(s)",
@@ -710,7 +715,7 @@ func liftFlatCoreResult(name string, sig *FuncType, res []interp.Value) ([]canon
 		if cerr != nil {
 			return nil, fmt.Errorf("%w: export %q result: %w", ErrUnsupportedForm, name, cerr)
 		}
-		v, _, lerr := liftFlatValue(nil, fmt.Sprintf("export %q's result", name), ct, res, nil)
+		v, _, lerr := liftFlatValue(nil, fmt.Sprintf("export %q's result", name), ct, res, owns)
 		if lerr != nil {
 			return nil, lerr
 		}

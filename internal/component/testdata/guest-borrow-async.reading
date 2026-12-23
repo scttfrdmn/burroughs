@@ -1,0 +1,29 @@
+# Committed reading for guest-borrow-async.wasm (#1763, ADR 0198): a borrow of a guest-defined resource lent to an async
+# lift's task ends where the call's resolution is delivered, so the caller's drop of its own after that is admitted.
+# Built:       wasm-tools parse guest-borrow-async.wat -o guest-borrow-async.wasm   (wasm-tools 1.258.0; validates --features all)
+# Invocation:  .oracle/wasmtime-49.0.3/wasmtime run -W component-model-async=y --invoke 'inline()' guest-borrow-async.wasm   (and each row)
+# Engine:      wasmtime 49.0.3 (f96eabaa1 2026-10-14), .oracle/wasmtime-49.0.3/wasmtime, darwin/arm64.
+# Runs:        10 of 10 per row, each identical. Taken 2026-12-23.
+#
+# inline, event, sync: the callee's borrow handle is its table's index 1, and the caller's drop after the delivery (the
+# async lower's RETURNED answer, the wait's SUBTASK event, the sync lower's return) is admitted.
+# early: the caller drops its own while the call is STARTED and still holds the lend, and wasmtime traps.
+# cancel-drop: the callee drops its borrow handle and calls task.cancel once cancelled, so the caller's subtask.cancel
+# answers CANCELLED_BEFORE_RETURNED (4), and the caller's drop after it is admitted.
+# cancel-keep: the callee calls task.cancel holding its borrow handle, and wasmtime traps
+# (def:Task.cancel:"trap_if(self.num_borrows > 0)").
+#
+# The `pin` line is the pin's answer where it is not wasmtime's (ADR 0102), and the test asserts it. In `undelivered` the
+# caller yields twice, its callee's callback resolves the call (the result is in the caller's memory when it drops), and
+# no wait has taken the SUBTASK event. At fcdecfa3 the lend ends only at that event
+# (def:canon_lower:"if subtask.resolved():" inside `subtask_event`, then def:Subtask.deliver_resolve:"h.num_lends -= 1"),
+# so the drop traps (def:canon_resource_drop:"trap_if(h.num_lends != 0)"). wasmtime ends the lend at the resolution, and
+# admits the drop, reading 0. The trap's text is wasmtime's for the same rule, from `early`.
+inline: 1
+event: 1
+sync: 1
+early: trap: cannot remove owned resource while borrowed
+undelivered: 0
+pin undelivered: trap: cannot remove owned resource while borrowed
+cancel-drop: 4
+cancel-keep: trap: borrow handles still remain at the end of the call

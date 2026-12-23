@@ -20,9 +20,6 @@ async/cancel-resumed-callback-switch:151	assert_return	declined	#1745
 async/cancel-resumed-callback-switch:155	component	refused	ADR 0086
 async/cancel-targeted-resume:106	component	refused	ADR 0086
 async/cross-task-future:103	assert_return	declined	#1746
-async/drop-cross-task-borrow:305	assert_return	declined	#1763
-async/drop-cross-task-borrow:307	assert_return	declined	#1763
-async/drop-cross-task-borrow:309	assert_trap	declined	#1763
 async/during-sync-scheduling-candidates:78	component	refused	ADR 0086
 async/during-sync-scheduling-candidates:237	assert_return	declined	#1759
 async/partial-stream-copies:238	assert_return	declined	#1746
@@ -50,7 +47,6 @@ linking/tags:36	component	refused	ADR 0008
 linking/tags:64	component	refused	ADR 0008
 linking/tags:93	component	refused	ADR 0008
 linking/unit:1595	component	declined	#1669
-resources/handle-table:324	assert_trap	declined	#1763
 validation/annotated-names:176	assert_invalid	declined	#1669
 validation/attributes:2	component definition	refused	#1370
 validation/attributes:30	component definition	refused	#1370

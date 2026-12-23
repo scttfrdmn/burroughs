@@ -115,3 +115,38 @@ func TestALentBorrowIsCheckedAtTheCalleesReturn(t *testing.T) {
 		}
 	}
 }
+
+// TestAnAsyncCallsLendEndsWhereItsResolutionIsDelivered is ADR 0198's point 4 witness, over guest-borrow-async.wasm,
+// against wasmtime 49.0.3's committed reading and, on `undelivered`, the pin's. The lane's rows lend to an async lift and
+// never drop the lender's own after the call, so none of them reads where its lend ends. Here the caller drops it after
+// each of four delivery points, which is admitted, and while the call is in flight, and after the resolution but before
+// its delivery, which both trap. `cancel-keep` is task.cancel's count of the borrows it holds.
+//
+// NEUTER, run (2026-12-23, darwin/arm64): skip `st.lends.release()` in deliverLocked, and inline(), event() and sync()
+// trap at the caller's drop, "handle index 1 is lent to a call in progress". Release the lends in taskReturn instead,
+// at the resolution, which is wasmtime's point, and undelivered() reads wasmtime's 0.
+func TestAnAsyncCallsLendEndsWhereItsResolutionIsDelivered(t *testing.T) {
+	order, want := typedStreamRows(t, "guest-borrow-async")
+	b := readFixture(t, "guest-borrow-async.wasm")
+	// wasmtime's text for a drop of a lent handle, and this engine's, which names the rule.
+	needles := map[string]string{"cannot remove owned resource while borrowed": "is lent to a call in progress"}
+	for range 3 {
+		for _, row := range order {
+			res, err := runTypedStreamRow(t, b, row)
+			if text, isTrap := strings.CutPrefix(want[row], "trap: "); isTrap {
+				needle := text
+				if n, ok := needles[text]; ok {
+					needle = n
+				}
+				var trap *interp.Trap
+				if !errors.As(err, &trap) || !strings.Contains(trap.Reason, needle) {
+					t.Errorf("%s() = %s; the reading traps %q", row, readingOf(res, err), text)
+				}
+				continue
+			}
+			if got := readingOf(res, err); got != want[row] {
+				t.Errorf("%s() = %s; the reading is %s", row, got, want[row])
+			}
+		}
+	}
+}

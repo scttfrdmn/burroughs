@@ -236,6 +236,14 @@ type pendingLower struct {
 	end    *crossEnd
 	endIdx int32
 	from   *asyncHandles
+	// cross, when set, makes this the move of a top-level own or borrow parameter an async cross-component call
+	// passes (ADR 0198): handle handleIdx of the caller's table, `cross.from`, of type `handle`, as moveParams moves
+	// one on a sync call. An own leaves it for the callee's (`give`), and a borrow is lent to the call
+	// (`crossLends.lend`). The callee's index, or the definer's rep, lands at ptrSlot. val and lenSlot are unused.
+	cross     *crossLends
+	handle    *hostResource
+	handleIdx int32
+	borrow    bool
 }
 
 // lowerPending performs the pending lowerings and patches `flat` in place.
@@ -267,6 +275,34 @@ func (f *compFunc) lowerPending(pend []pendingLower, flat []interp.Value, caller
 				return err
 			}
 			flat[p.ptrSlot] = interp.I32(idx)
+			continue
+		}
+		// **So does a guest caller's own or borrow** (ADR 0198), where the model's on_start lifts it
+		// (def:canon_lower.on_start, def:lift_own, def:lift_borrow), so a call cancelled before it starts leaves the
+		// caller's table as it was. A failure is the caller's guest's handle, so it is the trap the move gives.
+		//
+		// NEUTER, run (2026-12-23, darwin/arm64): patch the caller's index into the slot without moving it, and the
+		// component-model lane's async/drop-cross-task-borrow.wast:305 and :307 trap at the callee's borrow of it,
+		// "borrow: unknown handle index 1: this instance's table holds no handle there".
+		if p.cross != nil {
+			if p.ptrSlot >= len(flat) {
+				return fmt.Errorf("%w: the %s argument %q names flat slot %d of %d", ErrUnsupportedForm,
+					p.param, p.param, p.ptrSlot, len(flat))
+			}
+			var v interp.Value
+			if p.borrow {
+				var err error
+				if v, err = p.cross.lend(p.handle, uint32(p.handleIdx)); err != nil { //nolint:gosec // the guest's i32 bits
+					return err
+				}
+			} else {
+				moved, err := p.cross.from.give(p.handle, p.handleIdx, p.cross.to)
+				if err != nil {
+					return err
+				}
+				v = interp.I32(moved)
+			}
+			flat[p.ptrSlot] = v
 			continue
 		}
 		// **An own moves on this entry, inside the callee's task**, where the model's def:canon_lift lowers its

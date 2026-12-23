@@ -64,12 +64,37 @@ cut only on Scott's separate word.
   - **What it is:** the lift invokes the built-in through a one-function forwarding instance, so every lift path
     calls it as it calls any core func. The model lifts any core function, and a built-in is one.
   - **The lane:** `async/dtor-context-is-zero.wast:53` and `:158` pass, and their triage rows are deleted.
-    `async/drop-cross-task-borrow.wast:305`, `:307` and `:309` decline later now, at the async lower of a guest
-    borrow, which is #1763's remaining design. So does `resources/handle-table.wast:324`, which returns a guest own
-    to the embedder.
+    `async/drop-cross-task-borrow.wast:305`, `:307` and `:309` reach the async lower of a guest borrow, which the
+    entry on async handle parameters below builds.
 - **The component-model lane, with the three entries above:** 1504 pass, with both of #1831's flaky rows failing, 134
   unsupported and 238 blocked. It read 1437, 156 and 285 before them. Fail stays at 0 outside the flaky rows. The three
   changes' deltas add exactly, measured one at a time and together.
+- **An embedder's call of a sync export whose result is an own traps where the model's lift would, before the own is
+  refused** (part of [#1763](https://github.com/scttfrdmn/burroughs/issues/1763)).
+  - **What it was:** the result's lift refused the own by name, since the embedder's call has no table to move it
+    into, and it refused before it read the handle. So a guest returning a handle of the wrong resource type was
+    declined, where the model's `def:lift_own` traps.
+  - **What it is:** the handle is read with `def:lift_own`'s four traps first: an index the table does not hold,
+    another resource type, a lend in progress, and a borrow. A handle that passes is still refused by name and left in
+    the table, so an embedder is handed nothing new.
+  - **The lane:** `resources/handle-table.wast:324` passes, and its triage row is deleted. The lane reads 1505 pass,
+    with both flaky rows failing, 133 unsupported and 238 blocked.
+- **An own or borrow parameter crosses an async cross-component call**, where both async arms refused every handle by
+  name ([ADR 0198](docs/decisions/0198-a-handle-parameter-crosses-an-async-cross-component-call-on-the-callees-entry-its-borrows-are-checked-at-the-callees-return-and-its-lends-end-where-the-resolution-is-delivered.md),
+  part of [#1763](https://github.com/scttfrdmn/burroughs/issues/1763), whose six lane rows all pass with it).
+  - **Where each step happens, as the reference model places it:**
+    - the handle moves on the callee's entry, so a call cancelled before it starts leaves the caller's table as it was;
+    - the callee's `task.return` and `task.cancel` trap on a borrow handle it still holds;
+    - the caller's lend ends where the call's resolution is delivered to it: the async lower's RETURNED answer, the
+      subtask's event, `subtask.cancel`'s answer, or a sync lower's return.
+  - **Where wasmtime 49.0.3 differs:** it ends the lend at the resolution, so it admits a caller's drop of its own
+    between the resolution and its delivery, which the pin traps. Burroughs follows the pin (ADR 0102), and the new
+    fixture's reading records both.
+  - **Still refused by name:** an own in an async call's result, a handle in a spilled parameter list, and a handle
+    parameter of an async-typed sync lift.
+  - **The witness:** `guest-borrow-async.wasm`, seven rows against wasmtime's reading, one of them against the pin's.
+  - **The lane:** `async/drop-cross-task-borrow.wast:305`, `:307` and `:309` pass, and their triage rows are deleted.
+    The lane reads 1508 pass, with both flaky rows failing, 130 unsupported and 238 blocked.
 - **A cross-engine harness for v5's measurements** (B2 of the v0.25.0 plan,
   [#1849](https://github.com/scttfrdmn/burroughs/issues/1849)). It runs ADR 0196's Set P on four arms:
   - wazero v1.12.0's compiler, pinned in `tools/go.mod`;
