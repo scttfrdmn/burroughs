@@ -42,6 +42,15 @@ var c1MarkRE = regexp.MustCompile(`at most (\d+) chunk\(s\) in flight at once, o
 // The mark says the agents ran concurrently, not that two host cores ran them: that is the speedup's claim, and the
 // measured run's pin8 arm is its neuter (ADR 0199). The engine's mark is not asserted at width 1: threads012's
 // GOMAXPROCS = 1 neuter read 2 there, because the scheduler's own Ms execute guest code too.
+//
+// **Neuters, run** (darwin/arm64, 2026-12-23):
+//   - **Width 1** is the row's own, and runs on every pass: eight workers on one P read a mark of 1.
+//   - **The engine serialising its agents** (never committed): a one-slot semaphore in interp, taken outside `mu`
+//     after a transition into executing and given back after one out of it, at the five places `world.executing`
+//     moves. Every width-4 row fails at the mark, "at GOMAXPROCS 4 the mark is 1", and every output still has the
+//     Game's sha256. The engine's mark read 3, 4 and 3, because the slot is taken after the transition that mark
+//     counts, so an agent waiting for the slot counts as executing. That is why the module's mark is the one asserted
+//     at a floor.
 func TestAForkBuiltModuleRunsItsChunksOnAsManyAgentsAsGOMAXPROCSGivesIt(t *testing.T) {
 	wasm, err := os.ReadFile(filepath.Join("testdata", "c1threads", "c1threads.wasm"))
 	if err != nil {
