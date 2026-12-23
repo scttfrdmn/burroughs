@@ -98,6 +98,25 @@ type subtask struct {
 	// returned (def:canon_lower.on_start:"maybe_on_progress()"). Its event reads the state when it is taken, so a
 	// resolution before the take replaces it. Guarded by asyncHandles.mu.
 	progressed bool
+	// lends are a cross-component call's lends of the caller's handles (ADR 0198), nil when it lent none. They end
+	// where the resolution is delivered (deliverLocked), as the model's def:Subtask.deliver_resolve ends them.
+	// Guarded by asyncHandles.mu.
+	lends *crossLends
+}
+
+// deliverLocked marks the subtask's resolution delivered, and ends the call's lends of the caller's handles
+// (def:Subtask.deliver_resolve:"h.num_lends -= 1", ADR 0198). Every point at which the model delivers a resolution
+// calls it: the async lower's inline RETURNED answer, the subtask's event (pendingEventLocked), subtask.cancel's
+// resolved arms, and a sync lower's return after its wait. The release takes the caller's hostResources.mu, a leaf
+// lock, under asyncHandles.mu. Caller holds asyncHandles.mu.
+//
+// **The lends end here, at the delivery, and not at the resolution**, which is the pin's point and not wasmtime 49.0.3's:
+// TestAnAsyncCallsLendEndsWhereItsResolutionIsDelivered's `undelivered` row drops the lender's own between the two, and
+// the pin traps where wasmtime admits it (ADR 0198's choice f).
+func (st *subtask) deliverLocked() {
+	st.delivered = true
+	st.lends.release()
+	st.lends = nil
 }
 
 // startLocked moves the subtask to STARTED, the model's `on_start` (def:canon_lower.on_start:"subtask.state =
@@ -370,6 +389,17 @@ type asyncHandles struct {
 	// ADR 0126), each from its impl's start to the lower's return. Each is a waker, since its return resumes a
 	// Thread of the instance, and Close's stop wakes each one's waiter. Guarded by mu.
 	syncLowerCalls map[*syncLowerCall]struct{}
+}
+
+// holdLends records a cross-component call's lends on its subtask (ADR 0198), for deliverLocked to end. A nil
+// crossLends records nothing.
+func (h *asyncHandles) holdLends(st *subtask, l *crossLends) {
+	if l == nil {
+		return
+	}
+	h.mu.Lock()
+	st.lends = l
+	h.mu.Unlock()
 }
 
 // requestCancelAll requests cancellation of every lift task this instance currently hosts, and is the
@@ -786,7 +816,7 @@ func (h *asyncHandles) leaveExclusive(remove func()) {
 // resolution delivered, if the callee resolved first.
 func (st *subtask) pendingEventLocked() (event, bool) {
 	if st.resolved && !st.delivered {
-		st.delivered = true
+		st.deliverLocked()
 		st.progressed = false
 		return event{
 			code: eventSubtask, p1: uint32(st.index), p2: uint32(st.state),
@@ -972,7 +1002,7 @@ func (h *asyncHandles) beginSubtaskCancel(i uint32) (
 	}
 	if st.resolved {
 		state := st.state
-		st.delivered = true
+		st.deliverLocked()
 		return st, &state, nil, nil, nil
 	}
 	st.cancellationRequested = true
@@ -1250,7 +1280,7 @@ func subtaskCancel(h *asyncHandles, asyncForm bool) interp.CanonFunc {
 		blocked := !st.resolved
 		state := st.state
 		if !blocked {
-			st.delivered = true
+			st.deliverLocked()
 		}
 		h.mu.Unlock()
 

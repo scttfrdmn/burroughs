@@ -192,6 +192,11 @@ func (h *asyncHandles) awaitSyncLower(c *interp.CanonCaller, call *syncLowerCall
 	h.mu.Lock()
 	resolved = call.st.resolved
 	v := call.v
+	if resolved {
+		// The sync lower delivers its resolution as it returns (def:canon_lower:"subtask.deliver_resolve()"), so a
+		// cross-component call's lends end here (ADR 0198).
+		call.st.deliverLocked()
+	}
 	h.mu.Unlock()
 	if !resolved {
 		return canon.Value{}, errThreadKilled // Close's stop woke it

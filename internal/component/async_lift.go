@@ -130,6 +130,12 @@ type liftTask struct {
 	// out. Set before the task's goroutine starts and only read after.
 	held *hostResources
 
+	// lends are the borrows a cross-component caller's async call lent this task (ADR 0198): the scope that counts the
+	// borrow handles its lower added to this instance's table, read by task.return and task.cancel
+	// (def:Task.return_:"trap_if(self.num_borrows > 0)"). nil for every other caller, and for a call that lent none.
+	// Set before the task's goroutine starts and only read after.
+	lends *crossLends
+
 	// watch is a host caller's view of this task's loop (ADR 0148): told at each WAIT park's start and end, and when
 	// TASK_CANCELLED is delivered. nil for every caller but a served request. Set before the task's goroutine starts
 	// and only read after.
@@ -733,6 +739,13 @@ func (t *liftTask) cancelLocked() error {
 		return &interp.Trap{Reason: fmt.Sprintf(
 			"task.cancel called by a task that has not been cancelled (task is %s)", t.state)}
 	}
+	// def:Task.cancel:"trap_if(self.num_borrows > 0)", after the state's trap as the model orders them (ADR 0198).
+	//
+	// NEUTER, run (2026-12-23, darwin/arm64): skip it, and TestAnAsyncCallsLendEndsWhereItsResolutionIsDelivered's
+	// cancel-keep() reads 4 where wasmtime traps "borrow handles still remain at the end of the call".
+	if err := t.lends.cancelled(); err != nil {
+		return err
+	}
 	t.result = nil
 	t.cancelledResolution = true
 	t.resolveLocked()
@@ -885,6 +898,16 @@ func taskReturn(h *asyncHandles, resultT *ValType, res *hostResources, resAt fun
 		if task.state == liftResolved {
 			h.mu.Unlock()
 			return nil, &interp.Trap{Reason: "task.return called on a task that is already resolved"}
+		}
+		// def:Task.return_:"trap_if(self.num_borrows > 0)": a borrow a cross-component caller lent this task, still
+		// held in this instance's table when it returns, traps the return (ADR 0198). It reads the callee's
+		// hostResources.mu, a leaf lock, under h.mu.
+		//
+		// NEUTER, run (2026-12-23, darwin/arm64): skip it, and the lane's async/drop-cross-task-borrow:309 returns where
+		// the suite asserts "borrow handles still remain at the end of the call".
+		if err := task.lends.returned(); err != nil {
+			h.mu.Unlock()
+			return nil, err
 		}
 		task.result = append([]interp.Value(nil), args...)
 		task.lifted = lifted

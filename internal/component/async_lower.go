@@ -399,6 +399,10 @@ func asyncLowerFuncWith(implFor func(*subtask) asyncLowerImpl, hasResult bool, s
 			// goroutine cannot interleave with the index assignment.
 			st.index = h.addLocked(st)
 			packed = packSubtaskWait(st.answerStateLocked(), st.index)
+		} else {
+			// The inline RETURNED answer delivers the resolution (def:canon_lower:"subtask.deliver_resolve()"), so a
+			// cross-component call's lends end here (ADR 0198).
+			st.deliverLocked()
 		}
 		h.mu.Unlock()
 

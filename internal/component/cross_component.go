@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync/atomic"
 
 	bin "github.com/scttfrdmn/burroughs/internal/binary"
@@ -186,10 +187,17 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 		}), opts), true
 	}
 
-	// Neither async arm moves a handle (#1281): an own parameter would move in `onStart` and an own result in
-	// the resolution, and neither is built.
-	if herr == nil && handles.moves() {
-		herr = crossHandleRefusal("signature", VOwn, "an async cross-component lower moves no handle")
+	// **An own or borrow parameter moves on the callee's entry; an own result does not move yet** (ADR 0198). The
+	// result would move at the callee's `task.return`, from its table into the caller's, and that is not built. This
+	// refused every handle (#1281) until ADR 0198.
+	//
+	// NEUTER, run (2026-12-23, darwin/arm64): refuse every handle here, as before, and the component-model lane's
+	// async/drop-cross-task-borrow.wast:305, :307 and :309 are declined again, since each starts `dont-drop` through an
+	// async lower, and so are TestAnAsyncCallsLendEndsWhereItsResolutionIsDelivered's six async-lower rows, every one
+	// but sync.
+	if herr == nil && handles.result != nil {
+		herr = crossHandleRefusal("result", VOwn, "an async cross-component lower's own result would move at the "+
+			"callee's task.return, which moves none yet (ADR 0198)")
 	}
 	// **A stream or future parameter moves on the callee's entry; a result does not move yet** (ADR 0187). An async
 	// callee's result is lifted by its own `task.return` and a sync callee's by crossComponentValue, and either way
@@ -198,9 +206,11 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 		herr = crossHandleRefusal("result", handles.resultEnd.kind, "an async cross-component lower's result reaches "+
 			"the caller's resolution as a value, which carries no end to add to the caller's table (#1746)")
 	}
-	if _, spills := paramSpill(callee.sig); herr == nil && spills && len(handles.ends) > 0 {
-		herr = crossHandleRefusal("signature", handles.ends[0].kind, "its parameters spill past MAX_FLAT_PARAMS, "+
-			"and a spilled list is stored as a value, which moves no end")
+	if _, spills := paramSpill(callee.sig); herr == nil && spills {
+		herr = spilledHandleRefusal(handles)
+	}
+	if herr == nil && !callee.async && callee.sig != nil && callee.sig.Async {
+		herr = asyncTypedSyncHandleRefusal(handles)
 	}
 
 	// The async arm: the flat ABI is the sync signature's params plus a packed i32 return, exactly as the
@@ -228,7 +238,7 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 	// fails the same arity, which is no trap. That once resolved its caller RETURNED with no value, and :487 passed
 	// (#1717). Since ADR 0186 the failure locks the store, so :487 fails on the lock, and the witness's call-async5-a
 	// ends with it, where wasmtime reads 55.
-	args := asyncCrossArgsOf(callee.sig, handles.ends, w.async)
+	args := asyncCrossArgsOf(callee.sig, handles, w.async, w.hostRes, callee.res)
 	spill, serr := w.paramSpillTuple(callee.sig, maxFlatAsyncParams)
 	if serr != nil {
 		return refuseHandles(aft, serr)
@@ -260,7 +270,10 @@ func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) 
 		// NEUTER THIS by dropping the `!callee.async` arm, and `TestAnAsyncLowerOfASyncLiftStoresItsResult`
 		// reads 200.
 		impl := func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
-			params, pend, nerr := args.forCallee(c, onStart())
+			// It lends nothing and moves no own: an async lower of a sync-typed function is refused at the walk
+			// (refuseAsyncLowerOfSyncType), so this arm's callee is one whose signature did not resolve, which
+			// classifies no handle (ADR 0198).
+			params, pend, _, nerr := args.forCallee(c, onStart())
 			if nerr != nil {
 				return nil, nerr
 			}
@@ -305,17 +318,26 @@ func (w *walker) syncLowerOfAsyncLift(callee *compFunc, ft bin.FuncType, handles
 			return nil, err
 		}, opts), true
 	}
-	// The async arms' refusals, for their reasons: no handle moves, and a stream or future result is not carried.
-	if herr == nil && handles.moves() {
-		herr = crossHandleRefusal("signature", VOwn, "a sync lower of an async lift moves no handle")
+	// The async arms' refusals, for their reasons: an own result does not move, a handle parameter of an async-typed
+	// sync lift does not either, and a stream or future result is not carried (ADR 0198). This refused every handle
+	// until ADR 0198.
+	//
+	// NEUTER, run (2026-12-23, darwin/arm64): refuse every handle here, as before, and the component-model lane's
+	// async/drop-cross-task-borrow.wast:307 and :309 are declined again, with
+	// TestAnAsyncCallsLendEndsWhereItsResolutionIsDelivered's sync row.
+	if herr == nil && handles.result != nil {
+		herr = crossHandleRefusal("result", VOwn, "a sync lower of an async lift lowers its result as a value, "+
+			"and an own result would move at the callee's task.return, which moves none yet (ADR 0198)")
+	}
+	if herr == nil && !callee.async {
+		herr = asyncTypedSyncHandleRefusal(handles)
 	}
 	if herr == nil && handles.resultEnd != nil {
 		herr = crossHandleRefusal("result", handles.resultEnd.kind, "a sync lower of an async lift lowers its "+
 			"result as a value, which carries no end to add to the caller's table (#1746)")
 	}
-	if _, spills := paramSpill(callee.sig); herr == nil && spills && len(handles.ends) > 0 {
-		herr = crossHandleRefusal("signature", handles.ends[0].kind, "its parameters spill past MAX_FLAT_PARAMS, "+
-			"and a spilled list is stored as a value, which moves no end")
+	if _, spills := paramSpill(callee.sig); herr == nil && spills {
+		herr = spilledHandleRefusal(handles)
 	}
 	if herr != nil {
 		return refuse(herr)
@@ -335,7 +357,7 @@ func (w *walker) syncLowerOfAsyncLift(callee *compFunc, ft bin.FuncType, handles
 		}
 	}
 	form := syncLowerForm{name: "a cross-component async lift", hasResult: hasResult, retptr: retptr, spill: spill}
-	args := asyncCrossArgsOf(sig, handles.ends, w.async)
+	args := asyncCrossArgsOf(sig, handles, w.async, w.hostRes, callee.res)
 	implFor := func(st *subtask) asyncLowerImpl { return liftAsAsyncImpl(callee, st, w.async, args) }
 	if !callee.async {
 		implFor = func(st *subtask) asyncLowerImpl { return syncLiftAsAsyncImpl(w, callee, st, args) }
@@ -362,7 +384,8 @@ func syncLiftAsAsyncImpl(w *walker, callee *compFunc, st *subtask, args asyncCro
 	return func(c *interp.CanonCaller, onStart func() []interp.Value, onResolve func(canon.Value)) (func(), error) {
 		// The caller's words are crossed here, in the lower, and the subtask starts when the callee is admitted (ADR
 		// 0184, on ADR 0182's rule): an async-typed sync lift may wait to enter, and then its lower answers STARTING.
-		params, pend, nerr := args.forCallee(c, st.words)
+		// It lends nothing: an own or borrow parameter is refused at bind on this arm (asyncTypedSyncHandleRefusal).
+		params, pend, _, nerr := args.forCallee(c, st.words)
 		if nerr != nil {
 			return nil, nerr
 		}
@@ -472,10 +495,18 @@ type asyncCrossArgs struct {
 	// the callee's entry (ADR 0187). A list that spills carries none: bindCrossComponent refuses that signature.
 	ends []crossEnd
 	from *asyncHandles
+	// owns and borrows are the call's top-level own and borrow parameters, moved from `fromRes`, the caller's table,
+	// into `toRes`, the callee's, on the callee's entry (ADR 0198), as an end moves. A list that spills carries none.
+	owns           []crossOwn
+	borrows        []crossBorrow
+	fromRes, toRes *hostResources
 }
 
-func asyncCrossArgsOf(sig *FuncType, ends []crossEnd, from *asyncHandles) asyncCrossArgs {
-	a := asyncCrossArgs{norm: flatNormOf(sig), ends: ends, from: from}
+func asyncCrossArgsOf(sig *FuncType, handles crossHandles, from *asyncHandles, fromRes, toRes *hostResources) asyncCrossArgs {
+	a := asyncCrossArgs{
+		norm: flatNormOf(sig), ends: handles.ends, from: from,
+		owns: handles.params, borrows: handles.borrows, fromRes: fromRes, toRes: toRes,
+	}
 	if _, spills := paramSpill(sig); spills {
 		a.spilled = sig
 	}
@@ -486,37 +517,71 @@ func asyncCrossArgsOf(sig *FuncType, ends []crossEnd, from *asyncHandles) asyncC
 // as `onStart` hands them over. It runs in the lower, on the caller's agent, so a string or list among a spilled
 // list's values is read from the caller's memory there.
 //
+// The lends are the call's (ADR 0198), nil when it carries no own or borrow parameter. The callee's entry fills them,
+// its return reads their count (`crossLends.returned`), and the delivery of its resolution ends them
+// (`crossLends.release`).
+//
 // NEUTER, run: hand a spilled list over as the caller's seventeen words, and async/cross-abi-calls.wast:493's sync
 // callee and the witness's call-sync17-a fail the core arity, *"takes 1 arguments, got 17"*. :495's async callee and
 // the witness's call-async17-a fail the same arity, which is no trap, and since ADR 0186 that locks the store, so each
 // ends with the lock where wasmtime reads 1785. Before it, :495 passed and call-async17-a read 0 (#1717).
-func (a asyncCrossArgs) forCallee(c *interp.CanonCaller, words []interp.Value) ([]interp.Value, []pendingLower, error) {
+func (a asyncCrossArgs) forCallee(c *interp.CanonCaller, words []interp.Value) ([]interp.Value, []pendingLower, *crossLends, error) {
 	if a.spilled == nil {
 		params, err := a.norm.crossParams("an async cross-component argument", words)
-		if err != nil || len(a.ends) == 0 {
-			return params, nil, err
+		if err != nil || len(a.ends)+len(a.owns)+len(a.borrows) == 0 {
+			return params, nil, nil, err
 		}
-		// Each end is moved on the callee's entry, at its word (lowerPending). The caller's index is read here, from
-		// the words the lower set, as the other words are.
-		pend := make([]pendingLower, 0, len(a.ends))
+		// Each end, own and borrow is moved on the callee's entry, at its word (lowerPending). The caller's index is
+		// read here, from the words the lower set, as the other words are.
+		pend := make([]pendingLower, 0, len(a.ends)+len(a.owns)+len(a.borrows))
+		at := func(word int, kind ValKind) error {
+			if word >= len(params) {
+				return fmt.Errorf("%w: an async cross-component %s argument is flat word %d of %d",
+					ErrUnsupportedForm, valKindName(kind), word, len(params))
+			}
+			return nil
+		}
 		for i := range a.ends {
 			e := &a.ends[i]
-			if e.word >= len(params) {
-				return nil, nil, fmt.Errorf("%w: an async cross-component %s argument is flat word %d of %d",
-					ErrUnsupportedForm, valKindName(e.kind), e.word, len(params))
+			if err := at(e.word, e.kind); err != nil {
+				return nil, nil, nil, err
 			}
 			pend = append(pend, pendingLower{
 				param: valKindName(e.kind), ptrSlot: e.word, end: e,
 				endIdx: params[e.word].Int32(), from: a.from,
 			})
 		}
-		return params, pend, nil
+		var lends *crossLends
+		if len(a.owns)+len(a.borrows) > 0 {
+			lends = &crossLends{from: a.fromRes, to: a.toRes}
+		}
+		for _, o := range a.owns {
+			if err := at(o.word, VOwn); err != nil {
+				return nil, nil, nil, err
+			}
+			pend = append(pend, pendingLower{
+				param: valKindName(VOwn), ptrSlot: o.word, cross: lends, handle: o.t, handleIdx: params[o.word].Int32(),
+			})
+		}
+		for _, b := range a.borrows {
+			if err := at(b.word, VBorrow); err != nil {
+				return nil, nil, nil, err
+			}
+			pend = append(pend, pendingLower{
+				param: valKindName(VBorrow), ptrSlot: b.word, cross: lends, handle: b.t,
+				handleIdx: params[b.word].Int32(), borrow: true,
+			})
+		}
+		// In the order of their words, as the model lifts them (def:lift_flat_values) and as moveParams moves them.
+		sort.SliceStable(pend, func(i, j int) bool { return pend[i].ptrSlot < pend[j].ptrSlot })
+		return params, pend, lends, nil
 	}
 	vals, err := liftCrossArgs(guestHeap{c}, "an async cross-component", a.spilled, words)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return lowerFlatArgs("the async cross-component callee", a.spilled, vals)
+	params, pend, err := lowerFlatArgs("the async cross-component callee", a.spilled, vals)
+	return params, pend, nil, err
 }
 
 // callerChainContext is the context a guest-to-guest call made inline carries to its callee: the calling
@@ -1055,10 +1120,13 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 		//
 		// The words are crossed as the model crosses them (#1644): see the async arms in bindCrossComponent. A list that
 		// spills past the callee's limit is lifted here too, and stored on its entry (#1701).
-		params, pend, nerr := args.forCallee(c, st.words)
+		params, pend, lends, nerr := args.forCallee(c, st.words)
 		if nerr != nil {
 			return nil, nerr
 		}
+		// The call's lends end where its resolution is delivered (ADR 0198), and the callee's task reads their count
+		// at its task.return and its task.cancel (liftTask.lends).
+		caller.holdLends(st, lends)
 
 		// **Register the child's task BEFORE returning, not on the goroutine** (grave #892). A composed
 		// parent calls its child and then promptly cancels; the parent's `subtask.cancel` reaches the
@@ -1077,6 +1145,7 @@ func liftAsAsyncImpl(callee *compFunc, st *subtask, caller *asyncHandles, args a
 		// `onCancel` below, which requests this task's cancellation. That is one route and it is
 		// witnessed by effect (`TestCancellingTheOuterCallReachesTheComposedChild`).
 		task := callee.newLiftTask(context.Background())
+		task.lends = lends
 		// A deadlock scan reads this subtask's progress from the callee's records, and the resolve after the
 		// callee's teardown is counted in transit (ADR 0178's G3 and G4).
 		//
