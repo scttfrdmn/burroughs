@@ -131,8 +131,14 @@ func runModule(c threadsConfig, a threadArm, b c1Bench, n int, keep bool) (c1Res
 	if m == nil {
 		return c1Result{}, fmt.Errorf("%s %d on %s: no reached-witness line on stderr: %q", b.name, n, a.name, stderr.String())
 	}
-	mark, _ := strconv.Atoi(m[1])
-	gomax, _ := strconv.Atoi(m[3])
+	mark, err := strconv.Atoi(m[1])
+	if err != nil {
+		return c1Result{}, fmt.Errorf("%s %d on %s: the reached-witness's count: %w", b.name, n, a.name, err)
+	}
+	gomax, err := strconv.Atoi(m[3])
+	if err != nil {
+		return c1Result{}, fmt.Errorf("%s %d on %s: the reached-witness's GOMAXPROCS: %w", b.name, n, a.name, err)
+	}
 	if gomax != a.width {
 		return c1Result{}, fmt.Errorf("%s %d on %s: the module ran at GOMAXPROCS %d, not the %d it was given", b.name, n, a.name, gomax, a.width)
 	}
