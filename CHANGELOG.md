@@ -95,6 +95,11 @@ cut only on Scott's separate word.
   - **The references read differently:** wazero answers `EFAULT` before the read. wasmtime 49.0.3 reads a short
     source, traps the guest on a long one, and answers `ENOMEM` at 128 MiB. The ADR records all three engines' answers
     and the sweep of every guest-sized buffer.
+- **The C4 closed-port witness allows a fresh port another process took** (part of
+  [#1432](https://github.com/scttfrdmn/burroughs/issues/1432), found on #1863's CI).
+  `TestATakenC4ClosedPortIsAskedAgain` wanted exactly two attempts. On ubuntu-24.04-arm, its second attempt's fresh
+  port was taken too, and the rule rightly asked a third time. Now each attempt past the second must have a taken fresh
+  port behind it, by the rule's own probe.
 
 ## [0.24.0] - 2026-12-22
 *Implements contract v0.1.*
