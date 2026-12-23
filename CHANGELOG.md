@@ -150,6 +150,17 @@ cut only on Scott's separate word.
     a benchstat for each width against width 1. Its `pin8` arm, under `taskset -c 0`, is the speedup's neuter.
 
 ### Changed
+- **A threaded Go program reaches a browser as a `wasip1` module in Workers, behind a data port, and `GOOS=js` stays
+  single-threaded**
+  ([ADR 0200](docs/decisions/0200-a-threaded-go-program-reaches-a-browser-as-a-wasip1-module-in-workers-behind-a-data-port-and-goos-js-stays-single-threaded.md),
+  D3 of the v0.25.0 plan, [#1858](https://github.com/scttfrdmn/burroughs/issues/1858)).
+  - **Why not a threaded `GOOS=js`.** Every M runs in a Worker, because T-2 holds in a browser only off the main
+    thread, and a Worker has no DOM. Proxying `syscall/js` to the main thread would lose every callback's synchronous
+    result. One M owning a realm is js's m0 carve-out, which the census's T-2 row rules out.
+  - **What it rests on.** go-notebook's browser transport already puts only plain data across, which a data port
+    carries.
+  - **The trigger to revisit** is a consumer that needs synchronous DOM access from parallel goroutines.
+  - No `GOOS=js` work is done in the fork. §1's second non-goal is unchanged.
 - **The open queue is read against main** (A0 of the v0.25.0 plan, [#1844](https://github.com/scttfrdmn/burroughs/issues/1844),
   on Scott's *"Housekeeping no matter what"*).
   - **The domain:** the 130 open issues outside the known limits, the Windows triage map and the component-model
