@@ -10,6 +10,7 @@
 //	xbench build -game DIR -out DIR [-go GO] -notebook DIR -notebook-tool PATH -notebook-go TOOLCHAIN
 //	xbench check -game DIR -out DIR -arm NAME=KIND:PATH...
 //	xbench run   -game DIR -out DIR -arm NAME=KIND:PATH... [-rounds N] [-prov FILE]
+//	xbench threads check|run ...   ADR 0199's thread-scaling run (threads.go; scripts/xthreads.sh drives it)
 //
 // KIND is burroughs, wazero or wasmtime. Every arm is one process per measurement, with no warm cache:
 // wazero is run without -cachedir and wasmtime with its cache off.
@@ -42,6 +43,8 @@ func main() {
 		err = cmdCheck(os.Args[2:])
 	case "run":
 		err = cmdRun(os.Args[2:])
+	case "threads":
+		err = cmdThreads(os.Args[2:])
 	default:
 		usage()
 	}
@@ -52,7 +55,8 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: xbench build|check|run -game DIR -out DIR [-arm NAME=KIND:PATH]... [-rounds N] [-go GO]")
+	fmt.Fprintln(os.Stderr, "usage: xbench build|check|run -game DIR -out DIR [-arm NAME=KIND:PATH]... [-rounds N] [-go GO]\n"+
+		"       xbench threads check|run -module PATH -engine PATH -native PATH -game DIR -out DIR [-pin] [-rounds N] [-prov FILE]")
 	os.Exit(2)
 }
 

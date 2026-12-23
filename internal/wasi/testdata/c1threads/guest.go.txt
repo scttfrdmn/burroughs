@@ -1,0 +1,314 @@
+// C1's guest (ADR 0199, #1853): one module that computes three of the Computer Language Benchmarks Game's
+// benchmarks, mandelbrot, spectral-norm and fannkuch-redux, written here so that it scales with the GOMAXPROCS the
+// environment gives it and carries its own reached-witness.
+//
+//   - Usage: c1threads mandelbrot|spectralnorm|fannkuchredux N. stdout is the benchmark's output in the Game's
+//     format, written once at the end. stderr is the reached-witness line.
+//   - Eight workers, whatever GOMAXPROCS is. Each takes chunk indices from one atomic counter until none are left. The
+//     program never calls runtime.GOMAXPROCS(n), so its width is the environment's.
+//   - A chunk allocates nothing and calls nothing. Its loops are written inline, and enter and leave are inlined to
+//     the atomics. On the fork, nothing deschedules a goroutine that neither allocates nor yields unless a
+//     stop-the-world is requested (testdata/threads012/guest.go.txt), so a chunk keeps its P from entry to exit, and
+//     two chunks in flight at once are two Ms inside guest code at once.
+//   - Each chunk writes only its own slot, and every reduction runs after the fan-out, serially and in index order.
+//     So the output is the same bytes at every width.
+//   - Every product that feeds a sum is converted explicitly (float64(a*b) + c), which the Go specification says
+//     prevents a fused multiply-add. So a native build on any architecture prints the same bytes as the module.
+package main
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"runtime"
+	"strconv"
+	"sync"
+	"sync/atomic"
+)
+
+// workers is the fan-out's width, fixed, so that at GOMAXPROCS=1 eight workers exist and the mark of 1 is observed
+// rather than built in.
+const workers = 8
+
+// inflight is the number of chunks between enter and leave; mark is the most there have been at once.
+var inflight, mark atomic.Int32
+
+// enter counts a chunk in and raises the mark to the new count. It is called first in a chunk, after the call that
+// took its index, and is inlined.
+func enter() {
+	k := inflight.Add(1)
+	for {
+		m := mark.Load()
+		if k <= m || mark.CompareAndSwap(m, k) {
+			return
+		}
+	}
+}
+
+// leave counts a chunk out. It is inlined.
+func leave() { inflight.Add(-1) }
+
+// run starts the workers on work and waits for all of them.
+func run(work func()) {
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			work()
+		}()
+	}
+	wg.Wait()
+}
+
+func main() {
+	if len(os.Args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: c1threads mandelbrot|spectralnorm|fannkuchredux N")
+		os.Exit(2)
+	}
+	n, err := strconv.Atoi(os.Args[2])
+	if err != nil || n < 1 {
+		fmt.Fprintf(os.Stderr, "c1threads: N must be a positive integer, not %q\n", os.Args[2])
+		os.Exit(2)
+	}
+	var out []byte
+	switch os.Args[1] {
+	case "mandelbrot":
+		out = mandelbrot(n)
+	case "spectralnorm":
+		out = spectralnorm(n)
+	case "fannkuchredux":
+		if n > 12 {
+			fmt.Fprintln(os.Stderr, "c1threads: fannkuchredux's N is at most 12")
+			os.Exit(2)
+		}
+		out = fannkuchredux(n)
+	default:
+		fmt.Fprintf(os.Stderr, "c1threads: no benchmark %q\n", os.Args[1])
+		os.Exit(2)
+	}
+	if _, err := os.Stdout.Write(out); err != nil {
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "c1threads: %s %d: at most %d chunk(s) in flight at once, of %d workers, at GOMAXPROCS %d\n",
+		os.Args[1], n, mark.Load(), workers, runtime.GOMAXPROCS(0))
+}
+
+// mandelbrot is the Game's mandelbrot: an N×N portable bitmap of the set over [-1.5, 0.5] × [-1, 1], 50 iterations,
+// escape at |z|² > 4. A chunk is one row.
+func mandelbrot(n int) []byte {
+	bpr := (n + 7) / 8
+	img := make([]byte, bpr*n)
+	var next atomic.Int64
+	run(func() { mandelbrotRows(img, n, bpr, &next) })
+	return append([]byte(fmt.Sprintf("P4\n%d %d\n", n, n)), img...)
+}
+
+func mandelbrotRows(img []byte, n, bpr int, next *atomic.Int64) {
+	fn := float64(n)
+	for {
+		y := int(next.Add(1) - 1)
+		if y >= n {
+			return
+		}
+		enter()
+		ci := 2*float64(y)/fn - 1.0
+		row := img[y*bpr : (y+1)*bpr]
+		var bits byte
+		for x := range n {
+			cr := 2*float64(x)/fn - 1.5
+			var zr, zi, tr, ti float64
+			for i := 0; i < 50 && tr+ti <= 4; i++ {
+				zi = float64(2*zr*zi) + ci
+				zr = tr - ti + cr
+				tr = zr * zr
+				ti = zi * zi
+			}
+			bits <<= 1
+			if tr+ti <= 4 {
+				bits |= 1
+			}
+			if x%8 == 7 {
+				row[x/8] = bits
+				bits = 0
+			}
+		}
+		if n%8 != 0 {
+			row[bpr-1] = bits << (8 - uint(n%8))
+		}
+		leave()
+	}
+}
+
+// spectralnorm is the Game's spectral-norm: ten rounds of u ← AᵀA(AᵀA u), then √(uᵀv / vᵀv), for the infinite matrix
+// A(i, j) = 1 / ((i+j)(i+j+1)/2 + i + 1) truncated to N×N. Each product is one fan-out, and a chunk is a block of its
+// rows.
+func spectralnorm(n int) []byte {
+	u := make([]float64, n)
+	v := make([]float64, n)
+	t := make([]float64, n)
+	for i := range u {
+		u[i] = 1
+	}
+	for range 10 {
+		product(n, u, t, false)
+		product(n, t, v, true)
+		product(n, v, t, false)
+		product(n, t, u, true)
+	}
+	var vbv, vv float64
+	for i := range n {
+		vbv += float64(u[i] * v[i])
+		vv += float64(v[i] * v[i])
+	}
+	return []byte(fmt.Sprintf("%0.9f\n", math.Sqrt(vbv/vv)))
+}
+
+// rowBlock is how many rows a spectral-norm chunk holds.
+const rowBlock = 8
+
+func product(n int, src, dst []float64, transpose bool) {
+	var next atomic.Int64
+	run(func() { productRows(n, src, dst, transpose, &next) })
+}
+
+// productRows writes dst = A src, or dst = Aᵀ src, one block of rows per chunk, each row summed in column order.
+func productRows(n int, src, dst []float64, transpose bool, next *atomic.Int64) {
+	blocks := (n + rowBlock - 1) / rowBlock
+	for {
+		b := int(next.Add(1) - 1)
+		if b >= blocks {
+			return
+		}
+		enter()
+		for i := b * rowBlock; i < min(n, (b+1)*rowBlock); i++ {
+			var s float64
+			for j := range n {
+				d := (i+j)*(i+j+1)/2 + i + 1
+				if transpose {
+					d = (i+j)*(i+j+1)/2 + j + 1
+				}
+				s += float64(1.0 / float64(d) * src[j])
+			}
+			dst[i] = s
+		}
+		leave()
+	}
+}
+
+// fannkuchredux is the Game's fannkuch-redux: over every permutation of 0..N-1, in the order the Game's counting
+// permutation generator gives, the most prefix reversals ("flips") any one needs to bring 0 to the front, and a
+// checksum that adds the flips of each even-indexed permutation and subtracts those of each odd one. A chunk is a
+// block of permutation indices, started from its first index's permutation by its factorial digits.
+func fannkuchredux(n int) []byte {
+	fact := make([]int, n+1)
+	fact[0] = 1
+	for i := 1; i <= n; i++ {
+		fact[i] = fact[i-1] * i
+	}
+	chunks := min(fact[n], 720)
+	size := (fact[n] + chunks - 1) / chunks
+	chunks = (fact[n] + size - 1) / size
+	sums := make([]int, chunks)
+	most := make([]int, chunks)
+	var next atomic.Int64
+	run(func() { fannkuchChunks(n, fact, size, chunks, sums, most, &next) })
+	checksum, flips := 0, 0
+	for c := range chunks {
+		checksum += sums[c]
+		flips = max(flips, most[c])
+	}
+	return []byte(fmt.Sprintf("%d\nPfannkuchen(%d) = %d\n", checksum, n, flips))
+}
+
+func fannkuchChunks(n int, fact []int, size, chunks int, sums, most []int, next *atomic.Int64) {
+	var p, q, count [16]int
+	for {
+		c := int(next.Add(1) - 1)
+		if c >= chunks {
+			return
+		}
+		enter()
+		lo := c * size
+		hi := min(fact[n], lo+size)
+		// The permutation at index lo: each factorial digit d of lo, from the highest, rotates p[0..i] left by d.
+		for i := range n {
+			p[i] = i
+		}
+		idx := lo
+		for i := n - 1; i > 0; i-- {
+			d := idx / fact[i]
+			count[i] = d
+			idx %= fact[i]
+			for j := 0; j <= i; j++ {
+				q[j] = p[j]
+			}
+			for j := 0; j <= i; j++ {
+				if j+d <= i {
+					p[j] = q[j+d]
+				} else {
+					p[j] = q[j+d-i-1]
+				}
+			}
+		}
+		sum, deepest := 0, 0
+		for k := lo; ; {
+			if p[0] != 0 {
+				// Flips: q is p with its front element held in first, so reversing q[0..first] is a swap of first
+				// with q[first] and a reversal of q[1..first-1].
+				flips := 1
+				first := p[0]
+				if p[first] != 0 {
+					for j := range n {
+						q[j] = p[j]
+					}
+					for {
+						flips++
+						for a, b := 1, first-1; a < b; a, b = a+1, b-1 {
+							q[a], q[b] = q[b], q[a]
+						}
+						t := q[first]
+						q[first] = first
+						first = t
+						if q[first] == 0 {
+							break
+						}
+					}
+				}
+				deepest = max(deepest, flips)
+				if k%2 == 0 {
+					sum += flips
+				} else {
+					sum -= flips
+				}
+			}
+			k++
+			if k == hi {
+				break
+			}
+			// The next permutation: swap p[0] and p[1], then carry through the counters, rotating p[0..i] left by
+			// one at each carry.
+			first := p[1]
+			p[1] = p[0]
+			p[0] = first
+			for i := 1; ; {
+				count[i]++
+				if count[i] <= i {
+					break
+				}
+				count[i] = 0
+				i++
+				nx := p[1]
+				p[0] = nx
+				for j := 1; j < i; j++ {
+					p[j] = p[j+1]
+				}
+				p[i] = first
+				first = nx
+			}
+		}
+		sums[c] = sum
+		most[c] = deepest
+		leave()
+	}
+}
