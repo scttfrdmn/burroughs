@@ -179,7 +179,8 @@ const closedPortAttempts = 3
 // NEUTER, run (2026-11-30, darwin/arm64): answer false for a taken port, and TestATakenC4ClosedPortIsAskedAgain
 // fails: its run on the taken port is matched against p3svc.reading and differs, the stdout ubuntu-24.04's run
 // 46560552625 read byte for byte (2620 bytes, sha256 d2280b13...), "a run on a taken closed port was asked 1 time(s);
-// want 2", and "the first attempt on a taken port is not asked again".
+// want 2", and "the first attempt on a taken port is not asked again". Re-run 2026-12-23 after #1863's repair of the
+// count, with the same reading, the count's line now "asked 1 time(s), with 0 fresh port(s) taken".
 func askClosedPortAgain(t *testing.T, attempt, port int, row string) bool {
 	t.Helper()
 	taken, err := closedPortTaken(port)
@@ -869,19 +870,34 @@ func TestATakenC4ClosedPortIsAskedAgain(t *testing.T) {
 	}()
 
 	// The rule as the arms run it: the first attempt on the taken port, and any later one on a fresh closed port.
+	//
+	// **A fresh port another process took is asked again too** (#1432). On #1863, ubuntu-24.04-arm's run 51284765501
+	// had its second attempt's fresh port 34067 held by a socket, so the rule rightly asked a third time, where this
+	// read "want 2". So each attempt past the second must have a taken fresh port behind it, by askClosedPortAgain's
+	// own probe, taken here as the run returns. No run here can make that window: the fresh port is chosen inside the
+	// run, so the specimen is CI's.
+	//
+	// NEUTER, run (2026-12-23, darwin/arm64): askClosedPortAgain answering true for a free port while attempts remain
+	// fails the free-port row above alone, since a fresh run that reads the reading is never asked. With
+	// matchC4ReadingAsking also asking whatever the run read, this reads "asked 3 time(s), with 0 fresh port(s) taken"
+	// as well. askClosedPortAgain answering false for a taken port reads "asked 1 time(s)" here (its own NEUTER).
 	var got []byte
-	attempts := 0
+	attempts, freshTaken := 0, 0
 	matchC4ReadingAsking(t, "burroughs serve", func() ([]byte, int) {
 		attempts++
 		if attempts == 1 {
 			got, _ = runC4ServeOn(t, true, port)
 			return got, port
 		}
-		return runC4ServeOn(t, true, 0)
+		fresh, down := runC4ServeOn(t, true, 0)
+		if taken, _ := closedPortTaken(down); taken {
+			freshTaken++
+		}
+		return fresh, down
 	})
-	if attempts != 2 {
-		t.Errorf("a run on a taken closed port was asked %d time(s); want 2, once on it and once on a fresh port",
-			attempts)
+	if attempts < 2 || attempts-2 > freshTaken {
+		t.Errorf("a run on a taken closed port was asked %d time(s), with %d fresh port(s) taken; want 2, once on it "+
+			"and once on a fresh port, and one more for each fresh port another process took", attempts, freshTaken)
 	}
 	if bytes.Equal(got, want) {
 		t.Fatalf("with its closed port taken by a server, serve's run read p3svc.reading: the witness's premise does " +

@@ -524,31 +524,23 @@ func (h *host) fdPread(c *interp.Caller, args []interp.Value) ([]interp.Value, e
 		// the fd is not a seekable file, which is a property of the descriptor, not of a permission.
 		return ret(errBadf), nil
 	}
-	iovs, iovsLen := u32(args, 1), u32(args, 2)
 	offset := args[3].Int64()
-	nreadPtr := u32(args, 4)
 	if offset < 0 {
 		return ret(errInval), nil
 	}
+	// Every buffer is checked before a byte is read, as fd_read's are (readTargets; ADR 0197, grave #1498).
+	vs, nreadPtr, errno := readTargets(c, u32(args, 1), u32(args, 2), u32(args, 4))
+	if errno != errSuccess {
+		return ret(errno), nil
+	}
 	var total uint32
 	at := offset
-	for i := range iovsLen {
-		base := iovs + i*8
-		buf, err := mReadU32(c, base)
-		if err != errSuccess {
-			return ret(err), nil
-		}
-		n, err := mReadU32(c, base+4)
-		if err != errSuccess {
-			return ret(err), nil
-		}
-		if n == 0 {
-			continue
-		}
+	for _, v := range vs {
+		buf, n := v.buf, v.n
 		tmp := make([]byte, n)
 		got, rerr := e.file.ReadAt(tmp, at)
 		if got > 0 {
-			if err = mWrite(c, buf, tmp[:got]); err != errSuccess {
+			if err := mWrite(c, buf, tmp[:got]); err != errSuccess {
 				return ret(err), nil
 			}
 			total += uint32(got)

@@ -160,6 +160,26 @@ cut only on Scott's separate word.
   read by an independent fact pass posted on an engine issue, and pushed on Scott's go. The blog stopped at
   `v0.12.0` for twelve releases because the procedure named the docs and not the blog.
 
+### Fixed
+- **A preview-1 read checks every guest buffer before it reads**
+  ([ADR 0197](docs/decisions/0197-a-preview-1-read-checks-every-guest-buffer-before-it-reads-so-its-host-allocation-is-bounded-by-guest-memory-and-a-refused-buffer-consumes-nothing.md),
+  A1 of the v0.25.0 plan, grave [#1498](https://github.com/scttfrdmn/burroughs/issues/1498)). The reads repaired are
+  `fd_read`, `fd_pread` and `random_get`.
+  - **Before:** each sized a host buffer by the guest's length before it checked the buffer's range. A one-page guest
+    could make the host allocate 4 GiB in one call, and `random_get` filled it. `fd_read` checked only the bytes that
+    came, so a source longer than what fit was read, then refused with `EFAULT`, and its bytes were lost.
+  - **Now:** every non-empty buffer and the count's word are checked first. A buffer that does not fit is `EFAULT`, and
+    nothing is read. The host allocation is bounded by the guest's own memory, and the answer no longer depends on how
+    much the source holds.
+  - **The references read differently:** wazero answers `EFAULT` before the read. wasmtime 49.0.3 reads a short
+    source, traps the guest on a long one, and answers `ENOMEM` at 128 MiB. The ADR records all three engines' answers
+    and the sweep of every guest-sized buffer.
+- **The C4 closed-port witness allows a fresh port another process took** (part of
+  [#1432](https://github.com/scttfrdmn/burroughs/issues/1432), found on #1863's CI).
+  `TestATakenC4ClosedPortIsAskedAgain` wanted exactly two attempts. On ubuntu-24.04-arm, its second attempt's fresh
+  port was taken too, and the rule rightly asked a third time. Now each attempt past the second must have a taken fresh
+  port behind it, by the rule's own probe.
+
 ## [0.24.0] - 2026-12-22
 *Implements contract v0.1.*
 
