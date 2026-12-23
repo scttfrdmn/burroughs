@@ -145,6 +145,28 @@ A test in `internal/wasi` runs the committed module at the Game's test sizes, th
 A run that cannot meet the mark at width 4 fails naming it. The population the test's bound was sampled against is
 recorded beside it, as threads012's is.
 
+## The build, as measured (darwin/arm64, 2026-12-23)
+
+- **The outputs:** at the Game's test sizes, stock Go's native build (go1.26.12) and the module under the engine, at
+  widths 1 and 4, are each byte-identical to the Game's expected-output files. Both fork builds are byte-identical
+  (`internal/wasi/testdata/c1threads/PROVENANCE`).
+- **The chunks' calls,** read from the module's disassembly:
+  - each chunk function calls its prologue's `morestack` at entry, its panic paths, and the fork's safepoint poll at
+    its loop back-edges;
+  - fannkuch-redux's also calls `runtime.wasmDiv`, a leaf with no call;
+  - `enter` and `leave` are inlined.
+
+  So the only calls a chunk executes are the polls. Eight workers on one P read a mark of 1 on every width-1 run, which
+  a poll that yielded unrequested would have raised.
+- **The neuters of the in-tree witness, run:**
+  - **Width 1** reads a mark of 1 on every run.
+  - **An engine that serialises its agents** (one slot, never committed) fails every width-4 row at the mark, with
+    every output still the Game's. The engine's own `PeakExecutingAgents` still read 3 or 4 there, because that slot
+    is taken after the transition it counts. So the module's mark is the one asserted at a floor.
+- **`scripts/xthreads.sh check`** at the commit: every arm agrees with stock Go at both sizes, and the mark reads the
+  width at every width, 1, 2, 4 and 8. Its wall times were read beside other work, so they were used for sizing and
+  are not figures.
+
 ## Consequences
 
 - **C1's figure is a figure about Burroughs's threads on Go's scheduler,** for one guest shape: compute-bound chunks
