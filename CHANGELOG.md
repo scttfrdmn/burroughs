@@ -26,6 +26,30 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+- **A cross-engine harness for v5's measurements** (B2 of the v0.25.0 plan,
+  [#1849](https://github.com/scttfrdmn/burroughs/issues/1849)). It runs ADR 0196's Set P on four arms:
+  - wazero v1.12.0's compiler, pinned in `tools/go.mod`;
+  - the interpreter at a named commit;
+  - that commit's pad arm, for the run's layout floor;
+  - wasmtime 49.0.3.
+
+  `make xbench` builds every module twice, and refuses a pair that differs. It checks every arm's output against the
+  Benchmarks Game's expected files, or the test binary's `PASS`, and at the timed size against wazero's. It times
+  nothing. `make lab-xbench` queues the same steps, plus interleaved, rotated rounds and benchstat, as one task in
+  janus's `measured` group. Its pieces:
+  - `scripts/game-fetch.sh` fetches the Game's programs at a pinned commit and checks them against
+    `scripts/game-programs.sha256`. They are never committed.
+  - `scripts/xbench-pad.sh` builds the pad arm in a scratch worktree. It accepts the pad only if `go tool nm` shows
+    it moved most of `internal/interp`'s functions off their 64-byte phase.
+  - The runner is `internal/spec/xbench`.
+
+  ADR 0196 gains amendment 1, which changes no threshold and no set member:
+  - each test binary times one named benchmark;
+  - fannkuch-redux stays below the 1 s sizing floor;
+  - a benchmark line's name carries no arm;
+  - rounds are a multiple of the arm count.
+
 ### Changed
 - **The open queue is read against main** (A0 of the v0.25.0 plan, [#1844](https://github.com/scttfrdmn/burroughs/issues/1844),
   on Scott's *"Housekeeping no matter what"*).

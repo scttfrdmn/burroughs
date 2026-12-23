@@ -61,7 +61,7 @@ SHELL := /bin/bash -o pipefail
 # anything globally.
 TOOL = $(GO) tool -modfile=tools/go.mod
 
-.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test ratio cite close spec-tests wasi-tests cm-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus cmcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
+.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test xbench lab-xbench ratio cite close spec-tests wasi-tests cm-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus cmcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
 
 # The default gate. `check` is what must be green before a report — it is the
 # local mirror of CI, so a surprise in CI means a bug in this line, not a bug in
@@ -972,6 +972,19 @@ lab-ab:
 # on other compiles rather than on the box's measurement slot.
 lab-test:
 	XCHECK_HOST=$(LABHOST) XCHECK_GROUP=build ./scripts/xcheck-amd64.sh $(LABTEST)
+
+# ADR 0196's cross-engine harness (B2 of #1845, #1849). `xbench` builds Set P and checks every arm's output
+# against its oracle on this box, and times nothing, so it is unqueued like `ab`. `lab-xbench` is the
+# measurement: the whole of scripts/xbench.sh — build, check, every round on every arm, benchstat — as ONE
+# task in janus's `measured` group, for lab-ab's reason. XBENCH passes its arguments, e.g. XBENCH='--rev
+# <sha>'. janus has no network, so the copied tree must hold the Game (scripts/game-fetch.sh) and that
+# host's wasmtime archive; scripts/xbench.sh's header says where.
+XBENCH ?=
+xbench:
+	./scripts/xbench.sh check $(XBENCH)
+
+lab-xbench:
+	XCHECK_HOST=$(LABHOST) XCHECK_GROUP=measured ./scripts/xcheck-amd64.sh ./scripts/xbench.sh run $(XBENCH)
 
 # The engine/instrument ratio every PR's Board line quotes (#117). RATIO defaults to
 # the trailing window; pass a rev or a range for one PR:

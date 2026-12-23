@@ -68,7 +68,7 @@ The project is in v5 by [ADR 0195](0195-the-project-is-in-the-compiler-tier-phas
 2. **Four standard-library test binaries:** `crypto/sha256`, `compress/flate`, `sort` and `regexp`.
    - **Build:** `go test -c` for `GOOS=wasip1`, from the pinned toolchain's `GOROOT`, so there is no fetch.
    - **Run:** each runs its own benchmarks at a fixed iteration count (`-test.run='^$' -test.bench=. -test.benchtime=Nx`,
-     with N sized in B2).
+     with N sized in B2). *Amended in B2: each times one named benchmark, not `.` (Amendment 1, item 1).*
    - **What is timed:** the process, from outside. The binary's own `ns/op` figure is not read, because each engine
      reports the guest's view of its clock.
 3. **A go-notebook notebook,** when the go-notebook session's report holds on a reproduction here (#1854).
@@ -100,6 +100,7 @@ The tier itself is the fourth arm once it exists (B5). Every arm runs one proces
 - **Wall-clock time of the whole process:** start, decode, validation, compilation, run and exit, as a user of each
   CLI sees it. A compiler's compile time is part of its cost. The figure is taken by the harness's parent process and
   recorded as Go benchmark lines (`BenchmarkSetP/<program>/<arm> 1 <ns> ns/op`), so that benchstat reads it.
+  *Amended in B2: the name carries no arm, because the file is the arm (Amendment 1, item 3).*
 - **Sizing:** each program is sized in B2 so that wazero's run takes at least 1 s. A program whose time is mostly
   startup measures compilation and not execution (the anti-pass list below).
 - **Output first:** every arm's output must equal the oracle before any round is timed. A disagreement is a defect to
@@ -186,3 +187,40 @@ showing it or reports the program beside its disqualifier:
 - **#580 is answered by the pad arm,** and shuts with this ADR. Its question was to bound the layout floor before
   the next performance claim, and every figure this method produces carries its own floor.
 - **Nothing in the engine module changes.** The harness is instrument, charged to v5's tier.
+
+## Amendment 1 (2026-12-23, B2, #1849): what the harness found while it was built
+
+Written in B2, before B3's first task is queued. **It changes no threshold and no member of either set.** It changes
+how four things are run or recorded, each found by building the harness. Every timing below was read on the dev box
+(darwin/arm64) with `xbench check -v`, at a load set by other sessions. They are sizing aids, not figures.
+
+1. **Each test binary times one named benchmark, not `-test.bench=.`.**
+   - **Why:** the whole suite ran for minutes on wazero. `sort`'s ran for 359 s at 20 iterations, and the interpreter
+     runs the same compute about 140 times slower (spectral-norm at 1500: 32.6 s against wazero's 0.23 s). So
+     `-test.bench=.` would hold janus's one measurement slot for hours per round.
+   - **Which benchmark:** one per package, chosen for its work being the package's own:
+     - `crypto/sha256`: `BenchmarkHash8K/Sum256`;
+     - `compress/flate`: `BenchmarkEncode/Newton/Default/1e6`;
+     - `sort`: `BenchmarkSortInt64K`;
+     - `regexp`: `BenchmarkMatchClass`.
+   - **Their iteration counts,** and every Game program's size, are in `internal/spec/xbench/programs.go`'s `setP`,
+     with the rule they were sized by. A control there holds Set P's members and each test binary's single anchored
+     benchmark.
+   - **The test-size check** runs each package's `Test` functions under `-test.short`, and not its examples. The
+     examples write their output to a temporary file, and no arm is given a writable directory.
+2. **fannkuch-redux is below the 1 s sizing floor, and stays at 10.**
+   - Its work grows factorially, and it has no size between 10 and 11. At 10 it read 0.87 s on wazero, of which
+     about 0.33 s is startup (the `empty` row). At 11 it would take about ten times as long, which is about twenty
+     minutes per interpreter run.
+   - **So it is kept at 10, and the sizing rule has this one exception.** If janus also reads it under 1 s, B3 reports
+     it beside the anti-pass list's third item, as the list provides.
+3. **A benchmark line's name carries the program, not the arm:** `BenchmarkSetP/<program> 1 <ns> ns/op`.
+   - **Why:** the arm is the file. benchstat pairs rows across files by name. With the arm in the name, every row
+     would belong to one file only, and no row would carry a comparison.
+   - **What else follows from it:** for the same reason, nothing in a file's configuration header names an arm.
+     benchstat splits its table on a header value that differs between files, and then drops the p-value. Each
+     arm's kind, path and engine digest go in `arms.tsv`, beside the files.
+4. **Rounds are a multiple of the arm count, 12 by default.**
+   - "At least 10" is kept.
+   - **Why a multiple:** with four arms (wazero, the interpreter, its pad arm and wasmtime), only a multiple of four
+     puts each arm in each slot equally often. The harness refuses any other count.

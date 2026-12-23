@@ -1,0 +1,172 @@
+#!/bin/sh
+# xbench.sh — ADR 0196's cross-engine run, end to end: Set P built, every arm's output checked against its
+# oracle, and then (for `run`) the timed rounds and benchstat over one file per arm.
+#
+# Usage: scripts/xbench.sh check|run [--rev REV] [--rounds N] [--out DIR] [--no-wasmtime] [--only PROG]
+#
+#   --only  check one program, printing each run's wall time: a sizing aid, never a figure.
+#
+#   check   builds everything and checks every arm's output at both sizes. Nothing is timed, so it may run
+#           anywhere (`make xbench`).
+#   run     check, then the rounds. Its figures are figures only on janus's `measured` slot, through
+#           `make lab-xbench`, which queues this whole script as one task (xcheck-amd64.sh).
+#
+# The four arms, in this order:
+#   wazero    wazero v1.12.0's compiler, built from tools/go.mod's pin, run with no -cachedir.
+#   burroughs the interpreter, built from REV (default HEAD) — a commit, never the working tree.
+#   pad       REV again, with scripts/xbench-pad.sh's inert pad: the run's own layout floor (#580).
+#   wasmtime  wasmtime 49.0.3, oracle-fetch.sh's digest, run with its cache off. Context only (ADR 0196).
+#
+# **A host with no network** (janus cannot resolve proxy.golang.org, #1423) gets what this needs from the
+# copied tree, since xcheck-amd64.sh copies the working tree with its gitignored files:
+#   - the Game install: run scripts/game-fetch.sh here first;
+#   - wasmtime for that host: put its release archive at XBENCH_WASMTIME_ARCHIVE (default
+#     internal/spec/xbench/testdata/wasmtime-v49.0.3-<uname -m>-linux.tar.xz), which oracle-fetch.sh
+#     verifies by digest. The tree's .oracle is this machine's platform, so it is never used on the far side;
+#   - wazero: from the host's module cache, as tools/go.mod pins it.
+#
+# --out defaults to $XBENCH_OUT, else $TMPDIR, else /tmp, outside the tree: a queued task removes its tree
+# when it ends, and a copy of the tree must not carry an earlier run's binaries. Everything a figure needs is
+# printed to stdout as well, so `pueue log --full <id>` is the record.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+die() {
+	echo "xbench: $*" >&2
+	exit 1
+}
+
+mode=${1:-}
+case "$mode" in
+check | run) shift ;;
+*) die "usage: scripts/xbench.sh check|run [--rev REV] [--rounds N] [--out DIR] [--no-wasmtime]" ;;
+esac
+rev=HEAD
+rounds=12
+out=
+wasmtime=yes
+only=
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+	--rev) rev=$2; shift 2 ;;
+	--rounds) rounds=$2; shift 2 ;;
+	--out) out=$2; shift 2 ;;
+	--no-wasmtime) wasmtime=no; shift ;;
+	--only) only=$2; shift 2 ;;
+	*) die "unknown argument $1" ;;
+	esac
+done
+[ -z "$only" ] || [ "$mode" = check ] || die "--only is check's sizing aid; a run times the whole of Set P"
+
+sha=$(git -C "$root" rev-parse --verify "$rev^{commit}") || die "$rev is not a commit"
+short=$(git -C "$root" rev-parse --short "$sha")
+[ -n "$out" ] || out=${XBENCH_OUT:-${TMPDIR:-/tmp}}/xbench-$short-$(date +%Y%m%dT%H%M%S)-$$
+mkdir -p "$out/bin"
+out=$(cd "$out" && pwd)
+game=${GAME_DIR:-$root/internal/spec/xbench/testdata/game}
+
+echo "xbench: $mode of $short ($sha) into $out"
+echo "xbench: $(uname -sm) on $(hostname -s 2>/dev/null || hostname), $(go version)"
+
+# The Game, verified again where it is used: a copied tree is a second chance for a file to be wrong.
+if [ ! -f "$game/PIN" ]; then
+	"$root/scripts/game-fetch.sh" ||
+		die "no Game install at $game and the fetch failed; on a host with no network, fetch it in the tree that is copied"
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+	sha256() { sha256sum "$1" | awk '{ print $1 }'; }
+else
+	sha256() { shasum -a 256 "$1" | awk '{ print $1 }'; }
+fi
+while read -r want name; do
+	case $name in
+	*.zip | "") continue ;;
+	LICENSE.md) f=$game/LICENSE ;;
+	*) f=$game/$name ;;
+	esac
+	[ "$(sha256 "$f")" = "$want" ] || die "$f does not match its committed sum; reinstall with scripts/game-fetch.sh"
+done <"$root/scripts/game-programs.sha256"
+echo "xbench: the Game at $(cat "$game/PIN"), its oracle files verified"
+
+# The engines. wazero's tool build reads only the module cache once tools/go.sum holds its sums.
+(cd "$root/tools" && go build -trimpath -o "$out/bin/wazero" github.com/tetratelabs/wazero/cmd/wazero) ||
+	die "wazero did not build from tools/go.mod"
+"$root/scripts/xbench-pad.sh" "$sha" "$out/bin/burroughs" "$out/bin/burroughs-pad"
+set -- -arm "wazero=wazero:$out/bin/wazero" -arm "burroughs=burroughs:$out/bin/burroughs" \
+	-arm "pad=burroughs:$out/bin/burroughs-pad"
+if [ "$wasmtime" = yes ]; then
+	# The tree's own install, if it runs here: a copied tree's .oracle is the copying machine's platform,
+	# and a binary for another platform fails to execute, so it is never mistaken for this host's.
+	wt=$root/.oracle/wasmtime-49.0.3/wasmtime
+	if ! "$wt" --version 2>/dev/null | grep -q '^wasmtime 49\.0\.3 '; then
+		archive=${XBENCH_WASMTIME_ARCHIVE:-$root/internal/spec/xbench/testdata/wasmtime-v49.0.3-$(uname -m)-linux.tar.xz}
+		if [ -f "$archive" ]; then
+			ORACLE_ARCHIVE=$archive ORACLE_DIR=$out/oracle "$root/scripts/oracle-fetch.sh"
+		else
+			ORACLE_DIR=$out/oracle "$root/scripts/oracle-fetch.sh"
+		fi
+		wt=$out/oracle/wasmtime-49.0.3/wasmtime
+	fi
+	echo "xbench: $("$wt" --version) at $wt"
+	set -- "$@" -arm "wasmtime=wasmtime:$wt"
+fi
+
+(cd "$root" && go build -o "$out/bin/xbench" ./internal/spec/xbench) || die "the harness did not build"
+(cd "$root/tools" && go build -o "$out/bin/benchstat" golang.org/x/perf/cmd/benchstat) || die "benchstat did not build"
+xb=$out/bin/xbench
+"$xb" build -game "$game" -out "$out"
+cat "$out/manifest.tsv"
+if [ -n "$only" ]; then
+	"$xb" check -game "$game" -out "$out" -only "$only" -v "$@"
+else
+	"$xb" check -game "$game" -out "$out" "$@"
+fi
+[ "$mode" = run ] || exit 0
+
+# Contention, per group, at the rounds' start and end. labprov's count is the submitter's, at queueing; these
+# are the runner's, over the run itself, and per group because `measured` excludes only `measured`: a long
+# `build` task on the same box is the contamination this exists to show. Never fatal.
+running() {
+	command -v pueue >/dev/null 2>&1 && command -v uv >/dev/null 2>&1 || { echo "unknown (pueue or uv absent)"; return; }
+	pueue status --json 2>/dev/null | uv run --no-project python3 -I -c '
+import json, sys
+try:
+    tasks = json.load(sys.stdin)["tasks"].values()
+except Exception:
+    print("unknown"); raise SystemExit
+n = {}
+for t in tasks:
+    if isinstance(t.get("status"), dict) and "Running" in t["status"]:
+        n[t.get("group", "?")] = n.get(t.get("group", "?"), 0) + 1
+print(",".join(f"{g}={c}" for g, c in sorted(n.items())) or "none")
+' 2>/dev/null || echo unknown
+}
+{
+	sh "$root/scripts/labprov" 2>/dev/null || true
+	echo "lab-running-at-start: $(running)"
+} >"$out/prov.txt"
+"$xb" run -game "$game" -out "$out" -rounds "$rounds" -prov "$out/prov.txt" "$@"
+echo "xbench: running at the rounds' end, per group (this task included): $(running)"
+cat "$out/prov.txt" "$out/arms.tsv"
+
+# One benchstat per comparison ADR 0196 reads, each over two files so its rows carry a p-value: the
+# interpreter against wazero (Y's subject, and the gap B3 posts), against wasmtime (context), and against
+# its own pad (the floor F every ratio is read beside).
+cd "$out"
+for f in wazero burroughs pad wasmtime; do
+	[ -f "$f.bench" ] || continue
+	echo
+	echo "xbench: ---- $f.bench ----"
+	cat "$f.bench"
+done
+# Run from $out with bare names, so benchstat's columns are the arms' names.
+for pair in "wazero burroughs" "burroughs pad" "wasmtime burroughs"; do
+	a=${pair% *}
+	b=${pair#* }
+	[ -f "$a.bench" ] && [ -f "$b.bench" ] || continue
+	echo
+	echo "xbench: benchstat $a.bench $b.bench"
+	"$out/bin/benchstat" "$a.bench" "$b.bench"
+done
+echo
+echo "xbench: done; $rounds rounds, results in $out"

@@ -1,0 +1,174 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestRotationHoldsEachSlotEqually is the interleaving's claim: over a multiple of k rounds, every arm runs
+// in every slot equally often, and each round runs every arm exactly once. Run order is otherwise a
+// confounder perfectly correlated with the arm (grave #612). An identity rotation fails the first half.
+func TestRotationHoldsEachSlotEqually(t *testing.T) {
+	for k := 1; k <= 5; k++ {
+		rounds := 3 * k
+		count := make([][]int, k)
+		for i := range count {
+			count[i] = make([]int, k)
+		}
+		for r := range rounds {
+			order := rotation(k, r)
+			seen := slices.Clone(order)
+			slices.Sort(seen)
+			for i, v := range seen {
+				if v != i {
+					t.Fatalf("k=%d round %d: order %v is not a permutation of the arms", k, r, order)
+				}
+			}
+			for slot, armIdx := range order {
+				count[armIdx][slot]++
+			}
+		}
+		for a := range k {
+			for s := range k {
+				if count[a][s] != rounds/k {
+					t.Errorf("k=%d: arm %d held slot %d %d times over %d rounds, want %d", k, a, s, count[a][s], rounds, rounds/k)
+				}
+			}
+		}
+	}
+}
+
+// TestBenchLineIsOneSampleWithNoArm: benchstat reads one sample per line, and pairs rows across files by
+// name, so the name must not carry the arm.
+func TestBenchLineIsOneSampleWithNoArm(t *testing.T) {
+	got := benchLine("fasta", 1500*time.Millisecond)
+	if want := "BenchmarkSetP/fasta 1 1500000000 ns/op"; got != want {
+		t.Errorf("benchLine = %q, want %q", got, want)
+	}
+}
+
+// TestRunHeaderIsTheSameForEveryArm: benchstat splits its table on any configuration value that differs
+// between files and drops the p-value, so the header written into every arm's file names no arm.
+func TestRunHeaderIsTheSameForEveryArm(t *testing.T) {
+	prov := filepath.Join(t.TempDir(), "prov.txt")
+	if err := os.WriteFile(prov, []byte("lab-host: janus\nlab-group: measured"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := common{prov: prov}
+	for _, v := range []string{"wazero=wazero:/bin/wz", "burroughs=burroughs:/bin/b", "pad=burroughs:/bin/bp"} {
+		if err := c.arms.Set(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := runHeader(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(h, "lab-group: measured\n") || !strings.Contains(h, "lab-host: janus\n") {
+		t.Errorf("header does not carry the provenance block, newline-terminated:\n%s", h)
+	}
+	for _, a := range c.arms {
+		for _, s := range []string{a.name, a.path} {
+			if strings.Contains(h, s) {
+				t.Errorf("header names arm %s (%q), which would split benchstat's table:\n%s", a.name, s, h)
+			}
+		}
+	}
+}
+
+func TestRunRefusesUnbalancedRounds(t *testing.T) {
+	dir := t.TempDir()
+	err := cmdRun([]string{"-game", dir, "-out", dir, "-arm", "a=wazero:/x", "-arm", "b=wasmtime:/y", "-arm", "c=burroughs:/z", "-rounds", "10"})
+	if err == nil || !strings.Contains(err.Error(), "not a multiple of the 3 arms") {
+		t.Errorf("cmdRun with 10 rounds over 3 arms: err = %v, want the balance refusal", err)
+	}
+	err = cmdRun([]string{"-game", dir, "-out", dir, "-arm", "a=wazero:/x", "-only", "fasta"})
+	if err == nil || !strings.Contains(err.Error(), "sizing aids") {
+		t.Errorf("cmdRun with -only: err = %v, want the refusal", err)
+	}
+}
+
+func TestParseArmRefuses(t *testing.T) {
+	for _, v := range []string{"", "wazero", "w=wazero", "w=:/p", "=wazero:/p", "w=wazero:", "w=v8:/p"} {
+		if _, err := parseArm(v); err == nil {
+			t.Errorf("parseArm(%q) accepted it", v)
+		}
+	}
+	a, err := parseArm("pad=burroughs:/a/b:c")
+	if err != nil || a != (arm{name: "pad", kind: "burroughs", path: "/a/b:c"}) {
+		t.Errorf("parseArm(pad=burroughs:/a/b:c) = %+v, %v", a, err)
+	}
+}
+
+// TestArmCommandSpelling pins how each engine is told the same three things — a read-only directory, an
+// environment, and the guest's arguments — and that neither compiler arm keeps a cache between runs.
+func TestArmCommandSpelling(t *testing.T) {
+	env := []string{"GOMAXPROCS=1", "PWD=/src/sort"}
+	args := []string{"-test.run=^$"}
+	for _, tc := range []struct {
+		kind string
+		want []string
+	}{
+		{"burroughs", []string{"E", "run", "--dir", "/g/src:/src", "--env", "GOMAXPROCS=1", "--env", "PWD=/src/sort", "m.wasm", "--", "-test.run=^$"}},
+		{"wazero", []string{"E", "run", "-mount=/g/src:/src:ro", "-env=GOMAXPROCS=1", "-env=PWD=/src/sort", "m.wasm", "-test.run=^$"}},
+		{"wasmtime", []string{"E", "run", "-C", "cache=n", "--dir", "/g/src::/src", "--env", "GOMAXPROCS=1", "--env", "PWD=/src/sort", "m.wasm", "-test.run=^$"}},
+	} {
+		got := arm{name: "x", kind: tc.kind, path: "E"}.command("m.wasm", args, "/g/src", "/src", env)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s:\n got %q\nwant %q", tc.kind, got, tc.want)
+		}
+		if tc.kind == "wazero" && slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "-cachedir") }) {
+			t.Errorf("wazero runs with a compilation cache: %q", got)
+		}
+	}
+}
+
+// TestSetPIsADR0196s holds the reference set to the ADR: seven Game programs, four standard-library test
+// binaries each timing one named benchmark (amendment 1), and the empty main, in that order.
+func TestSetPIsADR0196s(t *testing.T) {
+	want := []string{"binarytrees", "fannkuchredux", "fasta", "knucleotide", "mandelbrot", "nbody", "spectralnorm", "sha256", "flate", "sort", "regexp", "empty"}
+	pkgs := map[string]string{"sha256": "crypto/sha256", "flate": "compress/flate", "sort": "sort", "regexp": "regexp"}
+	var names []string
+	for _, p := range setP() {
+		names = append(names, p.name)
+		switch p.source {
+		case srcGame:
+			if p.expect != p.name+"-output.txt" || !p.comparable {
+				t.Errorf("%s: a Game program is judged by its own output file and compared across arms", p.name)
+			}
+			if p.stdinFasta == 0 && (len(p.testArgs) != 1 || len(p.timedArgs) != 1) {
+				t.Errorf("%s: a Game program takes one size argument at each size", p.name)
+			}
+		case srcStdlib:
+			if pkgs[p.name] != p.pkg {
+				t.Errorf("%s: package %q, want %q", p.name, p.pkg, pkgs[p.name])
+			}
+			var bench string
+			for _, a := range p.timedArgs {
+				if v, ok := strings.CutPrefix(a, "-test.bench="); ok {
+					bench = v
+				}
+			}
+			if !strings.HasPrefix(bench, "^Benchmark") || !strings.HasSuffix(bench, "$") || strings.Contains(bench, "|") {
+				t.Errorf("%s: -test.bench=%q does not name exactly one benchmark", p.name, bench)
+			}
+			if !slices.Contains(p.timedArgs, "-test.run=^$") || !slices.ContainsFunc(p.timedArgs, func(s string) bool { return strings.HasPrefix(s, "-test.benchtime=") && strings.HasSuffix(s, "x") }) {
+				t.Errorf("%s: a timed test binary runs no tests and a fixed iteration count: %q", p.name, p.timedArgs)
+			}
+		case srcEmpty:
+			if len(p.testArgs)+len(p.timedArgs) != 0 {
+				t.Errorf("empty takes no arguments")
+			}
+		}
+	}
+	if !slices.Equal(names, want) {
+		t.Errorf("Set P = %v, want %v", names, want)
+	}
+	if !slices.Equal(guestEnv, []string{"GOMAXPROCS=1"}) {
+		t.Errorf("guestEnv = %v: ADR 0196 runs every guest at GOMAXPROCS=1", guestEnv)
+	}
+}
