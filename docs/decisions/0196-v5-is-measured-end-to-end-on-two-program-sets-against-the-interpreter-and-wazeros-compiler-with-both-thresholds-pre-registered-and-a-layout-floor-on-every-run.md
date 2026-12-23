@@ -1,0 +1,188 @@
+# 0196 — v5 is measured end to end on two program sets, against the interpreter for ADR 0194's condition and against wazero's compiler for Scott's bar, with both thresholds pre-registered and a layout floor on every run
+
+Date: 2026-12-22 · Status: **accepted**, 2026-12-22, on Scott's word in session: *"Approved - proceed"*
+([recorded on #1848](https://github.com/scttfrdmn/burroughs/issues/1848#issuecomment-7975018780) by the actor it was
+given to).
+- **What he answered:** thresholds X and Y as stated below, put to him in session with the note that a different Y
+  had to be named before B3's first run.
+- **What they rest on:**
+  - his bar, given in session on 2026-12-22: *"I would desire matching existing engines (single threaded) for now, if
+    we do better, great"*;
+  - his plan-mode answer naming the engine, *"wazero's compiler, wasmtime as context"*, [recorded on
+    #1847](https://github.com/scttfrdmn/burroughs/issues/1847#issuecomment-7974695090).
+- **The thresholds are closed once B3's first task is queued.** A threshold amended after the numbers exist is not a
+  pre-registration.
+- **Provenance:** the words are the actor's account of a session, so the commits resting on them are
+  `Ratio-Class: carried`.
+
+## Context
+
+[ADR 0194](0194-the-rung-after-v4-is-v5-a-compiler-tier-behind-a-gate-with-the-interpreter-as-its-oracle-and-the-phase-line-stays-at-v4.md)'s
+third condition is that *"the reference set's programs run faster under the tier than under the interpreter"*, by a
+threshold *"pre-registered in the tier's first decision doc, before its first measurement."* This is that doc. The
+v0.25.0 plan ([#1845](https://github.com/scttfrdmn/burroughs/issues/1845)) registers Scott's bar beside it, not
+instead of it, and gives this ADR both thresholds (row B1, [#1848](https://github.com/scttfrdmn/burroughs/issues/1848)).
+The project is in v5 by [ADR 0195](0195-the-project-is-in-the-compiler-tier-phase-on-scotts-word-at-the-v0-25-0-plans-approval-go-assembly-is-pure-go-and-adr-0190-is-superseded.md).
+
+**What exists:**
+- **Cross-engine harness: none.** wazero appears nowhere in the tree. wasmtime 49.0.3 is fetched by digest
+  (`scripts/oracle-fetch.sh`), as an oracle and never as a benchmark arm.
+- **Measurement protocol: within the engine only.** `scripts/ab.sh` runs benchmark A/Bs inside the engine, as
+  interleaved `-count=1` rounds of `go test -bench` binaries, judged by benchstat. A cross-engine figure has no `go
+  test` binary to run.
+
+**Three constraints shape the sets:**
+- **wazero runs core modules only.** It has no component model and no WASI 0.3. The census's requirement witnesses,
+  which ADR 0190 named as the reference set, are `wasip3` components built by the fork. They can judge the tier
+  against the interpreter, but not against wazero.
+- **Scott's bar is single-threaded.** Stock Go's `wasip1` port runs one agent, so a stock-built `wasip1` program is
+  single-threaded on every engine.
+- **Contract §1's first non-goal excludes parity with Cranelift.** wasmtime is Cranelift, so it is context, not a bar.
+
+## Decision
+
+### Two program sets, fixed here
+
+**Set P, the parity set.** These are core `wasip1` modules built by one stock Go release, run by all three arms.
+- **Which release:** B2 names it, and the build records it with each module. It is the toolchain `go.mod` pins,
+  unless the go-notebook notebook joins. go-notebook's `go.mod` says `go 1.27.0`, and in that case every module is built
+  by one 1.27 release, so that no program's figure carries a different compiler from another's.
+1. **The Computer Language Benchmarks Game's Go programs:** binary-trees, fannkuch-redux, fasta, k-nucleotide,
+   mandelbrot, n-body and spectral-norm.
+   - **Source:** the Game's own source archive, fetched by digest at run time. It is never committed, by `CLAUDE.md`'s
+     rule for upstream material.
+   - **Licence:** the Game's repository's `LICENSE.md` (*"Copyright © 2004-2008 Brent Fulgham, 2005-2024 Isaac
+     Gouy"*) has the three conditions of the revised BSD licence, which permits the fetch and the build. The fetch
+     records the archive's digest and keeps the licence text beside the built module.
+   - **Inputs and oracle:** each program runs on an input sized in B2, and its output is checked against the Game's
+     expected-output files.
+   - **Choice of program:** where the Game has several Go programs for one benchmark, the single-threaded one (no
+     goroutine fan-out) is chosen.
+     - On the Game's Go measurements page, read on 2026-12-22, each of the seven has at least one program whose CPU
+       seconds are about equal to its elapsed seconds.
+     - B2 confirms that a program has no fan-out by reading its source, not its CPU figure. If none qualifies, the
+       program with the fewest goroutines is chosen and run at `GOMAXPROCS=1`, and that is said beside its figure.
+   - **Why these seven:** pidigits, regex-redux and reverse-complement are left out. pidigits is dominated by
+     `math/big`, a library benchmark. regex-redux's work is `regexp`, which item 2 already covers. reverse-complement
+     is I/O-bound (the anti-pass list below).
+2. **Four standard-library test binaries:** `crypto/sha256`, `compress/flate`, `sort` and `regexp`.
+   - **Build:** `go test -c` for `GOOS=wasip1`, from the pinned toolchain's `GOROOT`, so there is no fetch.
+   - **Run:** each runs its own benchmarks at a fixed iteration count (`-test.run='^$' -test.bench=. -test.benchtime=Nx`,
+     with N sized in B2).
+   - **What is timed:** the process, from outside. The binary's own `ns/op` figure is not read, because each engine
+     reports the guest's view of its clock.
+3. **A go-notebook notebook,** when the go-notebook session's report holds on a reproduction here (#1854).
+   - **Run:** a `wasip1` build run headless, `--serial`.
+   - **Oracle:** its `--json` output, whose floats are compared after quantisation. Last-ULP drift between native and
+     Wasm builds is reported there, and the comparison here is between Wasm engines on one module, which should agree
+     exactly. Quantising anyway costs nothing.
+   - **Status:** it joins Set P by a comment on #1848 before B3, or it stays out. Joining after B3 is not a
+     pre-registration.
+
+**Set R, the reference set for ADR 0194's condition.** Set P, plus the census's requirement witnesses on both `wasip3`
+profiles, from the registry at `internal/testenv/testdata/host-clause-census.tsv`. Set R is run by two arms, the
+interpreter and the tier. Set R is fixed at B3: a witness the census adds after B3 is reported, and is not counted.
+
+### Three arms
+
+- **The interpreter.** `burroughs run`, or `burroughs serve` for a witness that is a service, at the commit under
+  measurement, with default features.
+- **wazero's compiler** at v1.12.0, the latest release when this ADR was written. Its licence is Apache 2.0. Its CLI is
+  pinned in `tools/go.mod` by a `tool` directive, so the engine's `go.mod` stays dependency-free (ADR 0005), and it is
+  run as `wazero run` with no compilation cache.
+- **wasmtime 49.0.3,** as context only. It is fetched by digest as the oracle already is, and run with its compilation
+  cache off. Its figure is reported, and no threshold reads it.
+
+The tier itself is the fourth arm once it exists (B5). Every arm runs one process per measurement, with no warm cache.
+
+### What is measured
+
+- **Wall-clock time of the whole process:** start, decode, validation, compilation, run and exit, as a user of each
+  CLI sees it. A compiler's compile time is part of its cost. The figure is taken by the harness's parent process and
+  recorded as Go benchmark lines (`BenchmarkSetP/<program>/<arm> 1 <ns> ns/op`), so that benchstat reads it.
+- **Sizing:** each program is sized in B2 so that wazero's run takes at least 1 s. A program whose time is mostly
+  startup measures compilation and not execution (the anti-pass list below).
+- **Output first:** every arm's output must equal the oracle before any round is timed. A disagreement is a defect to
+  file, not a figure.
+
+### The protocol
+
+`scripts/ab.sh`'s rules, carried to processes:
+- **Arms as artifacts, built before any round.** The modules are built twice and compared with `cmp`.
+- **Rounds interleaved,** with slots rotated, and at least 10 rounds per arm.
+- **benchstat over named files,** one per arm.
+- **On `janus.local`, through pueue's `measured` group,** with provenance recorded: host, group, task ID, and the
+  number of tasks running at submission in every group.
+- **Host and guest settings:**
+  - the guest sees `GOMAXPROCS=1`;
+  - the host processes run at their default `GOMAXPROCS` and are not pinned to a core, as a user would run them;
+  - each arm's settings are recorded in the run's output.
+- **A layout floor, measured on the run** ([#580](https://github.com/scttfrdmn/burroughs/issues/580)).
+  - **Why:** #580 found that a semantically inert diff moved unrelated rows 6–9% on linux/amd64. It recurred on
+    `janus.local`'s `measured` slot (#653). That is code layout, and #580's question is bounding it before the next
+    performance claim, which this is.
+  - **How:** each run carries a **pad arm**. It is the Burroughs arm under measurement, rebuilt with a semantically
+    inert local pad that shifts its code's addresses, never committed, which is E1's method (#1526).
+  - **What it gives:** the pad arm's geomean delta from its unpadded arm is that run's layout floor, F, reported
+    beside every figure.
+  - **How it is used:** X and Y are judged on the point estimates. A verdict whose margin to its threshold is
+    smaller than F is reported as *within the layout floor*. It counts only when a second revision of the tier reads
+    the same side of the threshold.
+
+### Threshold X, ADR 0194's condition 3: the tier against the interpreter, on Set R
+
+Both of these must hold:
+- **Each program in Set R** runs faster under the tier than under the interpreter, at benchstat's p < 0.05. Programs
+  the anti-pass list excludes are reported and not counted.
+- **The geometric mean** of the per-program time ratios (tier ÷ interpreter) is **at most 0.5**, which is at least a
+  2× speedup over the set.
+
+### Threshold Y, Scott's bar: the tier against wazero's compiler, on Set P, single-threaded
+
+Both of these must hold:
+- **The geometric mean** of the per-program time ratios (tier ÷ wazero's compiler) is **at most 1.10**: within 10% over
+  the set, which is what "matching" is read to mean.
+- **No program's ratio exceeds 1.50.** A good geomean can hide a single program badly behind.
+
+**How X and Y relate.** Y is the bar Scott set and X is the gate condition ADR 0194 set, and they are judged
+separately:
+- **X is necessary for the flip.** A tier that meets Y and fails X has made some program slower than the interpreter,
+  and the flip waits on that.
+- **Y is not necessary for the flip.** A tier that meets X but not Y can still be put to Scott for its flip, with the
+  gap to Y stated beside it.
+- **Beating wazero** (a geomean under 1.0) is reported as such. It is Scott's *"if we do better, great"*, and no
+  threshold asks for it.
+
+### The anti-pass list
+
+Each of these shapes would fake a result. Each is named, with how it would do so, and B3 either excludes a program
+showing it or reports the program beside its disqualifier:
+1. **Host-call-bound:** the time is in WASI and the host, not in compiled code, so every arm converges on the host's
+   cost. #1503's spawned-thread `fd_write` at ×4.4 is the specimen.
+2. **I/O- or memory-bandwidth-bound:** the time is in the kernel or in DRAM, so arms converge, and parity is reached
+   without any compilation.
+3. **Startup-dominated:** a run short enough that decoding and compilation dominate. It measures the front end.
+   Sizing guards against it, and the run reports each program's time with an empty `main` beside it.
+4. **Interpreter-flattered:** a program on which the interpreter is unusually slow (for example, deep host-call
+   chains) makes X easy. The sets are fixed here, before any figure exists, so no program can be chosen after the
+   gap is known.
+5. **Stateless parallelism:** no shape in either set is multi-threaded. That is C1's subject, with its own
+   reached-witness.
+
+## Consequences
+
+- **B2 ([#1849](https://github.com/scttfrdmn/burroughs/issues/1849)) builds this harness:**
+  - the wazero pin in `tools/go.mod`;
+  - the Game's fetch by digest;
+  - the stdlib test builds;
+  - the output check;
+  - the process timer that emits benchmark lines;
+  - a `make` target that runs it locally and through pueue on janus.
+- **B3 ([#1850](https://github.com/scttfrdmn/burroughs/issues/1850)) runs it on the interpreter, wazero and wasmtime**
+  and posts the figures on #1845. The gap to Y is v5's work, stated as a number. B3's first task ID must post-date
+  this ADR's merge commit.
+- **The tier's flip (behaviour 4)** reads X and Y from B3's protocol on the tier, with its forecast pre-registered in
+  the flip's own record.
+- **#580 is answered by the pad arm,** and shuts with this ADR. Its question was to bound the layout floor before
+  the next performance claim, and every figure this method produces carries its own floor.
+- **Nothing in the engine module changes.** The harness is instrument, charged to v5's tier.

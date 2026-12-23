@@ -27,6 +27,22 @@ cut only on Scott's separate word.
 ## [Unreleased]
 
 ### Changed
+- **v5's method is fixed before its first measurement**
+  ([ADR 0196](docs/decisions/0196-v5-is-measured-end-to-end-on-two-program-sets-against-the-interpreter-and-wazeros-compiler-with-both-thresholds-pre-registered-and-a-layout-floor-on-every-run.md),
+  B1 of the v0.25.0 plan, [#1848](https://github.com/scttfrdmn/burroughs/issues/1848)), on Scott's *"Approved -
+  proceed"*. It names two program sets:
+  - **Set P,** stock `wasip1` builds of seven Benchmarks Game programs and four standard-library test binaries, run
+    by the interpreter, wazero's compiler (v1.12.0) and wasmtime (context only);
+  - **Set R,** Set P plus the census's requirement witnesses, run by the interpreter and the tier.
+
+  Each run times the whole process, interleaved and rotated, on `janus.local` under pueue's `measured` group, with a
+  pad arm whose delta is the run's layout floor (#580).
+  - **Threshold X** (ADR 0194's condition 3): every Set R program faster under the tier at p < 0.05, with a geomean
+    ratio of at most 0.5 against the interpreter.
+  - **Threshold Y** (Scott's bar): a geomean ratio of at most 1.10 against wazero's compiler on Set P,
+    single-threaded, with no program above 1.50.
+  - X is necessary for the tier's flip, and Y is reported beside it. Nothing is measured, and nothing in the engine
+    changes.
 - **The phase line moves from v4 to v5, a compiler tier**
   ([ADR 0195](docs/decisions/0195-the-project-is-in-the-compiler-tier-phase-on-scotts-word-at-the-v0-25-0-plans-approval-go-assembly-is-pure-go-and-adr-0190-is-superseded.md),
   superseding ADR 0190). Scott answered *"Move to v5 at approval"* in plan mode on 2026-12-22, approving the v0.25.0
