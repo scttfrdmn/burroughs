@@ -47,7 +47,7 @@ import (
 // narrower door, so the sync arm is here too even though #888's subject is the async one.
 func (w *walker) bindCrossComponent(d coreDef, m *bin.Module, mod, name string) (interp.Extern, bool) {
 	callee := d.lowerCallee
-	opts := interp.CanonOptions{Memory: d.lowerMem, Realloc: d.lowerRealloc}
+	opts := interp.CanonOptions{Memory: d.lowerMem, Realloc: d.lowerRealloc, StringEncoding: d.lowerEnc}
 
 	ft, ok := funcImportType(m, mod, name)
 	if !ok {

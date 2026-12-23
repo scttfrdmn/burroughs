@@ -27,6 +27,49 @@ cut only on Scott's separate word.
 ## [Unreleased]
 
 ### Added
+- **A component instantiates a core module or a component it imports or aliases**, as it does one it defines (A3 of
+  the v0.25.0 plan, [#1668](https://github.com/scttfrdmn/burroughs/issues/1668)).
+  - **What was missing.** The linker resolved an instantiation only against a module or component the component's
+    own sections define. A core module import, and an export alias of a module or a component out of an instance,
+    recorded nothing, so instantiating one was declined by name. Ten of the component-model lane's `linking/` rows
+    declined there.
+  - **What resolves now:**
+    - a core module import, to the module its instantiate argument names (`(with "m" (core module $M))`);
+    - an export alias of a core module out of a component instance, to the module that instance exports;
+    - an export alias of a component, to the component that instance exports, with the scope that defined it, so its
+      outer aliases read that instance's spaces.
+  - **What is still refused:** the outermost component's host supplies no core module, so a top-level core module
+    import is refused by name at its instantiation, as before.
+  - **The lane:** all ten rows pass, and their triage rows are deleted. Of the commands they blocked, 39 now answer.
+- **A string crosses from one component to another in utf16 and latin1+utf16, as well as utf8** (A4 of the v0.25.0
+  plan, [#1663](https://github.com/scttfrdmn/burroughs/issues/1663)).
+  - **The codec** loads and stores both encodings as the reference model's `load_string_from_range` and
+    `store_string` do. That includes the model's transcoding reallocations, its shrink to the encoded length, and
+    its latin-1 compaction of a dynamic string.
+  - **A lifted string keeps its source encoding and code-unit count**, as the model's `(string, encoding, units)`
+    triple does. So a store sizes its first allocation as the model's does.
+  - **The differential:** a new `string_encodings` fixture set from the pinned `definitions.py`. It holds 75 stores
+    (every destination encoding against every source hint) and 13 loads, and each is compared byte for byte, with
+    each realloc call compared too. A second witness round-trips strings longer than a chunk, with a surrogate
+    pair straddling a chunk's end.
+  - **Where it reaches:** a canon lift and a lower of a sibling component's lift. #1638 declined these by name.
+    - **A lower of a host import is still declined** when it is not utf8. The host's string reads go through the
+      codec, but no witness runs a host import under utf16, and no suite row lowers one in anything but utf8.
+  - **The lane:** its 8 `#1663` rows pass, and their triage rows are deleted. Of the commands they blocked, 8 now
+    answer.
+- **A canon lift of `resource.new`, `resource.drop` or `resource.rep` is a component func a sibling can call**
+  (A5 of the v0.25.0 plan, part of [#1763](https://github.com/scttfrdmn/burroughs/issues/1763)).
+  - **What it was:** the lift held a built-in with no core instance, so the walk did not see a callable lift. Every
+    lower of it bound the stub host, which refused at the call.
+  - **What it is:** the lift invokes the built-in through a one-function forwarding instance, so every lift path
+    calls it as it calls any core func. The model lifts any core function, and a built-in is one.
+  - **The lane:** `async/dtor-context-is-zero.wast:53` and `:158` pass, and their triage rows are deleted.
+    `async/drop-cross-task-borrow.wast:305`, `:307` and `:309` decline later now, at the async lower of a guest
+    borrow, which is #1763's remaining design. So does `resources/handle-table.wast:324`, which returns a guest own
+    to the embedder.
+- **The component-model lane, with the three entries above:** 1504 pass, with both of #1831's flaky rows failing, 134
+  unsupported and 238 blocked. It read 1437, 156 and 285 before them. Fail stays at 0 outside the flaky rows. The three
+  changes' deltas add exactly, measured one at a time and together.
 - **A cross-engine harness for v5's measurements** (B2 of the v0.25.0 plan,
   [#1849](https://github.com/scttfrdmn/burroughs/issues/1849)). It runs ADR 0196's Set P on four arms:
   - wazero v1.12.0's compiler, pinned in `tools/go.mod`;

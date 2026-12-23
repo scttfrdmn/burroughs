@@ -23,8 +23,6 @@ async/cross-task-future:103	assert_return	declined	#1746
 async/drop-cross-task-borrow:305	assert_return	declined	#1763
 async/drop-cross-task-borrow:307	assert_return	declined	#1763
 async/drop-cross-task-borrow:309	assert_trap	declined	#1763
-async/dtor-context-is-zero:53	assert_return	declined	#1763
-async/dtor-context-is-zero:158	assert_return	declined	#1763
 async/during-sync-scheduling-candidates:78	component	refused	ADR 0086
 async/during-sync-scheduling-candidates:237	assert_return	declined	#1759
 async/partial-stream-copies:238	assert_return	declined	#1746
@@ -47,21 +45,11 @@ binary/binary:1298	component definition	refused	#1370
 binary/binary:1317	component definition	refused	#1370
 binary/binary:1398	assert_malformed	refused	#1370
 binary/binary:1496	assert_malformed	refused	#1370
-linking/link-time-virtualization:2	component	declined	#1668
-linking/shared-everything-dynamic-linking:4	component	declined	#1668
 linking/tags:7	component	refused	ADR 0008
 linking/tags:36	component	refused	ADR 0008
 linking/tags:64	component	refused	ADR 0008
 linking/tags:93	component	refused	ADR 0008
-linking/unit:1173	component	declined	#1668
-linking/unit:1230	component	declined	#1668
-linking/unit:1318	component	declined	#1668
-linking/unit:1418	component	declined	#1668
-linking/unit:1468	component	declined	#1668
-linking/unit:1535	component	declined	#1668
 linking/unit:1595	component	declined	#1669
-linking/unit:1733	component	declined	#1668
-linking/unit:2050	component	declined	#1668
 resources/handle-table:324	assert_trap	declined	#1763
 validation/annotated-names:176	assert_invalid	declined	#1669
 validation/attributes:2	component definition	refused	#1370
@@ -150,13 +138,5 @@ validation/version-suffix:184	assert_invalid	refused	ADR 0171
 validation/version-suffix:189	assert_invalid	refused	ADR 0171
 validation/version-suffix:197	component definition	refused	ADR 0171
 validation/version-suffix:208	assert_invalid	refused	ADR 0171
-values/alignment:138	component instance	declined	#1663
-values/alignment:170	component instance	declined	#1663
-values/alignment:172	component instance	declined	#1663
 values/concat:463	component	refused	#1370
-values/transcode:7	component	declined	#1663
-values/transcode:117	component	declined	#1663
-values/transcode:205	component	declined	#1663
-values/transcode:323	component	declined	#1663
-values/transcode:437	component	declined	#1663
 values/variants:83	component	refused	ADR 0086

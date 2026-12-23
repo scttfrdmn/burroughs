@@ -23,6 +23,21 @@ import (
 // 0083's implement-once). Offsets are guest byte positions.
 type guestHeap struct{ c *interp.CanonCaller }
 
+// StringEncoding is the canon lower's `string-encoding` (#1663), so every string the codec reads from or writes to
+// the caller's memory through this heap is in it (canon.EncodedHeap). A host lower is utf8 only (refuseStringEncoding),
+// so only a cross-component lower's adapter names another.
+func (g guestHeap) StringEncoding() canon.StringEncoding { return callerEncoding(g.c) }
+
+// callerEncoding is c's lower's string-encoding. The decoder names only the three encodings (reader.canonOpts), so an
+// unknown name cannot arrive, and reads as utf8 if it did.
+func callerEncoding(c *interp.CanonCaller) canon.StringEncoding {
+	e, err := canon.ParseStringEncoding(c.StringEncoding())
+	if err != nil {
+		return canon.UTF8
+	}
+	return e
+}
+
 // Realloc is the caller's side of def:LiftLowerContext.reallocate: the canon lower's realloc, then the reference's
 // two traps on what it returned (#1662, `checkReallocated`). Every lowering into a caller reaches it: a host-produced
 // value such as a WASI result, a sync cross-component result through `adapterHeap` (ADR 0103), and an async lower's

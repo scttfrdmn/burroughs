@@ -65,6 +65,9 @@ type compFunc struct {
 	// because `cabi_realloc` can grow the memory on its way to returning the pointer.
 	mem         *interp.Extern
 	reallocCore coreDef
+	// enc is the lift's `string-encoding` canonopt (#1663): a string lowered into the callee's memory as an argument
+	// (argHeap) or lifted from it as a result (liftHeap) is in this encoding. Zero, utf8, for a lift that names none.
+	enc canon.StringEncoding
 	// postReturnCore is the lift's `(post-return $f)` canonopt, run after a sync lift's result is lifted
 	// (`def:canon_lift`, #1058). Zero when the lift has none.
 	postReturnCore coreDef
@@ -1153,8 +1156,12 @@ type compDef struct {
 	// inline instance's type export's, so every instance that names the type names the one its definer minted.
 	typeRes *hostResource
 	// comp is a component argument's: the parent's component, scope and all, which the child's component import
-	// binds to (#1667), so the child can instantiate it.
+	// binds to (#1667), so the child can instantiate it. It is also an instance's component export, so an alias of
+	// it names the component with the scope that defined it (#1668).
 	comp *nestedDef
+	// module is a core module argument's, or an instance's core module export (#1668): the module a child's core
+	// module import binds to, or an export alias names. A module is shared by every instance made of it (ADR 0141).
+	module *bin.Module
 }
 
 // host supplies a component's imports by name (the stub host for the outer component's wasi instances;
@@ -1290,13 +1297,29 @@ func (w *walker) funcStep(d Def) error {
 		// `h` for EVERY lift, sync included (#975): it carries the instance's run slot, which a sync lift
 		// takes too (ADR 0101). It was set only for the callback lift below, since only that path needed
 		// the async handles.
+		core := w.coreSpace[SpaceCoreFunc][cn.FuncIdx]
+		// A lift of a resource built-in invokes it through a forwarding instance (#1763), as every lift path invokes
+		// a core func.
+		if core.resourceNew || core.resourceDrop || core.resourceRep {
+			fwd, err := w.forwardResourceBuiltin(core)
+			if err != nil {
+				return err
+			}
+			core = fwd
+		}
 		lf := &compFunc{
-			core: w.coreSpace[SpaceCoreFunc][cn.FuncIdx], sig: w.liftSignature(cn),
+			core: core, sig: w.liftSignature(cn),
 			threads: w.threads, h: w.async, res: w.hostRes, resAt: w.hostResourceAt,
 		}
-		if err := refuseStringEncoding(cn, lf.sig, fmt.Sprintf("core func %d", cn.FuncIdx)); err != nil {
-			return err
+		// The lift's string-encoding (#1663), where #1638 refused any but utf8 when a string crossed the lift.
+		//
+		// NEUTER, run: leave it utf8, and values/transcode.wast:432 traps reading its latin1+utf16 callee's result as
+		// utf8, and :201 traps `unreachable`, its utf16 callee handed a utf8 argument.
+		enc, err := canon.ParseStringEncoding(cn.Opts.StringEncoding)
+		if err != nil {
+			return fmt.Errorf("%w: canon lift of core func %d: %w", ErrUnsupportedForm, cn.FuncIdx, err)
 		}
+		lf.enc = enc
 		// The lift's memory and realloc (#902). Captured for every lift, used only by an argument that
 		// needs guest memory; a lift carrying neither canonopt leaves them zero and the lowering refuses
 		// by name rather than dereferencing nothing.
@@ -1435,8 +1458,9 @@ type nestedDef struct {
 
 // componentStep grows the component index space in stream order (#1258): a nested component section entry is
 // itself (Load'd from its stored bytes, in this scope), an export is the component it exports, and an outer alias
-// is the enclosing walker's component it names, scope and all. An import, or an alias out of an instance, records
-// nil, which an instantiation naming it refuses by name.
+// is the enclosing walker's component it names, scope and all. An import is the component its argument names, and
+// an alias out of an instance the component that instance exports (#1668). Any other import or alias records nil,
+// which an instantiation naming it refuses by name.
 //
 // **It read every entry as a nested component section entry**, so an import's or alias's item, a position in
 // c.Imports or c.Aliases, indexed c.NestedComponents. A middle component that outer-aliased its parent's component
@@ -1483,11 +1507,32 @@ func (w *walker) componentStep(d Def) error {
 			if scope != nil && int(a.Index) < len(scope.nested) {
 				nd = scope.nested[a.Index]
 			}
+		} else if cd, ok := w.instanceExport(a); ok && cd.comp != nil {
+			// `(alias export $i "c" (component $C))`: the component instance $i exports, with the scope that
+			// defined it (exportRef), so an instantiation of it reads that scope's spaces (#1668).
+			//
+			// NEUTER, run: drop this arm, and the lane's linking/unit rows 1468 and 2050 are declined again, each
+			// naming "an import or alias of a component this engine does not resolve".
+			nd = *cd.comp
 		}
 	default:
 	}
 	w.nested = append(w.nested, nd)
 	return nil
+}
+
+// instanceExport is the def an export alias names out of a component instance, or false for an alias of another
+// kind, an instance out of range, a non-instance, or a name the instance does not export. It refuses nothing: the
+// caller records nil for false, and an instantiation naming the entry refuses it by name.
+func (w *walker) instanceExport(a Alias) (compDef, bool) {
+	if a.Kind != AliasExport || int(a.InstanceIdx) >= len(w.compInstances) {
+		return compDef{}, false
+	}
+	inst := w.compInstances[a.InstanceIdx].inst
+	if inst == nil {
+		return compDef{}, false
+	}
+	return inst.export(a.Name)
 }
 
 // componentInstance builds a component instance: an inline-export projection, or a recursive
@@ -1565,6 +1610,16 @@ func (w *walker) compArgRef(a InstantiateArg) (compDef, bool) {
 		if int(a.Idx) < len(w.nested) && w.nested[a.Idx].c != nil {
 			nd := w.nested[a.Idx]
 			return compDef{comp: &nd}, true
+		}
+	case SortCore:
+		// `(with "m" (core module $M))` binds the child's core module import to the parent's module (#1668). A
+		// validated component carries no core sort but a module as an instantiate argument.
+		//
+		// NEUTER, run: drop this arm, and the lane's linking/unit rows 1173, 1230, 1318, 1535, 1733 and 2050,
+		// link-time-virtualization:2 and shared-everything-dynamic-linking:4 are declined again, each naming "an
+		// import or alias of a core module this engine does not resolve".
+		if a.CoreSort == CoreSortModule && int(a.Idx) < len(w.coreModules) && w.coreModules[a.Idx] != nil {
+			return compDef{module: w.coreModules[a.Idx]}, true
 		}
 	default:
 	}
@@ -1650,6 +1705,19 @@ func (w *walker) exportRef(e Export, _ int) (compDef, bool) {
 		// A type export (ADR 0188), so an alias of it in the instance's user names the type its definer minted.
 		if int(e.Index) < len(w.typeIdents) {
 			return w.typeDef(e.Index), true
+		}
+	case SortCore:
+		// A core module export, the one core sort the loader admits, so an alias of it out of this instance names
+		// the module (#1668).
+		if int(e.Index) < len(w.coreModules) && w.coreModules[e.Index] != nil {
+			return compDef{module: w.coreModules[e.Index]}, true
+		}
+	case SortComponent:
+		// A component export, scope and all, so an instantiation of an alias of it reads the spaces of the scope
+		// that defined it, as an outer alias inside it does (#1668).
+		if int(e.Index) < len(w.nested) && w.nested[e.Index].c != nil {
+			nd := w.nested[e.Index]
+			return compDef{comp: &nd}, true
 		}
 	default:
 	}

@@ -149,7 +149,7 @@ func TestACanonCallersKeyIsEveryInputItsConstructorTakes(t *testing.T) {
 		typ  reflect.Type
 		want []string
 	}{
-		{reflect.TypeOf(CanonCaller{}), []string{"Caller", "depth", "realloc", "st", "t"}},
+		{reflect.TypeOf(CanonCaller{}), []string{"Caller", "depth", "enc", "realloc", "st", "t"}},
 		{reflect.TypeOf(Caller{}), []string{"agent", "ctx", "ended", "mem", "memErr", "tid"}},
 	} {
 		if got := fields(row.typ); !reflect.DeepEqual(got, row.want) {
@@ -163,18 +163,19 @@ func TestACanonCallersKeyIsEveryInputItsConstructorTakes(t *testing.T) {
 		tid     ThreadID
 		mem     *memory
 		realloc *Extern
+		enc     string
 		t       *thread
 	}
 	ctxA, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ctxB, cancelB := context.WithCancel(context.Background())
 	defer cancelB()
-	base := in{ctx: ctxA, tid: 1, mem: &memory{}, realloc: &Extern{}, t: &thread{}}
+	base := in{ctx: ctxA, tid: 1, mem: &memory{}, realloc: &Extern{}, enc: "utf8", t: &thread{}}
 	st := &stack{}
 	const depth = 3
-	first := st.canonCaller(base.ctx, base.tid, base.mem, nil, base.realloc, base.t, depth)
+	first := st.canonCaller(base.ctx, base.tid, base.mem, nil, base.realloc, base.enc, base.t, depth)
 	snap := *first
-	if again := st.canonCaller(base.ctx, base.tid, base.mem, nil, base.realloc, base.t, depth); again != first {
+	if again := st.canonCaller(base.ctx, base.tid, base.mem, nil, base.realloc, base.enc, base.t, depth); again != first {
 		t.Fatal("the same inputs at the same depth built a second caller, so a warm call allocates one")
 	}
 	for _, row := range []struct {
@@ -187,10 +188,11 @@ func TestACanonCallersKeyIsEveryInputItsConstructorTakes(t *testing.T) {
 		{"memory", func(v *in) { v.mem = &memory{} }, func(c *CanonCaller, v in) bool { return c.mem == v.mem }},
 		{"realloc", func(v *in) { v.realloc = &Extern{} }, func(c *CanonCaller, v in) bool { return c.realloc == v.realloc }},
 		{"thread", func(v *in) { v.t = &thread{} }, func(c *CanonCaller, v in) bool { return c.t == v.t }},
+		{"string encoding", func(v *in) { v.enc = "utf16" }, func(c *CanonCaller, v in) bool { return c.enc == v.enc }},
 	} {
 		v := base
 		row.edit(&v)
-		got := st.canonCaller(v.ctx, v.tid, v.mem, nil, v.realloc, v.t, depth)
+		got := st.canonCaller(v.ctx, v.tid, v.mem, nil, v.realloc, v.enc, v.t, depth)
 		if got == first || !row.has(got, v) {
 			t.Errorf("%s changed alone: reused the slot's caller, or built one without the new %s", row.name, row.name)
 		}
@@ -199,7 +201,7 @@ func TestACanonCallersKeyIsEveryInputItsConstructorTakes(t *testing.T) {
 				got.depth, st, depth)
 		}
 		// Put the base caller's inputs back in the slot for the next row, as a call with them would.
-		st.canonCaller(base.ctx, base.tid, base.mem, nil, base.realloc, base.t, depth)
+		st.canonCaller(base.ctx, base.tid, base.mem, nil, base.realloc, base.enc, base.t, depth)
 	}
 	if *first != snap {
 		t.Errorf("the first caller changed while its slot was replaced: %+v, was %+v", *first, snap)
@@ -207,7 +209,7 @@ func TestACanonCallersKeyIsEveryInputItsConstructorTakes(t *testing.T) {
 	// A memory that came with an error gets its own caller, and the slot keeps what it had.
 	memErr := errors.New("no memory")
 	held := st.canonCallers[depth]
-	if c := st.canonCaller(base.ctx, base.tid, nil, memErr, base.realloc, base.t, depth); !errors.Is(c.memErr, memErr) ||
+	if c := st.canonCaller(base.ctx, base.tid, nil, memErr, base.realloc, base.enc, base.t, depth); !errors.Is(c.memErr, memErr) ||
 		st.canonCallers[depth] != held {
 		t.Error("a memory error's caller did not carry the error, or took the slot")
 	}

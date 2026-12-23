@@ -110,6 +110,9 @@ type coreDef struct {
 	// the guest allocator the adapter invokes as agent execution to lower a host-produced list/string
 	// (ADR 0084 / §5 H-2 amended). Bound into the adapter so CanonCaller.Realloc can reach it.
 	lowerRealloc *interp.Extern
+	// lowerEnc is a cross-component lower's `string-encoding` canonopt (#1663), bound into its adapter so every string
+	// it reads from or writes to the caller's memory is in that encoding (guestHeap.StringEncoding). "" for utf8.
+	lowerEnc string
 	// resourceDrop, resourceNew and resourceRep mark the three resource built-ins. resType is the resource type
 	// their operand names: a host type (ADR 0117), whose drop is real, or a type a guest defines (ADR 0188), whose
 	// three built-ins are. nil for a type the walk resolves to neither, whose drop traps on an index the table does
@@ -278,8 +281,10 @@ func (c *Component) instantiate() (*walker, error) {
 }
 
 // coreModuleStep grows the core-module index space (#1258): a module section entry is itself, an export the
-// module it exports, and an outer alias the enclosing component's module it names. An import, or an alias out of
-// a component instance, records nil, which a core instance naming it refuses by name.
+// module it exports, and an outer alias the enclosing component's module it names. An import is the module its
+// argument names, and an alias out of a component instance the module that instance exports (#1668). Any other
+// import or alias records nil, which a core instance naming it refuses by name: the outermost component's host
+// supplies no core module.
 //
 // NEUTER, run: drop the outer-alias arm, and TestACoreInstanceNamesItsModuleByIndexSpace's core-module-outer is
 // refused as naming an alias this engine does not resolve.
@@ -294,6 +299,12 @@ func (w *walker) coreModuleStep(d Def) error {
 			return err
 		}
 		m = em
+	case SectionImport:
+		// A core module import is the module its argument names (compArgRef, #1668). The stub host answers an
+		// instance for every name, never a module, so at the outermost component it stays nil.
+		if cd, ok := w.host(w.c.Imports[d.Item].Name); ok {
+			m = cd.module
+		}
 	case SectionAlias:
 		if a := w.c.Aliases[d.Item]; a.Kind == AliasOuter {
 			scope := w
@@ -305,6 +316,12 @@ func (w *walker) coreModuleStep(d Def) error {
 			if scope != nil && int(a.Index) < len(scope.coreModules) {
 				m = scope.coreModules[a.Index]
 			}
+		} else if cd, ok := w.instanceExport(a); ok {
+			// `(alias export $i "m" (core module $M))`: the module component instance $i exports (exportRef).
+			//
+			// NEUTER, run: drop this arm, and the lane's linking/unit row 1418 is declined again, naming "an import
+			// or alias of a core module this engine does not resolve".
+			m = cd.module
 		}
 	default:
 	}
@@ -342,9 +359,12 @@ func (w *walker) step(d Def) error {
 					if err := refuseAsyncLowerOfSyncType(cn, cf.sig, fmt.Sprintf("func %d", cn.FuncIdx)); err != nil {
 						return err
 					}
-					if err := refuseStringEncoding(cn, cf.sig, fmt.Sprintf("func %d", cn.FuncIdx)); err != nil {
-						return err
-					}
+					// The lower's string-encoding is bound into its adapter (#1663), where #1638 refused any but utf8.
+					//
+					// NEUTER, run: bind "" in its place, and values/transcode.wast:113 and :319 trap reading a utf16 and a
+					// latin1+utf16 caller's bytes as utf8, :432 traps on a byte length with utf16's tag bit set, :534 traps
+					// `unreachable`, and values/alignment.wast:139 and :171 return where a utf16 and a latin1+utf16 caller's
+					// misaligned string must trap.
 					realloc, err := w.lowerRealloc(cn)
 					if err != nil {
 						return err
@@ -353,6 +373,7 @@ func (w *walker) step(d Def) error {
 						lowerCallee:  cf,
 						lowerMem:     w.lowerMemory(cn),
 						lowerRealloc: realloc,
+						lowerEnc:     cn.Opts.StringEncoding,
 						async:        cn.Opts.Async,
 					})
 					return nil
@@ -682,43 +703,11 @@ func (w *walker) resolverFor(m *bin.Module, args []CoreInstantiateArg) interp.Im
 		if !ok {
 			return interp.Extern{}, false
 		}
-		// A canon resource.drop of a host resource type is real (ADR 0117): it removes the handle from this
-		// instance's table, traps on an outstanding lend, and runs the type's destructor for an own. It was
-		// `dropNoop` for every type, so a dropped handle stayed in the host's maps for the life of the Host.
-		//
-		// **A type the host does not implement traps on an index the table does not hold** (#1639), as the
-		// model's drop does, and leaves a live one alone: see dropUnnamedFunc. It was a no-op, which returned
-		// for every index. A type a guest defines has a real drop since ADR 0188 (guestDropFunc).
-		//
 		// Every arm below that binds a canon built-in or a lowered import wraps it in `mayLeaveGuard`
-		// (#990), the reference's `trap_if(not may_leave)`, except the three unchecked built-ins bound here:
+		// (#990), the reference's `trap_if(not may_leave)`, except the three unchecked built-ins:
 		// `context.get`, `context.set` and `resource.rep`.
-		if d.resourceDrop {
-			drop := w.hostRes.dropUnnamedFunc()
-			// NEUTER THIS arm (bind dropUnnamedFunc for every type), and TestHostResourceDropRunsTheDestructorOnce
-			// counts no destructor run.
-			switch {
-			case d.resType != nil && d.resType.guest != nil:
-				drop = w.guestDropFunc(d.resType)
-			case d.resType != nil:
-				drop = w.hostRes.dropFunc(d.resType)
-			}
-			return w.lowerExtern(ft, mayLeaveGuard("resource.drop", drop), interp.CanonOptions{}), true
-		}
-		// resource.new and resource.rep of a type a guest defines (ADR 0188). new checks may_leave, as
-		// def:canon_resource_new does, and rep does not, as def:canon_resource_rep does not.
-		if d.resourceNew || d.resourceRep {
-			if d.resType == nil || d.resType.guest == nil {
-				return w.lowerExtern(ft, func(_ *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) {
-					return nil, fmt.Errorf("%w: %s names a resource type this component does not define",
-						ErrUnsupportedForm, resourceBuiltinName(d.resourceNew))
-				}, interp.CanonOptions{}), true
-			}
-			if d.resourceNew {
-				return w.lowerExtern(ft, mayLeaveGuard("resource.new", w.hostRes.guestNewFunc(d.resType)),
-					interp.CanonOptions{}), true
-			}
-			return w.lowerExtern(ft, w.hostRes.guestRepFunc(d.resType), interp.CanonOptions{}), true
+		if d.resourceDrop || d.resourceNew || d.resourceRep {
+			return w.resourceBuiltinExtern(d, ft), true
 		}
 		// A modeled 🧵 built-in binds to its Go impl, typed from the guest's import signature. Before the
 		// async arm because the two dispatch on different fields and a 🧵 opcode must never reach
@@ -1018,18 +1007,19 @@ func (w *walker) refuseSharedCanonMemory(cn Canon) error {
 		"accepts (gate:cm-shared-memory, ADR 0129)", ErrUnsupportedForm, *cn.Opts.Memory, cmSharedMemoryGateEnv)
 }
 
-// refuseStringEncoding refuses, by name, a canon lift or lower whose `string-encoding` is not utf8 when a string
-// crosses its signature (#1638). The option was decoded and read by nothing, so every string was read and
-// written as UTF-8 whatever the encoding said: a utf16 caller's string reached its callee as invalid UTF-8, or
-// as the wrong characters. The codec has no utf16 or latin1+utf16 load or store (def:load_string_from_range,
-// def:store_string), so the canon is declined rather than mis-encoded. A signature with no string in it reads
-// no encoding, and keeps binding.
+// refuseStringEncoding refuses, by name, a canon lower **of a host import** whose `string-encoding` is not utf8
+// when a string crosses its signature (#1638). A canon lift, and a lower of a sibling component's lift, carry
+// their encoding into the codec since #1663 (def:load_string_from_range, def:store_string), and this refused
+// both until then. A host import's implementations are the engine's WASI and resource tables. Their string reads
+// go through the codec's `LoadStringFromRange` over `guestHeap`, which carries the lower's encoding, but no witness
+// has run one under utf16, and no suite row lowers a host import in anything but utf8. So the canon is declined
+// there until a witness can say its strings arrive whole. A signature with no string in it reads no encoding, and
+// keeps binding.
 //
 // `sig` nil, or a signature whose strings cannot be seen behind an unresolved reference, is not refused: that
 // is the binding it had.
 //
-// NEUTER THIS refusal, and the component-model lane's values/transcode.wast rows give wrong answers again, and
-// values/alignment.wast:139 and :171 return where the model traps on the utf16 pointer's alignment.
+// It has no lane row: every component-model suite row that lowers utf16 or latin1+utf16 lowers a sibling's lift.
 func refuseStringEncoding(cn Canon, sig *FuncType, what string) error {
 	enc := cn.Opts.StringEncoding
 	if enc == "" || enc == "utf8" || sig == nil {
