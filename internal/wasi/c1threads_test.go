@@ -43,6 +43,13 @@ var c1MarkRE = regexp.MustCompile(`at most (\d+) chunk\(s\) in flight at once, o
 // measured run's pin8 arm is its neuter (ADR 0199). The engine's mark is not asserted at width 1: threads012's
 // GOMAXPROCS = 1 neuter read 2 there, because the scheduler's own Ms execute guest code too.
 //
+// **The population the floor of 2 was set against** (darwin/arm64, 2026-12-23, 50 runs per configuration, every run
+// passing): plain and `-race` read 4 on every width-4 row. With the host at `-cpu 2`, spectral-norm read 3 or 4 and
+// the others 4. With the host at `-cpu 1`, spectral-norm read 2 on all 50 runs and the others 4. spectral-norm's
+// products at size 100 are short, so on one host P the agents' time slices overlap only a pair of chunks. Every
+// width-1 row read 1. **Not measured against:** CI's runners. Each has at least two cores, which is the `-cpu 2` case
+// or wider.
+//
 // **Neuters, run** (darwin/arm64, 2026-12-23):
 //   - **Width 1** is the row's own, and runs on every pass: eight workers on one P read a mark of 1.
 //   - **The engine serialising its agents** (never committed): a one-slot semaphore in interp, taken outside `mu`
