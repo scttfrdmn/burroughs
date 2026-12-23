@@ -23,8 +23,6 @@ async/cross-task-future:103	assert_return	declined	#1746
 async/drop-cross-task-borrow:305	assert_return	declined	#1763
 async/drop-cross-task-borrow:307	assert_return	declined	#1763
 async/drop-cross-task-borrow:309	assert_trap	declined	#1763
-async/dtor-context-is-zero:53	assert_return	declined	#1763
-async/dtor-context-is-zero:158	assert_return	declined	#1763
 async/during-sync-scheduling-candidates:78	component	refused	ADR 0086
 async/during-sync-scheduling-candidates:237	assert_return	declined	#1759
 async/partial-stream-copies:238	assert_return	declined	#1746

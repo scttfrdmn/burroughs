@@ -82,6 +82,16 @@ cut only on Scott's separate word.
     - Pass rises from 1437 to 1453, with the 2 flaky rows failing.
     - Unsupported falls from 156 to 146, and blocked from 285 to 277.
     - Fail stays at 0 outside the flaky rows.
+- **A canon lift of `resource.new`, `resource.drop` or `resource.rep` is a component func a sibling can call**
+  (A5 of the v0.25.0 plan, part of [#1763](https://github.com/scttfrdmn/burroughs/issues/1763)).
+  - **What it was:** the lift held a built-in with no core instance, so the walk did not see a callable lift. Every
+    lower of it bound the stub host, which refused at the call.
+  - **What it is:** the lift invokes the built-in through a one-function forwarding instance, so every lift path
+    calls it as it calls any core func. The model lifts any core function, and a built-in is one.
+  - **The lane:** `async/dtor-context-is-zero.wast:53` and `:158` pass, and their triage rows are deleted.
+    `async/drop-cross-task-borrow.wast:305`, `:307` and `:309` decline later now, at the async lower of a guest
+    borrow, which is #1763's remaining design. So does `resources/handle-table.wast:324`, which returns a guest own
+    to the embedder.
 
 ### Changed
 - **The open queue is read against main** (A0 of the v0.25.0 plan, [#1844](https://github.com/scttfrdmn/burroughs/issues/1844),

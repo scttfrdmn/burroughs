@@ -1297,8 +1297,18 @@ func (w *walker) funcStep(d Def) error {
 		// `h` for EVERY lift, sync included (#975): it carries the instance's run slot, which a sync lift
 		// takes too (ADR 0101). It was set only for the callback lift below, since only that path needed
 		// the async handles.
+		core := w.coreSpace[SpaceCoreFunc][cn.FuncIdx]
+		// A lift of a resource built-in invokes it through a forwarding instance (#1763), as every lift path invokes
+		// a core func.
+		if core.resourceNew || core.resourceDrop || core.resourceRep {
+			fwd, err := w.forwardResourceBuiltin(core)
+			if err != nil {
+				return err
+			}
+			core = fwd
+		}
 		lf := &compFunc{
-			core: w.coreSpace[SpaceCoreFunc][cn.FuncIdx], sig: w.liftSignature(cn),
+			core: core, sig: w.liftSignature(cn),
 			threads: w.threads, h: w.async, res: w.hostRes, resAt: w.hostResourceAt,
 		}
 		// The lift's string-encoding (#1663), where #1638 refused any but utf8 when a string crossed the lift.
