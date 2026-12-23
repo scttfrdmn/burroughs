@@ -356,6 +356,18 @@ func mRead(c *interp.Caller, ptr, n uint32) (data []byte, errno uint16) {
 	return b, errSuccess
 }
 
+// mCheck answers whether [ptr, ptr+n) lies in guest memory, without reading it. It is the check a host function
+// makes before it sizes a host buffer by a guest's n ([ADR 0197], grave [#1498]).
+//
+// [ADR 0197]: ../../docs/decisions/0197-a-preview-1-read-checks-every-guest-buffer-before-it-reads-so-its-host-allocation-is-bounded-by-guest-memory-and-a-refused-buffer-consumes-nothing.md
+// [#1498]: https://github.com/scttfrdmn/burroughs/issues/1498
+func mCheck(c *interp.Caller, ptr, n uint32) uint16 {
+	if err := c.CheckRange(uint64(ptr), uint64(n)); err != nil {
+		return errFault
+	}
+	return errSuccess
+}
+
 func mReadU32(c *interp.Caller, ptr uint32) (v uint32, errno uint16) {
 	b, e := mRead(c, ptr, 4)
 	if e != errSuccess {
@@ -515,6 +527,11 @@ func (h *host) fdRead(c *interp.Caller, args []interp.Value) ([]interp.Value, er
 	if file == nil && in == nil {
 		return ret(errBadf), nil
 	}
+	// Every buffer is checked before the turn is taken and before a byte is read (ADR 0197, grave #1498).
+	vs, nreadPtr, e := readTargets(c, u32(args, 1), u32(args, 2), u32(args, 3))
+	if e != errSuccess {
+		return ret(e), nil
+	}
 	ctx := c.Context()
 	if in != nil {
 		if !in.acquire(ctx) {
@@ -522,43 +539,78 @@ func (h *host) fdRead(c *interp.Caller, args []interp.Value) ([]interp.Value, er
 		}
 		defer in.release()
 	}
-	iovs, iovsLen, nreadPtr := u32(args, 1), u32(args, 2), u32(args, 3)
 	var total uint32
-	for i := range iovsLen {
-		base := iovs + i*8
-		buf, e := mReadU32(c, base)
-		if e != errSuccess {
-			return ret(e), nil
-		}
-		n, e := mReadU32(c, base+4)
-		if e != errSuccess {
-			return ret(e), nil
-		}
-		if n == 0 {
-			continue
-		}
+	for _, v := range vs {
 		var data []byte
 		var eof bool
 		var err error
 		if in != nil {
-			data, eof, err = in.read(ctx, n)
+			data, eof, err = in.read(ctx, v.n)
 		} else {
-			data, eof, err = readSome(file, n)
+			data, eof, err = readSome(file, v.n)
 		}
 		if err != nil {
 			return ret(streamErrno(err)), nil
 		}
 		if len(data) > 0 {
-			if e = mWrite(c, buf, data); e != errSuccess {
+			if e = mWrite(c, v.buf, data); e != errSuccess {
 				return ret(e), nil
 			}
 			total += uint32(len(data))
 		}
-		if eof || uint32(len(data)) < n {
+		if eof || uint32(len(data)) < v.n {
 			break // short read or EOF: do not block for more across the remaining iovecs
 		}
 	}
 	return ret(mWriteU32(c, nreadPtr, total)), nil
+}
+
+// iovec is one non-empty entry of a guest's iovec array: a buffer in guest memory and its length.
+type iovec struct{ buf, n uint32 }
+
+// readTargets reads a read call's iovec array, and checks that every non-empty buffer and the count's word lie in guest
+// memory, before the call takes a byte from its source ([ADR 0197], grave [#1498]). Two things follow:
+//   - **a read's host buffer is bounded by the guest's own memory**, because a length is used only after its range is
+//     checked. Before, an iovec's length sized the host buffer first, so a guest could make the host allocate up to
+//     4 GiB a call against a one-page memory;
+//   - **a refused pointer consumes nothing**, so the answer does not depend on how much the source holds. Before, the
+//     range was checked on the bytes that came, so a short source was read and a long one was read and then refused
+//     with `EFAULT`, its bytes lost.
+//
+// A zero-length iovec is skipped before its range is read, so it may name any address.
+//
+// NEUTER, run (2026-12-23, darwin/arm64): mCheck admitting every range, and TestAReadsBuffersAreCheckedBeforeItReads
+// fails on all six refused rows and none of its controls:
+//   - the fd_read buffer rows answer errno 0, with "stdin was consumed" and "the run allocated 256 MB on the host"
+//     (4096 MB for the 2^32-1 specimen);
+//   - the count row answers EFAULT, with stdin consumed;
+//   - the fd_pread row answers errno 0, having allocated 256 MB, and the random_get row allocates 256 MB.
+//
+// [ADR 0197]: ../../docs/decisions/0197-a-preview-1-read-checks-every-guest-buffer-before-it-reads-so-its-host-allocation-is-bounded-by-guest-memory-and-a-refused-buffer-consumes-nothing.md
+// [#1498]: https://github.com/scttfrdmn/burroughs/issues/1498
+func readTargets(c *interp.Caller, iovs, iovsLen, nreadPtr uint32) (vs []iovec, nread uint32, errno uint16) {
+	for i := range iovsLen {
+		base := iovs + i*8
+		buf, e := mReadU32(c, base)
+		if e != errSuccess {
+			return nil, 0, e
+		}
+		n, e := mReadU32(c, base+4)
+		if e != errSuccess {
+			return nil, 0, e
+		}
+		if n == 0 {
+			continue
+		}
+		if e = mCheck(c, buf, n); e != errSuccess {
+			return nil, 0, e
+		}
+		vs = append(vs, iovec{buf: buf, n: n})
+	}
+	if e := mCheck(c, nreadPtr, 4); e != errSuccess {
+		return nil, 0, e
+	}
+	return vs, nreadPtr, errSuccess
 }
 
 // readerFor maps a wasm fd to what fd_read reads: a read stream, which is stdin's (ADR 0157) or an opened file's that
@@ -660,12 +712,23 @@ func (h *host) clockTimeGet(c *interp.Caller, args []interp.Value) ([]interp.Val
 
 // randomGet fills a guest buffer with cryptographically random bytes — what the Go runtime seeds its
 // hashmaps with before `main`.
+//
+// The buffer's range is checked before its bytes are drawn ([ADR 0197], grave [#1498]), so the host's allocation is
+// bounded by the guest's memory. Before, a length of 2^32-1 against a one-page memory drew 4 GiB and then answered
+// `EFAULT`.
+//
+// [ADR 0197]: ../../docs/decisions/0197-a-preview-1-read-checks-every-guest-buffer-before-it-reads-so-its-host-allocation-is-bounded-by-guest-memory-and-a-refused-buffer-consumes-nothing.md
+// [#1498]: https://github.com/scttfrdmn/burroughs/issues/1498
 func (h *host) randomGet(c *interp.Caller, args []interp.Value) ([]interp.Value, error) {
-	b, e := randomBytes(u32(args, 1))
+	buf, n := u32(args, 0), u32(args, 1)
+	if e := mCheck(c, buf, n); e != errSuccess {
+		return ret(e), nil
+	}
+	b, e := randomBytes(n)
 	if e != errSuccess {
 		return ret(e), nil
 	}
-	return ret(mWrite(c, u32(args, 0), b)), nil
+	return ret(mWrite(c, buf, b)), nil
 }
 
 // randomBytes draws n random bytes, returning a WASI errno so randomGet carries no error check.
