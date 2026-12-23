@@ -349,7 +349,8 @@ func TestAtomicFenceNeedsNoMemory(t *testing.T) {
 // # The ruling arrived, and this is what it changed — and did not change
 //
 // Three of the four are closed: #543, #573, and #575 by [ADR 0058][0058], which dissolved the walk's
-// completeness premise rather than widening it. #10 is parked by Scott's order past what spawn needs.
+// completeness premise rather than widening it. #10's battery was parked by Scott's order past what spawn
+// needed, then rescheduled and completed in #1114, and #10 is shut.
 // T-1's spawn landed under [ADR 0068][0068], so **the ruled site now exists** and the trigger narrows
 // from *"any `go` in this package"* to *"any `go` outside the ruled site"*.
 //

@@ -383,7 +383,8 @@ The procedure `v0.8.0` and `v0.9.0` were cut by, written down because it lived i
    repository's CHANGELOG at the latest tag, and runs its examples against that tag.
    - Dispatch its `pages.yml` once the tag is pushed (`gh workflow run pages.yml -R scttfrdmn/burroughs.run`), and
      read the run's verdict.
-   - Re-check the site's fact pass (#1146) against the new tag. A page that states what the previous release did
+   - Re-check the site's facts against the new tag, in that release's own fact pass, posted on an engine issue. #1146
+     was the first, and #1841 was `v0.24.0`'s. A page that states what the previous release did
      or did not do is the foreclosing-words shape on a public surface.
    - **Draft a post on the site's blog at each cut, and at any other event of interest** (Scott, in session on
      2026-12-22, [#1842](https://github.com/scttfrdmn/burroughs/issues/1842)). Draft it from the records: the

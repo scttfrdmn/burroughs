@@ -203,8 +203,8 @@ func TestAStopLandsInsideABulkCopy(t *testing.T) {
 
 // TestSP1StopBringsEveryAgentToASafepointByTheDeadline is the litmus case
 // `sp1-stop-brings-every-agent-to-a-safepoint-by-the-deadline` (`docs/litmus-battery-preregistration.md`),
-// built standalone as ADR 0104's ruling 2 allows. Building it does not schedule the §4 battery, which stays
-// parked under #10.
+// built standalone as ADR 0104's ruling 2 allows. Building it did not schedule the §4 battery, which was
+// parked under #10 then and was completed in #1114 since.
 //
 // **Allowed:** `Stop(deadline)` returns within the deadline, with every one of N = 8 agents running an
 // unbounded loop reported at a safepoint. **Forbidden:** a return after the deadline, or any agent's progress

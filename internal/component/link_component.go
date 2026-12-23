@@ -566,8 +566,9 @@ func (f *compFunc) newLiftTask(ctx context.Context) *liftTask {
 	}
 	// Created in `liftInitial`, the model's INITIAL (def:Task.State.INITIAL); `runLiftTask` moves it to `liftStarted`,
 	// the analog of `Task.start()` (def:Task.start). The two are kept apart so a cancel arriving in that
-	// window is refused by name as the before-started case (status 3, no reference reading, #884) rather
-	// than silently taking the started path and claiming a status Burroughs has never measured.
+	// window is the model's before-started case. It was refused by name while status 3 had no reference
+	// reading. #884 has measured it since, and `requestCancelLocked` honours it (ADR 0094 amendment 2),
+	// because the adapter has already called `onStart`, so the parent's terminal state is 4, not 3.
 	task := &liftTask{
 		cb: f.cb, state: liftInitial, cancelWake: make(chan struct{}), ctx: ctx, resolvedCh: make(chan struct{}),
 	}

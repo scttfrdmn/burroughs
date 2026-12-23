@@ -421,9 +421,8 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 			"Engine concurrency arrives one decided site at a time, and this control is the census "+
 			"that keeps that true module-wide. What a new goroutine inherits, stated so it is not "+
 			"discovered later: §4's boundary memory model has its mechanism (ADR 0052) and its "+
-			"litmus battery is parked past what spawn needed (#10), so there is no vector that will "+
-			"report a violation of the model this engine has not finished stating — the threads "+
-			"corpus is not that instrument.\n"+
+			"litmus battery (#10, completed in #1114), and a new goroutine site is outside both until "+
+			"a battery case covers it — the threads corpus is not that instrument.\n"+
 			"The coherence residual that used to be named here (#586) is closed: ADR 0073 refuses "+
 			"a relocation while any agent other than the grower could hold the image, so a write "+
 			"through an abandoned array is unreachable rather than undescribed. Its table twin is "+

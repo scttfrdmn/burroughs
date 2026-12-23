@@ -592,7 +592,7 @@ var defaultGatePolicy = map[string]struct {
 	stamp string // an on-row's flip ADR, resolved as a path by the test; empty for an off-row
 	why   string
 }{
-	"ExceptionHandling": {why: "behaviour 4's default: no flip event. #95 owes the tag section's payload grammar first. A wasip1 guest reaches it only as FeatureStackSwitching's side effect (ADR 0166), a capability and not a flip"},
+	"ExceptionHandling": {why: "behaviour 4's default: no flip event. The tag section's payload grammar, #95's prerequisite, landed in #203. A wasip1 guest reaches it only as FeatureStackSwitching's side effect (ADR 0166), a capability and not a flip"},
 	"SIMD":              {on: true, stamp: "0025-g-1-carves-out-vectors-whose-sole-blocker-is-9s-deferred-validator.md", why: "#227, the project's first default-behaviour change"},
 	"Threads":           {on: true, stamp: "0106-gate-threads-defaults-on-with-burroughs-threads-0-as-the-rollback-because-the-4-battery-has-no-hole-and-the-off-state-stays-witnessed.md", why: "Scott's non-objection, 2026-10-25, recorded on #10 (comment 6392956652); the first flip with a field rollback (BURROUGHS_THREADS=0), and G1 (TestThreadsGateLeavesTheCoreBoardUnchanged) witnesses that the core board does not move"},
 	"Memory64":          {on: true, stamp: "0110-gate-memory64-defaults-on-with-burroughs-memory64-0-as-the-rollback.md", why: "Scott's \"Agree with your recommendation\", 2026-10-26, on #1131's forecasts (the chair's ruling of 2026-10-27, item 1), the last of the four. Field rollback BURROUGHS_MEMORY64=0. TestEachFlippedGateMovesOnlyItsOwnVectors witnesses that only its own vectors move"},

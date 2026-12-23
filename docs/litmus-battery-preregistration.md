@@ -188,6 +188,11 @@ whether `#N` is open; `citecheck` is diff-scoped. That gap is
 T-1 read `Blocked by: #554` above a case status of `blocked — #543`, two blockers for one row, and nothing
 compares the two fields.
 
+> *2026-12-22, words above kept:* the first half of that gap is closed. `scripts/blockercheck.sh` (#745) fails on a
+> `blocked — #N` whose #N is closed, and every case in this battery reads implemented. #605 is shut in the
+> open-queue sweep (#1844). Nothing compares a `Blocked by:` field with its case's status, and with no case blocked,
+> nothing needs to.
+
 ---
 
 ## §2. Threads
@@ -749,6 +754,8 @@ carries the per-frame resolution behind a trigger.
 - **Blocked by:** #10 — the case is not yet written; the SP-6 clause itself landed with #743's append, so the
   case is ready to write (no mechanism missing). This is the STW-resume publication edge the threaded tier's
   GC depends on (recon #742, F2), and B-MM-1's landed cases do not witness it.
+  *2026-12-22, words kept:* written since, and its **Status** below reads implemented. #10 is shut in the
+  open-queue sweep (#1844).
 
 #### Case `sp6-a-resumed-agent-sees-writes-made-during-the-stop`
 

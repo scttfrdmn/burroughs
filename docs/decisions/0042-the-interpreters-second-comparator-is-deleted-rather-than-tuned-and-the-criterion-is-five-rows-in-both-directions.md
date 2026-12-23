@@ -295,6 +295,9 @@ that bullet was written to prevent.
 (`func.wast:659`, `local_init.wast:25,29,39,52`), which are
 [#452](https://github.com/scttfrdmn/burroughs/issues/452) — `decision-needed:scott`, deliberately not
 taken. Neither group touches the subtype relation, so this change had no path to them.
+*2026-12-22, words above kept:* true when written. #452 carried the label from 2026-08-20 to 2026-08-22 and was
+closed as completed on 2026-08-22, read from its events
+([#638](https://github.com/scttfrdmn/burroughs/issues/638)).
 
 **And the two-test list was incomplete — the finding is how it was built.** The Criterion names two
 controls that must move with the deletion. **Seven** test functions actually did, derived from

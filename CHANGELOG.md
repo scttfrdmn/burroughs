@@ -27,6 +27,20 @@ cut only on Scott's separate word.
 ## [Unreleased]
 
 ### Changed
+- **The open queue is read against main** (A0 of the v0.25.0 plan, [#1844](https://github.com/scttfrdmn/burroughs/issues/1844),
+  on Scott's *"Housekeeping no matter what"*).
+  - **The domain:** the 130 open issues outside the known limits, the Windows triage map and the component-model
+    lane's rows.
+  - **The outcome:** 30 are shut, each naming what overtook it, and 100 are kept, each with a fresh trigger, in a
+    table on #1844.
+  - **The tree's citations of the shut issues are repaired first,** where they read as open or contradicted the code:
+    - the `#10 is parked` comments, since the battery was completed in #1114;
+    - two comments that said a before-started cancel is refused for want of a reference reading (#884), which
+      `requestCancelLocked` has honoured since ADR 0094 amendment 2;
+    - the exception-handling row's *"#95 owes the tag section's payload grammar"*, which landed in #203;
+    - the cut procedure's pointer at #1146's fact pass, now each release's own.
+  - **Dated markers, words kept:** on ADR 0004 (its version-named milestones are renamed and closed), on ADR 0042
+    (#452's label, #638), and on two litmus pre-registration notes (#605, #10).
 - **v5's method is fixed before its first measurement**
   ([ADR 0196](docs/decisions/0196-v5-is-measured-end-to-end-on-two-program-sets-against-the-interpreter-and-wazeros-compiler-with-both-thresholds-pre-registered-and-a-layout-floor-on-every-run.md),
   B1 of the v0.25.0 plan, [#1848](https://github.com/scttfrdmn/burroughs/issues/1848)), on Scott's *"Approved -
