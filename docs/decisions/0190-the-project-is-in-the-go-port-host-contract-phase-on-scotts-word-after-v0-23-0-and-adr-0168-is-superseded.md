@@ -79,3 +79,21 @@ The site's roadmap names v4 after this merges, through its fact pass and Scott's
 **No code changes.** This is a records decision. The check is that the five places agree.
 
 **This ADR is the thing to supersede** when the phase changes again, for ADR 0099's reason: a phase claim needs a citable home with a number.
+
+## Superseded, 2026-12-22: the project is in the v5 phase, a compiler tier (ADR 0195)
+
+**This record is superseded** by
+[ADR 0195](0195-the-project-is-in-the-compiler-tier-phase-on-scotts-word-at-the-v0-25-0-plans-approval-go-assembly-is-pure-go-and-adr-0190-is-superseded.md),
+as its own Consequences said a phase change would do. Scott moved the phase line from v4 to v5 in plan mode on
+2026-12-22, at the approval of the v0.25.0 plan ([#1845](https://github.com/scttfrdmn/burroughs/issues/1845)), after
+the `v0.24.0` cut. ADR 0194 had already drawn v5's rung.
+
+The body above and its `Status:` are kept as written. It was true from 2026-12-19 to 2026-12-22, and the record shows
+what was decided and on what premise. Three of its sentences were overtaken before this supersession:
+- *"v4 has no closing conditions yet"*: the v0.24.0 plan ([#1804](https://github.com/scttfrdmn/burroughs/issues/1804))
+  proposed them, and they were read as met at the cut.
+- *"§10.6's resolution is contract text, so it needs Scott's sign-off"*: he signed it on
+  [#15](https://github.com/scttfrdmn/burroughs/issues/15) on 2026-12-21.
+- *"A compiler tier is the candidate for the rung after v4"*: ADR 0194 drew it.
+
+v4's remainder runs beside v5 on milestone 23, as Scott's answer put it.
