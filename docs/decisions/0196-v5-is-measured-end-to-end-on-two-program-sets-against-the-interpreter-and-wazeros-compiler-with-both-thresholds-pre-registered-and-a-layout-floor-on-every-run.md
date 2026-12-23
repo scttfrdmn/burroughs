@@ -224,3 +224,52 @@ how four things are run or recorded, each found by building the harness. Every t
    - "At least 10" is kept.
    - **Why a multiple:** with four arms (wazero, the interpreter, its pad arm and wasmtime), only a multiple of four
      puts each arm in each slot equally often. The harness refuses any other count.
+
+## Amendment 2 (2026-12-23, before B3, #1849): go-notebook's turing joins Set P
+
+Written before B3's first task is queued, as item 3 requires, and pre-registered by a comment on #1848. **It changes
+no threshold.** It adds the one member item 3 provided for, and says how it is built and judged.
+
+1. **The report held on a reproduction here.** go-notebook's session reported a `wasip1` build of its own examples,
+   with no go-notebook change, whose output under wasmtime matches native (#1854). Read here on 2026-12-23, with
+   go-notebook v0.5.2:
+   - `capacity`'s `--json` output was byte-identical on wasmtime 49.0.3 and the interpreter. Native differed from both
+     only in its build time and in the last bits of five floats, the fused multiply-add signature the report names;
+   - `turing`'s was byte-identical on wazero, wasmtime and the interpreter, its build time aside.
+2. **The notebook is `turing`,** go-notebook's Gray-Scott stencil, chosen before any figure exists:
+   - **its work is one cell's compute:** 6000 full-grid steps on a 96×96 grid of floats, with no host call in the
+     loop and one JSON write at the end;
+   - **it is not a Game program again,** as `mandelbrot` and `nbody` would be;
+   - **it is the notebook C2 (#1854) fans out across threads,** so the single-threaded figure here is the one C2's
+     speedup is read against;
+   - **it is sized at its own defaults** (n=6000, f=30, k=57). On the dev box it read 3.4 s on wazero, 1.0 s on
+     wasmtime and 158 s on the interpreter, at a load set by other sessions. Those are sizing aids, not figures.
+     It is checked at n=500.
+   - `capacity` is not chosen: it reads 0.85 s on the interpreter, and is startup-dominated (the anti-pass list's
+     third item).
+3. **The build is go-notebook's own, with its clock pinned.**
+   - **Why the pin:** v0.5.2 writes its build time into every notebook it builds (`internal/gen/provenance.go`,
+     `var timeNow = time.Now`). So two builds differ, and the protocol refuses a pair that differs.
+   - **How:** `scripts/notebook-fetch.sh` fetches v0.5.2 from the module proxy. That fetch is checked against
+     sum.golang.org, against an `h1:` sum committed in the script, and against its origin commit. The script then
+     pins that one line of a copy to the Unix epoch, which the package indirects *"so a test can pin the build
+     time"*, and refuses if the line is not there.
+   - **Offline:** it vendors the copy's dependencies, so janus, which cannot reach the proxy (#1423), builds from
+     the copied tree.
+   - **The Go:** go1.27.3, named in the install's `PIN`, because go-notebook needs Go 1.27 and janus's cache holds
+     that toolchain. Set P's other members keep the Go that builds them. The manifest records both Gos, and the
+     notebook tool's version.
+   - **No commit from this tree:** go-notebook also writes the commit and dirty state of the repository enclosing the
+     notebook into the module (`git -C dir rev-parse`). The install sits in this repository's tree, so the first
+     build carried this tree's commit, and its digest would have moved with every commit here. The harness stops
+     git's search at the install (`GIT_CEILING_DIRECTORIES`), and the module carries no commit.
+   - **Checked:** pinned, two builds were byte-identical on the dev box. That held from a module cache holding only
+     the toolchain, with the proxy off.
+4. **The oracle is its native build, within a tolerance, at the test size.** `build` also builds `turing` for the
+   host, from the same source with the same tool, and writes its `--json` output at n=500 beside the module.
+   - **The judge:** `check` judges every arm's test-size output against it. The source hash must be equal, and
+     every value must be present, with each number within 1e-9 of the native one.
+   - **Why a tolerance:** native and Wasm differ where the native compiler fuses a multiply-add. On darwin/arm64,
+     `turing` read at most 1.6e-15 apart at n=500, and 6e-7 at n=6000, where the drift has grown over the steps.
+   - **At the timed size** every arm must equal the first arm byte for byte, as every program must. The Wasm arms
+     run one module, and agree exactly.

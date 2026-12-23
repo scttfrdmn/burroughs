@@ -49,6 +49,18 @@ cut only on Scott's separate word.
   - fannkuch-redux stays below the 1 s sizing floor;
   - a benchmark line's name carries no arm;
   - rounds are a multiple of the arm count.
+- **go-notebook's `turing` joins Set P, before B3** (ADR 0196's amendment 2, pre-registered on
+  [#1848](https://github.com/scttfrdmn/burroughs/issues/1848)). ADR 0196's item 3 provided for a notebook once
+  go-notebook's report held on a reproduction here (#1854), and it held.
+  - **The reproduction:** `turing`'s `--json` output was byte-identical on wazero, wasmtime and the interpreter, its
+    build time aside.
+  - **The fetch:** `scripts/notebook-fetch.sh` fetches go-notebook v0.5.2 from the module proxy, checked against
+    sum.golang.org, a committed `h1:` sum and its origin commit. It vendors the dependencies so janus builds offline,
+    and pins one line of the copy, the build clock, which v0.5.2 writes into every notebook. Two pinned builds are
+    byte-identical. Git's search stops at the install, so the module carries no commit of this tree.
+  - **The oracle:** the notebook's native build at n=500, with each number within 1e-9, since a native fused
+    multiply-add moves the last bits. At the timed size every arm must equal the first exactly.
+  - No threshold changes.
 
 ### Changed
 - **The open queue is read against main** (A0 of the v0.25.0 plan, [#1844](https://github.com/scttfrdmn/burroughs/issues/1844),

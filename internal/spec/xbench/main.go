@@ -7,7 +7,7 @@
 //
 // Usage (scripts/xbench.sh drives it; `make xbench` and `make lab-xbench` drive that):
 //
-//	xbench build -game DIR -out DIR [-go GO]
+//	xbench build -game DIR -out DIR [-go GO] -notebook DIR -notebook-tool PATH -notebook-go TOOLCHAIN
 //	xbench check -game DIR -out DIR -arm NAME=KIND:PATH...
 //	xbench run   -game DIR -out DIR -arm NAME=KIND:PATH... [-rounds N] [-prov FILE]
 //
@@ -77,6 +77,9 @@ type common struct {
 	rounds           int
 	verbose          bool
 	only             string
+	// The notebook's build (ADR 0196's amendment 2): go-notebook's source, prepared by scripts/xbench.sh, its
+	// `notebook` tool built from that source, and the Go toolchain the tool's builds name in GOTOOLCHAIN.
+	notebook, notebookTool, notebookGo string
 }
 
 // selected is Set P, narrowed by -only to one program for sizing. A narrowed set is never a run's
@@ -105,6 +108,9 @@ func parse(args []string, needArms bool) (common, error) {
 	fs.StringVar(&c.prov, "prov", "", "run: a provenance block (scripts/labprov's) written into every arm's file")
 	fs.BoolVar(&c.verbose, "v", false, "check: print each run's wall time, for sizing (not a figure)")
 	fs.StringVar(&c.only, "only", "", "check: one program only, for sizing")
+	fs.StringVar(&c.notebook, "notebook", "", "build: go-notebook's source, as scripts/xbench.sh prepares it")
+	fs.StringVar(&c.notebookTool, "notebook-tool", "", "build: the notebook tool built from that source")
+	fs.StringVar(&c.notebookGo, "notebook-go", "", "build: the Go toolchain the notebook tool's builds use (GOTOOLCHAIN)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -118,6 +124,11 @@ func parse(args []string, needArms bool) (common, error) {
 	}
 	if c.out, err = filepath.Abs(c.out); err != nil {
 		return c, err
+	}
+	if c.notebook != "" {
+		if c.notebook, err = filepath.Abs(c.notebook); err != nil {
+			return c, err
+		}
 	}
 	if needArms && len(c.arms) == 0 {
 		return c, errors.New("at least one -arm is required")
@@ -149,17 +160,29 @@ func cmdBuild(args []string) error {
 		return fmt.Errorf("go env GOROOT: %w", err)
 	}
 	emptyDir := filepath.Join(c.out, "empty")
-	if err := writeEmpty(emptyDir); err != nil {
-		return err
+	if werr := writeEmpty(emptyDir); werr != nil {
+		return werr
 	}
 	var manifest strings.Builder
 	fmt.Fprintf(&manifest, "# go\t%s\n# goroot\t%s\n", strings.TrimSpace(ver), strings.TrimSpace(goroot))
+	if c.notebook == "" || c.notebookTool == "" || c.notebookGo == "" {
+		return errors.New("Set P's notebook needs -notebook, -notebook-tool and -notebook-go, which scripts/xbench.sh prepares")
+	}
+	// The install's PIN, not `notebook version`, which reads "dev" for a tool built from source.
+	pin, err := os.ReadFile(filepath.Join(filepath.Dir(c.notebook), "PIN"))
+	if err != nil {
+		return fmt.Errorf("the go-notebook install's PIN: %w", err)
+	}
+	for line := range strings.Lines(string(pin)) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), " ")
+		fmt.Fprintf(&manifest, "# notebook-%s\t%s\n", k, v)
+	}
 	for _, p := range setP() {
 		dst := filepath.Join(c.out, "wasm", p.name+".wasm")
 		var digests [2]string
 		for i := range digests {
 			tmp := fmt.Sprintf("%s.%d", dst, i)
-			if err := buildModule(c.gobin, c.game, emptyDir, p, tmp); err != nil {
+			if err := buildModule(c, emptyDir, p, tmp); err != nil {
 				return fmt.Errorf("%s: %w", p.name, err)
 			}
 			d, err := fileDigest(tmp)
@@ -176,6 +199,11 @@ func cmdBuild(args []string) error {
 		}
 		_ = os.Remove(dst + ".1")
 		fmt.Fprintf(&manifest, "%s\t%s\n", p.name, digests[0])
+		if p.source == srcNotebook {
+			if err := notebookOracle(c, p); err != nil {
+				return fmt.Errorf("%s: its native oracle: %w", p.name, err)
+			}
+		}
 	}
 	// ADR 0196: the licence text is kept beside the built modules, with the commit they were built from.
 	for _, f := range []string{"LICENSE", "PIN"} {
@@ -194,23 +222,78 @@ func cmdBuild(args []string) error {
 	return nil
 }
 
-func buildModule(gobin, game, emptyDir string, p program, dst string) error {
+func buildModule(c common, emptyDir string, p program, dst string) error {
 	var cmd *exec.Cmd
+	env := []string{"GOOS=wasip1", "GOARCH=wasm", "GOFLAGS="}
 	switch p.source {
 	case srcGame:
-		cmd = exec.Command(gobin, "build", "-trimpath", "-o", dst, "./"+p.name)
-		cmd.Dir = filepath.Join(game, "src")
+		cmd = exec.Command(c.gobin, "build", "-trimpath", "-o", dst, "./"+p.name)
+		cmd.Dir = filepath.Join(c.game, "src")
 	case srcStdlib:
-		cmd = exec.Command(gobin, "test", "-c", "-trimpath", "-o", dst, p.pkg)
+		cmd = exec.Command(c.gobin, "test", "-c", "-trimpath", "-o", dst, p.pkg)
+	case srcNotebook:
+		cmd = notebookBuild(c, p, dst)
+		env = append([]string{"GOOS=wasip1", "GOARCH=wasm"}, notebookEnv(c)...)
 	case srcEmpty:
-		cmd = exec.Command(gobin, "build", "-trimpath", "-o", dst, ".")
+		cmd = exec.Command(c.gobin, "build", "-trimpath", "-o", dst, ".")
 		cmd.Dir = emptyDir
 	}
-	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOFLAGS=")
+	cmd.Env = append(os.Environ(), env...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%v: %w\n%s", cmd.Args, err, out)
 	}
 	return nil
+}
+
+// notebookBuild is go-notebook's own build of the notebook at p.pkg: it generates the notebook's program and
+// compiles it with the Go that GOTOOLCHAIN names (notebookEnv).
+func notebookBuild(c common, p program, dst string) *exec.Cmd {
+	cmd := exec.Command(c.notebookTool, "build", "-o", dst, "./"+p.pkg)
+	cmd.Dir = c.notebook
+	return cmd
+}
+
+// notebookEnv is a notebook build's environment, past its GOOS and GOARCH.
+//   - `-trimpath` reaches the compile through GOFLAGS, because the generated program lives in a temporary directory
+//     whose name would otherwise be in the module.
+//   - `-mod=vendor` builds from the install's vendored dependencies (scripts/notebook-fetch.sh), so a host with no
+//     network builds it.
+//   - GIT_CEILING_DIRECTORIES stops git's search at the install. go-notebook writes the commit and dirty state of
+//     the repository enclosing the notebook into the module (`gitState`, `git -C dir rev-parse`), and the install
+//     sits in this repository's tree. Without it the module carried this repository's commit, and its digest moved
+//     with every commit here and with every uncommitted edit.
+//
+// NEUTER, run: drop GIT_CEILING_DIRECTORIES, and turing's native output reads `"commit":"<this tree's short SHA>"`
+// where it reads none.
+func notebookEnv(c common) []string {
+	return []string{
+		"GOFLAGS=-mod=vendor -trimpath -buildvcs=false", "GOWORK=off", "GOTOOLCHAIN=" + c.notebookGo,
+		"GIT_CEILING_DIRECTORIES=" + filepath.Dir(c.notebook),
+	}
+}
+
+// notebookOracle builds the notebook natively, runs it at its test size, and writes its output beside the
+// module as `<name>-native.json`, which `check` judges every arm's test-size output against (ADR 0196's
+// item 3). The native binary is the same source through the same tool, for the host.
+func notebookOracle(c common, p program) error {
+	bin := filepath.Join(c.out, "notebook", p.name+"-native")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		return err
+	}
+	cmd := notebookBuild(c, p, bin)
+	cmd.Env = append(append(os.Environ(), "GOOS=", "GOARCH="), notebookEnv(c)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %w\n%s", cmd.Args, err, out)
+	}
+	run := exec.Command(bin, p.testArgs...)
+	run.Env = append(os.Environ(), guestEnv...)
+	var stderr bytes.Buffer
+	run.Stderr = &stderr
+	out, err := run.Output()
+	if err != nil {
+		return fmt.Errorf("%v: %w: %s", run.Args, err, strings.TrimSpace(stderr.String()))
+	}
+	return os.WriteFile(filepath.Join(c.out, "wasm", p.name+"-native.json"), out, 0o644)
 }
 
 // writeEmpty writes the anti-pass list's third item: an empty main, timed beside every program so a
@@ -253,7 +336,7 @@ func cmdCheck(args []string) error {
 				bad = append(bad, fmt.Sprintf("%s on %s at test size: %v", p.name, a.name, err))
 				continue
 			}
-			if err = p.judge(c.game, got); err != nil {
+			if err = p.judge(c, got); err != nil {
 				bad = append(bad, fmt.Sprintf("%s on %s at test size: %v", p.name, a.name, err))
 			}
 			start = time.Now()

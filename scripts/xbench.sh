@@ -20,6 +20,8 @@
 # **A host with no network** (janus cannot resolve proxy.golang.org, #1423) gets what this needs from the
 # copied tree, since xcheck-amd64.sh copies the working tree with its gitignored files:
 #   - the Game install: run scripts/game-fetch.sh here first;
+#   - the go-notebook install, for Set P's notebook: run scripts/notebook-fetch.sh here first. It vendors its
+#     dependencies, so the far side needs only the Go toolchain its PIN names, in its module cache;
 #   - wasmtime for that host: put its release archive at XBENCH_WASMTIME_ARCHIVE (default
 #     internal/spec/xbench/testdata/wasmtime-v49.0.3-<uname -m>-linux.tar.xz), which oracle-fetch.sh
 #     verifies by digest. The tree's .oracle is this machine's platform, so it is never used on the far side;
@@ -88,6 +90,23 @@ while read -r want name; do
 done <"$root/scripts/game-programs.sha256"
 echo "xbench: the Game at $(cat "$game/PIN"), its oracle files verified"
 
+# go-notebook, for Set P's notebook (ADR 0196's amendment 2), checked again where it is used: the install must be
+# the pin notebook-fetch.sh names, with its build clock pinned.
+nbdir=${NOTEBOOK_DIR:-$root/internal/spec/xbench/testdata/notebook}
+if [ ! -f "$nbdir/PIN" ]; then
+	"$root/scripts/notebook-fetch.sh" ||
+		die "no go-notebook install at $nbdir and the fetch failed; on a host with no network, fetch it in the tree that is copied"
+fi
+for k in version sum commit go; do
+	want=$(sed -n "s/^$k=//p" "$root/scripts/notebook-fetch.sh")
+	[ "$(sed -n "s/^$k //p" "$nbdir/PIN")" = "$want" ] ||
+		die "the go-notebook install's $k is not notebook-fetch.sh's $want; reinstall with scripts/notebook-fetch.sh"
+done
+grep -qx 'var timeNow = func() time.Time { return time.Unix(0, 0) }' "$nbdir/src/internal/gen/provenance.go" ||
+	die "the go-notebook install's build clock is not pinned; reinstall with scripts/notebook-fetch.sh"
+nbgo=$(sed -n 's/^go //p' "$nbdir/PIN")
+echo "xbench: go-notebook $(sed -n 's/^version //p' "$nbdir/PIN") at $(sed -n 's/^commit //p' "$nbdir/PIN"), built with $nbgo"
+
 # The engines. wazero's tool build reads only the module cache once tools/go.sum holds its sums.
 (cd "$root/tools" && go build -trimpath -o "$out/bin/wazero" github.com/tetratelabs/wazero/cmd/wazero) ||
 	die "wazero did not build from tools/go.mod"
@@ -113,8 +132,13 @@ fi
 
 (cd "$root" && go build -o "$out/bin/xbench" ./internal/spec/xbench) || die "the harness did not build"
 (cd "$root/tools" && go build -o "$out/bin/benchstat" golang.org/x/perf/cmd/benchstat) || die "benchstat did not build"
+# The notebook tool, from the install's own vendored dependencies, so it builds with no network, and with no
+# version-control stamp from the repository the install sits in.
+(cd "$nbdir/src" && GOTOOLCHAIN=$nbgo GOWORK=off GOFLAGS=-mod=vendor GIT_CEILING_DIRECTORIES=$nbdir \
+	go build -trimpath -buildvcs=false -o "$out/bin/notebook" ./cmd/notebook) ||
+	die "the notebook tool did not build from the go-notebook install"
 xb=$out/bin/xbench
-"$xb" build -game "$game" -out "$out"
+"$xb" build -game "$game" -out "$out" -notebook "$nbdir/src" -notebook-tool "$out/bin/notebook" -notebook-go "$nbgo"
 cat "$out/manifest.tsv"
 if [ -n "$only" ]; then
 	"$xb" check -game "$game" -out "$out" -only "$only" -v "$@"
