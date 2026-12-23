@@ -1059,6 +1059,11 @@ func threadSwitch(op byte, h *asyncHandles, tt *threadTable) interp.CanonFunc {
 // NEUTER, run (2026-12-18, darwin/arm64): give no turn (`now` alone), and :699 traps `unreachable` in 9 of 10 lane runs
 // and passes in the tenth, the order a race reads.
 //
+// **So does a callee's segment that waits on this instance's fence as a reader** (#1872): a callback task's YIELD-arm
+// re-entry, which waits in `fenceReaderEnter` and registers no kick. The yield's release woke it, and the re-take counted
+// a writer again before it ran, so on one P it never ran. The yield counts the readers waiting at its start, and where
+// there is one it waits for an admission (`giveReaderTurn`) after the schedulers' turns, before it re-takes the slot.
+//
 // NEUTER, run (2026-12-18, darwin/arm64): return `[0]` without the wait, and the lane's
 // during-sync-scheduling-candidates.wast:74, :235, :305, :405 and :483 hang in 3 of 3 runs: the Thread each yields
 // for never runs.
@@ -1068,10 +1073,21 @@ func threadYield(h *asyncHandles, _ *threadTable) interp.CanonFunc {
 	return func(c *interp.CanonCaller, _ []interp.Value) ([]interp.Value, error) {
 		h.mu.Lock()
 		turns := append([]*asyncHandles(nil), h.fence.kicks...)
+		readers, admitted := h.fence.waiting, h.fence.admitted
 		h.mu.Unlock()
 		wait := now
-		if len(turns) > 0 {
-			wait = func(abort <-chan struct{}) error { return h.giveTurns(c, turns, abort) }
+		if len(turns) > 0 || readers > 0 {
+			wait = func(abort <-chan struct{}) error {
+				if len(turns) > 0 {
+					if err := h.giveTurns(c, turns, abort); err != nil {
+						return err
+					}
+				}
+				if readers > 0 {
+					return h.giveReaderTurn(c, admitted, abort)
+				}
+				return nil
+			}
 		}
 		if err := c.Blocking(h.suspending(c, ready, false, wait)); err != nil {
 			return nil, err
