@@ -25,10 +25,14 @@ import (
 //   - A borrow of $R crossing a sync cross-component call is lent for it (`crossLends`): the caller's handle is lent
 //     until the callee returns, and the callee receives the rep when it defined $R, or a borrow handle counted in the
 //     call's scope, which must be empty when the callee returns (def:lift_borrow, def:lower_flat_borrow).
+//   - An own or borrow parameter of $R crosses an async cross-component call on the callee's entry, its borrows are
+//     checked at `task.return` and `task.cancel`, and its lends end where the resolution is delivered (ADR 0198).
 //   - A canon lift of one of the three built-ins is a component func like any other (#1763): it invokes the built-in
 //     through a one-function forwarding instance (`forwardResourceBuiltin`).
 //
-// What this does not do yet, kept as a named refusal: a guest type's own or borrow crossing an async call (#1763).
+// What this does not do yet, kept as named refusals (#1869): a handle of $R in an async call's result, in a spilled
+// parameter list, or as a parameter of an async-typed sync lift, and an own of $R handed to the embedder. This said
+// *"a guest type's own or borrow crossing an async call"* until ADR 0198 built the parameters.
 
 // guestResource is what a guest-defined resource type carries beyond its number: its destructor, a sync lift of the
 // defining instance's core function, or nil when the type declares none; and the defining instance's table, which a
@@ -232,8 +236,8 @@ var forwardModule = map[bool][]byte{
 //
 // NEUTER, run: return d as it is, with no instance, and the lane's async/dtor-context-is-zero.wast:53 and :158 read
 // `unsupported` again, the lower of each lift binding the stub host's refusal. async/drop-cross-task-borrow.wast:305,
-// :307 and :309 lift resource.new too, and read it from the stub host then; with the lift they decline later, at the
-// async lower of a guest borrow (#1763).
+// :307 and :309 lift resource.new too, and read it from the stub host then; with the lift they declined later, at the
+// async lower of a guest borrow, until ADR 0198 built it.
 func (w *walker) forwardResourceBuiltin(d coreDef) (coreDef, error) {
 	results := []bin.ValType{bin.I32}
 	if d.resourceDrop {
