@@ -49,6 +49,21 @@ cut only on Scott's separate word.
   - fannkuch-redux stays below the 1 s sizing floor;
   - a benchmark line's name carries no arm;
   - rounds are a multiple of the arm count.
+- **A component instantiates a core module or a component it imports or aliases**, as it does one it defines (A3 of
+  the v0.25.0 plan, [#1668](https://github.com/scttfrdmn/burroughs/issues/1668)).
+  - **What was missing.** The linker resolved an instantiation only against a module or component the component's
+    own sections define. A core module import, and an export alias of a module or a component out of an instance,
+    recorded nothing, so instantiating one was declined by name. Ten of the component-model lane's `linking/` rows
+    declined there.
+  - **What resolves now:**
+    - a core module import, to the module its instantiate argument names (`(with "m" (core module $M))`);
+    - an export alias of a core module out of a component instance, to the module that instance exports;
+    - an export alias of a component, to the component that instance exports, with the scope that defined it, so its
+      outer aliases read that instance's spaces.
+  - **What is still refused:** the outermost component's host supplies no core module, so a top-level core module
+    import is refused by name at its instantiation, as before.
+  - **The lane:** all ten rows pass, and 39 commands they blocked now answer. The lane reads 1486 pass (with both of
+    #1831's flaky rows failing), 146 unsupported and 246 blocked, where it read 1437, 156 and 285, with 0 fail.
 
 ### Changed
 - **The open queue is read against main** (A0 of the v0.25.0 plan, [#1844](https://github.com/scttfrdmn/burroughs/issues/1844),

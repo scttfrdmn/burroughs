@@ -278,8 +278,10 @@ func (c *Component) instantiate() (*walker, error) {
 }
 
 // coreModuleStep grows the core-module index space (#1258): a module section entry is itself, an export the
-// module it exports, and an outer alias the enclosing component's module it names. An import, or an alias out of
-// a component instance, records nil, which a core instance naming it refuses by name.
+// module it exports, and an outer alias the enclosing component's module it names. An import is the module its
+// argument names, and an alias out of a component instance the module that instance exports (#1668). Any other
+// import or alias records nil, which a core instance naming it refuses by name: the outermost component's host
+// supplies no core module.
 //
 // NEUTER, run: drop the outer-alias arm, and TestACoreInstanceNamesItsModuleByIndexSpace's core-module-outer is
 // refused as naming an alias this engine does not resolve.
@@ -294,6 +296,12 @@ func (w *walker) coreModuleStep(d Def) error {
 			return err
 		}
 		m = em
+	case SectionImport:
+		// A core module import is the module its argument names (compArgRef, #1668). The stub host answers an
+		// instance for every name, never a module, so at the outermost component it stays nil.
+		if cd, ok := w.host(w.c.Imports[d.Item].Name); ok {
+			m = cd.module
+		}
 	case SectionAlias:
 		if a := w.c.Aliases[d.Item]; a.Kind == AliasOuter {
 			scope := w
@@ -305,6 +313,12 @@ func (w *walker) coreModuleStep(d Def) error {
 			if scope != nil && int(a.Index) < len(scope.coreModules) {
 				m = scope.coreModules[a.Index]
 			}
+		} else if cd, ok := w.instanceExport(a); ok {
+			// `(alias export $i "m" (core module $M))`: the module component instance $i exports (exportRef).
+			//
+			// NEUTER, run: drop this arm, and the lane's linking/unit row 1418 is declined again, naming "an import
+			// or alias of a core module this engine does not resolve".
+			m = cd.module
 		}
 	default:
 	}
