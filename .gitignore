@@ -47,3 +47,8 @@ internal/component/testdata/asynclift/*/target/
 # The pinned wasmtime oracle, installed by `scripts/oracle-fetch.sh` from a release archive verified against
 # `scripts/oracle-wasmtime.sha256`. The sums are committed; the binary is fetched, like the spec corpora.
 /.oracle/
+
+# ADR 0196's cross-engine harness: the Benchmarks Game programs `scripts/game-fetch.sh` installs (verified
+# against `scripts/game-programs.sha256`, never committed: upstream corpora are fetched), a wasmtime archive
+# for a lab host with no network, and the runs `scripts/xbench.sh` writes.
+/internal/spec/xbench/testdata/
