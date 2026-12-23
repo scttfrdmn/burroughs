@@ -964,6 +964,48 @@ func ownsInto(to, from *hostResources, resAt func(uint32) *hostResource) ownLift
 	}
 }
 
+// ownsRefused is the own lift for a call whose caller holds no table, an embedder's call of a sync export, over the
+// callee's table `from` (#1763). It applies def:lift_own's traps before it refuses the own by name, because the model's
+// lift reads the handle before anything is handed on: an index the table does not hold, a handle of another resource
+// type, one lent to a call in progress, or a borrow, is the guest's fault and traps. A handle that passes is left in
+// the table, since no caller can take it, and refused as liftFlatValue refuses an own with no lift. nil when `from`
+// or `resAt` is, so the refusal is liftFlatValue's own.
+//
+// NEUTER, run: answer nil here, and the component-model lane's resources/handle-table.wast:324 is declined again
+// where the suite asserts the wrong type's trap.
+func ownsRefused(from *hostResources, resAt func(uint32) *hostResource) ownLift {
+	if from == nil || resAt == nil {
+		return nil
+	}
+	return func(ct canon.Type, idx int32) (canon.Value, error) {
+		if t := resAt(uint32(ct.RT)); t != nil {
+			from.mu.Lock()
+			h, err := from.table.Get(int(idx))
+			switch {
+			case err != nil:
+				err = &interp.Trap{Reason: fmt.Sprintf("an own result: unknown handle index %d: the callee's table "+
+					"holds no handle there (def:lift_own:\"h = cx.inst.handles.remove(i)\")", idx)}
+			case h.RT() != t.rt:
+				err = &interp.Trap{Reason: fmt.Sprintf("an own result: handle index %d used with the wrong type: it "+
+					"holds another resource type than the %s the result names (def:lift_own:\"trap_if(h.rt is not "+
+					"ownt.rt)\")", idx, t.name)}
+			case h.Lends() != 0:
+				err = &interp.Trap{Reason: fmt.Sprintf("an own result: handle index %d is lent to a call in progress "+
+					"(def:lift_own:\"trap_if(h.num_lends != 0)\")", idx)}
+			case !h.Own():
+				err = &interp.Trap{Reason: fmt.Sprintf("an own result: handle index %d is a borrow, not an own "+
+					"(def:lift_own:\"trap_if(not h.own)\")", idx)}
+			}
+			from.mu.Unlock()
+			if err != nil {
+				return canon.Value{}, err
+			}
+		}
+		return canon.Value{}, fmt.Errorf("%w: an own<%d> result, and its caller has no table to move it into: an own "+
+			"leaves a task.return only for a host call (ADR 0136)", ErrUnsupportedForm, ct.RT)
+	}
+}
+
 // liftTaskReturnAs lifts `task.return`'s flat arguments into a component value of type `ct`, or traps with `err`, the
 // error converting the declared result to `ct`. Both are resolved by the caller: `taskReturn`'s, at bind (ADR 0144).
 // This was `liftTaskReturnValue(c, vt, …)`, which converted the declared result on every call; that form is now the
@@ -1212,8 +1254,11 @@ func liftFlatValue(h canon.ReadHeap, label string, ct canon.Type, words []interp
 		// caller's table, so it is lifted where the pin lifts it, inside `task.return` (def:lift_own:"h =
 		// cx.inst.handles.remove(i)"), and a `result<own<R>, E>` reaches a host caller with its own already
 		// out of the guest's hands. A caller with no table is refused by name rather than handed the guest's
-		// index, which would name whatever its own table holds there: CallValues refuses such a signature
-		// before the call, and the cross-component adapter refuses it at bind (#1281), so this is a guard.
+		// index, which would name whatever its own table holds there. CallValues refuses an async export's such
+		// signature before the call, and the cross-component adapter refuses it at bind (#1281). A sync export's
+		// one-word own reaches here after its call, and CallValues passes ownsRefused, which traps a handle the
+		// model's lift would trap before it refuses the rest (#1763). This said CallValues refused every such
+		// signature before the call, which a sync export's never was.
 		//
 		// NEUTER, run: refuse every own here, and TestAHostCallIsAnsweredAtTaskReturnWhileTheTaskRuns' call ends
 		// before it is answered, its task.return trapping on this refusal (the variant arm makes it a trap).

@@ -65,11 +65,20 @@ cut only on Scott's separate word.
     calls it as it calls any core func. The model lifts any core function, and a built-in is one.
   - **The lane:** `async/dtor-context-is-zero.wast:53` and `:158` pass, and their triage rows are deleted.
     `async/drop-cross-task-borrow.wast:305`, `:307` and `:309` decline later now, at the async lower of a guest
-    borrow, which is #1763's remaining design. So does `resources/handle-table.wast:324`, which returns a guest own
-    to the embedder.
+    borrow, which is #1763's remaining design.
 - **The component-model lane, with the three entries above:** 1504 pass, with both of #1831's flaky rows failing, 134
   unsupported and 238 blocked. It read 1437, 156 and 285 before them. Fail stays at 0 outside the flaky rows. The three
   changes' deltas add exactly, measured one at a time and together.
+- **An embedder's call of a sync export whose result is an own traps where the model's lift would, before the own is
+  refused** (part of [#1763](https://github.com/scttfrdmn/burroughs/issues/1763)).
+  - **What it was:** the result's lift refused the own by name, since the embedder's call has no table to move it
+    into, and it refused before it read the handle. So a guest returning a handle of the wrong resource type was
+    declined, where the model's `def:lift_own` traps.
+  - **What it is:** the handle is read with `def:lift_own`'s four traps first: an index the table does not hold,
+    another resource type, a lend in progress, and a borrow. A handle that passes is still refused by name and left in
+    the table, so an embedder is handed nothing new.
+  - **The lane:** `resources/handle-table.wast:324` passes, and its triage row is deleted. The lane reads 1505 pass,
+    with both flaky rows failing, 133 unsupported and 238 blocked.
 - **A cross-engine harness for v5's measurements** (B2 of the v0.25.0 plan,
   [#1849](https://github.com/scttfrdmn/burroughs/issues/1849)). It runs ADR 0196's Set P on four arms:
   - wazero v1.12.0's compiler, pinned in `tools/go.mod`;
