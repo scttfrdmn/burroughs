@@ -29,8 +29,10 @@ import (
 // INITIAL is kept separate from STARTED even though Burroughs enters the callee immediately, with no
 // backpressure wait to sit in. The window is small and it is not empty, and the model's two
 // `request_cancellation` arms (def:Task.request_cancellation) diverge on exactly this distinction: INITIAL is the
-// before-started path, the route to status 3, which this slice REFUSES BY NAME because it has no
-// reference reading (#884). A state that cannot be observed cannot be refused by name.
+// model's before-started path, the route to status 3. This slice refused it by name at first, because status 3
+// had no reference reading. #884 has measured it since, and ADR 0094 amendment 2 honours the INITIAL arm
+// (`requestCancelLocked`, below), because on Burroughs' adapter the parent's subtask is already STARTED. The
+// state is still kept apart, because a state that cannot be observed cannot be told apart.
 type liftState uint8
 
 const (

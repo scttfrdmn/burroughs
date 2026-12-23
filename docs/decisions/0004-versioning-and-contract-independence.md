@@ -124,6 +124,9 @@ here would use it for — so the meaning now travels in the changelog entry, and
 own conformance claim in the terms this doc requires. Two milestones, `v0.1 wat parser` and `v0.2.0 GC
 gate`, are still named for versions that were never released; they are renamed when their work is next
 touched rather than by tracker surgery on release day (Scott, on the v0.4.0 release).
+*2026-12-22, words above kept:* both are renamed and closed, as `wat parser` and `GC gate`, with `v0.x gates`
+closed beside them, in the tracker housekeeping Scott ordered in session (*"Housekeeping no matter what"*,
+[#1844](https://github.com/scttfrdmn/burroughs/issues/1844)).
 
 ---
 

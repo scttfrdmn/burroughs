@@ -51,8 +51,8 @@ type ThreadID uint64
 // `memory.atomic.wait` cannot return 0 for woken (**#543**), `Spawn` shares the instance's globals and a
 // **reference** global's `global.set` is still a plain write (**#573**), and the spawn walk's closure is
 // smaller than the reachable set (**#575**). #543, #573 and #575 are closed — the last by [ADR
-// 0058][0058], which dissolved the walk's question instead of widening it — and #10 is parked by
-// Scott's order past what spawn needs. Deleting or re-pointing that control was a principal's call and
+// 0058][0058], which dissolved the walk's question instead of widening it — and #10's battery, parked
+// by Scott's order past what spawn needed, was rescheduled and completed in #1114. Deleting or re-pointing that control was a principal's call and
 // not a test author's, and its name is what made the ruling the thing that discharges it: the control
 // now asserts that no *further* `go` lands unruled, keyed by enclosing function.
 //
