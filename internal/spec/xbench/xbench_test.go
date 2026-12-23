@@ -128,9 +128,10 @@ func TestArmCommandSpelling(t *testing.T) {
 }
 
 // TestSetPIsADR0196s holds the reference set to the ADR: seven Game programs, four standard-library test
-// binaries each timing one named benchmark (amendment 1), and the empty main, in that order.
+// binaries each timing one named benchmark (amendment 1), go-notebook's turing (amendment 2), and the empty
+// main, in that order.
 func TestSetPIsADR0196s(t *testing.T) {
-	want := []string{"binarytrees", "fannkuchredux", "fasta", "knucleotide", "mandelbrot", "nbody", "spectralnorm", "sha256", "flate", "sort", "regexp", "empty"}
+	want := []string{"binarytrees", "fannkuchredux", "fasta", "knucleotide", "mandelbrot", "nbody", "spectralnorm", "sha256", "flate", "sort", "regexp", "turing", "empty"}
 	pkgs := map[string]string{"sha256": "crypto/sha256", "flate": "compress/flate", "sort": "sort", "regexp": "regexp"}
 	var names []string
 	for _, p := range setP() {
@@ -159,6 +160,13 @@ func TestSetPIsADR0196s(t *testing.T) {
 			if !slices.Contains(p.timedArgs, "-test.run=^$") || !slices.ContainsFunc(p.timedArgs, func(s string) bool { return strings.HasPrefix(s, "-test.benchtime=") && strings.HasSuffix(s, "x") }) {
 				t.Errorf("%s: a timed test binary runs no tests and a fixed iteration count: %q", p.name, p.timedArgs)
 			}
+		case srcNotebook:
+			head := []string{"--headless", "--json", "--serial"}
+			if p.pkg != "examples/"+p.name || !p.comparable || !slices.Equal(p.timedArgs, head) ||
+				!slices.Equal(p.testArgs, append(head, "--set", "n=500")) {
+				t.Errorf("%s: a notebook runs headless and serial at its own defaults when timed, and at n=500 when "+
+					"checked, from examples/%s: pkg %q, test %q, timed %q", p.name, p.name, p.pkg, p.testArgs, p.timedArgs)
+			}
 		case srcEmpty:
 			if len(p.testArgs)+len(p.timedArgs) != 0 {
 				t.Errorf("empty takes no arguments")
@@ -170,5 +178,31 @@ func TestSetPIsADR0196s(t *testing.T) {
 	}
 	if !slices.Equal(guestEnv, []string{"GOMAXPROCS=1"}) {
 		t.Errorf("guestEnv = %v: ADR 0196 runs every guest at GOMAXPROCS=1", guestEnv)
+	}
+}
+
+// TestANotebookIsJudgedAgainstItsNativeBuildWithinItsTolerance: a Wasm build's value may sit within
+// notebookTolerance of the native build's, as a fused multiply-add's last bits do, and no further. The source
+// hash must match, and every value must be there.
+//
+// NEUTER, run: compare a float with `w != g` in sameJSON, and the within-tolerance row is refused.
+func TestANotebookIsJudgedAgainstItsNativeBuildWithinItsTolerance(t *testing.T) {
+	native := `{"provenance":{"sourceHash":"aa","builtAt":"1970-01-01T00:00:00Z"},"values":{"n":500,"grid":{"V":[0.25,1]},"md":"x"}}`
+	for _, tc := range []struct {
+		name, got string
+		ok        bool
+	}{
+		{"identical", native, true},
+		{"within tolerance", `{"provenance":{"sourceHash":"aa"},"values":{"n":500,"grid":{"V":[0.2500000000000016,1]},"md":"x"}}`, true},
+		{"past tolerance", `{"provenance":{"sourceHash":"aa"},"values":{"n":500,"grid":{"V":[0.250000002,1]},"md":"x"}}`, false},
+		{"another source", `{"provenance":{"sourceHash":"bb"},"values":{"n":500,"grid":{"V":[0.25,1]},"md":"x"}}`, false},
+		{"a value missing", `{"provenance":{"sourceHash":"aa"},"values":{"n":500,"grid":{"V":[0.25,1]}}}`, false},
+		{"a list shorter", `{"provenance":{"sourceHash":"aa"},"values":{"n":500,"grid":{"V":[0.25]},"md":"x"}}`, false},
+		{"a string differs", `{"provenance":{"sourceHash":"aa"},"values":{"n":500,"grid":{"V":[0.25,1]},"md":"y"}}`, false},
+	} {
+		err := sameNotebookValues([]byte(native), []byte(tc.got), notebookTolerance)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok=%v", tc.name, err, tc.ok)
+		}
 	}
 }

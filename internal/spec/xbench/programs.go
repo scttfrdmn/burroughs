@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,7 @@ type source int
 const (
 	srcGame source = iota
 	srcStdlib
+	srcNotebook
 	srcEmpty
 )
 
@@ -23,7 +26,7 @@ const (
 type program struct {
 	name   string
 	source source
-	pkg    string // srcStdlib: the import path `go test -c` builds
+	pkg    string // srcStdlib: the import path `go test -c` builds; srcNotebook: the notebook's directory in go-notebook
 
 	// testArgs run at the Game's own test size, judged against its expected-output file (expect), or, for a
 	// test binary, against its PASS. timedArgs run at the size that is timed.
@@ -68,9 +71,24 @@ func setP() []program {
 		{name: "flate", source: srcStdlib, pkg: "compress/flate", testArgs: testShort, timedArgs: benchArgs("^BenchmarkEncode$/^Newton$/^Default$/^1e6$", 32)},
 		{name: "sort", source: srcStdlib, pkg: "sort", testArgs: testShort, timedArgs: benchArgs("^BenchmarkSortInt64K$", 140)},
 		{name: "regexp", source: srcStdlib, pkg: "regexp", testArgs: testShort, timedArgs: benchArgs("^BenchmarkMatchClass$", 120000)},
+		// ADR 0196's item 3, joined before B3 by amendment 2: go-notebook's turing, a Gray-Scott stencil in one
+		// cell, at its own defaults when timed (n=6000 steps on a 96×96 grid) and at n=500 when checked.
+		{name: "turing", source: srcNotebook, pkg: "examples/turing", testArgs: notebookArgs("--set", "n=500"), timedArgs: notebookArgs(), comparable: true},
 		{name: "empty", source: srcEmpty, comparable: true},
 	}
 }
+
+// notebookArgs runs a notebook headless, printing its values as JSON, with its cells evaluated one at a time
+// (ADR 0196's item 3: `--serial`).
+func notebookArgs(extra ...string) []string {
+	return append([]string{"--headless", "--json", "--serial"}, extra...)
+}
+
+// notebookTolerance is how far a float in a notebook's Wasm output may be from its native build's at the test
+// size. The native build is the oracle, and it differs from Wasm in the last bits where the native compiler
+// fuses a multiply-add (go-notebook's report on #1854): turing at n=500 read at most 1.6e-15 apart on
+// darwin/arm64. The arms are judged against each other exactly, at the timed size, as every program is.
+const notebookTolerance = 1e-9
 
 // testShort runs a test binary's Test functions only. Its examples write their stdout to a temp file, and
 // no arm is granted a writable directory: Set P reads, and nothing it does writes the host's filesystem.
@@ -80,14 +98,22 @@ func benchArgs(bench string, n int) []string {
 	return []string{"-test.run=^$", "-test.bench=" + bench, fmt.Sprintf("-test.benchtime=%dx", n)}
 }
 
-// judge reads a test-size output against its oracle.
-func (p program) judge(game string, got []byte) error {
+// judge reads a test-size output against its oracle: the Game's expected file, a test binary's PASS, or a
+// notebook's native build's output, which `build` wrote beside its module.
+func (p program) judge(c common, got []byte) error {
+	game := c.game
 	switch {
 	case p.source == srcStdlib:
 		if !passed(got) {
 			return errors.New("no PASS")
 		}
 		return nil
+	case p.source == srcNotebook:
+		want, err := os.ReadFile(filepath.Join(c.out, "wasm", p.name+"-native.json"))
+		if err != nil {
+			return err
+		}
+		return sameNotebookValues(want, got, notebookTolerance)
 	case p.expect == "":
 		return nil
 	}
@@ -97,6 +123,66 @@ func (p program) judge(game string, got []byte) error {
 	}
 	if !bytes.Equal(got, want) {
 		return fmt.Errorf("output differs from the Game's %s (%d bytes, want %d)", p.expect, len(got), len(want))
+	}
+	return nil
+}
+
+// sameNotebookValues compares two `--json` outputs of one notebook: the same source hash, and the same values,
+// with every number within tol of its counterpart. It names the first value that differs.
+func sameNotebookValues(want, got []byte, tol float64) error {
+	type out struct {
+		Provenance struct {
+			SourceHash string `json:"sourceHash"`
+		} `json:"provenance"`
+		Values map[string]any `json:"values"`
+	}
+	var w, g out
+	if err := json.Unmarshal(want, &w); err != nil {
+		return fmt.Errorf("the native oracle is not a notebook's JSON: %w", err)
+	}
+	if err := json.Unmarshal(got, &g); err != nil {
+		return fmt.Errorf("the output is not a notebook's JSON: %w", err)
+	}
+	if w.Provenance.SourceHash == "" || w.Provenance.SourceHash != g.Provenance.SourceHash {
+		return fmt.Errorf("source hash %q, want the native build's %q", g.Provenance.SourceHash, w.Provenance.SourceHash)
+	}
+	if len(w.Values) == 0 {
+		return errors.New("the native oracle has no values")
+	}
+	return sameJSON("values", w.Values, g.Values, tol)
+}
+
+func sameJSON(path string, want, got any, tol float64) error {
+	switch w := want.(type) {
+	case float64:
+		g, ok := got.(float64)
+		if !ok || math.Abs(w-g) > tol {
+			return fmt.Errorf("%s = %v, want %v (within %g)", path, got, w, tol)
+		}
+	case []any:
+		g, ok := got.([]any)
+		if !ok || len(g) != len(w) {
+			return fmt.Errorf("%s is not a list of %d", path, len(w))
+		}
+		for i := range w {
+			if err := sameJSON(fmt.Sprintf("%s[%d]", path, i), w[i], g[i], tol); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		g, ok := got.(map[string]any)
+		if !ok || len(g) != len(w) {
+			return fmt.Errorf("%s is not an object of %d keys", path, len(w))
+		}
+		for k, v := range w {
+			if err := sameJSON(path+"."+k, v, g[k], tol); err != nil {
+				return err
+			}
+		}
+	default:
+		if want != got {
+			return fmt.Errorf("%s = %v, want %v", path, got, want)
+		}
 	}
 	return nil
 }
