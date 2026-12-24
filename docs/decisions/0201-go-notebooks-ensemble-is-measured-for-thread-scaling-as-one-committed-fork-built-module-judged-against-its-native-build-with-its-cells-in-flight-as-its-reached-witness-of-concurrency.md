@@ -1,4 +1,4 @@
-# 0201 — go-notebook's ensemble is measured for thread scaling as one committed fork-built module, judged against its native build, with its cells in flight and the engine's mark as its reached-witness
+# 0201 — go-notebook's ensemble is measured for thread scaling as one committed fork-built module, judged against its native build, with its cells in flight as its reached-witness of concurrency
 
 Date: 2026-12-23 · Status: **accepted**, as C2 of the v0.25.0 plan
 ([#1845](https://github.com/scttfrdmn/burroughs/issues/1845), row
@@ -97,12 +97,23 @@ Two marks, each recorded on every run:
    - At width 1 it is 1 on this fork, and that is asserted, on the population in the Context. A run that reads more
      fails naming the premise.
    - At width 2 or more it shows cells in flight at once: concurrency, §2 reached.
-2. **The engine's `PeakExecutingAgents`,** in the in-tree witness. At width 4 it must be at least 2. A cell may
-   allocate, and an allocation can trigger a collection that stops the world, so a cell in flight is not always an M
-   executing. So the engine's mark is asserted on its own floor, not against `peakInFlight`.
+2. **The engine's `PeakExecutingAgents`,** in the in-tree witness. It is logged on every row and not asserted.
+   - **This record first set a floor of 2 at width 4.** The witness's own width-1 row read 2, because the
+     scheduler's own Ms execute guest code too, so that floor would have passed on the neuter row.
+   - **Against `peakInFlight` it cannot be asserted either.** A cell allocates, and a collection stops the world, so
+     a cell in flight is not always on an executing M.
 
-A measured run at width 2 or more counts as a figure of parallelism only if its `peakInFlight` is at least 2. The
-speedup, with its neuter, is the claim about cores.
+**Both marks show concurrency, and neither shows parallelism.** That was measured with C1's serialising neuter, never
+committed: a one-slot semaphore at the five places `world.executing` moves, so that one agent executes at a time
+(darwin/arm64, 2026-12-23, at n=10).
+- Every row passed, with native's stdout.
+- At width 4, `peakInFlight` read 3, the engine's mark 4, and the row took 3.06 s, against width 1's 3.11 s. A
+  collection's stop-the-world parks the M running a cell mid-cell, and the slot passes to an M that starts another.
+- So cells were in flight at once, and no two ran at once. C1's in-tree witness is the one that fails under this
+  neuter, because its chunks do not allocate.
+
+A measured run at width 2 or more counts as a figure of parallelism only if its `peakInFlight` is at least 2. That is
+necessary, not sufficient. The speedup, with pin8 as its neuter, is the claim about cores.
 
 ### The neuters
 
@@ -115,19 +126,26 @@ speedup, with its neuter, is the claim about cores.
 ### The measurement
 
 **ADR 0199's runner,** `scripts/xthreads.sh` and `internal/spec/xbench`'s `threads` command, gains the notebook as a
-fourth program, `ensemble`.
+fourth program, `ensemble`. A `--programs` list chooses what runs, and C1's three are its default, so C1's invocation
+is unchanged.
 - **Its arms:** procs1, procs2, procs4, procs8 and pin8.
 - **Output first:** n=10 and n=300 are each checked against the committed native output before anything is timed.
-- **Timing:** it is timed at n=300, interleaved and rotated with the others, with benchstat against procs1.
+  The check also runs `--serial` at width 8 and n=10, where the mark must be 1.
+- **Timing:** it is timed at n=300, in interleaved, rotated rounds across its arms, with benchstat against procs1.
 - **No threshold is pre-registered,** as for C1. The figure is recorded and not judged.
-- **It runs on janus's `measured` slot,** after tasks 398 (B3) and 399 (C1).
+- **It runs on janus's `measured` slot as its own task,** `--programs ensemble`, after tasks 398 (B3) and 399 (C1).
+  Task 399 was queued before this program existed, so it times C1's three alone.
 
 ### The in-tree witness
 
 A test in `internal/wasi` runs the committed module at n=10 through `Run`, in three configurations:
 - **width 1:** stdout equals the committed native output, and `peakInFlight` is 1;
-- **width 4:** stdout equals it, `peakInFlight` is at least 2, and the engine's `PeakExecutingAgents` is at least 2;
+- **width 4:** stdout equals it, and `peakInFlight` is at least 2;
 - **`--serial` at width 4:** stdout equals it, and `peakInFlight` is 1.
+
+**Under `-race` only the width-4 row runs.** The two neuters' subject is the guest, as clause 3's guest-logic arms'
+is, and they run over the engine paths the width-4 row already exercises. Through a race-built CLI at n=10, width 1
+took 51 s and width 4 took 27 s.
 
 ## Consequences
 

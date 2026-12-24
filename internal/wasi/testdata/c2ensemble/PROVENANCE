@@ -1,0 +1,55 @@
+C2's go-notebook module (ADR 0201, C2 of #1845, #1854): provenance, per c1threads'. The binary is not reproducible
+from this repository alone: its compile is the Phase 4 fork's.
+
+  ensemble.wasm
+    sha256: 29200c4264aec4f5b2f3920967124dc081cfc8e1a51c7fa9ba094a3cf71653f9
+    bytes:  12662407
+    Built twice, in two scratch directories outside any checkout, from the same source; the two outputs were
+    byte-identical (cmp).
+
+THE SOURCE. go-notebook (Apache 2.0) at 7cfc325183c754748c14f3d587e43e70bf8fba94, its examples/ensemble notebook,
+cloned into a scratch directory. Its NOTICE reads:
+    go-notebook
+    Copyright 2026 Scott Friedman
+
+    This product includes software developed by Scott Friedman.
+One edit, the build clock, pinned as scripts/notebook-fetch.sh pins it, so that two builds are byte-identical:
+internal/gen/provenance.go's `var timeNow = time.Now` became
+`var timeNow = func() time.Time { return time.Unix(0, 0) }`.
+
+THE BUILD. Built on darwin/arm64, 2026-12-23.
+  - The CLI: GOTOOLCHAIN=go1.27.3 GOWORK=off GOFLAGS=-trimpath go build -o notebook ./cmd/notebook
+  - The module: GOWORK=off GOFLAGS=-trimpath notebook build --target=wasip1 -o ensemble.wasm ./examples/ensemble,
+    with this shim first on PATH as `go`:
+        if [ "${1:-}" = build ]; then
+        	case "${2:-}" in
+        	-overlay=*) exec env GOEXPERIMENT=burroughsspawn GOTOOLCHAIN=local "$C2_FORK_GO" "$@" ;;
+        	esac
+        fi
+        exec env GOTOOLCHAIN="$C2_STOCK_TOOLCHAIN" "$C2_STOCK_GO" "$@"
+    where C2_FORK_GO is the fork's bin/go, C2_STOCK_GO is stock Go, and C2_STOCK_TOOLCHAIN is go1.27.3. So the one
+    `go build -overlay=…` that compiles the notebook's generated main runs on the fork, and everything else, the
+    portability analysis's `go list` included, runs on stock Go (ADR 0201's Context says why).
+  - The fork: commit 1b803994eda83b36665ef2dffb62a190708510d7, its toolchain
+    go version go1.28-devel_c2c179140a Thu Nov 26 13:25:33 2026 -0800 darwin/arm64
+    (the fork's bin/go, built at c2c179140a; the guest's runtime is compiled from the fork tree's src/, which was at
+    the fork commit above for both builds).
+
+It imports "burroughs" "spawn", exports mstart and _start, and declares a shared memory (99 pages, at most 65536):
+the fork's spawn door, which the public WASIP1 path serves (internal/wasi/spawn.go). It takes the notebook's
+headless flags: `--headless --json --set n=N [--serial]`, with NOTEBOOK_STATS=1 for its stats line on stderr.
+
+THE ORACLE. expected-n10.json and expected-n300.json are the stdout of the notebook's native build, the same commit
+with the same clock pin, built with stock go1.27.3 (`notebook build -o ensemble-native ./examples/ensemble`, with no
+shim on PATH) and run as `ensemble-native --headless --json --set n=N`. Each was taken twice from one native binary,
+and the two runs were byte-identical.
+    expected-n10.json:  sha256 446bd3652500312411e4a580033b6dcb871fd0060b24f8d6a2d6d8528d81da47
+    expected-n300.json: sha256 62e36b811fd61506aa79b723a3a56b2e0cf1b467dd7d13046c04381f8be41bce
+The output carries go-notebook's own provenance object, and every target reads the same values in it:
+  - "dirty": true, because of the clock pin;
+  - "goVersion": "go1.27.3", which is the CLI's, not the fork compiler's;
+  - "builtAt": "1970-01-01T00:00:00Z", the pinned clock.
+This module's stdout was byte-identical to them, under `burroughs run --env GOMAXPROCS=N`:
+  - at n=300, at N = 1, 2, 4 and 8, and under --serial at 8 (#1854's exploratory run);
+  - at n=10, at N = 1 and 4, and under --serial at 4 (the in-tree witness), on the engine of the branch that
+    committed it.

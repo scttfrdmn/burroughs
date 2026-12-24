@@ -3,7 +3,11 @@
 # committed fork-built module checked against stock Go's native build of its source, and then (for `run`) the
 # interleaved rounds and one benchstat per width against width 1.
 #
-# Usage: scripts/xthreads.sh check|run [--rev REV] [--rounds N] [--out DIR]
+# Usage: scripts/xthreads.sh check|run [--rev REV] [--rounds N] [--out DIR] [--programs LIST]
+#
+#   --programs   which programs run, comma-separated: C1's mandelbrot, spectralnorm and fannkuchredux by default,
+#                and ADR 0201's `ensemble` (C2 of #1845, #1854), go-notebook's notebook, from its own committed
+#                module in internal/wasi/testdata/c2ensemble, judged against the native output committed beside it.
 #
 #   check   builds the engine and the oracle and checks every arm's output and mark at both sizes. Nothing is
 #           timed, so it may run anywhere (`make xthreads`).
@@ -31,16 +35,18 @@ die() {
 mode=${1:-}
 case "$mode" in
 check | run) shift ;;
-*) die "usage: scripts/xthreads.sh check|run [--rev REV] [--rounds N] [--out DIR]" ;;
+*) die "usage: scripts/xthreads.sh check|run [--rev REV] [--rounds N] [--out DIR] [--programs LIST]" ;;
 esac
 rev=HEAD
 rounds=10
 out=
+programs=
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--rev) rev=$2; shift 2 ;;
 	--rounds) rounds=$2; shift 2 ;;
 	--out) out=$2; shift 2 ;;
+	--programs) programs=$2; shift 2 ;;
 	*) die "unknown argument $1" ;;
 	esac
 done
@@ -86,6 +92,16 @@ cp "$td/c1threads.wasm" "$out/c1threads.wasm"
 want=$(sed -n 's/^ *sha256: *//p' "$td/PROVENANCE" | head -1)
 [ "$(sha256 "$out/c1threads.wasm")" = "$want" ] || die "the module does not match the sha256 its PROVENANCE records"
 echo "xthreads: module sha256 $want"
+# ADR 0201's notebook, where REV holds it: its module, verified as the C1 module is, and its committed native outputs.
+nd=$wt/internal/wasi/testdata/c2ensemble
+if [ -d "$nd" ]; then
+	mkdir -p "$out/c2ensemble"
+	cp "$nd/ensemble.wasm" "$nd"/expected-n*.json "$out/c2ensemble/"
+	nwant=$(sed -n 's/^ *sha256: *//p' "$nd/PROVENANCE" | head -1)
+	[ "$(sha256 "$out/c2ensemble/ensemble.wasm")" = "$nwant" ] ||
+		die "the notebook's module does not match the sha256 its PROVENANCE records"
+	echo "xthreads: notebook module sha256 $nwant"
+fi
 # The oracle: stock Go's native build of the module's own source, with the Go that runs this script.
 cp "$td/guest.go.txt" "$out/native/main.go"
 printf 'module c1threads\n\ngo 1.26\n' >"$out/native/go.mod"
@@ -103,6 +119,8 @@ fi
 xb=$out/bin/xbench
 set -- -module "$out/c1threads.wasm" -engine "$out/bin/burroughs" -native "$out/bin/c1native" -game "$game" -out "$out"
 [ -z "$pin" ] || set -- "$@" "$pin"
+[ ! -d "$out/c2ensemble" ] || set -- "$@" -notebook "$out/c2ensemble"
+[ -z "$programs" ] || set -- "$@" -programs "$programs"
 if [ "$mode" = check ]; then
 	"$xb" threads check "$@"
 	exit 0

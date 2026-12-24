@@ -206,3 +206,41 @@ func TestANotebookIsJudgedAgainstItsNativeBuildWithinItsTolerance(t *testing.T) 
 		}
 	}
 }
+
+// TestThreadsProgramsDefaultToC1sThree is ADR 0201's promise that adding the notebook left C1's invocation
+// unchanged: the default list is C1's three, a named list keeps the table's order, and a name the table does not
+// hold, or no name, is refused rather than dropped.
+func TestThreadsProgramsDefaultToC1sThree(t *testing.T) {
+	names := func(bs []c1Bench) []string {
+		var out []string
+		for _, b := range bs {
+			out = append(out, b.name)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		list string
+		want []string
+	}{
+		{defaultPrograms, []string{"mandelbrot", "spectralnorm", "fannkuchredux"}},
+		{"ensemble", []string{"ensemble"}},
+		{"ensemble, mandelbrot", []string{"mandelbrot", "ensemble"}},
+		{"ensemble,nbody", nil},
+		{" , ", nil},
+	} {
+		got, err := selectPrograms(tc.list)
+		if tc.want == nil {
+			if err == nil {
+				t.Errorf("selectPrograms(%q) = %v, want a refusal", tc.list, names(got))
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(names(got), tc.want) {
+			t.Errorf("selectPrograms(%q) = %v, %v; want %v", tc.list, names(got), err, tc.want)
+		}
+	}
+	err := cmdThreads([]string{"check", "-module", "m", "-engine", "e", "-native", "n", "-game", "g", "-out", "o", "-programs", "ensemble"})
+	if err == nil || !strings.Contains(err.Error(), "needs -notebook") {
+		t.Errorf("the notebook with no -notebook: err = %v, want the refusal", err)
+	}
+}

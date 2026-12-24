@@ -148,6 +148,21 @@ cut only on Scott's separate word.
   - **The runner:** `make xthreads` checks every arm against stock Go's native build of the same source.
     `make lab-xthreads` is the measurement: one task in janus's `measured` group, with interleaved, rotated rounds and
     a benchstat for each width against width 1. Its `pin8` arm, under `taskset -c 0`, is the speedup's neuter.
+- **go-notebook's ensemble notebook runs threaded on the engine, with its native build's output** (C2 of the v0.25.0
+  plan, [#1854](https://github.com/scttfrdmn/burroughs/issues/1854), ADR 0201).
+  - **The module:** `internal/wasi/testdata/c2ensemble`, go-notebook's eight-cell Gray-Scott ensemble, committed with
+    its PROVENANCE. Its CLI and analysis run on stock Go, and the fork compiles its generated main.
+  - **Its oracle:** the notebook's native build's `--json` output, committed at 10 and 300 steps.
+  - **The witness:** `TestGoNotebooksEnsembleRunsItsSiblingCellsOnAsManyAgentsAsGOMAXPROCSGivesIt` runs it at 10 steps.
+    - At GOMAXPROCS 1, one cell is in flight at a time.
+    - At GOMAXPROCS 4, at least two are.
+    - Under `--serial` at 4, the notebook's own neuter, one is.
+    - Every output is native's, byte for byte.
+  - **What it shows is concurrency, not parallelism.** An engine that ran one agent at a time, as a never-committed
+    neuter, still passed: a cell allocates, and a collection's stop-the-world passes its M's turn to another cell.
+    The measured speedup, with one host core as its neuter, is the claim about cores.
+  - **The runner:** `scripts/xthreads.sh --programs ensemble` times it at 300 steps on the same five arms, after
+    checking both sizes and `--serial`. C1's default list is unchanged.
 
 ### Changed
 - **A threaded Go program reaches a browser as a `wasip1` module in Workers, behind a data port, and `GOOS=js` stays
