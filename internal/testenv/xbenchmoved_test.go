@@ -47,8 +47,9 @@ func TestXbenchPadCountsEveryMovedFunctionInWhateverOrderItsFilesAre(t *testing.
 		}
 		return p
 	}
+	// Through `sh`, as the other script witnesses here run theirs: Windows cannot exec a script by its path.
 	run := func(args ...string) (string, error) {
-		cmd := exec.Command(script, args...)
+		cmd := exec.Command("sh", append([]string{script}, args...)...)
 		cmd.Env = append(os.Environ(), "LC_ALL=C")
 		out, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out)), err
