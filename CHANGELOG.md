@@ -148,6 +148,9 @@ cut only on Scott's separate word.
   - **The runner:** `make xthreads` checks every arm against stock Go's native build of the same source.
     `make lab-xthreads` is the measurement: one task in janus's `measured` group, with interleaved, rotated rounds and
     a benchstat for each width against width 1. Its `pin8` arm, under `taskset -c 0`, is the speedup's neuter.
+  - **The figure** (janus task 399, 10 rounds, [#1853](https://github.com/scttfrdmn/burroughs/issues/1853)): the
+    three benchmarks' geomean is 1.90× faster at GOMAXPROCS 2, 3.66× at 4 and 6.77× at 8. pin8 is 2.01% slower than
+    width 1, so the speedup is the cores'. ADR 0199 records it.
 - **go-notebook's ensemble notebook runs threaded on the engine, with its native build's output** (C2 of the v0.25.0
   plan, [#1854](https://github.com/scttfrdmn/burroughs/issues/1854), ADR 0201).
   - **The module:** `internal/wasi/testdata/c2ensemble`, go-notebook's eight-cell Gray-Scott ensemble, committed with
@@ -163,6 +166,9 @@ cut only on Scott's separate word.
     The measured speedup, with one host core as its neuter, is the claim about cores.
   - **The runner:** `scripts/xthreads.sh --programs ensemble` times it at 300 steps on the same five arms, after
     checking both sizes and `--serial`. C1's default list is unchanged.
+  - **The figure** (janus task 400, 10 rounds, [#1854](https://github.com/scttfrdmn/burroughs/issues/1854)): at 300
+    steps the notebook is 1.89× faster at GOMAXPROCS 2, 3.65× at 4 and 6.87× at 8. pin8 is 2.13% slower than width
+    1. ADR 0201 records it.
 
 ### Changed
 - **SP-3's witness names the place when its threaded run hangs**
