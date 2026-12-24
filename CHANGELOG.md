@@ -150,6 +150,11 @@ cut only on Scott's separate word.
     a benchstat for each width against width 1. Its `pin8` arm, under `taskset -c 0`, is the speedup's neuter.
 
 ### Changed
+- **SP-3's witness names the place when its threaded run hangs**
+  ([#1871](https://github.com/scttfrdmn/burroughs/issues/1871)). The guard prints the guest's stdout so far and its
+  last async built-in calls. CI's dumps show the netpoller parked with no deadline, and its set's two stream ends,
+  the pipe and the netpoll break, copying with no event. The trace tells whether the break was written after that
+  wait began.
 - **A threaded Go program reaches a browser as a `wasip1` module in Workers, behind a data port, and `GOOS=js` stays
   single-threaded**
   ([ADR 0200](docs/decisions/0200-a-threaded-go-program-reaches-a-browser-as-a-wasip1-module-in-workers-behind-a-data-port-and-goos-js-stays-single-threaded.md),
