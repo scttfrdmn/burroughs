@@ -192,12 +192,12 @@ func runModule(c threadsConfig, a threadArm, b c1Bench, n int, keep bool) (c1Res
 	m, ci, gi := markRE.FindStringSubmatch(stderr.String()), 1, 3
 	if b.notebook {
 		m, ci, gi = statsRE.FindStringSubmatch(stderr.String()), 2, 1
-		if m != nil && (m[3] == "true") != a.serial {
-			return c1Result{}, fmt.Errorf("%s %d on %s: the notebook ran with serial %s, not the %v it was given", b.name, n, a.name, m[3], a.serial)
-		}
 	}
 	if m == nil {
 		return c1Result{}, fmt.Errorf("%s %d on %s: no reached-witness line on stderr: %q", b.name, n, a.name, stderr.String())
+	}
+	if b.notebook && (m[3] == "true") != a.serial {
+		return c1Result{}, fmt.Errorf("%s %d on %s: the notebook ran with serial %s, not the %v it was given", b.name, n, a.name, m[3], a.serial)
 	}
 	mark, err := strconv.Atoi(m[ci])
 	if err != nil {
