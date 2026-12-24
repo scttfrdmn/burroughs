@@ -35,10 +35,11 @@ git -C "$root" worktree add --detach --quiet "$wt" "$rev" || die "cannot check o
 (cd "$wt" && go build -trimpath -o "$base_out" ./cmd/burroughs) || die "the base arm did not build"
 
 # phase prints, for every internal/interp text symbol, its address mod 64, sorted by name. The modulus is
-# the shell's arithmetic, because awk's reading of a "0x…" string as a number is not portable.
+# the shell's arithmetic, because awk's reading of a "0x…" string as a number is not portable. The order is
+# C's, so the file reads the same on every host, and nothing counts on it: xbench-moved.sh pairs by name (#1880).
 phase() {
 	go tool nm -sort address "$1" | awk '$2 == "T" && $3 ~ /burroughs\/internal\/interp\./ { print $3, $1 }' |
-		sort | while read -r sym addr; do echo "$sym $((0x$addr % 64))"; done
+		LC_ALL=C sort | while read -r sym addr; do echo "$sym $((0x$addr % 64))"; done
 }
 
 phase "$base_out" >"$wt/base.phase"
@@ -73,7 +74,7 @@ while [ "$n" -le 16 ]; do
 	} >"$pad"
 	(cd "$wt" && go build -trimpath -o "$pad_out" ./cmd/burroughs) || die "the pad arm did not build"
 	phase "$pad_out" | grep -v xbenchPad >"$wt/pad.phase" || true
-	moved=$(join "$wt/base.phase" "$wt/pad.phase" | awk '$2 != $3' | wc -l | tr -d ' ')
+	moved=$("$root/scripts/xbench-moved.sh" "$wt/base.phase" "$wt/pad.phase")
 	if [ $((moved * 2)) -gt "$total" ]; then
 		echo "xbench-pad: pad of $n statement(s) moves $moved of $total internal/interp functions off their 64-byte phase"
 		exit 0

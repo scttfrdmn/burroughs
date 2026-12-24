@@ -255,6 +255,11 @@ cut only on Scott's separate word.
   `v0.12.0` for twelve releases because the procedure named the docs and not the blog.
 
 ### Fixed
+- **xbench-pad's moved count is exact on every host**
+  ([#1880](https://github.com/scttfrdmn/burroughs/issues/1880)). It was taken with `join`, which pairs lines only
+  when both files are sorted in its order. Under janus's locale they were not, so B3's run warned *"is not sorted"*
+  and read 492 of 496, a count that could only be low. `scripts/xbench-moved.sh` now pairs by name in awk, so no
+  order is assumed, and `phase` sorts in C's order. The pad arm B3 measured was unaffected, and its −0.50% stands.
 - **A terminated `xcheck` reports that it was interrupted, and names the task it left running**
   ([#1874](https://github.com/scttfrdmn/burroughs/issues/1874)).
   - **What went wrong:** under `/bin/sh`, its TERM trap removed the scratch directory and returned to the script. The
