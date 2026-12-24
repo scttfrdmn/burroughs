@@ -46,7 +46,12 @@ func TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText(t *testin
 			t.Fatal(werr)
 		}
 	}
+	// Every probe is assembled here, like the immediate: a citation spelled whole in this file is one
+	// citecheck reads in this repo's own diff, and it failed the gate the first time this test landed.
 	immediate := "#" + "0"
+	const upstream, marked, plain = "9997", "9999", "9998"
+	cite := func(n string) string { return "ADR " + n }
+	row := func(n string) string { return "decision " + n }
 	git("init", "-q", "-b", "main")
 	write("README", "fixture\n")
 	git("add", "README")
@@ -54,12 +59,12 @@ func TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText(t *testin
 	write("p.go", "// Copyright 2020-2023 wazero authors. Licensed under the Apache License, Version 2.0.\n"+
 		"// Modified for Burroughs from wazero v1.12.0, p.go.\n"+
 		"package p\n\n"+
-		"// lsr xn, xm, "+immediate+", and ADR 9997 is upstream text.\n"+
+		"// lsr xn, xm, "+immediate+", and "+cite(upstream)+" is upstream text.\n"+
 		"var a = 1\n\n"+
 		"// Changed for Burroughs: this comment is ours, and it cites\n"+
-		"// ADR 9999.\n"+
+		"// "+cite(marked)+".\n"+
 		"var b = 2\n")
-	write("q.go", "package p\n\n// This file is ours, and it cites ADR 9998.\nvar c = 3\n")
+	write("q.go", "package p\n\n// This file is ours, and it cites "+cite(plain)+".\nvar c = 3\n")
 	git("add", "p.go", "q.go")
 	git("commit", "-q", "-m", "add")
 
@@ -79,15 +84,15 @@ func TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText(t *testin
 		t.Fatalf("citecheck.sh exited %v over a fixture with two unresolvable ADR citations, want a "+
 			"non-zero exit:\n%s", err, out)
 	}
-	if !strings.Contains(out, "decision 9999") {
-		t.Errorf("the ported file's `Changed for Burroughs` comment was not scanned: no row for its ADR "+
-			"9999 citation:\n%s", out)
+	if !strings.Contains(out, row(marked)) {
+		t.Errorf("the ported file's `Changed for Burroughs` comment was not scanned: no row for its "+
+			"probe %s:\n%s", marked, out)
 	}
-	if !strings.Contains(out, "decision 9998") {
-		t.Errorf("the plain file was not scanned: no row for its ADR 9998 citation:\n%s", out)
+	if !strings.Contains(out, row(plain)) {
+		t.Errorf("the plain file was not scanned: no row for its probe %s:\n%s", plain, out)
 	}
-	if strings.Contains(out, "9997") {
-		t.Errorf("the ported file's upstream text was scanned: a row names its ADR 9997:\n%s", out)
+	if strings.Contains(out, upstream) {
+		t.Errorf("the ported file's upstream text was scanned: a row names its probe %s:\n%s", upstream, out)
 	}
 	if strings.Contains(out, immediate) {
 		t.Errorf("the ported file's arm64 immediate was read as an issue citation:\n%s", out)
