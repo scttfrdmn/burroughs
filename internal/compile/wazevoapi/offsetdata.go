@@ -77,6 +77,18 @@ const (
 	// ExecutionContextOffsetCaughtExceptionClauseIdx is the matched catch clause index
 	// written by handleException and read by compiled handler dispatch code.
 	ExecutionContextOffsetCaughtExceptionClauseIdx Offset = 1232
+
+	// Changed for Burroughs: three fields past wazevo's, for the runtime half ADR 0202 names.
+	//
+	// ExecutionContextOffsetPollCountdown is the yield's countdown, decremented at every loop
+	// header and function entry. Compiled code leaves to Go when it goes below zero.
+	ExecutionContextOffsetPollCountdown Offset = 1240
+	// ExecutionContextOffsetStopRequestPtr is the address of the calling thread's stop request,
+	// a uint32 that is non-zero while §3's stop is requested. Compiled code leaves to Go when it is.
+	ExecutionContextOffsetStopRequestPtr Offset = 1248
+	// ExecutionContextOffsetCallDepth is the count of compiled frames live on this call, held
+	// under the interpreter's bound so the call stack is exhausted at the same depth.
+	ExecutionContextOffsetCallDepth Offset = 1256
 )
 
 // ModuleContextOffsetData allows the compilers to get the information about offsets to the fields of wazevo.moduleContextOpaque,

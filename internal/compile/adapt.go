@@ -1,0 +1,228 @@
+//go:build burroughs_compiler
+
+// Package compile is the compiler tier behind gate:compiler (ADRs 0202 and 0203): wazevo's SSA
+// pipeline, ported under this directory, on a runtime half written here. A module is compiled whole
+// at instantiation or declined whole, with a reason, and a declined module runs on the interpreter.
+package compile
+
+import (
+	"bytes"
+	"fmt"
+
+	"github.com/scttfrdmn/burroughs/internal/binary"
+	"github.com/scttfrdmn/burroughs/internal/compile/leb128"
+	"github.com/scttfrdmn/burroughs/internal/compile/wasm"
+)
+
+// Decline is why the tier did not compile a module. Its Reason is a short fixed phrase, so the
+// lane can count declines by name.
+type Decline struct {
+	Reason string
+	Detail string
+}
+
+func (d *Decline) Error() string {
+	if d.Detail == "" {
+		return "compile: declined: " + d.Reason
+	}
+	return "compile: declined: " + d.Reason + ": " + d.Detail
+}
+
+func decline(reason, format string, args ...any) *Decline {
+	return &Decline{Reason: reason, Detail: fmt.Sprintf(format, args...)}
+}
+
+// maxLocals bounds a body's flattened locals. The frontend takes them as one entry per local, and a
+// legal module can declare 2^32-1 of them in a few bytes (grave #138), so a body past this is
+// declined before anything is flattened. It is the interpreter's frame ceiling's order of magnitude
+// below, chosen as a bound on the tier's work rather than a limit the spec imposes.
+const maxLocals = 1 << 16
+
+// adapt checks that m is inside the first slice's subset (ADR 0203) and converts it to the module
+// description the ported frontend reads. Its checks are of shape, not validity: m is validated.
+func adapt(m *binary.Module) (*wasm.Module, *Decline) {
+	switch {
+	case len(m.Imports) > 0:
+		return nil, decline("import", "%d imports", len(m.Imports))
+	case len(m.Memories) > 0:
+		return nil, decline("memory", "%d memories", len(m.Memories))
+	case len(m.Tables) > 0:
+		return nil, decline("table", "%d tables", len(m.Tables))
+	case len(m.Tags) > 0:
+		return nil, decline("tag", "%d tags", len(m.Tags))
+	case len(m.Elems) > 0:
+		return nil, decline("element segment", "%d segments", len(m.Elems))
+	case len(m.Datas) > 0:
+		return nil, decline("data segment", "%d segments", len(m.Datas))
+	case len(m.Funcs) == 0:
+		return nil, decline("no function", "")
+	}
+
+	out := &wasm.Module{}
+	for i := range m.Types {
+		t := &m.Types[i]
+		if t.Kind != binary.CompFunc || len(t.Supertypes) > 0 {
+			return nil, decline("type", "type %d is %s or has a supertype", i, t.Kind)
+		}
+		ft := wasm.FunctionType{}
+		for _, p := range t.Func.Params {
+			vt, ok := numType(p)
+			if !ok {
+				return nil, decline("value type", "type %d takes %s", i, p)
+			}
+			ft.Params = append(ft.Params, vt)
+		}
+		for _, r := range t.Func.Results {
+			vt, ok := numType(r)
+			if !ok {
+				return nil, decline("value type", "type %d returns %s", i, r)
+			}
+			ft.Results = append(ft.Results, vt)
+		}
+		ft.CacheNumInUint64()
+		out.TypeSection = append(out.TypeSection, ft)
+	}
+
+	for i := range m.Globals {
+		g := &m.Globals[i]
+		if g.Mutable {
+			return nil, decline("mutable global", "global %d", i)
+		}
+		vt, ok := numType(g.Type)
+		if !ok {
+			return nil, decline("value type", "global %d is %s", i, g.Type)
+		}
+		out.GlobalSection = append(out.GlobalSection, wasm.Global{Type: wasm.GlobalType{ValType: vt}})
+	}
+
+	for i := range m.Funcs {
+		f := &m.Funcs[i]
+		for _, in := range f.Body {
+			if !inSubset(in) {
+				return nil, decline("instruction", "function %d uses opcode %#x (prefix %#x)", i, in.Op, in.Prefix)
+			}
+		}
+		out.FunctionSection = append(out.FunctionSection, f.TypeIndex)
+	}
+
+	code, d := codeBodies(m, len(m.Funcs))
+	if d != nil {
+		return nil, d
+	}
+	out.CodeSection = code
+	return out, nil
+}
+
+// numType maps a numeric value type; the first slice compiles no reference or vector.
+func numType(t binary.ValType) (wasm.ValueType, bool) {
+	switch t {
+	case binary.I32:
+		return wasm.ValueTypeI32, true
+	case binary.I64:
+		return wasm.ValueTypeI64, true
+	case binary.F32:
+		return wasm.ValueTypeF32, true
+	case binary.F64:
+		return wasm.ValueTypeF64, true
+	}
+	return 0, false
+}
+
+// inSubset is the first slice's instruction set (ADR 0203): numeric instructions with their traps,
+// locals, structured control, direct calls including return_call, drop and select, and global.get.
+// Memory, tables, indirect and reference calls, references, exceptions, SIMD, atomics, GC and stack
+// switching are all outside it, and a module that uses one is declined whole.
+func inSubset(in binary.Instr) bool {
+	switch in.Prefix {
+	case 0:
+	case 0xFC:
+		return in.Op <= 0x07 // the saturating truncations
+	default:
+		return false
+	}
+	op := in.Op
+	switch {
+	case op <= 0x05: // unreachable, nop, block, loop, if, else
+		return true
+	case op >= 0x0B && op <= 0x10: // end, br, br_if, br_table, return, call
+		return true
+	case op == 0x12: // return_call
+		return true
+	case op >= 0x1A && op <= 0x1C: // drop, select, select t
+		return true
+	case op >= 0x20 && op <= 0x23: // local.get, local.set, local.tee, global.get
+		return true
+	case op >= 0x41 && op <= 0xC4: // the four consts, the MVP numeric set, and sign extension
+		return true
+	}
+	return false
+}
+
+// codeBodies reads the code section's raw payload, which the decoder keeps, into the frontend's
+// per-function form: the locals flattened, and the body's bytes from its first instruction through
+// its final end.
+func codeBodies(m *binary.Module, n int) ([]wasm.Code, *Decline) {
+	var payload []byte
+	found := false
+	for _, s := range m.Sections {
+		if s.ID == binary.SectionCode {
+			payload, found = s.Payload, true
+		}
+	}
+	if !found {
+		return nil, decline("code section", "absent")
+	}
+	r := bytes.NewReader(payload)
+	count, _, err := leb128.DecodeUint32(r)
+	if err != nil || int(count) != n {
+		return nil, decline("code section", "count %d, want %d (%v)", count, n, err)
+	}
+	out := make([]wasm.Code, 0, n)
+	for i := 0; i < n; i++ {
+		size, _, err := leb128.DecodeUint32(r)
+		if err != nil || int(size) > r.Len() {
+			return nil, decline("code section", "body %d size: %v", i, err)
+		}
+		start := len(payload) - r.Len()
+		body := payload[start : start+int(size)]
+		if _, err := r.Seek(int64(size), 1); err != nil {
+			return nil, decline("code section", "body %d: %v", i, err)
+		}
+		br := bytes.NewReader(body)
+		groups, _, err := leb128.DecodeUint32(br)
+		if err != nil {
+			return nil, decline("code section", "body %d locals: %v", i, err)
+		}
+		var locals []wasm.ValueType
+		total := 0
+		for g := uint32(0); g < groups; g++ {
+			c, _, err := leb128.DecodeUint32(br)
+			if err != nil {
+				return nil, decline("code section", "body %d locals: %v", i, err)
+			}
+			if total += int(c); total > maxLocals {
+				return nil, decline("locals", "body %d declares more than %d", i, maxLocals)
+			}
+			tb, err := br.ReadByte()
+			if err != nil {
+				return nil, decline("code section", "body %d locals: %v", i, err)
+			}
+			vt := wasm.ValueType(tb)
+			switch vt {
+			case wasm.ValueTypeI32, wasm.ValueTypeI64, wasm.ValueTypeF32, wasm.ValueTypeF64:
+			default:
+				return nil, decline("value type", "body %d declares a local of type %#x", i, tb)
+			}
+			for k := uint32(0); k < c; k++ {
+				locals = append(locals, vt)
+			}
+		}
+		off := len(body) - br.Len()
+		out = append(out, wasm.Code{
+			LocalTypes:              locals,
+			Body:                    body[off:],
+			BodyOffsetInCodeSection: uint64(start + off),
+		})
+	}
+	return out, nil
+}

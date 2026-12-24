@@ -156,6 +156,10 @@ func (l *loweringState) ctrlPeekAt(n int) (ret *controlFrame) {
 func (c *Compiler) lowerBody(entryBlk ssa.BasicBlock) {
 	c.ssaBuilder.Seal(entryBlk)
 
+	// Changed for Burroughs: every function entry polls (frontend/burroughs.go), so a recursion with
+	// no loop in it still yields.
+	c.insertPoll()
+
 	if c.needListener {
 		c.callListenerBefore()
 	}
@@ -1358,18 +1362,9 @@ func (c *Compiler) lowerCurrentOpcode() {
 
 		c.switchTo(originalLen, loopHeader)
 
-		if c.ensureTermination {
-			checkModuleExitCodePtr := builder.AllocateInstruction().
-				AsLoad(c.execCtxPtrValue,
-					wazevoapi.ExecutionContextOffsetCheckModuleExitCodeTrampolineAddress.U32(),
-					ssa.TypeI64,
-				).Insert(builder).Return()
-
-			args := c.allocateVarLengthValues(1, c.execCtxPtrValue)
-			builder.AllocateInstruction().
-				AsCallIndirect(checkModuleExitCodePtr, &c.checkModuleExitCodeSig, args).
-				Insert(builder)
-		}
+		// Changed for Burroughs: every loop header polls (frontend/burroughs.go), in place of
+		// wazevo's ensureTermination, which called out to Go on every iteration.
+		c.insertPoll()
 	case wasm.OpcodeIf:
 		bt := c.readBlockType()
 
@@ -1619,7 +1614,10 @@ func (c *Compiler) lowerCurrentOpcode() {
 		if state.unreachable {
 			break
 		}
+		// Changed for Burroughs: the call is counted against the interpreter's depth bound.
+		depth := c.enterCallDepth()
 		c.lowerCall(fnIndex)
+		c.leaveCallDepth(depth)
 
 	case wasm.OpcodeDrop:
 		if state.unreachable {

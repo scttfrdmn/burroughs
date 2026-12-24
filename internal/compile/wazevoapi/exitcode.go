@@ -56,6 +56,9 @@ const (
 	// ExitCodeTryTableLeave is an exit code for leaving a try_table block.
 	// The dispatch loop pops the most recent try handler.
 	ExitCodeTryTableLeave
+	// ExitCodeCallStackExhausted is a call that would take the live compiled frames past the
+	// interpreter's bound. Changed for Burroughs: wazevo bounds its stack in bytes only.
+	ExitCodeCallStackExhausted
 	exitCodeMax
 )
 
@@ -122,6 +125,8 @@ func (e ExitCode) String() string {
 		return "try_table_enter"
 	case ExitCodeTryTableLeave:
 		return "try_table_leave"
+	case ExitCodeCallStackExhausted:
+		return "call_stack_exhausted"
 	}
 	panic("TODO")
 }
