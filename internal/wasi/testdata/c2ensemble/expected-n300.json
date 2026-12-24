@@ -1,0 +1,15 @@
+{
+  "provenance": {"sourceHash":"6b0115fc02239fbc8bbeda283937e5c2ea74bd00768e2f6ba6269e7246f01090","commit":"7cfc325","dirty":true,"builtAt":"1970-01-01T00:00:00Z","goVersion":"go1.27.3","toolVersion":"0.5.4-0.20261224001828-7cfc325183c7+dirty"},
+  "values": {
+    "all": {"Patterns":[{"Name":"mitosis","Feed":0.0367,"Kill":0.0649,"Coverage":0.006510416666666667,"Mean":0.0028686980315692874,"Active":60,"MeanPPB":2868698,"Hash":"0fa5e98e0e7b121e"},{"Name":"coral","Feed":0.0545,"Kill":0.062,"Coverage":0.01171875,"Mean":0.005050061036908579,"Active":108,"MeanPPB":5050061,"Hash":"69a87079893f856c"},{"Name":"maze","Feed":0.029,"Kill":0.057,"Coverage":0.021267361111111112,"Mean":0.007987322231928325,"Active":196,"MeanPPB":7987322,"Hash":"b466a7db8d35d2aa"},{"Name":"spots","Feed":0.03,"Kill":0.062,"Coverage":0.008680555555555556,"Mean":0.0034682310465377663,"Active":80,"MeanPPB":3468231,"Hash":"ae7126a3652ad69b"},{"Name":"worms","Feed":0.046,"Kill":0.063,"Coverage":0.009114583333333334,"Mean":0.004302689589422379,"Active":84,"MeanPPB":4302690,"Hash":"cab5552609d9ba43"},{"Name":"holes","Feed":0.039,"Kill":0.058,"Coverage":0.026475694444444444,"Mean":0.00947365252923258,"Active":244,"MeanPPB":9473653,"Hash":"fcc2cedb6ab6ba70"},{"Name":"chaos","Feed":0.026,"Kill":0.051,"Coverage":0.047309027777777776,"Mean":0.016678512416024784,"Active":436,"MeanPPB":16678512,"Hash":"36dd0abd39ad6565"},{"Name":"waves","Feed":0.014,"Kill":0.045,"Coverage":0.029513888888888888,"Mean":0.013733599574953025,"Active":272,"MeanPPB":13733600,"Hash":"1d45f193aa332d47"}],"Fingerprint":"3f40245dc5f4d97c"},
+    "cha": {"Name":"chaos","Feed":0.026,"Kill":0.051,"Coverage":0.047309027777777776,"Mean":0.016678512416024784,"Active":436,"MeanPPB":16678512,"Hash":"36dd0abd39ad6565"},
+    "cor": {"Name":"coral","Feed":0.0545,"Kill":0.062,"Coverage":0.01171875,"Mean":0.005050061036908579,"Active":108,"MeanPPB":5050061,"Hash":"69a87079893f856c"},
+    "hol": {"Name":"holes","Feed":0.039,"Kill":0.058,"Coverage":0.026475694444444444,"Mean":0.00947365252923258,"Active":244,"MeanPPB":9473653,"Hash":"fcc2cedb6ab6ba70"},
+    "maz": {"Name":"maze","Feed":0.029,"Kill":0.057,"Coverage":0.021267361111111112,"Mean":0.007987322231928325,"Active":196,"MeanPPB":7987322,"Hash":"b466a7db8d35d2aa"},
+    "mit": {"Name":"mitosis","Feed":0.0367,"Kill":0.0649,"Coverage":0.006510416666666667,"Mean":0.0028686980315692874,"Active":60,"MeanPPB":2868698,"Hash":"0fa5e98e0e7b121e"},
+    "n": 300,
+    "spo": {"Name":"spots","Feed":0.03,"Kill":0.062,"Coverage":0.008680555555555556,"Mean":0.0034682310465377663,"Active":80,"MeanPPB":3468231,"Hash":"ae7126a3652ad69b"},
+    "wav": {"Name":"waves","Feed":0.014,"Kill":0.045,"Coverage":0.029513888888888888,"Mean":0.013733599574953025,"Active":272,"MeanPPB":13733600,"Hash":"1d45f193aa332d47"},
+    "wor": {"Name":"worms","Feed":0.046,"Kill":0.063,"Coverage":0.009114583333333334,"Mean":0.004302689589422379,"Active":84,"MeanPPB":4302690,"Hash":"cab5552609d9ba43"}
+  }
+}
