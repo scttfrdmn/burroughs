@@ -3,7 +3,6 @@
 package component
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +48,14 @@ import (
 // NEUTER, run: `hostWait.fire` claims its wait and never resolves it, so the delivery is withheld. Neither profile's
 // run returns. Each fails at forkP3HangGuard: "1 goroutine(s) parked in waitable-set.wait's select … with 0
 // wait-for/wait-until timer(s) pending".
+//
+// **A hang's report names its place (#1871).** The threaded profile hung on CI three times, parked in
+// `waitable-set.wait` with no timer pending and its set's two readable stream ends copying with no event. That
+// dump cannot tell a netpoll break that was never written from one written whose read the engine never completed.
+// So the guard prints the guest's stdout so far, which names the last sleep that returned, and the guest's last
+// async built-in calls (builtinTrace). The trace shows whether a `stream.write` followed the netpoller's last
+// `waitable-set.wait`, and what it returned. The run's stdout and stderr are behind a mutex, because the guard
+// reads them while the guest's agents may still be writing.
 func TestSP3TimerWakesArriveAsSetEventsOnBothWasip3Profiles(t *testing.T) {
 	t.Setenv(asyncGateEnv, "1")
 	wantOut, wantErr, nerr := runNativeGoTxt(t, "p3sleep")
@@ -63,8 +70,11 @@ func TestSP3TimerWakesArriveAsSetEventsOnBothWasip3Profiles(t *testing.T) {
 	} {
 		t.Run(c.profile, func(t *testing.T) {
 			t.Setenv(cmSharedMemoryGateEnv, c.gate)
-			var out, errb bytes.Buffer
+			var out, errb lockedBuffer
+			tr := &builtinTrace{}
+			builtinWrap = tr.wrap // this instantiation's walk only (no test in the package runs in parallel)
 			in, err := InstantiateWithHost(readForkP3(t, c.name), NewHost(&out, &errb, nil))
+			builtinWrap = nil
 			if err != nil {
 				t.Fatalf("%s did not instantiate: %v", c.name, err)
 			}
@@ -82,10 +92,10 @@ func TestSP3TimerWakesArriveAsSetEventsOnBothWasip3Profiles(t *testing.T) {
 						errb.String())
 				}
 			case <-time.After(forkP3HangGuard):
-				t.Fatalf("%s's run did not return within %v. %s", c.name, forkP3HangGuard,
-					forkP3Place(goroutineStacks(), in.w, &builtinTrace{}))
+				t.Fatalf("%s's run did not return within %v. %s\nthe guest's stdout so far: %q",
+					c.name, forkP3HangGuard, forkP3Place(goroutineStacks(), in.w, tr), out.String())
 			}
-			if out.String() != wantOut || errb.Len() != 0 {
+			if out.String() != wantOut || errb.String() != "" {
 				t.Errorf("%s: stdout %q, stderr %q; want stock Go's stdout %q and no stderr", c.name, out.String(),
 					errb.String(), wantOut)
 			}
