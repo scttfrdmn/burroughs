@@ -49,8 +49,8 @@ import (
 // run returns. Each fails at forkP3HangGuard: "1 goroutine(s) parked in waitable-set.wait's select … with 0
 // wait-for/wait-until timer(s) pending".
 //
-// **A hang's report names its place (#1871).** The threaded profile hung on CI three times, parked in
-// `waitable-set.wait` with no timer pending and its set's two readable stream ends copying with no event. That
+// **A hang's report names its place (#1871).** The threaded profile has hung on CI, each occurrence recorded on
+// #1871, parked in `waitable-set.wait` with no timer pending and its set's two readable stream ends copying with no event. That
 // dump cannot tell a netpoll break that was never written from one written whose read the engine never completed.
 // So the guard prints the guest's stdout so far, which names the last sleep that returned, and the guest's last
 // async built-in calls (builtinTrace). The trace shows whether a `stream.write` followed the netpoller's last
