@@ -3,6 +3,7 @@
 package compile
 
 import (
+	"errors"
 	"fmt"
 	"syscall"
 )
@@ -28,8 +29,7 @@ func mapCode(code []byte) ([]byte, error) {
 	}
 	copy(mem, code)
 	if err := syscall.Mprotect(mem, syscall.PROT_READ|syscall.PROT_EXEC); err != nil {
-		_ = syscall.Munmap(mem)
-		return nil, fmt.Errorf("compile: make %d bytes of code executable: %w", size, err)
+		return nil, errors.Join(fmt.Errorf("compile: make %d bytes of code executable: %w", size, err), syscall.Munmap(mem))
 	}
 	return mem[:len(code)], nil
 }

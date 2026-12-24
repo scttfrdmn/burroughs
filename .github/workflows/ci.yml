@@ -358,6 +358,13 @@ jobs:
         # text mirror of.
         run: go test -shuffle=on -tags burroughs_endtable ./...
 
+      - name: test (burroughs_compiler)
+        # gate:compiler's lane (ADR 0203), after the vendoring for test-endtable's reason. On the
+        # arm64 legs the compiler tier runs every module it compiles, and the core board holds its
+        # reach above the floor; on the others every module is declined by ISA, and the step checks
+        # that the tagged build changes nothing. Mirrors `make test-compiler`.
+        run: go test -shuffle=on -tags burroughs_compiler ./...
+
       - name: race
         # **Calls the target rather than repeating its script**, which is grave #539's deletion
         # applied before a second copy exists rather than after: this step needed a `-timeout` (it

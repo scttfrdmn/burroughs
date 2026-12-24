@@ -178,14 +178,14 @@ func codeBodies(m *binary.Module, n int) ([]wasm.Code, *Decline) {
 		return nil, decline("code section", "count %d, want %d (%v)", count, n, err)
 	}
 	out := make([]wasm.Code, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		size, _, err := leb128.DecodeUint32(r)
 		if err != nil || int(size) > r.Len() {
 			return nil, decline("code section", "body %d size: %v", i, err)
 		}
 		start := len(payload) - r.Len()
 		body := payload[start : start+int(size)]
-		if _, err := r.Seek(int64(size), 1); err != nil {
+		if _, err = r.Seek(int64(size), 1); err != nil {
 			return nil, decline("code section", "body %d: %v", i, err)
 		}
 		br := bytes.NewReader(body)
@@ -195,7 +195,7 @@ func codeBodies(m *binary.Module, n int) ([]wasm.Code, *Decline) {
 		}
 		var locals []wasm.ValueType
 		total := 0
-		for g := uint32(0); g < groups; g++ {
+		for range groups {
 			c, _, err := leb128.DecodeUint32(br)
 			if err != nil {
 				return nil, decline("code section", "body %d locals: %v", i, err)
@@ -213,7 +213,7 @@ func codeBodies(m *binary.Module, n int) ([]wasm.Code, *Decline) {
 			default:
 				return nil, decline("value type", "body %d declares a local of type %#x", i, tb)
 			}
-			for k := uint32(0); k < c; k++ {
+			for range c {
 				locals = append(locals, vt)
 			}
 		}

@@ -80,6 +80,8 @@ none. wazevo bounds its stack in bytes, so the tier counts frames to give the sa
   - traps mapped to the interpreter's `*Trap` values, by kind, so an `assert_trap` row reads the same;
   - a frame counter that traps `call stack exhausted` at the interpreter's 10000, with tail calls consuming none;
   - the poll at every loop header and function entry: an inline load of the stop request, and a countdown.
+  - *Amended in the first slice: a NaN result is the interpreter's canonical NaN, by the FPCR's default-NaN bit
+    (Amendment 1, item 2).*
 
 ### The lane
 - **`make test-compiler`** runs `go test -shuffle=on -tags burroughs_compiler ./...`. It joins `check`'s gates beside
@@ -95,13 +97,16 @@ none. wazevo bounds its stack in bytes, so the tier counts frames to give the sa
     skipped.
   - A seeded wrong answer must fail the lane, naming its row (below).
 - **The comparison arm,** for answers no suite fixes: a test under the tag runs each module the tier compiles twice,
-  once per tier with `BURROUGHS_COMPILER` toggled, and compares every result and trap.
+  once per tier with `BURROUGHS_COMPILER` toggled, and compares every result and trap. *Amended in the first slice:
+  it runs every core-board invocation, and its first run found NaN payloads differing (Amendment 1, item 2).*
 
 ### Witnesses the first slice carries
 - **The lane's neuter:** a seeded wrong answer behind a further tag, `burroughs_compiler_seeded`, which makes
-  `i32.add` give its sum plus one. The lane fails on the rows that reach it, and names them.
+  `i32.add` give its sum plus one. The lane fails on the rows that reach it, and names them. *Amended in the first
+  slice: `i32.mul` and its product plus one, because the add hung the board (Amendment 1, item 1).*
 - **Reach:** the compiled count, printed by the board test under the tag and held above its floor. Its neuter is a
-  tier that declines every module, and then the floor fails.
+  tier that declines every module, and then the floor fails. *Amended in the first slice: printed by a board walk of
+  its own, and the floor is an exact re-base (Amendment 1, item 3).*
 - **Stop:** §3's stop reaches an agent in a call-free compiled loop. Its neuter removes the poll, and then the stop
   waits for its deadline.
 - **Yield:** a call-free compiled loop runs on one goroutine while another calls `runtime.GC()`. The collection
@@ -113,7 +118,7 @@ none. wazevo bounds its stack in bytes, so the tier counts frames to give the sa
 ### What the first slice measures
 - **The poll's cost:** `loopbench` (`internal/interp/loopbench`) on the tier, once with the poll and once with it
   removed, on darwin/arm64, local and unmeasured. The countdown's interval is chosen from it and recorded in the
-  slice's PR.
+  slice's PR. *Recorded here as well (Amendment 1, item 4).*
 - **No 0196 figure.** X and Y are judged on Set R and Set P, whose programs are Go programs, and none of them compiles
   in the first slice.
 
@@ -127,3 +132,39 @@ none. wazevo bounds its stack in bytes, so the tier counts frames to give the sa
   witnesses join the tier's path once memory, imports and threads compile. That is 0194's end point, not this
   slice's.
 - **The first slice is the first engine code of v5.** One ADR earns one implementation, and this is it.
+
+## Amendment 1 (2026-12-24, the first slice, #1852): what the first slice found
+
+1. **The seeded wrong answer is `i32.mul`'s product plus one, not `i32.add`'s sum plus one.** Under the add, the core
+   board hung in `float_exprs.wast`. Its `tau` counts its loop down by an `i32.add` of -1 and leaves at zero, and with
+   the sum plus one the counter never moves. So the lane failed by the test timeout, and named no row. Under the mul it fails 25 rows in `i32.wast`, `int_exprs.wast`, `labels.wast`
+   and `switch.wast`, and names each by its line. A wrong answer that can make a loop run forever is a poor neuter for
+   a lane that names rows. The one chosen changes a value that no board loop steps by.
+2. **A NaN result is the interpreter's canonical NaN on both tiers.** The comparison arm's first run found 1381 of the
+   core board's 56864 invocations answered differently. Each was a NaN result's payload, which the rows accept:
+   `nan:arithmetic` admits any quiet NaN. The interpreter canonicalises every arithmetic NaN result (`canon32` and
+   `canon64`, `internal/interp/exec.go`). Compiled code gave the hardware's propagated payload.
+   - The repair is the FPCR's default-NaN bit. With it set, every NaN an arm64 arithmetic instruction produces is the
+     default NaN, which is the interpreter's canonical one, and no instruction is added. The entry assembly
+     (`internal/compile/entry_arm64.s`, moved out of the ported backend) sets the bit at both entries into compiled
+     code. It restores the caller's FPCR on every return to Go, because the FPCR is per thread and a goroutine can
+     move between threads at any exit. Bit moves keep their payloads on both tiers.
+   - After it, the arm finds no difference. Its witness asserts the canonical result, and the caller's FPCR after a
+     return, a trap and an exit at a poll. Neutering the set and neutering a restore each fail it.
+   - **amd64 has no such mode,** so its slice canonicalises per instruction, or the arm fails there.
+3. **Reach is printed by a board walk of its own,** `TestTheCompilerTierReachesTheCoreBoard`
+   (`internal/spec/tier_on_test.go`), and not by `TestPhase1Files`. Other controls cite that test's file by line,
+   and a hook inside it moved every line below it. The walk is the board's own files, run as the board runs them. It
+   names every failing row by its line, and it holds `reachFloor`, the 31st board bound.
+   - The floor is an exact re-base: 654 modules on both arm64 platforms and 0 on every other. A slice that widens the
+     subset raises it in the same PR.
+   - The first slice's declines, by reason: memory 745, table 266, import 215, value type 210, instruction 118, no
+     function 60, data segment 17, element segment 2 and mutable global 2.
+4. **The poll's cost and the interval.** These are `loopbench` figures on darwin/arm64 (Apple M4 Pro), local and
+   unmeasured, so they are not results.
+   - With the poll against without it, the cost is +58.64% (tight) and +77.34% (wide), by benchstat over 10
+     interleaved rounds. That is more than its instructions account for, and it is filed as
+     [#1885](https://github.com/scttfrdmn/burroughs/issues/1885), with its trigger.
+   - **`PollInterval` stays 1<<20.** At 1<<14, loopbench costs +20.64% (tight) and +9.71% (wide) more, for a
+     collection latency of 0.29–0.43 ms against 1<<20's 2.3–2.9 ms (the yield witness, five runs each). An exit costs
+     about 2.5 µs. At 1<<20 a tight loop leaves once every 0.8 ms or so, which is about 0.3%.

@@ -14,7 +14,7 @@ import (
 
 // executionContext is the block compiled code reads and writes through its first argument. Its layout
 // is wazevo's (wazevoapi's ExecutionContextOffset constants) up to callerModuleContextPtr's last
-// sibling, then three fields of Burroughs's own. Every field is a number, never a Go pointer:
+// sibling, then four fields of Burroughs's own. Every field is a number, never a Go pointer:
 // compiled code writes them with no write barrier, so the collector must have nothing to find here.
 // What they point at is kept alive by the call that owns the context.
 type executionContext struct {
@@ -49,6 +49,9 @@ type executionContext struct {
 	pollCountdown                           int64
 	stopRequestPtr                          uintptr
 	callDepth                               uint64
+	// savedFPCR is the FPCR an entry found, which it restores on the return to Go (entry_arm64.s).
+	// Only the assembly reads it; compiled code never does.
+	savedFPCR uint64
 }
 
 // PollInterval is how many polls compiled code runs between returns to Go when no stop is requested.
@@ -61,20 +64,6 @@ const initialStack = 10240
 // stackCeiling bounds a call's stack in bytes. The frame count is what exhausts first in every
 // module whose frames are small; this bound is what stops one whose frames are not.
 const stackCeiling = 64 << 20
-
-// Trap is a trap compiled code reported, by kind. The interpreter maps each to its own *Trap value,
-// so an assert_trap row reads the same on both tiers.
-type Trap uint8
-
-// The traps the first slice can report.
-const (
-	TrapNone Trap = iota
-	TrapUnreachable
-	TrapIntegerDivideByZero
-	TrapIntegerOverflow
-	TrapInvalidConversion
-	TrapCallStackExhausted
-)
 
 // Instance is a compiled module's per-instance state: its module context, which holds the globals'
 // values where compiled code reads them.
@@ -103,6 +92,7 @@ type call struct {
 	execCtx executionContext
 	stack   []byte
 	top     uintptr
+	buf     []uint64
 }
 
 func newCall() *call {
@@ -118,24 +108,35 @@ func (c *call) setStack(s []byte) {
 	c.execCtx.stackBottomPtr = uintptr(unsafe.Pointer(&s[0]))
 }
 
-// Call runs local function fn with params, each a value's bits, and returns its results' bits, or
-// the trap it reported. stop is the calling thread's stop request, read inline by every poll, and
-// poll is called when a poll leaves to Go: it parks the thread while a stop is requested.
-func (ci *Instance) Call(fn int, params []uint64, stop *atomic.Bool, poll func()) ([]uint64, Trap, error) {
+// Call runs local function fn with params, each a value's bits, and writes its results' bits to
+// results, or reports the trap it reached. stop is the calling thread's stop request, read inline by
+// every poll, and poll is called when a poll leaves to Go: it parks the thread while a stop is
+// requested. Neither slice is retained, so a caller's may live on its own stack.
+func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, poll func()) (Trap, error) {
 	cm := ci.cm
 	if fn < 0 || fn >= len(cm.funcOffsets) {
-		return nil, TrapNone, fmt.Errorf("compile: function %d of %d", fn, len(cm.funcOffsets))
+		return TrapNone, fmt.Errorf("compile: function %d of %d", fn, len(cm.funcOffsets))
 	}
 	typ := &cm.types[cm.funcTypes[fn]]
-	if len(params) != len(typ.Params) {
-		return nil, TrapNone, fmt.Errorf("compile: function %d takes %d values, got %d", fn, len(typ.Params), len(params))
+	if len(params) != len(typ.Params) || len(results) != len(typ.Results) {
+		return TrapNone, fmt.Errorf("compile: function %d takes %d values and returns %d, got %d and room for %d",
+			fn, len(typ.Params), len(typ.Results), len(params), len(results))
 	}
-	n := max(typ.ParamNumInUint64, typ.ResultNumInUint64)
-	buf := make([]uint64, max(n, 1))
-	copy(buf, params)
 
-	c := ci.calls.Get().(*call)
+	c, ok := ci.calls.Get().(*call)
+	if !ok {
+		return TrapNone, fmt.Errorf("compile: the call pool held something other than a call")
+	}
 	defer ci.calls.Put(c)
+	// The buffer compiled code reads its parameters from and writes its results to is the call's, on
+	// the heap, and not the caller's: the preamble holds its address across every exit to Go, and a
+	// poll that parks or yields can move a goroutine's stack. Reused across calls, so a call in the
+	// steady state allocates nothing.
+	if n := max(typ.ParamNumInUint64, typ.ResultNumInUint64, 1); len(c.buf) < n {
+		c.buf = make([]uint64, n)
+	}
+	buf := c.buf
+	copy(buf, params)
 	ec := &c.execCtx
 	ec.exitCode = wazevoapi.ExitCodeOK
 	ec.callDepth = 0
@@ -152,12 +153,13 @@ func (ci *Instance) Call(fn int, params []uint64, stop *atomic.Bool, poll func()
 		case wazevoapi.ExitCodeOK:
 			runtime.KeepAlive(ci)
 			runtime.KeepAlive(stop)
-			return buf[:typ.ResultNumInUint64], TrapNone, nil
+			copy(results, buf[:typ.ResultNumInUint64])
+			return TrapNone, nil
 		case wazevoapi.ExitCodeGrowStack:
 			sp, fp, ok := c.grow()
 			if !ok {
 				ec.exitCode = wazevoapi.ExitCodeOK
-				return nil, TrapCallStackExhausted, nil
+				return TrapCallStackExhausted, nil
 			}
 			ec.exitCode = wazevoapi.ExitCodeOK
 			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr, sp, fp)
@@ -179,9 +181,9 @@ func (ci *Instance) Call(fn int, params []uint64, stop *atomic.Bool, poll func()
 			code := ec.exitCode
 			ec.exitCode = wazevoapi.ExitCodeOK
 			if t == TrapNone {
-				return nil, TrapNone, fmt.Errorf("compile: compiled code left with exit code %s, which the first slice does not handle", code)
+				return TrapNone, fmt.Errorf("compile: compiled code left with exit code %s, which the first slice does not handle", code)
 			}
-			return nil, t, nil
+			return t, nil
 		}
 	}
 }
@@ -198,8 +200,12 @@ func trapOf(code wazevoapi.ExitCode) Trap {
 		return TrapInvalidConversion
 	case wazevoapi.ExitCodeCallStackExhausted:
 		return TrapCallStackExhausted
+	default:
+		// Every other code is either a resumable exit, which Call handles before asking, or one the first
+		// slice's subset cannot reach (memory, tables, exceptions). TrapNone is how Call learns it is the
+		// second kind, and it reports that as an error naming the code rather than as a trap.
+		return TrapNone
 	}
-	return TrapNone
 }
 
 // grow doubles the call's stack, as wazevo's growStack does, copying the live part and returning the

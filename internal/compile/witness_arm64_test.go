@@ -63,7 +63,7 @@ func TestACollectionDoesNotWaitForACallFreeCompiledLoop(t *testing.T) {
 	done := make(chan time.Duration, 1)
 	go func() {
 		var stop atomic.Bool
-		if _, tr, err := ci.Call(0, []uint64{n}, &stop, func() {}); err != nil || tr != TrapNone {
+		if tr, err := ci.Call(0, []uint64{n}, make([]uint64, 1), &stop, func() {}); err != nil || tr != TrapNone {
 			t.Errorf("spin: %v, %v", tr, err)
 		}
 		done <- time.Since(start)
@@ -103,7 +103,7 @@ func TestAStopRequestReachesACallFreeCompiledLoop(t *testing.T) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		if _, tr, err := ci.Call(0, []uint64{1 << 33}, &stop, poll); err != nil || tr != TrapNone {
+		if tr, err := ci.Call(0, []uint64{1 << 33}, make([]uint64, 1), &stop, poll); err != nil || tr != TrapNone {
 			t.Errorf("spin: %v, %v", tr, err)
 		}
 	}()

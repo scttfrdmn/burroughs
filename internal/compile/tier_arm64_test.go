@@ -37,7 +37,8 @@ func compileWat(t *testing.T, src string) *Module {
 func run(t *testing.T, ci *Instance, fn int, params ...uint64) ([]uint64, Trap) {
 	t.Helper()
 	var stop atomic.Bool
-	res, trap, err := ci.Call(fn, params, &stop, func() {})
+	res := make([]uint64, len(ci.cm.types[ci.cm.funcTypes[fn]].Results))
+	trap, err := ci.Call(fn, params, res, &stop, func() {})
 	if err != nil {
 		t.Fatalf("call %d: %v", fn, err)
 	}

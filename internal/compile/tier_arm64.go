@@ -17,13 +17,10 @@ import (
 	"github.com/scttfrdmn/burroughs/internal/compile/wazevoapi"
 )
 
-// entrypoint and afterGoFunctionCallEntrypoint are the arm64 backend's Go assembly entry and
-// re-entry (backend/isa/arm64/abi_entry_arm64.s), bound here as wazevo's engine package binds them.
-//
-//go:linkname entrypoint github.com/scttfrdmn/burroughs/internal/compile/backend/isa/arm64.entrypoint
+// entrypoint and afterGoFunctionCallEntrypoint are compiled code's Go assembly entry and re-entry
+// (entry_arm64.s): wazevo's, changed to run compiled code with the FPCR's default-NaN bit set.
 func entrypoint(preambleExecutable, functionExecutable *byte, executionContextPtr uintptr, moduleContextPtr *byte, paramResultStackPtr *uint64, goAllocatedStackSlicePtr uintptr)
 
-//go:linkname afterGoFunctionCallEntrypoint github.com/scttfrdmn/burroughs/internal/compile/backend/isa/arm64.afterGoFunctionCallEntrypoint
 func afterGoFunctionCallEntrypoint(executable *byte, executionContextPtr, stackPointer, framePointer uintptr)
 
 // Module is a compiled module: its functions' machine code, one entry preamble per type, and the
@@ -48,8 +45,8 @@ type sharedFunctions struct {
 	poll      *byte
 }
 
-// Compile compiles m whole, or declines it with the reason the lane counts. m must be validated.
-func Compile(m *binary.Module) (*Module, *Decline) {
+// compileArch compiles m whole on this platform's backend, or declines it.
+func compileArch(m *binary.Module) (*Module, *Decline) {
 	wm, d := adapt(m)
 	if d != nil {
 		return nil, d
@@ -80,8 +77,8 @@ func compileModule(m *wasm.Module) (*Module, error) {
 	}
 	cm.shared = shared
 
-	if err := cm.compileEntryPreambles(machine, be); err != nil {
-		return nil, err
+	if perr := cm.compileEntryPreambles(machine, be); perr != nil {
+		return nil, perr
 	}
 
 	localFns := len(m.CodeSection)
@@ -105,9 +102,9 @@ func compileModule(m *wasm.Module) (*Module, error) {
 		be.Init()
 		fe.LowerToSSA()
 		ssaBuilder.RunPasses()
-		body, relsPerFunc, err := be.Compile(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("function %d: ssa to machine code: %w", i, err)
+		body, relsPerFunc, cerr := be.Compile(ctx)
+		if cerr != nil {
+			return nil, fmt.Errorf("function %d: ssa to machine code: %w", i, cerr)
 		}
 
 		total = (total + 15) &^ 15

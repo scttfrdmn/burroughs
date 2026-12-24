@@ -277,6 +277,9 @@ func (c *Compiler) lowerCurrentOpcode() {
 		imul.AsImul(x, y)
 		builder.InsertInstruction(imul)
 		value := imul.Return()
+		// Changed for Burroughs: the lane's seeded wrong answer, which is a no-op unless the build carries
+		// the burroughs_compiler_seeded tag (ADR 0203).
+		value = c.seedWrongAnswer(op, value)
 		state.push(value)
 	case wasm.OpcodeF32Sub, wasm.OpcodeF64Sub:
 		if state.unreachable {
