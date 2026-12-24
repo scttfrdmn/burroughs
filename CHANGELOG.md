@@ -52,6 +52,12 @@ cut only on Scott's separate word.
     - A seeded wrong answer (`burroughs_compiler_seeded`, `i32.mul` plus one) fails 25 rows and names them.
   - **The poll's cost** on loopbench, locally on darwin/arm64, is +59% and +77%, filed as
     [#1885](https://github.com/scttfrdmn/burroughs/issues/1885). `PollInterval` stays 1<<20.
+  - **`citecheck.sh` reads a ported file's upstream text as upstream's.** A file whose first line is wazero's
+    copyright line is ported. Inside one, only `Changed for Burroughs` comment blocks are scanned, and the skipped
+    lines are counted and printed.
+    - The port's arm64 comments write immediate operands with a hash. As citations, eight of them resolved to
+      unrelated issues and printed `ok`, and the ninth failed the gate.
+    - `TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText` holds the rule, and its neuter fails it.
 - **A component instantiates a core module or a component it imports or aliases**, as it does one it defines (A3 of
   the v0.25.0 plan, [#1668](https://github.com/scttfrdmn/burroughs/issues/1668)).
   - **What was missing.** The linker resolved an instantiation only against a module or component the component's

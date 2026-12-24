@@ -8,11 +8,12 @@
 #include "go_asm.h"
 #include "textflag.h"
 
-// Compiled code runs with the FPCR's default-NaN bit (DN, bit 25) set, so every NaN an arithmetic
-// instruction produces is the default NaN, 0x7fc00000 or 0x7ff8000000000000. That is the interpreter's
-// canonical NaN (`canon32` and `canon64`, internal/interp/exec.go), so the two tiers give the same
-// bits where the spec leaves a NaN's payload open, at no cost per instruction. Bit moves (neg, abs,
-// copysign, reinterpret, loads and stores) are not arithmetic and keep their payloads on both tiers.
+// Changed for Burroughs: compiled code runs with the FPCR's default-NaN bit (DN, bit 25) set, so
+// every NaN an arithmetic instruction produces is the default NaN, 0x7fc00000 or 0x7ff8000000000000.
+// That is the interpreter's canonical NaN (`canon32` and `canon64`, internal/interp/exec.go), so the
+// two tiers give the same bits where the spec leaves a NaN's payload open, at no cost per
+// instruction. Bit moves (neg, abs, copysign, reinterpret, loads and stores) are not arithmetic and
+// keep their payloads on both tiers.
 //
 // The FPCR is per thread and Go never saves it across a goroutine switch, so the bit is set at both
 // entries into compiled code and the caller's FPCR restored on every return to Go. A goroutine can
@@ -22,9 +23,10 @@
 // func entrypoint(preambleExecutable, functionExecutable *byte, executionContextPtr uintptr,
 // moduleContextPtr *byte, paramResultStackPtr *uint64, goAllocatedStackSlicePtr uintptr)
 //
-// wazevo's jumps to the preamble, which returns straight to entrypoint's caller. This one calls it,
-// so the preamble saves the instruction after the call as the Go return address, and every exit,
-// the preamble's own return or an exit sequence, comes back here to restore the FPCR.
+// Changed for Burroughs: wazevo's jumps to the preamble, which returns straight to entrypoint's
+// caller. This one calls it, so the preamble saves the instruction after the call as the Go return
+// address, and every exit, the preamble's own return or an exit sequence, comes back here to restore
+// the FPCR.
 TEXT ·entrypoint(SB), NOSPLIT, $16-48
 	MOVD executionContextPtr+16(FP), R0
 	MRS  FPCR, R2
@@ -44,8 +46,8 @@ TEXT ·entrypoint(SB), NOSPLIT, $16-48
 
 // func afterGoFunctionCallEntrypoint(executable *byte, executionContextPtr, stackPointer, framePointer uintptr)
 //
-// The re-entry after an exit to Go. resume<> records this frame as the one an exit returns to, as
-// wazevo's records its caller's, and the exit comes back here to restore the FPCR.
+// Changed for Burroughs: the re-entry after an exit to Go. resume<> records this frame as the one an
+// exit returns to, as wazevo's records its caller's, and the exit comes back here to restore the FPCR.
 TEXT ·afterGoFunctionCallEntrypoint(SB), NOSPLIT, $16-32
 	MOVD executionContextPtr+8(FP), R0
 	MRS  FPCR, R2
@@ -60,8 +62,8 @@ TEXT ·afterGoFunctionCallEntrypoint(SB), NOSPLIT, $16-32
 	MSR  R2, FPCR
 	RET
 
-// resume<> is wazevo's afterGoFunctionCallEntrypoint's body. Its LR is the instruction after the call
-// above, which is where an exit sequence returns.
+// Changed for Burroughs: resume<> is wazevo's afterGoFunctionCallEntrypoint's body. Its LR is the
+// instruction after the call above, which is where an exit sequence returns.
 TEXT resume<>(SB), NOSPLIT|NOFRAME, $0-0
 	MOVD R29, executionContext_originalFramePointer(R0)
 	MOVD RSP, R27
