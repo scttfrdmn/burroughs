@@ -147,6 +147,36 @@ A test in `internal/wasi` runs the committed module at n=10 through `Run`, in th
 is, and they run over the engine paths the width-4 row already exercises. Through a race-built CLI at n=10, width 1
 took 51 s and width 4 took 27 s.
 
+**On Windows's race job it runs out of memory,** at the `burroughs_noreserve` fallback's 128-page cap on a shared
+memory, as the other multi-M Go guests do. `.github/windows-triage.tsv` maps it to
+[#1494](https://github.com/scttfrdmn/burroughs/issues/1494), and it passes on the reservation-path job (#1878).
+
+## The figure, as measured (janus, 2026-12-24)
+
+**The notebook falls from 135.46 s at width 1 to 19.72 s at width 8 at 300 steps, a 6.87× speedup, and pin8 is
+2.13% slower than width 1.** Posted with its provenance on
+[#1854](https://github.com/scttfrdmn/burroughs/issues/1854) (comment 8035389299).
+- **Where:** janus.local, group `measured`, task 400, from main at 37f31670, after tasks 398 and 399. Only the task
+  itself was running at its start and at its rounds' end.
+- **Output first:** `1 program(s) agree with stock Go on 5 arm(s)`. Every arm matched the committed native output at
+  10 and 300 steps, and `--serial` at width 8 read a mark of 1.
+- **Rounds:** 10, interleaved and rotated. Every comparison is p=0.000 at n=10.
+
+| arm | seconds | speedup against procs1 |
+|---|---:|---:|
+| procs1 | 135.46 | |
+| procs2 | 71.66 | 1.89× |
+| procs4 | 37.07 | 3.65× |
+| procs8 | 19.72 | 6.87× |
+| pin8 | 138.3 | +2.13% slower |
+
+- **The reached-witness:** `peakInFlight` equalled the width on all 50 timed runs, and read 8 on every pin8 run.
+- **The neuter:** under pin8 eight cells were in flight on one core and the run was slower. So `peakInFlight` is
+  concurrency, as this record says, and the speedup is the cores'.
+- **Beside C1** (task 399, [ADR 0199](0199-threads-are-measured-on-one-fork-built-artifact-written-here-that-computes-three-of-the-games-benchmarks-at-gomaxprocs-1-2-4-and-8-with-a-chunk-count-as-its-reached-witness-and-one-host-core-as-its-neuter.md)),
+  whose chunks neither allocate nor yield, the widths give 1.90×, 3.66× and 6.77×. The notebook's cells allocate, and
+  it gives 1.89×, 3.65× and 6.87×.
+
 ## Consequences
 
 - **C2's figure is about one notebook shape:** eight compute-bound sibling cells on one level. It says nothing about a

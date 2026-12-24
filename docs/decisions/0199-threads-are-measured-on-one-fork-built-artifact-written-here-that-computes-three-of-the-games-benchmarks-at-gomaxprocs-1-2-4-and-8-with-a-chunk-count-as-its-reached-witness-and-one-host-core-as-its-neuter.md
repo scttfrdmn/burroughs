@@ -167,6 +167,30 @@ recorded beside it, as threads012's is.
   width at every width, 1, 2, 4 and 8. Its wall times were read beside other work, so they were used for sizing and
   are not figures.
 
+## The figure, as measured (janus, 2026-12-24)
+
+**The three benchmarks' geomean falls from 22.40 s at width 1 to 3.311 s at width 8, a 6.77× speedup, and pin8 is
+2.01% slower than width 1.** Posted with its provenance on
+[#1853](https://github.com/scttfrdmn/burroughs/issues/1853) (comment 8035380850).
+- **Where:** janus.local, group `measured`, task 399, at b218c033. That is #1870's branch before its rebase, with
+  the same module, runner and engine as its merge, 8d38d440. Only the task itself was running at its start and at its
+  rounds' end.
+- **Output first:** `3 benchmarks agree with stock Go on 5 arm(s)`, at both sizes.
+- **Rounds:** 10, interleaved and rotated. Every comparison is p=0.000 at n=10, with spreads of 1% or less.
+
+| benchmark | procs1 | procs2 | procs4 | procs8 | pin8 |
+|---|---:|---:|---:|---:|---:|
+| mandelbrot (1000) | 26.51 s | 1.90× | 3.69× | 6.92× | +1.45% |
+| spectralnorm (700) | 17.275 s | 1.88× | 3.60× | 6.50× | +3.04% |
+| fannkuchredux (9) | 24.54 s | 1.90× | 3.68× | 6.89× | +1.53% |
+| geomean | 22.40 s | 1.90× | 3.66× | 6.77× | +2.01% |
+
+- **The reached-witness:** every one of the 150 timed runs read a mark equal to its width, and pin8 read 8.
+- **The neuter's forecast held:** no program ran faster under pin8 than at width 1. Every one ran slower, at
+  p=0.000. So the figure is recorded as a thread-scaling figure: the speedup is the cores'.
+- **The prerequisite of C2's reuse held.** C2 ran this runner on go-notebook's notebook
+  ([ADR 0201](0201-go-notebooks-ensemble-is-measured-for-thread-scaling-as-one-committed-fork-built-module-judged-against-its-native-build-with-its-cells-in-flight-as-its-reached-witness-of-concurrency.md)).
+
 ## Consequences
 
 - **C1's figure is a figure about Burroughs's threads on Go's scheduler,** for one guest shape: compute-bound chunks
