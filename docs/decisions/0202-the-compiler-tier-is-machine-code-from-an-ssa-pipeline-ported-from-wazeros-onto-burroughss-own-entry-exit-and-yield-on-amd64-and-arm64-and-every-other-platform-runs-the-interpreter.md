@@ -49,8 +49,15 @@ and an instruction-selecting backend for each of amd64 and arm64. Its non-test G
 | the engine package itself | 2,873 |
 
 It lowers SIMD, the threads proposal's atomics, tail calls and exception handling (`try_table`, `throw`), and neither
-GC nor stack switching (read in `frontend/lower.go` at v1.12.0). It is Apache 2.0, as Burroughs is, and its module
-requires `golang.org/x/sys` for `mmap`, `mprotect` and their Windows counterparts.
+GC nor stack switching (read in `frontend/lower.go` at v1.12.0). It is Apache 2.0, as Burroughs is.
+
+**Its coupling to the rest of wazero is in three packages, not all of them.** The `ssa`, `backend`, `regalloc` and
+ISA packages import nothing from wazero but its `platform` package. What a port has to adapt is in the `frontend`,
+which decodes function bodies itself and reads wazero's `wasm.Module`; in `wazevoapi`, whose offsets lay out the
+module and execution contexts compiled code loads from; and in the engine package. wazero's module requires
+`golang.org/x/sys` in `internal/platform`, for `mmap`, `mprotect` and their Windows counterparts, and for CPU features
+through `x/sys/cpu`. On arm64 with threads enabled it compiles only where the CPU has the LSE atomics
+(`compilerPlatformSupports`), because its arm64 backend emits no other atomic sequence.
 
 **Machine code entered from Go cannot be preempted by Go.** wazevo enters its code through a Go assembly function marked
 `NOSPLIT|NOFRAME` that moves the stack pointer onto a stack it allocated as a `[]byte`. Go's runtime treats an assembly
@@ -124,6 +131,10 @@ Each of these is a seam the copy's own engine package fills differently, or not 
      already stopped, for as long as the loop ran. With GOMAXPROCS agents in such loops, no goroutine would be left to
      set a stop request either. That is #1814's shape one level down: there the guest's own collector hangs on a
      spinning guest goroutine, and here it would be the host's collector on a spinning agent.
+   - **Why wazevo's own check is not reused:** with `ensureTermination` set, wazevo puts a call at each loop header
+     to a trampoline that always exits to Go, where `FailIfClosed` loads one flag, and re-enters. That is a round trip
+     to Go on every iteration of every loop. Burroughs's poll is an inline load and a decrement, and exits only when
+     one fires.
    - **What fixes the interval:** B5 measures it, and a witness holds it (below).
 4. **Memory.** Bounds are checked explicitly, as wazevo does, because the Go runtime owns the signal handlers and a
    fault in code Go did not compile ends the process. The image's base and length are reloaded after every exit,
@@ -142,9 +153,17 @@ Each of these is a seam the copy's own engine package fills differently, or not 
 7. **Executable memory.** Code is written to an anonymous mapping and then made read-execute: `syscall.Mmap` and
    `syscall.Mprotect` on Unix, and `VirtualAlloc` and `VirtualProtect` through `kernel32` on Windows, the way
    `reserve_windows.go` already reaches `VirtualAlloc`. The engine's `go.mod` stays empty, so the copy's use of
-   `golang.org/x/sys` is replaced.
+   `golang.org/x/sys` is replaced, and that includes its CPU feature reads. Where the tier cannot learn that a CPU
+   has what its code needs (on arm64, the LSE atomics for a module with threads), the module runs on the interpreter.
 8. **Agents.** Compiled code is shared across agents and read-only. Each agent has its own stack and execution
-   context, as each has its own fiber under the interpreter.
+   context, as each has its own fiber under the interpreter. **wazevo's runtime half was not built for agents, and
+   the port does not inherit it.**
+   - **Globals:** its shared module context holds mutable globals inline, with no atomic access, while the
+     interpreter's global reads and writes are §4's (its `globaltear` tests).
+   - **Growth:** an unshared `memory.grow` there rewrites the base under any other caller.
+   - **References:** `FunctionInstanceReference` appends to a slice with no lock of its own.
+
+   Each of these is a seam the runtime half fills under §4 and 0073, and B5's first subset runs one agent.
 
 ### Where the tier runs
 
@@ -161,7 +180,8 @@ Each of these is a seam the copy's own engine package fills differently, or not 
   switching, GC and the component model's core modules follow. ADR 0194's end point asks for every census witness on
   the tier, so the fork's threaded and `burroughsswitch` programs are on the tier's path, not off it.
 - **Where the spec leaves a result to the implementation,** such as the depth at which the call stack is exhausted,
-  the tier gives the interpreter's answer, so the differential lane needs no mapping for it.
+  the tier gives the interpreter's answer, so the differential lane needs no mapping for it. wazevo bounds its stack
+  in bytes (`callStackCeiling`), not in frames, so matching the interpreter's depth is the runtime half's to do.
 
 ## The contract text, proposed and held
 
