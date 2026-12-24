@@ -52,6 +52,10 @@ type Instance struct {
 	// memo is lane D's per-instance site memo (#136's sparse prototype), zero-width elsewhere.
 	memo siteMemo
 
+	// tier is the compiler tier's state for this instance under gate:compiler (ADR 0203), and zero-width
+	// in a default build, embedded for lazyEnds's reason: the declaration is the same in every build.
+	tier tierState
+
 	mod *binary.Module
 
 	// mems is the memory index space, in index order — **imports first, then definitions**,
@@ -1138,6 +1142,14 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	// is #12: [ADR 0071]'s sentinel is the one panic this boundary converts rather than re-throws.
 	st.t.enterCall(st, false)
 	running = st
+	// The compiler tier's call arm (ADR 0203): a compiled module's call runs its machine code inside the
+	// same caller marks and the same `defer`, so Close, Stop and a fault are this function's as before.
+	// In a default build tierCall reports false and the arm is the interpreter's alone.
+	if out, ok, terr := in.tierCall(idx, ft, args); ok {
+		running = nil
+		st.t.leaveCall(st)
+		return out, terr
+	}
 	runErr := in.run(fn, &root.frame, st, numResults, refResults)
 	running = nil
 	st.t.leaveCall(st)

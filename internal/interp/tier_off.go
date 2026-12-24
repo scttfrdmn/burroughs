@@ -1,0 +1,20 @@
+//go:build !burroughs_compiler
+
+package interp
+
+import "github.com/scttfrdmn/burroughs/internal/binary"
+
+// tierState is zero-width in a default build: gate:compiler's tier is not compiled in (ADR 0203).
+type tierState struct{}
+
+// compiled reports false: a default build compiles nothing.
+func (tierState) compiled() bool { return false }
+
+// tierInit does nothing in a default build.
+func (*Instance) tierInit() {}
+
+// tierCall reports false in a default build, so every call runs on the interpreter. It inlines to a
+// constant, and invokeIndex's tier arm compiles away.
+func (in *Instance) tierCall(uint32, *binary.FuncType, []Value) ([]Value, bool, error) {
+	return nil, in.tier.compiled(), nil
+}

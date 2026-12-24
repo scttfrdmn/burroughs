@@ -61,7 +61,7 @@ SHELL := /bin/bash -o pipefail
 # anything globally.
 TOOL = $(GO) tool -modfile=tools/go.mod
 
-.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test xbench lab-xbench xthreads lab-xthreads ratiocite close spec-tests wasi-tests cm-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus cmcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
+.PHONY: ci ci-gates watref all build test race witnesses vet space hooks test-endtable test-compiler fmt fmt-check lint check vuln deadcode fuzz bench ab lab-ab lab-test xbench lab-xbench xthreads lab-xthreads ratiocite close spec-tests wasi-tests cm-tests spec-ref threads-ref stack-switching-ref tidy conformance strict pipefail-check opcodes opcode-drift keywords keyword-drift opcodes-text opcodes-text-drift memarg memarg-drift gate-census xcorpus cmcorpus canon-fixtures refcite canon-ref triagecheck ratiocheck
 
 # The default gate. `check` is what must be green before a report — it is the
 # local mirror of CI, so a surprise in CI means a bug in this line, not a bug in
@@ -77,7 +77,7 @@ TOOL = $(GO) tool -modfile=tools/go.mod
 all: check
 
 # The gate list, named once so the recipe below cannot drift from it.
-CHECK_GATES = pipefail-check toolchain-check fmt-check build vet lint test test-endtable deadcode
+CHECK_GATES = pipefail-check toolchain-check fmt-check build vet lint test test-endtable test-compiler deadcode
 
 # **`ci` is what "report green" means, and `check` is not.** Ordered on the #829 review, after
 # `make strict` reddened CI on a tree `make check` had just passed green: *"`make strict` caught a
@@ -433,6 +433,13 @@ test:
 # package may grow a tagged file, and a control scoped to today's cases inherits today's blind spot.
 test-endtable:
 	$(GO) test -shuffle=on -tags burroughs_endtable ./...
+
+# gate:compiler's lane (ADR 0203): the whole tree under the tag, with the compiler tier used for every
+# module it compiles and the interpreter's answers as its oracle. The boards hold their default bounds
+# and fail ceilings, the core board prints the tier's reach and holds it above its floor, and the
+# comparison arm runs every board invocation on both tiers. `./...` for test-endtable's reason.
+test-compiler:
+	$(GO) test -shuffle=on -tags burroughs_compiler ./...
 
 # **The timeout is stated because it was inherited, and the inherited one had 7 seconds of room.**
 # `go test` applies a 10-minute per-package default when none is given, and `internal/spec` under

@@ -308,6 +308,9 @@ func InstantiateLinked(m *binary.Module, imp Imports) (*Instance, *Trap, error) 
 	if t := in.build(); t != nil {
 		return nil, t, nil
 	}
+	// The compiler tier's one seam at instantiation (ADR 0203), after build so the globals hold their
+	// evaluated values and the start function has run on the interpreter. A no-op in a default build.
+	in.tierInit()
 	return in, nil, nil
 }
 

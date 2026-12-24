@@ -622,6 +622,59 @@ $(sed 's/^/+/' "$f")"
 			"that exists only inside a binary is invisible here. Named rather than dropped." >&2
 	fi
 fi
+
+# **A ported file's upstream text is not this repo's prose, and its own comments are** (#1852).
+# `internal/compile` carries wazero's compiler, each file opening with wazero's copyright line, and
+# its comments write arm64 assembly, where a hash before a number is an immediate operand. Scanned
+# as prose, the first slice's port added nine issue-shaped tokens: one failed, because no issue zero
+# exists, and the other eight resolved to unrelated issues of this repo and printed `ok` beside an
+# operand. That is #308's phantom resolved citation again, at file scale.
+#
+# **The population is the file, and the edit inside it is ours.** A file is ported when its
+# subject's first line is wazero's copyright line. That is the subject's line, read at the head or
+# from the working tree, not the hunk's, so a later edit to a ported file is classed by what the
+# file is. Inside one, an added line is scanned only within a comment block that opens with
+# `Changed for Burroughs`, which is the marker every change to ported text carries, and the block
+# runs until the first line that is not a comment. Every other added line is replaced by a context
+# line, so the join cannot weld text across the gap.
+#
+# **Skipped, not exempted, and the count is printed**, on the binary arm's precedent above. The
+# stated cost: a citation written into a ported file outside a marked comment is not checked, and
+# neither is one in a changed line of code.
+if [ "$prmode" -eq 0 ]; then
+	ported=""
+	for f in $(printf '%s\n' "$diffout" | sed -n 's|^+++ b/||p' | sort -u); do
+		if [ -n "$head" ]; then
+			first="$(git show "$head:$f" 2>/dev/null | head -n 1)"
+		else
+			first="$(head -n 1 "$f" 2>/dev/null || :)"
+		fi
+		case "$first" in
+		"// Copyright 2020-2023 wazero authors."*) ported="$ported $f" ;;
+		esac
+	done
+	if [ -n "$ported" ]; then
+		diffout="$(printf '%s\n' "$diffout" | awk -v ported="$ported" '
+			BEGIN { n = split(ported, P, " "); for (i = 1; i <= n; i++) isported[P[i]] = 1 }
+			/^\+\+\+ b\// { f = substr($0, 7); inport = (f in isported); inblock = 0; print; next }
+			inport && /^\+/ {
+				line = substr($0, 2)
+				if (line ~ /^[ \t]*\/\/.*Changed for Burroughs/) inblock = 1
+				else if (line !~ /^[ \t]*\/\//) inblock = 0
+				if (inblock) { print; next }
+				skipped++
+				print " "
+				next
+			}
+			{ print }
+			END { print "@@ported " n " " skipped + 0 }
+		')"
+		portedcount="$(printf '%s\n' "$diffout" | sed -n 's/^@@ported //p')"
+		echo "citecheck: ${portedcount#* } added line(s) in ${portedcount%% *} ported upstream file(s) not" \
+			"scanned for citations — upstream text, whose own hash-numbers are not this repo's. Their" \
+			"\`Changed for Burroughs\` comments are scanned. Named rather than dropped." >&2
+	fi
+fi
 nlines="$(printf '%s\n' "$diffout" | grep '^+' | grep -v '^+++' | grep -c '' || true)"
 
 # extract prints one `<kind> <number>` row per citation the diff adds: `issue N`, `grave N`, or

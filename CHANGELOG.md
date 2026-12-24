@@ -27,6 +27,37 @@ cut only on Scott's separate word.
 ## [Unreleased]
 
 ### Added
+- **`gate:compiler`'s first slice: under the `burroughs_compiler` build tag, a module the tier can compile runs as
+  arm64 machine code on linux and darwin**, with the interpreter's answers as its oracle (B5 of the v0.25.0 plan,
+  [#1852](https://github.com/scttfrdmn/burroughs/issues/1852), ADR 0203 and its Amendment 1). The gate is off: a
+  default build does not contain the tier, and no default changes.
+  - **The tier is wazevo's pipeline at wazero v1.12.0**, ported under `internal/compile` with its notices, and `NOTICE`
+    credits it. It is fed by an adapter from `binary.Module` and runs on Burroughs's own entry, exit and yield (ADR 0202).
+  - **What it compiles:** a module whose code is numeric `i32`, `i64`, `f32` and `f64` instructions, locals, control,
+    direct calls, `return_call` and immutable globals. It compiles the module whole, or declines it to the interpreter
+    and counts the decline by its reason.
+  - **The seam is `invokeIndex`.** A compiled module's call runs inside the interpreter's caller marks, so `Stop`,
+    `Close`, a fault and the `*Trap` values are the interpreter's.
+  - **The runtime half, and what holds each piece:**
+    - A frame count traps `call stack exhausted` at the interpreter's 10000, and `return_call` consumes no depth.
+    - A poll at every loop header and function entry reaches §3's stop and yields to the collector.
+    - NaN results are the interpreter's canonical NaN, by the FPCR's default-NaN bit, which every return to Go restores.
+
+    A witness holds each, and its neuter fails it.
+  - **The lane is `make test-compiler`:** the whole tree under the tag, in `check`'s gates and a step in every leg of
+    CI's `build` job.
+    - On arm64 the core board compiles 654 modules, held at `reachFloor`, the 31st board bound.
+    - The comparison arm runs every core-board invocation on both tiers, and no answer differs. Its first run found
+      1381 NaN payloads differing, which the rows accept and the default-NaN bit repaired.
+    - A seeded wrong answer (`burroughs_compiler_seeded`, `i32.mul` plus one) fails 25 rows and names them.
+  - **The poll's cost** on loopbench, locally on darwin/arm64, is +59% and +77%, filed as
+    [#1885](https://github.com/scttfrdmn/burroughs/issues/1885). `PollInterval` stays 1<<20.
+  - **`citecheck.sh` reads a ported file's upstream text as upstream's.** A file whose first line is wazero's
+    copyright line is ported. Inside one, only `Changed for Burroughs` comment blocks are scanned, and the skipped
+    lines are counted and printed.
+    - The port's arm64 comments write immediate operands with a hash. As citations, eight of them resolved to
+      unrelated issues and printed `ok`, and the ninth failed the gate.
+    - `TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText` holds the rule, and its neuter fails it.
 - **A component instantiates a core module or a component it imports or aliases**, as it does one it defines (A3 of
   the v0.25.0 plan, [#1668](https://github.com/scttfrdmn/burroughs/issues/1668)).
   - **What was missing.** The linker resolved an instantiation only against a module or component the component's
