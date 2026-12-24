@@ -165,6 +165,19 @@ cut only on Scott's separate word.
     checking both sizes and `--serial`. C1's default list is unchanged.
 
 ### Changed
+- **The compiler tier's form is chosen: machine code from an SSA pipeline ported from wazero's, onto Burroughs's own
+  entry, exit and yield, on amd64 and arm64, with the interpreter everywhere else**
+  ([ADR 0202](docs/decisions/0202-the-compiler-tier-is-machine-code-from-an-ssa-pipeline-ported-from-wazeros-onto-burroughss-own-entry-exit-and-yield-on-amd64-and-arm64-and-every-other-platform-runs-the-interpreter.md),
+  B4 of the v0.25.0 plan, [#1851](https://github.com/scttfrdmn/burroughs/issues/1851)).
+  - **Why this form.** B3's gap to wazero's compiler is 74.9× on Set P. Every interpreter form 0002 measured lies
+    within 2× of the others, and Scott's bar asks for parity with an optimizing compiler. Ahead-of-time Go source
+    cannot load in process without cgo, so it is not a tier.
+  - **What is Burroughs's.** The runtime half is written here: the Go assembly entry and exit, explicit bounds checks,
+    the reference and memory-model rules, and a yield. Compiled code cannot be preempted by Go, so §3's poll also
+    counts down and leaves to Go at a bounded interval, or one agent in a call-free loop would stall every collection.
+  - **What is held.** §10.1's contract text is proposed in the ADR and waits for Scott's sign-off. No code, gate or
+    `NOTICE` change lands with it. B5 ([#1852](https://github.com/scttfrdmn/burroughs/issues/1852)) is the first
+    slice.
 - **SP-3's witness names the place when its threaded run hangs**
   ([#1871](https://github.com/scttfrdmn/burroughs/issues/1871)). The guard prints the guest's stdout so far and its
   last async built-in calls. CI's dumps show the netpoller parked with no deadline, and its set's two stream ends,
