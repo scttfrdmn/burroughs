@@ -171,6 +171,21 @@ cut only on Scott's separate word.
     1. ADR 0201 records it.
 
 ### Changed
+- **`gate:compiler`'s shape is chosen: a build tag, a tier that compiles a module whole or declines it to the
+  interpreter, and a lane that runs the tree under the tag with the interpreter's answers as its oracle**
+  ([ADR 0203](docs/decisions/0203-gate-compiler-is-a-build-tag-its-tier-compiles-a-module-whole-or-declines-it-to-the-interpreter-and-its-lane-runs-the-tree-under-the-tag-with-the-interpreters-answers-as-oracle-and-a-compiled-count-as-reach.md),
+  B5 of the v0.25.0 plan, [#1852](https://github.com/scttfrdmn/burroughs/issues/1852)).
+  - **The gate** is the tag `burroughs_compiler`, as `gate:endtable` is `burroughs_endtable`, so a default build
+    does not contain the tier. Inside a tagged build, `BURROUGHS_COMPILER=0` runs the interpreter.
+  - **The seam** is at instantiation. The tier compiles the whole module, or declines it with a reason counted by
+    name. `invokeIndex` hands a compiled module's calls to its executor.
+  - **The first slice is arm64, on linux and darwin.** It compiles numeric, local, control and direct-call code with
+    immutable globals, and declines every other module whole. Memory, imports, tables, mutable globals and amd64
+    follow, in that order.
+  - **The lane** is `make test-compiler`, in `check`'s gates and in every leg of CI's `build` job. It is held by the
+    default boards' bounds and fail ceilings, a per-ISA floor on the compiled count, and a comparison arm that runs
+    each compiled module on both tiers. A seeded wrong answer is its neuter.
+  - No code lands with the ADR, and no gate flips.
 - **The compiler tier's form is chosen: machine code from an SSA pipeline ported from wazero's, onto Burroughs's own
   entry, exit and yield, on amd64 and arm64, with the interpreter everywhere else**
   ([ADR 0202](docs/decisions/0202-the-compiler-tier-is-machine-code-from-an-ssa-pipeline-ported-from-wazeros-onto-burroughss-own-entry-exit-and-yield-on-amd64-and-arm64-and-every-other-platform-runs-the-interpreter.md),
