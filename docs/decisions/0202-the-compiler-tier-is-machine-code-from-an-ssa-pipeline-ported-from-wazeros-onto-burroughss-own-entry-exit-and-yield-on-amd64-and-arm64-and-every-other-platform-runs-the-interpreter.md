@@ -197,6 +197,17 @@ The text proposed for Scott's sign-off, in the form §10.2 to §10.5 already use
 
 Until Scott signs it off, §10.1's text is unchanged, and this ADR is the record of the choice.
 
+> **Signed off, amended, on 2026-12-27.** Scott answered *"Your recommendation is approved"* in session, on the
+> recommendation recorded on [#1851](https://github.com/scttfrdmn/burroughs/issues/1851) (comment 8130839982). The
+> contract carries the text with three changes from the proposal above:
+> - *"generates machine code for amd64 and arm64"* replaces *"is machine code … on amd64 and arm64"*, because B5's
+>   first slice builds arm64 only;
+> - *"The interpreter runs every module the tier declines and every platform it does not target"* replaces *"The
+>   interpreter is its fallback on every other platform"*, after ADR 0203's whole-module decline;
+> - *"ported from wazero's"* is added, as `NOTICE` and this ADR say.
+>
+> The words above are kept as they were proposed.
+
 ## Consequences
 
 - **B5 ([#1852](https://github.com/scttfrdmn/burroughs/issues/1852)) is the first slice.** It adds `gate:compiler`,

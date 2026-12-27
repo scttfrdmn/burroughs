@@ -202,6 +202,18 @@ cut only on Scott's separate word.
     1. ADR 0201 records it.
 
 ### Changed
+- **Contract §10.1, value representation and dispatch, is resolved,** by Scott's sign-off on 2026-12-27
+  ([#1851](https://github.com/scttfrdmn/burroughs/issues/1851), *"Your recommendation is approved"*). Item 1 of §10 now
+  reads as items 2 to 7 do:
+  - **The interpreter** is 0002's: an internal-form rewrite dispatched by a `switch`.
+  - **The compiler tier,** behind `gate:compiler`, generates machine code for amd64 and arm64 from an SSA pipeline
+    ported from wazero's (ADR 0202).
+  - **The interpreter runs** every module the tier declines and every platform it does not target, and it is the
+    tier's oracle on all of them.
+
+  The text is ADR 0202's proposal with three changes, which its dated marker records. The contract stays v0.1. The
+  tracking index, [#16](https://github.com/scttfrdmn/burroughs/issues/16), had recorded §10.1 resolved by 0002 since
+  0002 was stamped, and now the contract agrees.
 - **`gate:compiler`'s shape is chosen: a build tag, a tier that compiles a module whole or declines it to the
   interpreter, and a lane that runs the tree under the tag with the interpreter's answers as its oracle**
   ([ADR 0203](docs/decisions/0203-gate-compiler-is-a-build-tag-its-tier-compiles-a-module-whole-or-declines-it-to-the-interpreter-and-its-lane-runs-the-tree-under-the-tag-with-the-interpreters-answers-as-oracle-and-a-compiled-count-as-reach.md),
