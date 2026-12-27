@@ -629,9 +629,12 @@ func TestComponentModelSuite(t *testing.T) {
 // componentLanePassFloor, componentLaneUnsupportedCeiling and componentLaneBlockedCeiling are the
 // component-model lane's board at the suite's pin (ADR 0172), each exact and re-based in the PR that
 // moves it. The fail column has no bound: the triage map pins it row by row.
+//
+// The unsupported ceiling rose from 130 to 132 with grave #1887: values/transcode-memory64.wast:6 and :121 had been
+// refused as invalid, a wrong answer that `nyi.txt`'s exclusion hid, and they are declined by name now.
 const (
 	componentLanePassFloor          = 1508
-	componentLaneUnsupportedCeiling = 130
+	componentLaneUnsupportedCeiling = 132
 	componentLaneBlockedCeiling     = 238
 )
 

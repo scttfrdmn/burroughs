@@ -96,6 +96,14 @@ func (e Extern) SharedMemory() bool {
 	return e.Kind == binary.ExternMemory && e.mem != nil && e.mem.limits.Shared
 }
 
+// Memory64 reports whether e names a 64-bit memory (memory64's address type `i64`). The component walk asks it of a
+// canon option's memory, because the Canonical ABI's pointers into such a memory are `i64` (def:MemInst.ptr_type)
+// and the component runtime carries only 32-bit ones, so the canon is declined by name (#1887). `Addr64` is fixed at
+// decode and never written after, so reading it here races with nothing.
+func (e Extern) Memory64() bool {
+	return e.Kind == binary.ExternMemory && e.mem != nil && e.mem.limits.Addr64
+}
+
 // UsesMemory reports whether one of in's memories, defined or imported, is the memory e names. The component walk
 // asks it of the core instance a spawn door starts agents in (#1337, ADR 0131), because contract §2 T-1 says the new
 // agent shares the component's canonical memory, and an agent's memories are its instance's. An imported memory is

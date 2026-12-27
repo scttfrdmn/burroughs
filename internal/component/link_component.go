@@ -1288,6 +1288,9 @@ func (w *walker) funcStep(d Def) error {
 	switch d.Section {
 	case SectionCanon: // a lift (lowers land in the core space, handled by step)
 		cn := w.c.Canons[d.Item]
+		if err := w.refuse64BitCanonMemory(cn); err != nil {
+			return err
+		}
 		if err := w.refuseSharedCanonMemory(cn); err != nil {
 			return err
 		}
