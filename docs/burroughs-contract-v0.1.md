@@ -598,9 +598,15 @@ commits to that reading.*
 
 ## §10. Open questions
 
-1. **Value representation & dispatch** in a Go-hosted interpreter without
-   guaranteed TCO: switch dispatch vs closure-compilation vs generated
-   code; in-place interpretation (Wizard-style) vs internal rewrite.
+1. Value representation & dispatch — **resolved** by Scott's sign-off on
+   #1851 (ADRs 0002 and 0202): the interpreter is an internal-form rewrite
+   dispatched by a `switch`, over bare `uint64` slots with a parallel
+   reference array (0002). The compiler tier, behind `gate:compiler`,
+   generates machine code for amd64 and arm64 from an SSA pipeline ported
+   from wazero's, entered through Go assembly (0202). The interpreter runs
+   every module the tier declines and every platform it does not target,
+   and it is the tier's oracle on all of them. Kept in place for item 3's
+   reason.
 2. Component model scope — **resolved** by Scott's stamp on #11 (ADR
    0173): the engine owns the canonical ABI's lifting and lowering and the
    async/task machinery, in pure Go, judged by the pinned reference model

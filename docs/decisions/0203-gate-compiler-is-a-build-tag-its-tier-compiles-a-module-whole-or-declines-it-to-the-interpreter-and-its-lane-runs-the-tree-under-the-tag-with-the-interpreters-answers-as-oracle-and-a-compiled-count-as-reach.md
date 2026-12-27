@@ -11,7 +11,9 @@ answer. The tier compiles a first subset and hands the rest to the interpreter. 
 - **What it does not touch:** no contract text, no public symbol, no default. The tier is not in a default build at
   all. No stamped ADR is reversed: [0202](0202-the-compiler-tier-is-machine-code-from-an-ssa-pipeline-ported-from-wazeros-onto-burroughss-own-entry-exit-and-yield-on-amd64-and-arm64-and-every-other-platform-runs-the-interpreter.md)
   chose the form, and this ADR is its first slice. §10.1's text, which 0202 proposed, is held for Scott's sign-off on
-  [#1851](https://github.com/scttfrdmn/burroughs/issues/1851), and nothing here depends on it.
+  [#1851](https://github.com/scttfrdmn/burroughs/issues/1851), and nothing here depends on it. *(Signed off, amended,
+  on 2026-12-27, after this ADR and its first slice merged. 0202's marker records the three changes. The words are
+  kept as they were true when written.)*
 
 ## Context
 
