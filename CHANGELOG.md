@@ -55,13 +55,14 @@ cut only on Scott's separate word.
     call, so the register allocator gives up every caller-saved register at it, taken or not, and a loop's values
     live in stack slots.
   - **The slow path:** each backend gets an instruction that is not a call to the allocator. It goes through a
-    trampoline that saves every register the allocator can assign and checks its own stack bounds, and exits to Go
-    as before.
+    trampoline that saves every register the allocator can assign, and exits to Go as before. This entry said the
+    trampoline checks its own stack bounds until the implementation found that unsafe on arm64, and the decision's
+    first amendment dropped it (Changed, below).
   - **The fast path:** the countdown and the stop request branch to the slow path separately, where the frontend
     joined them into a value.
   - **Unchanged:** where the poll is, its countdown, and what a poll observes.
 
-  Nothing compiles differently yet. The slice that builds it is P1's implementation, after A1 (#1903).
+  P1's implementation builds it (Changed, below). This entry said *"nothing compiles differently yet"* until then.
 - **Set P runs on the compiler tier, on arm64** (T6 of the v0.26.0 plan,
   [#1901](https://github.com/scttfrdmn/burroughs/issues/1901), under ADR 0204 and its fifth amendment).
   `gate:compiler` stays off, and a default build does not change.
@@ -148,6 +149,24 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **The compiler tier's poll no longer costs a loop its registers** (P1 of the v0.26.0 plan,
+  [#1885](https://github.com/scttfrdmn/burroughs/issues/1885), under ADR 0206 and its first amendment).
+  `gate:compiler` stays off, and a default build does not change.
+  - **The slow path:** a poll that fires calls a trampoline through an instruction the register allocator does not
+    treat as a call, on both ISAs. The trampoline saves every register the allocator can assign, exits to Go as
+    before, and restores them on re-entry. It has no stack bounds check: the function that polls counts the poll's
+    32 bytes in its own frame.
+  - **The fast path:** the countdown and the stop request branch to the slow path separately.
+  - **A compare fuses into a branch on a split critical edge.** wazero v1.12.0's edge splitting gave the branch it
+    moved instruction group 0, so the backend materialised the compare into a register and tested that, in every
+    compiled function. The moved branch now keeps its group.
+  - **The reading** (loopbench, unmeasured, darwin/arm64 and janus's `build` group). Against the old poll, Wide is
+    40% faster on arm64 and 26% on amd64, and Tight is unchanged on arm64 and 18% faster on amd64. Against no poll,
+    Wide is unchanged on both ISAs, and Tight is 50% slower on arm64 and 117% on amd64. The Tight figure is the poll's
+    own instructions against a loop body of a few, and it is recorded, not repaired.
+  - **The witness,** `TestEveryRegisterSurvivesAPollThatFires`, keeps 20 integer and 20 float values live across
+    a loop whose poll fires, held by a stop request and by the countdown. With only the callee-saved registers saved,
+    it fails on both ISAs. `TestASplitEdgesBranchKeepsItsComparesGroup` fails with the group fix removed.
 - **The compiler tier's amd64 slice is chosen**
   ([ADR 0205](docs/decisions/0205-the-tiers-amd64-slice-is-wazevos-backend-copied-as-arm64s-was-requiring-sse41-and-popcnt-by-its-own-cpuid-read-canonicalising-nans-in-the-frontend-and-rewriting-the-frame-pointer-chain-when-a-stack-grows.md),
   A0 of the v0.26.0 plan, [#1902](https://github.com/scttfrdmn/burroughs/issues/1902)).
