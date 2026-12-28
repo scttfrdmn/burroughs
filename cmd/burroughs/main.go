@@ -57,7 +57,7 @@ func bannerFor(bi *debug.BuildInfo, ok bool, ldflags string) string {
 // be able to ask whether the message it was handed already carries it.
 const prefix = "burroughs: "
 
-func main() { os.Exit(dispatch(os.Stdout, os.Stderr, os.Args[1:])) }
+func main() { os.Exit(tierReport(os.Stderr, dispatch(os.Stdout, os.Stderr, os.Args[1:]))) }
 
 // dispatch is main's body: subcommand selection, and the exit code every path returns.
 //

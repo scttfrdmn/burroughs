@@ -28,6 +28,17 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **Set P runs on the compiler tier, on arm64** (T6 of the v0.26.0 plan,
+  [#1901](https://github.com/scttfrdmn/burroughs/issues/1901), under ADR 0204 and its fifth amendment).
+  `gate:compiler` stays off, and a default build does not change.
+  - **Every program compiles whole.** Set P's twelve programs and `empty`, built by stock Go, each read
+    `1 compiled, 0 declined` and give stock Go's output on the tier. No slice was needed beyond T2 to T5.
+  - **The tagged CLI reports its reach** on one stderr line when `BURROUGHS_COMPILER_REPORT` is set. The variable
+    exists only in a tagged build.
+  - **`xbench` has a tier arm** on arm64. Its check refuses any program that did not run whole on the tier, and it
+    prints each program's reach.
+  - **`scripts/xbench.sh`'s default rounds follow the arm count:** the smallest multiple that is at least 12, which
+    is 15 with the tier arm's five arms.
 - **The compiler tier compiles a module with mutable globals, on arm64** (T5 of the v0.26.0 plan,
   [#1900](https://github.com/scttfrdmn/burroughs/issues/1900), under ADR 0204 and its fourth amendment).
   `gate:compiler` stays off, and a default build does not change.
