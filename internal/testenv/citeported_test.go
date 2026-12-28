@@ -23,7 +23,9 @@ import (
 // because this file is in the diff citecheck reads, and spelling it here would cite issue zero.
 //
 // Neuter, run (2026-12-24, darwin/arm64): with the ported arm's `if [ -n "$ported" ]` made false, 9997
-// appears and the immediate goes to `gh` for resolution.
+// appears and the immediate goes to `gh` for resolution. Re-run (2026-12-28) once 9997 was judged by its
+// row: the neuter printed the probe's FAIL row, and the test failed on it. The row is not spelled here,
+// because citecheck would read it in this file's own diff as a citation (#1918).
 func TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText(t *testing.T) {
 	repo, err := filepath.Abs("../..")
 	if err != nil {
@@ -91,7 +93,9 @@ func TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText(t *testin
 	if !strings.Contains(out, row(plain)) {
 		t.Errorf("the plain file was not scanned: no row for its probe %s:\n%s", plain, out)
 	}
-	if strings.Contains(out, upstream) {
+	// Judged by its row, as the other two probes are. The bare number matched a fixture commit's SHA once,
+	// `d99997a` in citecheck's summary line, with no row naming it (#1918).
+	if strings.Contains(out, row(upstream)) {
 		t.Errorf("the ported file's upstream text was scanned: a row names its probe %s:\n%s", upstream, out)
 	}
 	if strings.Contains(out, immediate) {
