@@ -88,16 +88,28 @@ func (cm *Module) NewInstance(globals []uint64, host Host) (*Instance, error) {
 	for i, v := range globals {
 		ci.moduleCtx[(int(cm.offsets.GlobalInstanceOffset(uint32(i))))/8] = v
 	}
+	// Each import's slot names its trampoline as the code to call, and this instance's own module
+	// context as the callee's: the trampoline exits with the import's index, and Go runs the callee
+	// (ADR 0204). Both are numbers; the code is outside the collector's heap, and ci holds its context.
+	self := uint64(uintptr(unsafe.Pointer(&ci.moduleCtx[0])))
+	for i, p := range cm.importPtr {
+		exe, ctx, _ := cm.offsets.ImportedFunctionOffset(uint32(i))
+		ci.moduleCtx[exe/8] = uint64(uintptr(unsafe.Pointer(p)))
+		ci.moduleCtx[ctx/8] = self
+	}
 	ci.calls.New = func() any { return newCall() }
 	return ci, nil
 }
 
-// call is one invocation's machine state: its execution context and its Go-allocated stack.
+// call is one invocation's machine state: its execution context and its Go-allocated stack. A call
+// to an import that re-enters the same instance takes another call from the pool, so nothing here is
+// shared between a call and the calls nested in it.
 type call struct {
 	execCtx executionContext
 	stack   []byte
 	top     uintptr
 	buf     []uint64
+	vals    []uint64 // an import call's arguments and results, reused across its exits
 }
 
 func newCall() *call {
@@ -114,23 +126,29 @@ func (c *call) setStack(s []byte) {
 }
 
 // Call runs local function fn with params, each a value's bits, and writes its results' bits to
-// results, or reports the trap it reached. stop is the calling thread's stop request, read inline by
-// every poll, and agent is the interpreter's state for this call, which every exit hands to the
-// instance's Host (ADR 0204). No slice is retained, so a caller's may live on its own stack.
-func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, agent any) (Trap, error) {
+// results, or reports the trap it reached. depth is the call depth fn's frame is at, which the
+// interpreter's call path supplies when it enters the tier, so a recursion that crosses tiers is
+// bounded where the interpreter bounds it (ADR 0204). stop is the calling thread's stop request, read
+// inline by every poll, and agent is the interpreter's state for this call, which every exit hands to
+// the instance's Host. No slice is retained, so a caller's may live on its own stack.
+//
+// An error wrapping ErrInvariant is the tier's own. Any other is the error an import call returned,
+// unchanged, and the compiled frames under it are abandoned: their stack is the call's, which the
+// next call through the pool starts over.
+func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *atomic.Bool, agent any) (Trap, error) {
 	cm, host := ci.cm, ci.host
 	if fn < 0 || fn >= len(cm.funcOffsets) {
-		return TrapNone, fmt.Errorf("compile: function %d of %d", fn, len(cm.funcOffsets))
+		return TrapNone, fmt.Errorf("%w: function %d of %d", ErrInvariant, fn, len(cm.funcOffsets))
 	}
 	typ := &cm.types[cm.funcTypes[fn]]
 	if len(params) != len(typ.Params) || len(results) != len(typ.Results) {
-		return TrapNone, fmt.Errorf("compile: function %d takes %d values and returns %d, got %d and room for %d",
-			fn, len(typ.Params), len(typ.Results), len(params), len(results))
+		return TrapNone, fmt.Errorf("%w: function %d takes %d values and returns %d, got %d and room for %d",
+			ErrInvariant, fn, len(typ.Params), len(typ.Results), len(params), len(results))
 	}
 
 	c, ok := ci.calls.Get().(*call)
 	if !ok {
-		return TrapNone, fmt.Errorf("compile: the call pool held something other than a call")
+		return TrapNone, fmt.Errorf("%w: the call pool held something other than a call", ErrInvariant)
 	}
 	defer ci.calls.Put(c)
 	// The buffer compiled code reads its parameters from and writes its results to is the call's, on
@@ -144,7 +162,7 @@ func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, ag
 	copy(buf, params)
 	ec := &c.execCtx
 	ec.exitCode = wazevoapi.ExitCodeOK
-	ec.callDepth = 0
+	ec.callDepth = depth
 	ec.pollCountdown = PollInterval
 	ec.stopRequestPtr = uintptr(unsafe.Pointer(stop))
 	ec.stackGrowCallTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.stackGrow))
@@ -199,7 +217,38 @@ func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, ag
 			}
 			if err != nil {
 				ec.exitCode = wazevoapi.ExitCodeOK
-				return TrapNone, fmt.Errorf("compile: a bulk memory instruction checked in bounds failed: %w", err)
+				return TrapNone, fmt.Errorf("%w: a bulk memory instruction checked in bounds failed: %w", ErrInvariant, err)
+			}
+			ec.exitCode = wazevoapi.ExitCodeOK
+			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
+				ec.stackPointerBeforeGoCall, ec.framePointerBeforeGoCall)
+		case wazevoapi.ExitCodeCallGoModuleFunction:
+			// A call to an import runs the interpreter's own call path (ADR 0204): a host function with
+			// its caller marked blocked (0069), another instance's function on that instance's tier or
+			// on the interpreter. The arguments and results share the trampoline's slots, and the
+			// depth is the one compiled code counted for this call before it left.
+			idx := wazevoapi.GoFunctionIndexFromExitCode(ec.exitCode)
+			ft := &cm.types[cm.imports[idx]]
+			s := c.goCallArgs()
+			if n := max(ft.ParamNumInUint64, ft.ResultNumInUint64); len(c.vals) < n {
+				c.vals = make([]uint64, n)
+			}
+			vals := c.vals
+			for i := range ft.ParamNumInUint64 {
+				vals[i] = binary.LittleEndian.Uint64(c.stack[s+8*i:])
+			}
+			if err := host.CallImport(agent, idx, ec.callDepth, vals); err != nil {
+				ec.exitCode = wazevoapi.ExitCodeOK
+				return TrapNone, err
+			}
+			for i := range ft.ResultNumInUint64 {
+				binary.LittleEndian.PutUint64(c.stack[s+8*i:], vals[i])
+			}
+			// The callee may have grown the memory or written it, and compiled code reloads the base
+			// and length after every call, so they are rewritten before it re-enters.
+			if cm.memory {
+				img = host.Memory()
+				ci.bindMemory(img)
 			}
 			ec.exitCode = wazevoapi.ExitCodeOK
 			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
@@ -232,7 +281,8 @@ func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, ag
 			code := ec.exitCode
 			ec.exitCode = wazevoapi.ExitCodeOK
 			if t == TrapNone {
-				return TrapNone, fmt.Errorf("compile: compiled code left with exit code %s, which the tier does not handle", code)
+				return TrapNone, fmt.Errorf("%w: compiled code left with exit code %s, which the tier does not handle",
+					ErrInvariant, code)
 			}
 			return t, nil
 		}

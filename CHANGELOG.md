@@ -28,6 +28,29 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **The compiler tier compiles a module with imports, on arm64** (T3 of the v0.26.0 plan,
+  [#1898](https://github.com/scttfrdmn/burroughs/issues/1898), under ADR 0204 and its second amendment).
+  `gate:compiler` stays off, and a default build does not change.
+  - **What it adds to the subset:** imported functions of numeric types, an imported unshared memory, and imported
+    immutable globals.
+  - **A call to an import leaves compiled code** through one trampoline per import, and runs the interpreter's own
+    call path. A host function runs with its caller marked blocked, so a `Stop` reaches an agent parked inside one
+    (ADR 0069), and its error reaches the embedder unchanged. Another instance's function runs on that instance's
+    tier if it is compiled, or on the interpreter.
+  - **Every call into a compiled instance runs on its tier.** That covers `call`, `call_indirect`, `call_ref`, the
+    three tail calls, a start function and a realloc. The call depth is carried across both crossings, so a
+    recursion that alternates tiers is exhausted at the interpreter's bound.
+  - **A suspension across a compiled frame is refused as unhandled,** as one across a canon lower's realloc is (ADR
+    0164 (f)). The import call's nested driver counts itself on the continuation.
+  - **Declined by name:**
+    - a core instance whose imports a canon adapter fills;
+    - the `"burroughs" "spawn"` door;
+    - an imported table, tag or mutable global;
+    - a `return_call` to an import.
+  - **The ported pipeline resolved a direct call by the callee's local index.** With imports that is the wrong
+    function. It now resolves by the module index, as wazevo does.
+  - The core board's lane compiles 792 modules, where it compiled 775. Every invocation on it gives the same answer
+    on both tiers, and the seeded wrong answer still fails rows by name.
 - **The compiler tier compiles a module with memory, on arm64** (T2 of the v0.26.0 plan,
   [#1897](https://github.com/scttfrdmn/burroughs/issues/1897), under ADR 0204). `gate:compiler` stays off, and a
   default build does not change.

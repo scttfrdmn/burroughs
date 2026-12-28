@@ -742,6 +742,12 @@ frames:
 				// *replaced* and the frame being *entered* are two different functions, and one name for
 				// both is how a tail call would come to build the wrong frame. The rebuilt record is the
 				// callee's, and the frame loop's head reads it (ADR 0162, F3).
+				if done, again, terr := st.tailTier(c, pc, ctrl); done {
+					if !again {
+						return terr
+					}
+					continue frames
+				}
 				if err := st.tailRec(c.inst, c.fn, c.ft); err != nil {
 					return err
 				}
@@ -809,6 +815,12 @@ frames:
 					// there is no frame to replace (ADR 0069 amendment's named limit). Off every p3 path and
 					// every spec vector — the suite's tail calls target wasm imports, not host functions.
 					return fmt.Errorf("%w: return_call_indirect to a host function is not modeled (a tail call replaces a frame a host function does not build; ADR 0069)", ErrUnsupportedOp)
+				}
+				if done, again, terr := st.tailTier(funcTarget{inst: t.inst, fn: t.fn, ft: calleeType}, pc, ctrl); done {
+					if !again {
+						return terr
+					}
+					continue frames
 				}
 				if err := st.tailRec(t.inst, t.fn, calleeType); err != nil {
 					return err
@@ -894,6 +906,12 @@ frames:
 				}
 				if t.host != nil {
 					return fmt.Errorf("%w: return_call_ref to a host function is not modeled (a tail call replaces a frame a host function does not build; ADR 0069)", ErrUnsupportedOp)
+				}
+				if done, again, terr := st.tailTier(funcTarget{inst: t.inst, fn: t.fn, ft: calleeType}, pc, ctrl); done {
+					if !again {
+						return terr
+					}
+					continue frames
 				}
 				if err := st.tailRec(t.inst, t.fn, calleeType); err != nil {
 					return err

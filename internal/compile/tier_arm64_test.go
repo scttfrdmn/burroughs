@@ -38,7 +38,7 @@ func run(t *testing.T, ci *Instance, fn int, params ...uint64) ([]uint64, Trap) 
 	t.Helper()
 	var stop atomic.Bool
 	res := make([]uint64, len(ci.cm.types[ci.cm.funcTypes[fn]].Results))
-	trap, err := ci.Call(fn, params, res, &stop, nil)
+	trap, err := ci.Call(fn, 0, params, res, &stop, nil)
 	if err != nil {
 		t.Fatalf("call %d: %v", fn, err)
 	}
@@ -47,12 +47,18 @@ func run(t *testing.T, ci *Instance, fn int, params ...uint64) ([]uint64, Trap) 
 
 // testHost is a Host for a compiled instance outside the interpreter. poll is its Poll, and mem is
 // a memory of at most max pages that grows by reallocation, as the interpreter's unmarked memory may.
+// imports is its CallImport, which a module with no imports never reaches.
 type testHost struct {
-	poll  func()
-	mem   []byte
-	max   uint64
-	grows int
-	bulks int // the long bulk instructions run here rather than inline
+	poll    func()
+	mem     []byte
+	max     uint64
+	grows   int
+	bulks   int // the long bulk instructions run here rather than inline
+	imports func(idx int, depth uint64, vals []uint64) error
+}
+
+func (h *testHost) CallImport(_ any, idx int, depth uint64, vals []uint64) error {
+	return h.imports(idx, depth, vals)
 }
 
 func (h *testHost) MemoryCopy(_ any, dst, src, n uint64) error {

@@ -41,11 +41,9 @@ const maxLocals = 1 << 16
 // adapt checks that m is inside the tier's subset (ADRs 0203 and 0204) and converts it to the module
 // description the ported frontend reads. Its checks are of shape, not validity: m is validated.
 func adapt(m *binary.Module) (*wasm.Module, *Decline) {
-	switch {
-	case len(m.Imports) > 0:
-		return nil, decline("import", "%d imports", len(m.Imports))
-	case len(m.Memories) > 1:
-		return nil, decline("multi-memory", "%d memories", len(m.Memories))
+	switch mems := m.ImportedMems() + len(m.Memories); {
+	case mems > 1:
+		return nil, decline("multi-memory", "%d memories", mems)
 	case len(m.Tables) > 0:
 		return nil, decline("table", "%d tables", len(m.Tables))
 	case len(m.Tags) > 0:
@@ -57,19 +55,61 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 	}
 
 	out := &wasm.Module{}
+	var memLim *binary.Limits
+	if len(m.Memories) == 1 {
+		memLim = &m.Memories[0].Limits
+	}
+	// The imports the tier binds (ADR 0204): a function, which is called through the interpreter's
+	// call path; a memory, which is bound as a defined one is, because the interpreter's instance
+	// holds the exporter's own memory at its index 0; and an immutable global, which is copied by
+	// value at instantiation as a defined one is. Neither of the last two is an import to the
+	// frontend, so the adapted module's import section holds only functions. An imported global
+	// keeps its place at the front of the global index space.
+	var importedGlobals []wasm.Global
+	for i := range m.Imports {
+		im := &m.Imports[i]
+		switch im.Kind {
+		case binary.ExternFunc:
+			// Threads stay declined (ADR 0204), and the spawn door is how a guest starts one.
+			if im.Module == "burroughs" && im.Name == "spawn" {
+				return nil, decline("spawn", "import %d", i)
+			}
+			out.ImportSection = append(out.ImportSection, wasm.Import{
+				Type: wasm.ExternTypeFunc, DescFunc: im.Index, IndexPerType: out.ImportFunctionCount,
+			})
+			out.ImportFunctionCount++
+		case binary.ExternMemory:
+			memLim = &im.Memory.Limits
+		case binary.ExternGlobal:
+			if im.GlobalMutable {
+				return nil, decline("imported mutable global", "import %d", i)
+			}
+			vt, ok := numType(im.GlobalType)
+			if !ok {
+				return nil, decline("value type", "import %d is %s", i, im.GlobalType)
+			}
+			importedGlobals = append(importedGlobals, wasm.Global{Type: wasm.GlobalType{ValType: vt}})
+		case binary.ExternTable:
+			return nil, decline("imported table", "import %d", i)
+		case binary.ExternTag:
+			return nil, decline("imported tag", "import %d", i)
+		default:
+			return nil, decline("import", "import %d is a %s", i, im.Kind)
+		}
+	}
 	// One memory, unshared and 32-bit (ADR 0204). Its data segments are the interpreter's to run at
 	// instantiation, before the tier sees the instance, so they need nothing here; memory.init and
 	// data.drop, the two instructions that would read them later, are outside the subset.
-	if len(m.Memories) == 1 {
-		lim := m.Memories[0].Limits
+	if memLim != nil {
 		switch {
-		case lim.Shared:
+		case memLim.Shared:
 			return nil, decline("shared memory", "")
-		case lim.Addr64:
+		case memLim.Addr64:
 			return nil, decline("memory64", "")
 		}
-		out.MemorySection = &wasm.Memory{Min: uint32(lim.Min), Max: uint32(lim.Max), IsMaxEncoded: lim.HasMax}
+		out.MemorySection = &wasm.Memory{Min: uint32(memLim.Min), Max: uint32(memLim.Max), IsMaxEncoded: memLim.HasMax}
 	}
+	out.GlobalSection = importedGlobals
 	for i := range m.Types {
 		t := &m.Types[i]
 		if t.Kind != binary.CompFunc || len(t.Supertypes) > 0 {
@@ -111,6 +151,11 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 		for _, in := range f.Body {
 			if !inSubset(in) {
 				return nil, decline("instruction", "function %d uses opcode %#x (prefix %#x)", i, in.Op, in.Prefix)
+			}
+			// A tail call to an import would replace a compiled frame with the interpreter's, which
+			// no slice has a witness for yet (ADR 0204).
+			if in.Prefix == 0 && in.Op == 0x12 && in.Imm0 < uint64(out.ImportFunctionCount) {
+				return nil, decline("return_call to an import", "function %d", i)
 			}
 		}
 		out.FunctionSection = append(out.FunctionSection, f.TypeIndex)

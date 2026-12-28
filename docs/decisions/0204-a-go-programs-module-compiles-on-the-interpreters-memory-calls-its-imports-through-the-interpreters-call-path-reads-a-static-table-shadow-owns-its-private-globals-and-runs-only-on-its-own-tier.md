@@ -191,3 +191,44 @@ Each witness fails under its neuter.
 5. **The Host is bound once per instance, and each call passes its stack.** The first draft allocated a host per
    call, and `TestAnInvokeAllocatesInBasesSizeClasses` found the fourth allocation on an empty Invoke under the tag.
    The interpreter's instance is the Host, under a second type name, and the call's stack travels as an opaque agent.
+
+## Amendment 2 (2026-12-28, the imports slice, #1898): what the imports slice found
+
+1. **A direct call's relocation was resolved by the local function index.** The ported pipeline keyed each body's
+   code offset by its index among the defined functions. A call names its callee by the module's index, imports
+   first, so the two agree only with no imports, which every module before this slice had. With one import, a call
+   landed on the function after its callee. The table is now indexed as wazevo indexes it, and `ResolveRelocations`
+   is told the import count. The slice's own compile-package test found it.
+2. **An imported memory and an imported immutable global reach the frontend as defined ones.** The interpreter's
+   instance holds the exporter's own memory at index 0, so binding it as a defined memory is the Memory section's
+   "bound the same way", with no second path in compiled code. An imported global keeps its place at the front of
+   the index space and is copied by value at `tierInit`. The adapted module's import section holds only functions.
+3. **The poll and the stop request are the agent's thread's.** A call from another instance runs on the caller's
+   thread, as the interpreter runs it, so the poll exit parks that thread and every inline poll reads its stop
+   request. The memory slice parked the instance's own thread, which is the same thread for an embedder's call,
+   then the only way in.
+4. **The interpreter's crossings into a compiled instance are seven call sites.** They are `call`,
+   `call_indirect`, `call_ref`, the three tail calls, and `invoke`, which runs a start function's callee in another
+   instance, a canon lower's realloc, and a compiled call's own import calls. A tail call into a compiled instance runs
+   on the tier at the frame's depth, which a tail call keeps, and the frame then returns its results, as
+   `return_call`'s host arm does. An error from under it is raised by the frame loop, whose unwind pops the frame
+   first, so an exception escapes the `try_table` the tail call sat inside, as it does on the interpreter.
+5. **An import call into another instance is a nested driver, and it counts itself as a barrier.** On a
+   continuation's fiber it counts itself there while it runs, as a canon lower's realloc does (ADR 0164 (f)). A
+   suspend whose handler is below a compiled frame is therefore refused as an unhandled suspension. It is not allowed
+   to capture compiled frames and the Go frames over them, which no fiber can hold. That is a declined shape under
+   "stack switching" above, and the interpreter alone handles the same store's suspension. The realloc's doc and
+   `recBarrier`'s both called the realloc the one nested driver, and both now name the two.
+6. **The tier's own errors are marked.** `compile.ErrInvariant` wraps every error `Call` makes itself, and the
+   interpreter reports those as `ErrEngineInvariant`. An import call's error is returned unchanged, so a host
+   function's error, and a trap or an exception from an interpreted callee, reach the embedder or the interpreted
+   frames below as the interpreter delivers them.
+7. **Declined by name:**
+   - `canon import`: a core instance an adapter fills an import of, which is how a component's core instance looks
+     from the interpreter's side. It is checked at `tierInit` before anything is compiled.
+   - `spawn`: the `"burroughs" "spawn"` door.
+   - `imported table`, `imported tag` and `imported mutable global`.
+   - `return_call to an import`.
+8. **A compiled call's import call is not a guest entry.** `TestEveryGuestEntryIsCounted` found the new `invoke`.
+   It is classified as inside the entry it is part of, since the interpreter's call arm runs the same callee as a
+   frame of the calling entry.

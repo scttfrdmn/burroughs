@@ -42,7 +42,7 @@ func call1(t *testing.T, in *Instance, name string, args ...Value) int32 {
 
 // The memory slice's witness at the interpreter's seam (ADR 0204). A compiled module and an
 // interpreted one share a memory, the first defining and exporting it and the second importing it,
-// since an import keeps a module on the interpreter. A grow on the tier is the interpreter's own: the
+// instantiated with the tier off. A grow on the tier is the interpreter's own: the
 // importer's memory.size agrees with it and loads what the tier stored past the old end. A grow on the
 // interpreter, which may move the image, is seen by the tier's next entry.
 //
@@ -68,6 +68,7 @@ func TestTheTierAndTheInterpreterShareOneMemory(t *testing.T) {
 	if ex.tier.ci == nil {
 		t.Fatal("the exporter was not compiled, so this test would judge only the interpreter")
 	}
+	t.Setenv("BURROUGHS_COMPILER", "0") // read at each instantiation, so the importer is the interpreter's
 	im, trap, err := InstantiateLinked(tierModule(t, `(module
 	  (import "x" "mem" (memory 1))
 	  (func (export "size") (result i32) memory.size)

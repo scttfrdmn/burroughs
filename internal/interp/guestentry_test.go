@@ -28,6 +28,9 @@ const (
 	// entryBeforeInstance is guest code that runs before instantiation returns: a start function and a constant
 	// expression. No caller can hold the instance yet, so no host call of it can be in flight.
 	entryBeforeInstance guestDriverKind = "instantiation, before the instance exists"
+	// insideEntry is guest code a compiled call runs through an import, which the interpreter's call arm runs as a
+	// frame of the call it is part of (ADR 0204). It is inside an entry already counted, so it is not one.
+	insideEntry guestDriverKind = "a compiled call's import call, inside the entry it is part of"
 )
 
 // guestDrivers is every call in this package's non-test sources that starts guest code running, keyed
@@ -38,13 +41,14 @@ const (
 // `invoke` fails TestEveryGuestEntryIsCounted until it is classified here, and an entry of a kind not counted is a
 // change to `GuestEntries` before it is a row.
 var guestDrivers = map[string]guestDriverKind{
-	"call.go:invoke:execute":    driverItself,
-	"exec.go:run:execute":       driverItself,
-	"interp.go:invokeIndex:run": entryBoundary,
-	"thread.go:runEntry:invoke": entryAgentStart,
-	"host.go:Realloc:invoke":    entryRealloc,
-	"interp.go:build:invoke":    entryBeforeInstance,
-	"constexpr.go:runConst:run": entryBeforeInstance,
+	"call.go:invoke:execute":       driverItself,
+	"exec.go:run:execute":          driverItself,
+	"interp.go:invokeIndex:run":    entryBoundary,
+	"thread.go:runEntry:invoke":    entryAgentStart,
+	"host.go:Realloc:invoke":       entryRealloc,
+	"interp.go:build:invoke":       entryBeforeInstance,
+	"constexpr.go:runConst:run":    entryBeforeInstance,
+	"tier_on.go:CallImport:invoke": insideEntry,
 }
 
 // TestEveryGuestEntryIsCounted derives, from the AST, every call of a method named `execute`, `run` or `invoke` in this

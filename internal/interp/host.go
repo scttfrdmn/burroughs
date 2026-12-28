@@ -1057,8 +1057,10 @@ func (c *CanonCaller) Realloc(origPtr, origSize, align, newSize uint32) (uint32,
 	// **On a continuation's fiber, the nested driver counts itself there while it runs** (ADR 0164 (f)), so a
 	// suspend's handler search stops at that continuation rather than capture this function's Go frames. The driver
 	// ends on the fiber it began on: everything it resumed has finished, suspended back to it or unwound through it
-	// by then. The count is here and not in `invoke`, because this is the one nested driver, and `invoke` is every
-	// `Invoke`'s path. E1's first build counted in `invoke`, eight instructions there, and its A/B on #1526 broke a
+	// by then. The count is here and not in `invoke`, because nested drivers are two, this and a compiled call's
+	// import call (`CallImport`, under `gate:compiler`, which counts itself the same way), and `invoke` is every
+	// `Invoke`'s path. This sentence called this the one nested driver until the compiler tier's imports slice (ADR
+	// 0204). E1's first build counted in `invoke`, eight instructions there, and its A/B on #1526 broke a
 	// null forecast at invokebench `Empty` +2.10% (p=0.035), a line the frame loop's arm and `popCall` were also on
 	// (ADR 0164's postscript).
 	if w := c.t.world(); w != nil {
