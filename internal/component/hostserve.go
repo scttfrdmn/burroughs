@@ -914,22 +914,40 @@ func (s *HTTPServer) respond(w http.ResponseWriter, r *http.Request, rc *http.Re
 	// wasmtime 49.0.3 resolved ok for a body its client cut part way and for trailers resolved as an error too, each
 	// read by a scratch driver and neither in the reading (ADR 0137's postscript of 2026-11-29), so each is a named
 	// divergence, kept because a response that did not arrive whole was not delivered.
-	sent := resp.sent
+	//
+	// **The delivery reads its own copies** (grave #1920). `whole` is respond's named result, which the return below
+	// writes, and the delivery may run after that return: queued in `hostStores` while the instance is in a host call,
+	// and applied on its agent's goroutine at `leaveHost`. Captured by reference, a whole response's future read the
+	// return's `false` when setup had failed, and `-race` reported the pair on main's macOS leg.
+	sent, sentWhole, sentLabel := resp.sent, whole, label
 	h.mu.Lock()
 	h.httpPending++
 	h.mu.Unlock()
+	if hook := beforeTransmitDelivery.Load(); hook != nil {
+		(*hook)(h)
+	}
 	deliverHTTP(h, func() {
 		switch {
-		case whole:
+		case sentWhole:
 			resolveTransmitLocked(sent, httpResultOK(nil, nil))
-		case label != "":
-			resolveTransmitLocked(sent, httpResultErr(nil, label))
+		case sentLabel != "":
+			resolveTransmitLocked(sent, httpResultErr(nil, sentLabel))
 		default:
 			resolveTransmitLocked(sent, httpResultErr(nil, "connection-terminated"))
 		}
 	})
-	return whole && setupErr == nil, label != ""
+	// setupErr is written by the setup delivery above, under h.mu, so it is read under h.mu too (#1920).
+	h.mu.Lock()
+	setupFailed := setupErr != nil
+	h.mu.Unlock()
+	return whole && !setupFailed, label != ""
 }
+
+// beforeTransmitDelivery is a test seam, nil outside tests. respond calls it on its own goroutine just before it
+// delivers the transmission future's value, with the instance's handles, so a witness can hold the instance's host
+// window open and make that delivery queue (TestATransmissionQueuedPastRespondsReturnReadsItsOwnCopy). Atomic,
+// because a goroutine left from an earlier test may read it.
+var beforeTransmitDelivery atomic.Pointer[func(h *asyncHandles)]
 
 // closeServedBody lets the guest's body go once the host has stopped reading it: httpReqBody.Close for a stream, and
 // for contents none only the trailers future's reader, if its value was never taken. `until` ends the delivery's wait

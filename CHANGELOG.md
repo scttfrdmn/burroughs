@@ -147,6 +147,15 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **A served response's transmission future no longer races the end of the call that sent it**
+  ([grave #1920](https://github.com/scttfrdmn/burroughs/issues/1920)). `burroughs serve` delivers each response's
+  transmission future through the instance's run slot. While the instance is in a host call, that delivery is queued
+  and applied on its agent's goroutine after the serving call may have returned. The delivery read the serving call's
+  named result, which its return writes. So `-race` reported the pair on main's macOS leg, and when the body's setup
+  had failed, a response sent whole could resolve its future `connection-terminated` instead of `ok`. The delivery
+  now reads its own copies, and the setup's error is read under the lock its writer holds. The witness,
+  `TestATransmissionQueuedPastRespondsReturnReadsItsOwnCopy`, queues every delivery through a test seam. Under
+  `-race` it failed 3 of 3 runs with the old read and passed 3 of 3 with the repair.
 - **citecheck's ported-file control no longer reads a fixture commit's SHA as its probe**
   ([#1918](https://github.com/scttfrdmn/burroughs/issues/1918)). A local `make strict` failed
   `TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText`: the fixture's commit got the SHA `d99997a`,
