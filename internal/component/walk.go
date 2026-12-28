@@ -343,6 +343,9 @@ func (w *walker) step(d Def) error {
 			// marshaling impl, or the refusing stub, is chosen in the resolver by that name. Resource
 			// built-ins keep the stub (their discipline is Phase 3).
 			cn := w.c.Canons[d.Item]
+			if err := w.refuse64BitCanonMemory(cn); err != nil {
+				return err
+			}
 			if err := w.refuseSharedCanonMemory(cn); err != nil {
 				return err
 			}
@@ -1007,6 +1010,33 @@ func (w *walker) refuseSharedCanonMemory(cn Canon) error {
 		"accepts (gate:cm-shared-memory, ADR 0129)", ErrUnsupportedForm, *cn.Opts.Memory, cmSharedMemoryGateEnv)
 }
 
+// refuse64BitCanonMemory declines, by name, a canon whose `(memory …)` option names a 64-bit memory (#1887). Both
+// call sites, the core func step (lowers and built-ins) and the lift step, call it before refuseSharedCanonMemory,
+// so a declined canon's memory is never noted.
+//
+// **The pin's pointers into such a memory are `i64`** (def:MemInst.ptr_type), and its realloc is
+// `(i64 i64 i64 i64) -> i64` (def:LiftLowerContext.reallocate). The validator reads that (`ptrType`, ADR 0177's V6),
+// so the component loads. The runtime past it does not: `lowerRealloc`'s and the lift's type checks want the 32-bit
+// realloc, and every lift and lower reads and writes pointers and lengths as 32-bit. Without this, the suite's valid
+// values/transcode-memory64.wast:6 and :121 failed `ErrCanonOptionInvalid` at the realloc check, and a canon with no
+// realloc would have run with the wrong pointer width.
+//
+// **`ErrUnsupportedForm`, not `ErrCanonOptionInvalid`,** because the component is valid and this engine does not
+// build what it needs. Building it is #1888, whose trigger is a consumer, or a suite row outside upstream's `nyi.txt`
+// files.
+//
+// NEUTER, run: return nil here, and TestACanonOverA64BitMemoryIsDeclinedByName fails on both of its cases, the lower's
+// with `ErrCanonOptionInvalid` and the lift's by instantiating. The lane's two rows move back to nyi-fail.
+func (w *walker) refuse64BitCanonMemory(cn Canon) error {
+	ext := w.lowerMemory(cn)
+	if ext == nil || !ext.Memory64() {
+		return nil
+	}
+	return fmt.Errorf("%w: a canon's (memory %d) option names a 64-bit memory, whose Canonical ABI pointers are i64: "+
+		"this engine carries only 32-bit pointers into a canonical memory, so the canon is declined rather than run "+
+		"with the wrong pointer width (#1887; building 64-bit pointers is #1888)", ErrUnsupportedForm, *cn.Opts.Memory)
+}
+
 // refuseStringEncoding refuses, by name, a canon lower **of a host import** whose `string-encoding` is not utf8
 // when a string crosses its signature (#1638). A canon lift, and a lower of a sibling component's lift, carry
 // their encoding into the codec since #1663 (def:load_string_from_range, def:store_string), and this refused
@@ -1105,7 +1135,8 @@ func (w *walker) lowerRealloc(cn Canon) (*interp.Extern, error) {
 	return &ext, nil
 }
 
-// isReallocType reports whether ft is `cabi_realloc`'s type, `(i32 i32 i32 i32) -> i32`.
+// isReallocType reports whether ft is `cabi_realloc`'s type over a 32-bit memory, `(i32 i32 i32 i32) -> i32`. A
+// canon over a 64-bit memory, whose realloc the pin types with `i64`, is declined before any caller asks this (#1887).
 func isReallocType(ft bin.FuncType) bool {
 	return isI32Type(ft, 4)
 }

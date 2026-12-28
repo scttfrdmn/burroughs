@@ -313,6 +313,21 @@ cut only on Scott's separate word.
   `v0.12.0` for twelve releases because the procedure named the docs and not the blog.
 
 ### Fixed
+- **A canon over a 64-bit memory is declined by name, where it was refused as invalid or run with 32-bit pointers**
+  (grave [#1887](https://github.com/scttfrdmn/burroughs/issues/1887), found by the v0.25.0 release's fact pass).
+  - **What the pin says:** a pointer into a 64-bit memory is an `i64` (def:MemInst.ptr_type), and its realloc is
+    `(i64 i64 i64 i64) -> i64` (def:LiftLowerContext.reallocate). The validator reads that, so the component loads.
+  - **What went wrong:** the walk's realloc checks wanted the 32-bit realloc for every memory. So the suite's valid
+    `values/transcode-memory64.wast:6` and `:121` failed `ErrCanonOptionInvalid`, a valid component called invalid.
+    A canon over a 64-bit memory with no realloc instantiated, and the runtime reads every pointer as 32-bit.
+  - **Why the lane did not show it:** until A4 (#1663) both rows were declined as latin1+utf16. A4 moved them on to the
+    realloc check, and the lane counted the move only as 2 fewer unsupported and 2 more `nyi` fails, because upstream's
+    `nyi.txt` names the file. V6's first draft hid a wrong answer on `:121` the same way (ADR 0177).
+  - **Now:** the walk declines a canon whose memory option is 64-bit, as `ErrUnsupportedForm`, at both canon steps.
+    Building 64-bit pointers is [#1888](https://github.com/scttfrdmn/burroughs/issues/1888), whose trigger is a
+    consumer, or a suite row outside `nyi.txt`'s files.
+    `TestACanonOverA64BitMemoryIsDeclinedByName` holds it, and its neuter fails both cases.
+  - **The lane:** unsupported rises from 130 to 132, and `nyi` fails fall from 3 to 1. Pass and blocked are unchanged.
 - **xbench-pad's moved count is exact on every host**
   ([#1880](https://github.com/scttfrdmn/burroughs/issues/1880)). It was taken with `join`, which pairs lines only
   when both files are sorted in its order. Under janus's locale they were not, so B3's run warned *"is not sorted"*
