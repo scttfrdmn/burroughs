@@ -136,6 +136,13 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **§4 B-MM-1's host-call-return witness no longer fails a round whose host publisher ran late**
+  ([#1912](https://github.com/scttfrdmn/burroughs/issues/1912)). A Windows runner on #1911's CI read 0 in one round
+  of twenty: the publisher wrote after the 20 ms sleep returned, so that read and write were concurrent in the
+  unbroken engine too. `TestBMM1AHostWriteIsVisibleAfterAHostCallReturn` now re-asks such a round up to three
+  times, each on a fresh word with twice the last delay, and fails only if every attempt reads 0. The neuter's
+  verdict is a `-race` report, which a re-ask cannot withdraw. With the first attempt's delay set to 0, all twenty
+  rounds were re-asked and the case passed.
 - **§2 T-2's witness no longer fails a run in which the host agent happens never to wait**
   ([#1908](https://github.com/scttfrdmn/burroughs/issues/1908)). Main's CI at a0e0e074 read 125 waits woken and
   none on the host agent. Nothing in p3multim makes that agent wait, and a loaded runner kept it busy for the whole
