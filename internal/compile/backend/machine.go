@@ -106,6 +106,12 @@ type (
 		// call the stack grow builtin function.
 		CompileStackGrowCallSequence() []byte
 
+		// CompilePollTrampoline returns the poll's slow path, shared by all functions: it saves every
+		// register the allocator can assign but the execution context's, exits to Go with
+		// ExitCodeCheckModuleExitCode, and restores them on re-entry. Its call site is the instruction a
+		// call whose signature preserves registers lowers to. Changed for Burroughs (ADR 0206).
+		CompilePollTrampoline() []byte
+
 		// CompileEntryPreamble returns the sequence of instructions shared by multiple functions to
 		// enter the function from Go.
 		CompileEntryPreamble(signature *ssa.Signature) []byte

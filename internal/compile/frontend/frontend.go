@@ -232,6 +232,8 @@ func (c *Compiler) declareSignatures(listenerOn bool) {
 		ID: c.memoryGrowSig.ID + 1,
 		// Only takes execution context.
 		Params: []ssa.Type{ssa.TypeI64},
+		// Changed for Burroughs: the poll trampoline saves every register (ADR 0206).
+		PreservesRegisters: true,
 	}
 	c.ssaBuilder.DeclareSignature(&c.checkModuleExitCodeSig)
 

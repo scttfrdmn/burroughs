@@ -1899,6 +1899,9 @@ func (m *machine) lowerStore(si *ssa.Instruction) {
 
 func (m *machine) lowerCall(si *ssa.Instruction) {
 	isDirectCall := si.Opcode() == ssa.OpcodeCall
+	if !isDirectCall && m.lowerPollCall(si) { // Changed for Burroughs (ADR 0206).
+		return
+	}
 	indirectCalleePtr, directCallee, isMemmove, calleeABI, stackSlotSize := m.prepareCall(si, isDirectCall)
 
 	if isMemmove {
