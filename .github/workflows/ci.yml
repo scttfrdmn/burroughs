@@ -359,10 +359,11 @@ jobs:
         run: go test -shuffle=on -tags burroughs_endtable ./...
 
       - name: test (burroughs_compiler)
-        # gate:compiler's lane (ADR 0203), after the vendoring for test-endtable's reason. On the
-        # arm64 legs the compiler tier runs every module it compiles, and the core board holds its
-        # reach above the floor; on the others every module is declined by ISA, and the step checks
-        # that the tagged build changes nothing. Mirrors `make test-compiler`.
+        # gate:compiler's lane (ADR 0203), after the vendoring for test-endtable's reason. On every
+        # build leg the compiler tier runs every module it compiles, arm64's two and ubuntu-24.04's
+        # x86-64 (ADR 0205), and the core board holds its reach at the platform's floor. Mirrors `make
+        # test-compiler`. This comment named the arm64 legs alone, with the others declining every
+        # module by ISA, until amd64's slice.
         run: go test -shuffle=on -tags burroughs_compiler ./...
 
       - name: race

@@ -20,11 +20,12 @@ import (
 // at 0 rather than skipped, so its row says what it is. arm64's floor is the latest slice's own
 // count, and a slice that widens the subset raises it to its own: 654 for the first slice (ADR 0203),
 // 775 for the memory slice, 792 for the imports slice, 852 for the tables slice, and 865 for the
-// globals slice (ADR 0204).
+// globals slice (ADR 0204). linux/amd64's is its own count since amd64's slice, read on janus.local,
+// and equals arm64's (ADR 0205). It was 0 until that slice.
 var reachFloor = map[string]int{
 	"darwin/arm64":  865,
 	"linux/arm64":   865,
-	"linux/amd64":   0,
+	"linux/amd64":   865,
 	"darwin/amd64":  0,
 	"windows/amd64": 0,
 	"windows/arm64": 0,

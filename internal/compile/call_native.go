@@ -1,4 +1,4 @@
-//go:build burroughs_compiler && arm64 && (linux || darwin)
+//go:build burroughs_compiler && ((arm64 && (linux || darwin)) || (amd64 && linux))
 
 package compile
 
@@ -389,9 +389,9 @@ func (ci *Instance) bindMemory(img []byte) {
 }
 
 // goCallArgs is the index in c.stack of an exit's argument and result slots: the trampoline leaves
-// the frame size and the slots' count below them, at the stack pointer it records (abi_go_call.go).
+// what its ISA records below them, at the stack pointer it records (goCallArgsOffset, isa_*.go).
 func (c *call) goCallArgs() int {
-	return int(c.execCtx.stackPointerBeforeGoCall-uintptr(unsafe.Pointer(&c.stack[0]))) + 16
+	return int(c.execCtx.stackPointerBeforeGoCall-uintptr(unsafe.Pointer(&c.stack[0]))) + goCallArgsOffset
 }
 
 func trapOf(code wazevoapi.ExitCode) Trap {
@@ -419,7 +419,8 @@ func trapOf(code wazevoapi.ExitCode) Trap {
 }
 
 // grow doubles the call's stack, as wazevo's growStack does, copying the live part and returning the
-// stack and frame pointers' new places. It reports false past stackCeiling.
+// stack and frame pointers' new places. It reports false past stackCeiling. On amd64 the copy's saved
+// frame pointers are then moved by the distance the stack moved (adjustClonedStack, ADR 0205).
 func (c *call) grow() (sp, fp uintptr, ok bool) {
 	cur := uintptr(len(c.stack))
 	if cur > stackCeiling {
@@ -434,6 +435,8 @@ func (c *call) grow() (sp, fp uintptr, ok bool) {
 	// The live part is [sp, top) on both stacks, addressed here by index so no address is turned
 	// back into a pointer.
 	copy(c.stack[sp-newBase:c.top-newBase], old[oldTop-relSP-oldBase:oldTop-oldBase])
+	adjustClonedStack(oldTop-relSP, oldTop, sp, fp, c.top)
+	runtime.KeepAlive(old)
 	return sp, fp, true
 }
 

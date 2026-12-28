@@ -183,3 +183,60 @@ natively, and the PR names that instrument.
 - **darwin/amd64 and windows/amd64 stay on the interpreter,** and 0202's platform list is reached in part, with each
   remaining platform's reason recorded here.
 - **The copied backend stays wazevo's,** so a later wazero fix applies to it as it would to arm64's.
+
+## Amendment 1 (2026-12-28, the amd64 slice, #1903): what the slice found
+
+1. **The select costs ten instructions, not two or three.** The Decision priced the NaN repair at *"two or three
+   instructions on every float result"*. That figure counted a compare and a conditional move. On amd64 the backend
+   lowers `fcmp ne v v` to `ucomiss`, two `setcc`s and an `or`. It does not fuse an `fcmp` into a select (its own
+   `TODO`). So the select tests the flag again, and SSE's conditional move is a branch over a `movss`, made after
+   register allocation. Read from the compiled `f32.add` on `janus.local`, the repair after the `addss` is:
+   `ucomiss`, `setp`, `setne`, `or`, `movzx`, a `mov` and a `movd` to build the canonical NaN, `test`, `je` and
+   `movss`. That is ten instructions, one of them a branch. The cost is still reported, not judged: M1's reading on
+   janus carries it. Fusing the compare into the select is a later slice's, if that reading asks for it.
+2. **`select t*` was read at two bytes.** wazevo's frontend stepped past the type vector on the premise that
+   validation fixes its length at one. Validation fixes the value, not the encoding, so a valid module that spelled
+   the length 1 as a non-minimal LEB128 failed to compile, and was declined, on both ISAs. The interpreter's own
+   control-flow tests give it `select (result)`, a zero-length vector, on a path that does not validate. There the
+   frontend read the function's `end` as the type, and on amd64 the compiled function ran into the bytes past it.
+   That fault was this slice's first native reading. The frontend now reads the vector at its encoded length
+   (`skipSelectTypes`), on both ISAs. Its witness is `TestATypedSelectsVectorIsReadAtItsEncodedLength`, one valid row
+   and one unvalidated row, and both rows fail under wazevo's step on both ISAs.
+3. **The CPUID read has an oracle.** The Decision's CPU witness clears the feature seam. A cleared seam shows what a
+   missing feature does, not that the read is right, and the CPUs this project uses have every feature the read
+   asks about. So a second witness compares the read with the kernel's: `/proc/cpuinfo`'s `sse4_1`, `popcnt`, `bmi1`
+   and `abm`, which is the kernel's name for LZCNT. Its neuter, the instruction returning zero, fails all four on
+   janus. `clz` and `ctz` are witnessed both ways: with BMI1 and LZCNT cleared they answer as `math/bits` does,
+   zero included, and the cleared compilation differs from the CPU's own. That difference is what shows the
+   features reach the backend, and its neuter, the backend's features fixed rather than read, makes the two the
+   same.
+4. **The frame-pointer witness is white-box.** An unmoved chain returns its caller onto the old stack. That is
+   wrong only once the collector reuses the old stack's memory, so a compiled program that grows its stack passes
+   under the neuter until that happens. The witness gives `grow` a stack holding a chain of three frames, and
+   checks every link in the copy against the new stack. Under the neuter the first link names the old stack.
+5. **The floors stay keyed by platform.** The Decision said `reachFloor` would be *"keyed by `GOARCH`"*. It was
+   already keyed by `GOOS/GOARCH`, which can tell darwin/amd64, which has no tier, from linux/amd64, which does. So
+   only linux/amd64's row moves: from 0 to 865, its own count, read on janus. That equals arm64's, as the Decision
+   expected, so there is no difference to name.
+6. **The seeded neuter ran on janus, not on CI.** The Decision put it on `ubuntu-24.04`. CI's tagged step builds
+   without `burroughs_compiler_seeded`, on every leg, as it did on arm64's. So the neuter ran through
+   `scripts/xcheck-amd64.sh` on janus, natively: 52 rows differ, named by file. That is arm64's count. The comparison
+   arm compared 56,864 invocations with no difference.
+7. **One copied file is renamed.** wazevo's `backend/isa/amd64/stack.go` is copied as `unwind_stack.go`, which is
+   arm64's name for its counterpart. The tree cites `internal/validate`'s `stack.go` by its bare name, and a second
+   `stack.go` made five of those citations name no file. `internal/testenv`'s positional census caught it. The
+   file's header names the file it came from and the rename.
+8. **The yield witness judges an order, not a ratio** (#1914). 0203's witness held the collection to a quarter of
+   the loop's time. A loaded `ubuntu-24.04-arm` runner, on T5's PR, stretched a prompt collection to 2.9 s against a
+   5.5 s loop. Since the slice runs that witness on a second ISA, it now asks how much of the loop is left when the
+   collection returns, at least 100 ms. Under its neuter, a countdown that never runs out, the collection returns
+   after the loop.
+9. **The reading** (2026-12-28, linux/amd64 on `janus.local`, pueue's `build` group, unmeasured), at 81af3633. That
+   is the slice's commit before its rebase onto main, which brought in two tests, a decision doc and nothing the tier
+   runs.
+   - The tagged suite passes natively: `go test -shuffle=on -tags burroughs_compiler ./...`, task 415.
+   - `scripts/xbench.sh check --rev 81af3633` reports *"13 programs agree on 5 arm(s)"* (task 416). Each program's
+     reach reads `1 compiled, 0 declined` at both sizes, which is 26 lines.
+   - The witnesses of items 2 to 4 and the NaN witness fail under their neuters: tasks 408 and 409 hold those runs,
+     and task 410 holds the lane's. Item 8's neuter was run on darwin/arm64. The countdown it changes is set in
+     `call_native.go`, which both ISAs share.

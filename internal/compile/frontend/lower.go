@@ -267,6 +267,9 @@ func (c *Compiler) lowerCurrentOpcode() {
 		iadd.AsFadd(x, y)
 		builder.InsertInstruction(iadd)
 		value := iadd.Return()
+		// Changed for Burroughs: this result and the twelve below are canonicalised where the backend has no
+		// default-NaN mode (frontend/burroughs.go's canonNaN, ADR 0205).
+		value = c.canonNaN(value)
 		state.push(value)
 	case wasm.OpcodeI32Mul, wasm.OpcodeI64Mul:
 		if state.unreachable {
@@ -290,6 +293,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		isub.AsFsub(x, y)
 		builder.InsertInstruction(isub)
 		value := isub.Return()
+		value = c.canonNaN(value) // Changed for Burroughs (ADR 0205).
 		state.push(value)
 	case wasm.OpcodeF32Mul, wasm.OpcodeF64Mul:
 		if state.unreachable {
@@ -300,6 +304,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		isub.AsFmul(x, y)
 		builder.InsertInstruction(isub)
 		value := isub.Return()
+		value = c.canonNaN(value) // Changed for Burroughs (ADR 0205).
 		state.push(value)
 	case wasm.OpcodeF32Div, wasm.OpcodeF64Div:
 		if state.unreachable {
@@ -310,6 +315,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		isub.AsFdiv(x, y)
 		builder.InsertInstruction(isub)
 		value := isub.Return()
+		value = c.canonNaN(value) // Changed for Burroughs (ADR 0205).
 		state.push(value)
 	case wasm.OpcodeF32Max, wasm.OpcodeF64Max:
 		if state.unreachable {
@@ -320,6 +326,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		isub.AsFmax(x, y)
 		builder.InsertInstruction(isub)
 		value := isub.Return()
+		value = c.canonNaN(value) // Changed for Burroughs (ADR 0205).
 		state.push(value)
 	case wasm.OpcodeF32Min, wasm.OpcodeF64Min:
 		if state.unreachable {
@@ -330,6 +337,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		isub.AsFmin(x, y)
 		builder.InsertInstruction(isub)
 		value := isub.Return()
+		value = c.canonNaN(value) // Changed for Burroughs (ADR 0205).
 		state.push(value)
 	case wasm.OpcodeI64Extend8S:
 		if state.unreachable {
@@ -472,7 +480,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		}
 		x := state.pop()
 		v := builder.AllocateInstruction().AsSqrt(x).Insert(builder).Return()
-		state.push(v)
+		state.push(c.canonNaN(v)) // Changed for Burroughs (ADR 0205).
 	case wasm.OpcodeF32Abs, wasm.OpcodeF64Abs:
 		if state.unreachable {
 			break
@@ -494,28 +502,28 @@ func (c *Compiler) lowerCurrentOpcode() {
 		}
 		x := state.pop()
 		v := builder.AllocateInstruction().AsCeil(x).Insert(builder).Return()
-		state.push(v)
+		state.push(c.canonNaN(v)) // Changed for Burroughs (ADR 0205).
 	case wasm.OpcodeF32Floor, wasm.OpcodeF64Floor:
 		if state.unreachable {
 			break
 		}
 		x := state.pop()
 		v := builder.AllocateInstruction().AsFloor(x).Insert(builder).Return()
-		state.push(v)
+		state.push(c.canonNaN(v)) // Changed for Burroughs (ADR 0205).
 	case wasm.OpcodeF32Trunc, wasm.OpcodeF64Trunc:
 		if state.unreachable {
 			break
 		}
 		x := state.pop()
 		v := builder.AllocateInstruction().AsTrunc(x).Insert(builder).Return()
-		state.push(v)
+		state.push(c.canonNaN(v)) // Changed for Burroughs (ADR 0205).
 	case wasm.OpcodeF32Nearest, wasm.OpcodeF64Nearest:
 		if state.unreachable {
 			break
 		}
 		x := state.pop()
 		v := builder.AllocateInstruction().AsNearest(x).Insert(builder).Return()
-		state.push(v)
+		state.push(c.canonNaN(v)) // Changed for Burroughs (ADR 0205).
 	case wasm.OpcodeI64TruncF64S, wasm.OpcodeI64TruncF32S,
 		wasm.OpcodeI32TruncF64S, wasm.OpcodeI32TruncF32S,
 		wasm.OpcodeI64TruncF64U, wasm.OpcodeI64TruncF32U,
@@ -1135,7 +1143,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 
 	case wasm.OpcodeSelect, wasm.OpcodeTypedSelect:
 		if op == wasm.OpcodeTypedSelect {
-			state.pc += 2 // ignores the type which is only needed during validation.
+			c.skipSelectTypes() // Changed for Burroughs: the vector's length is read, where wazevo stepped two bytes.
 		}
 
 		if state.unreachable {
@@ -1668,7 +1676,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		cvt := builder.AllocateInstruction()
 		cvt.AsFdemote(state.pop())
 		builder.InsertInstruction(cvt)
-		state.push(cvt.Return())
+		state.push(c.canonNaN(cvt.Return())) // Changed for Burroughs (ADR 0205).
 	case wasm.OpcodeF64PromoteF32:
 		if state.unreachable {
 			break
@@ -1676,7 +1684,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		cvt := builder.AllocateInstruction()
 		cvt.AsFpromote(state.pop())
 		builder.InsertInstruction(cvt)
-		state.push(cvt.Return())
+		state.push(c.canonNaN(cvt.Return())) // Changed for Burroughs (ADR 0205).
 
 	case wasm.OpcodeVecPrefix:
 		state.pc++
