@@ -93,6 +93,20 @@ cut only on Scott's separate word.
 
 ### Changed
 
+- **The compiler tier's amd64 slice is chosen**
+  ([ADR 0205](docs/decisions/0205-the-tiers-amd64-slice-is-wazevos-backend-copied-as-arm64s-was-requiring-sse41-and-popcnt-by-its-own-cpuid-read-canonicalising-nans-in-the-frontend-and-rewriting-the-frame-pointer-chain-when-a-stack-grows.md),
+  A0 of the v0.26.0 plan, [#1902](https://github.com/scttfrdmn/burroughs/issues/1902)).
+  - **The copy:** wazero v1.12.0's amd64 backend is copied as arm64's was, by the same mechanical rules.
+  - **CPU features:** a CPUID read in Go assembly replaces `golang.org/x/sys/cpu`. The tier requires SSE4.1 and
+    POPCNT, which its scalar code emits with no fallback, and a CPU without either declines every module as `cpu`.
+    wazero itself checks only SSE4.1.
+  - **NaNs:** amd64 has no default-NaN mode, so the frontend canonicalises each arithmetic float result to the
+    interpreter's NaN.
+  - **A growing stack:** its copy rewrites the chain of saved frame pointers, which arm64 does not need.
+  - **The runtime half:** shared by both ISAs.
+  - **Platforms:** linux/amd64 only. darwin/amd64 and windows/amd64 keep declining `isa`.
+
+  Nothing compiles differently yet. The slice that builds it is A1 (#1903).
 - **The compiler tier's seams for a single-agent Go program are chosen**
   ([ADR 0204](docs/decisions/0204-a-go-programs-module-compiles-on-the-interpreters-memory-calls-its-imports-through-the-interpreters-call-path-reads-a-static-table-shadow-owns-its-private-globals-and-runs-only-on-its-own-tier.md),
   T1 of the v0.26.0 plan, [#1896](https://github.com/scttfrdmn/burroughs/issues/1896)). T0's census of Set P's
