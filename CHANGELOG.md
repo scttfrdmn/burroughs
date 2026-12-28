@@ -26,6 +26,25 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Changed
+
+- **The compiler tier's seams for a single-agent Go program are chosen**
+  ([ADR 0204](docs/decisions/0204-a-go-programs-module-compiles-on-the-interpreters-memory-calls-its-imports-through-the-interpreters-call-path-reads-a-static-table-shadow-owns-its-private-globals-and-runs-only-on-its-own-tier.md),
+  T1 of the v0.26.0 plan, [#1896](https://github.com/scttfrdmn/burroughs/issues/1896)). T0's census of Set P's
+  modules (#1895) found one shape: WASI function imports only, one exported memory, one static unexported `funcref`
+  table, and eight module-private mutable globals.
+  - **Memory:** the tier works on the interpreter's own image, rewrites its base and length after every exit, and
+    grows it through the interpreter's own grow, so ADRs 0073 and 0076 hold unchanged.
+  - **Imports:** a call to an import exits to Go and runs the interpreter's call path, so host calls keep their
+    blocked mark, `Stop` and their errors.
+  - **Tables:** a static table gets a pointer-free shadow built once at instantiation.
+  - **Mutable globals:** an unexported defined global is the tier's own, because every call into a compiled instance
+    runs on its tier, including calls the interpreter would have run inline.
+  - **Still declined:** threads, by Scott's *"Defer threads"*; exported or imported mutable globals; and exported,
+    imported or written tables.
+
+  Nothing compiles differently yet. The slices that build these seams follow (#1897 to #1900).
+
 ## [0.25.0] - 2026-12-28
 *Implements contract v0.1.*
 

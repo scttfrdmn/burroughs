@@ -1,0 +1,171 @@
+# 0204 — a Go program's module compiles on the interpreter's memory, calls its imports through the interpreter's call path, reads a static table shadow, owns its private globals, and runs only on its own tier
+
+Date: 2026-12-28 · Status: **accepted**, as T1 of the v0.26.0 plan
+([#1893](https://github.com/scttfrdmn/burroughs/issues/1893), row
+[#1896](https://github.com/scttfrdmn/burroughs/issues/1896)). Scott approved that plan in plan mode on 2026-12-28,
+with two answers: *"Go programs + amd64 + Y"* and *"Defer threads"*.
+- **Provenance:** the approval was given in plan mode and has no comment to cite, so commits resting on it are
+  `Ratio-Class: carried`.
+- **What it does not touch:** no contract text, no public symbol, no default, and no gate's default. The tier stays
+  behind the `burroughs_compiler` build tag, off ([0203](0203-gate-compiler-is-a-build-tag-its-tier-compiles-a-module-whole-or-declines-it-to-the-interpreter-and-its-lane-runs-the-tree-under-the-tag-with-the-interpreters-answers-as-oracle-and-a-compiled-count-as-reach.md)).
+  No stamped ADR is reversed. [0202](0202-the-compiler-tier-is-machine-code-from-an-ssa-pipeline-ported-from-wazeros-onto-burroughss-own-entry-exit-and-yield-on-amd64-and-arm64-and-every-other-platform-runs-the-interpreter.md)'s
+  seams 2, 4 and 6 are given their first shapes here, and its seam 5 (the memory model) and seam 8 (agents) are left
+  to the plan after this one, by Scott's second answer.
+
+## Context
+
+**0203's first slice compiles no Go program.** Its subset declines a module with a memory, an import, a table, a
+mutable global, or a data or element segment. 0203 fixed the order of the slices after it: memory, then imports and
+host calls, then tables and `call_indirect`, then mutable globals under §4, then amd64.
+
+**T0's census says what a Go program needs** ([#1896](https://github.com/scttfrdmn/burroughs/issues/1896), comment
+8142294748). It read Set P's twelve modules and `empty`, as stock Go builds them, and every one has the same shape:
+- **imports:** only `wasi_snapshot_preview1` functions, with no imported memory, table or global;
+- **exports:** `_start` and `memory`, and nothing else;
+- **memory:** one, defined, unshared and 32-bit, exported, and grown with `memory.grow`;
+- **table:** one `funcref` table, defined and not exported, filled by one active element segment and never written
+  after it, since no module uses any `table.*` instruction;
+- **globals:** eight, every one mutable, none imported or exported;
+- **instructions outside 0203's subset:** 20 load and store opcodes, `memory.size`, `memory.grow`,
+  `memory.copy`, `memory.fill`, `call_indirect` and `global.set`. There is no `memory.init`, `data.drop`,
+  `return_call`, `ref.*`, SIMD, atomic or exception instruction.
+
+**The ported frontend already lowers all of it** (`internal/compile/frontend/lower.go`), as wazevo does. A local
+memory's base and length live in the module context, at `LocalMemoryBegin`, and are reloaded after every call. A
+defined global's value lives inline in the module context, at `GlobalsBegin`, 16 bytes per global. An imported global
+is a pointer there instead. `call_indirect` loads a table's element array through `TablesBegin`, and checks the
+callee's type ID against the module's at `TypeIDs1stElement`. `memory.copy` and `memory.fill` call Go's
+`runtime.memmove` through the execution context's `memmoveAddress`. What does not exist is everything behind those
+loads: the values in the module context, the exits that change them, and the bindings to the interpreter's
+`memory`, `table`, `global` and `HostFunc`.
+
+**The interpreter runs another instance's function inline.** `resolveCall` (`internal/interp/call.go`) returns
+`funcTarget{inst: target, fn: fn}` for an import that another instance defines, and the interpreter executes the
+callee's body itself. A compiled instance's function, called from an interpreted importer or through a table, would
+therefore run on the interpreter, against the interpreter's copy of every global, while the same instance's other
+calls ran on the tier against the module context's copy. That is two values for one global.
+
+**Instantiation stays the interpreter's.** `tierInit` (`internal/interp/tier_on.go`) runs after `build`, so the
+imports are linked, every data and element segment is written, and the start function has run on the interpreter,
+before the tier sees the instance.
+
+## Options
+
+The choice in each seam is between binding the tier to the interpreter's own state and giving the tier state of its
+own.
+
+1. **Bind everything to the interpreter's state.** The tier reads memory, every global and the table through
+   pointers to the interpreter's objects.
+   - **What it buys:** one copy of everything, so mixed execution is coherent by construction.
+   - **What it costs:** a load through a pointer for every global access. In the census, `global.set` and `global.get` are
+     the 13th and 14th commonest instructions, 448,079 and 393,937 of 17.5 million.
+     The table would also need a pointer-free form anyway, since compiled code may not hold Go pointers (0202, seam 6).
+2. **Give the tier its own copy of what only it can reach, and bind the rest.** Memory is bound, because host
+   functions read and write it. A module-private global and a static table are the tier's own, because nothing else
+   can reach them, provided that every call into the instance runs on the tier.
+   - **What it buys:** the frontend's inline global and its static shadow, at their full speed.
+   - **What it costs:** a rule that the interpreter never runs a compiled instance's code, and declines for every
+     shape the rule cannot cover: an exported or imported mutable global, and an exported, imported or written table.
+
+## Decision
+
+**Option 2.** Every shape the census found is covered by it, and every shape it declines is one no Set P module has.
+
+### One instance, one tier
+- **Every call into a compiled instance runs on the tier.** Where the interpreter would run a function of another
+  instance inline, whether through `call`, a tail call, `call_indirect` or `call_ref`, it calls that instance's tier
+  instead when the instance is compiled. A default build compiles this to nothing, and under the tag it is one nil
+  check on a cross-instance call.
+- **The depth is carried across the crossing.** The call starts at the caller's frame count, in either direction, so
+  a recursion that alternates tiers still traps `call stack exhausted` at 10000 frames.
+
+### Memory
+- **The tier works on the interpreter's own image.** The module context's base and length are written from the
+  memory's published image (`memory.img`, `internal/interp/memory.go`) at each entry, and again after every exit,
+  before the tier re-enters.
+- **Bounds are checked explicitly,** as the frontend does now, because the Go runtime owns the signal handlers (0202,
+  seam 4).
+- **`memory.grow` is an exit.** It calls the interpreter's own grow, so 0076's reservation and 0073's refusal to
+  relocate hold unchanged. It writes the result and the new base and length, and then re-enters.
+- **`memory.copy` and `memory.fill`** call `runtime.memmove` through `memmoveAddress`, as wazevo does. The address
+  comes from a `//go:linkname`, which the runtime admits for that symbol by name, with wazero among its listed users
+  (`runtime/stubs.go`). `memory.fill` uses the frontend's own lowering, a loop that doubles a filled prefix with
+  `memmove`.
+- **An imported memory** is bound the same way, with its base and length in the same module-context slots. This is
+  exact for a single agent, because the only things that can grow the memory during a call are an exit and the
+  instance's own `memory.grow`, and both rewrite the slots.
+- **Declined:** a shared memory, a 64-bit memory, more than one memory, `memory.init` and `data.drop`.
+
+### Imports and host calls
+- **A call to an imported function is an exit.** Each import's slot in the module context points at a trampoline
+  that saves the arguments, exits with the import's index, and returns into compiled code when Go re-enters.
+- **The exit runs the interpreter's own call path.** Go resolves the import with `resolveCall`, and dispatches as the
+  interpreter's `call` does:
+  - **a host function** runs through the same path the interpreter uses, so its caller is marked blocked (0069),
+    `Stop` and `Close` see the same marks, and a host function's error, `proc_exit`'s unwind among them, is returned
+    to the embedder unchanged;
+  - **another instance's function** runs on that instance's tier, if it is compiled, or on the interpreter.
+- **After the call, Go rewrites the memory slots,** writes the results, and re-enters. A host function may have grown
+  or written the memory, and the reload is what makes either visible.
+- **An error from the callee** abandons the compiled call. Its stack belongs to the `call` that owns it, which is
+  reset before reuse, so nothing of the abandoned frames is kept.
+- **Declined:** an imported table, an imported tag, and an imported mutable global. An imported immutable global is
+  copied by value at `tierInit`, as a defined one already is.
+
+### Tables
+- **A static table gets a shadow built once, at `tierInit`.** That is a pointer-free array the frontend's
+  `call_indirect` reads: for each slot, the callee's code address, its module context, and its type ID.
+  - **A defined function** points at its compiled code.
+  - **An imported function** points at its import trampoline.
+  - **A null slot** holds a null entry, which traps `uninitialized element`.
+- **Type IDs are the module's own canonical numbering.** Two function types with the same parameters and results get
+  one ID. That is exact while every callee comes from this module's own index space, which a static, unexported,
+  unimported table guarantees.
+- **A table is static** when it is defined, is neither exported nor imported, and no function in the module uses a
+  `table.*` instruction or `elem.drop`. Any other table declines the module until a later slice keeps a shadow
+  current.
+- **The three traps keep the reference's order:** `undefined element`, then `uninitialized element`, then
+  `indirect call type mismatch` (`callIndirect`, `internal/interp/call.go`).
+
+### Mutable globals
+- **A defined global that is not exported is the tier's own.** Its value is copied from the interpreter's global into
+  the module context at `tierInit`, after the start function has run. From then on, only the tier reads or writes
+  it. That is sound because of the one-instance-one-tier rule above, and because nothing outside the instance can
+  name an unexported global.
+- **Declined:** an exported mutable global, and an imported one. 0202's seam 8 notes that wazevo's module context
+  holds mutable globals with no atomic access. That stays true here, because by Scott's answer a module with a shared
+  memory or an atomic instruction is declined. Mutable globals under §4 are the threads plan's.
+
+### What stays declined
+- threads: a shared memory, atomics, `memory.atomic.*`, and spawn;
+- every reference type beyond a static `funcref` table, including `ref.func`, `ref.null`, `call_ref`, `externref` and
+  GC;
+- SIMD, exceptions and stack switching;
+- `return_call` to an import, until a slice has a witness for it;
+- components, whose canonical ABI calls the interpreter's core instances.
+
+### Witnesses each slice carries
+Each witness fails under its neuter.
+- **Memory:** a module grows its memory on the tier, and the interpreter's `memory.size` agrees. A host function then
+  reads a value the tier stored past the old end. Neuter: skip the slot rewrite after the grow exit.
+- **Host calls:** a `Stop` reaches an agent parked inside a host function that the tier called, and the agent
+  resumes. A host function's error reaches the embedder unchanged. Neuter: call the host function without the blocked
+  mark, and the stop waits for its deadline.
+- **Tables:** `call_indirect` through the shadow traps `indirect call type mismatch`, `uninitialized element` and
+  `undefined element` where the interpreter does, in the reference's order. Neuter: drop the type-ID check.
+- **Globals:** compiled code writes a private mutable global, a later call reads it back on the tier, and an
+  interpreted importer's call into the instance sees the same value, through the one-instance-one-tier rule. Neuter:
+  let the interpreter run the callee inline.
+- **Set P (T6):** all twelve programs compile whole and give stock Go's output with the tier on and off.
+
+## Consequences
+
+- **`adapt` widens one slice at a time,** in the order above, and `reachFloor` is re-based exactly in each slice's PR.
+- **The interpreter gains one change outside the tag's files:** the cross-instance call checks for a compiled callee.
+  In a default build that check compiles to nothing, through `tier_off.go`'s no-op, and every default lane reads as
+  before.
+- **The spec suite reaches further than Go needs.** Its many modules that import a memory or functions start
+  compiling. Its exported mutable globals and its written or exported tables keep declining, by name, and the lane
+  prints them.
+- **Threads, §4 on the tier, components on the tier and Set R** are the next plan's. So is a table shadow kept
+  current under writes, which the spec suite's table modules would need.
