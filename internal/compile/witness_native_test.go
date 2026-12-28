@@ -1,4 +1,4 @@
-//go:build burroughs_compiler && arm64 && (linux || darwin)
+//go:build burroughs_compiler && ((arm64 && (linux || darwin)) || (amd64 && linux))
 
 package compile
 
@@ -49,37 +49,45 @@ const spinSrc = `(module
       br 0 end end
     local.get 0))`
 
-// A collection requested while a call-free compiled loop runs returns long before the loop ends,
-// because the poll's countdown leaves to Go and yields (ADR 0202's yield). Its neuter is the countdown
-// removed: the collection then waits for the loop.
+// A collection requested while a call-free compiled loop runs returns while the loop still has far to
+// run, because the poll's countdown leaves to Go and yields (ADR 0202's yield). Its neuter is the
+// countdown removed: the collection then cannot stop the loop's goroutine until compiled code has
+// finished, so it returns at most the Go side of the call's return before the loop's end.
+//
+// The verdict is how much of the loop is left when the collection returns, which a loaded runner
+// shrinks only by stretching the collection to nearly the whole loop (#1914). Until then it was a ratio
+// of the two durations, a quarter, and a loaded arm64 runner stretched a prompt collection past that
+// while the loop still had seconds to run.
+//
+// Neuter, run (2026-12-28, darwin/arm64): Call's countdown started at 1<<62, so no poll in the loop
+// leaves to Go. The collection then returned with -93µs of the loop left: after it.
 func TestACollectionDoesNotWaitForACallFreeCompiledLoop(t *testing.T) {
 	ci, err := compileWat(t, spinSrc).NewInstance(Binding{}, &testHost{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Calibrate: the loop must run far longer than the bound the collection is held to.
+	// The loop must outlast a prompt collection even on a loaded runner.
 	const n = 1 << 31
+	const margin = 100 * time.Millisecond // far above a call's return, far below the loop
 	start := time.Now()
-	done := make(chan time.Duration, 1)
+	done := make(chan time.Time, 1)
 	go func() {
 		var stop atomic.Bool
 		if tr, err := ci.Call(0, 0, []uint64{n}, make([]uint64, 1), &stop, nil); err != nil || tr != TrapNone {
 			t.Errorf("spin: %v, %v", tr, err)
 		}
-		done <- time.Since(start)
+		done <- time.Now()
 	}()
 	time.Sleep(50 * time.Millisecond) // the loop is running
 	gcStart := time.Now()
 	runtime.GC()
-	gc := time.Since(gcStart)
-	loop := <-done
-	if loop < 500*time.Millisecond {
-		t.Fatalf("the loop ran %v, too short to tell a waiting collection from a prompt one", loop)
+	gcEnd := time.Now()
+	loopEnd := <-done
+	gc, loop, left := gcEnd.Sub(gcStart), loopEnd.Sub(start), loopEnd.Sub(gcEnd)
+	if left < margin {
+		t.Errorf("runtime.GC returned with %v of the compiled loop left (collection %v, loop %v), under the %v a prompt collection leaves: the collection waited for compiled code", left, gc, loop, margin)
 	}
-	if gc > loop/4 {
-		t.Errorf("runtime.GC took %v while the loop ran %v: the collection waited for compiled code", gc, loop)
-	}
-	t.Logf("loop %v, collection %v", loop, gc)
+	t.Logf("loop %v, collection %v, %v of the loop left when it returned", loop, gc, left)
 }
 
 // §3's stop reaches a call-free compiled loop: a stop request is read by the loop's own poll, which

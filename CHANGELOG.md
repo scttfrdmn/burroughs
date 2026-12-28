@@ -28,6 +28,26 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **The compiler tier runs on amd64, on Linux** (A1 of the v0.26.0 plan,
+  [#1903](https://github.com/scttfrdmn/burroughs/issues/1903), under ADR 0205 and its first amendment).
+  `gate:compiler` stays off, and a default build does not change.
+  - **What it compiles is what arm64 compiles.** wazero v1.12.0's amd64 backend is copied as arm64's was, and the
+    runtime half is shared, with what differs between the ISAs in one small file each. On the core board the lane
+    compiles 865 modules on amd64, as on arm64. Every invocation gives the same answer on both tiers, and the seeded
+    wrong answer fails 52 rows by name. Set P runs whole on the tier on `janus.local`, and `xbench`'s tier arm runs
+    on x86-64 Linux.
+  - **A CPU without SSE4.1 or POPCNT declines every module `cpu`,** naming the missing feature, because the backend
+    emits both with no fallback. A Go-assembly CPUID read replaces `x/sys/cpu`'s, and BMI1 and LZCNT are used where
+    the CPU has them.
+  - **Every NaN an arithmetic float instruction gives is the interpreter's canonical NaN,** as on arm64. SSE has no
+    default-NaN mode, so the frontend puts a select after each of the thirteen instructions whose results the
+    interpreter canonicalises. arm64 needs none, and pays nothing.
+  - **A stack that grows has its frame-pointer chain moved with it,** as wazero does, because amd64's epilogue
+    restores the stack pointer from the frame pointer.
+  - **`select t*` reads its type vector at its encoded length,** on both ISAs. wazero's frontend stepped two bytes.
+    So a valid module that spelled the length 1 as a non-minimal LEB128 failed to compile and was declined, and on
+    amd64 the zero-length vector the interpreter's own unvalidated tests use ran past its function's end.
+  - darwin/amd64 and windows/amd64 still decline every module by `isa`.
 - **The poll's cost has a chosen repair**
   ([ADR 0206](docs/decisions/0206-the-polls-slow-path-is-a-call-the-register-allocator-does-not-see-through-a-trampoline-that-saves-every-register-it-can-assign-and-the-polls-two-conditions-branch-separately.md),
   P1 of the v0.26.0 plan, [#1885](https://github.com/scttfrdmn/burroughs/issues/1885)).
@@ -167,6 +187,13 @@ cut only on Scott's separate word.
   and the test looked for the bare probe `9997` anywhere in citecheck's output, including the summary line that
   names the range. The upstream probe is now judged by the FAIL row a scanned probe prints, as the other two probes
   are. The recorded neuter still prints that row and fails the test.
+- **The tier's yield witness no longer fails when a loaded runner slows the collection**
+  ([#1914](https://github.com/scttfrdmn/burroughs/issues/1914)). On T5's PR, an `ubuntu-24.04-arm` runner took
+  2.92 s for `runtime.GC` against a 5.49 s loop, past the quarter of the loop that
+  `TestACollectionDoesNotWaitForACallFreeCompiledLoop` allowed. The witness now asks how much of the loop is left
+  when the collection returns, at least 100 ms, which a loaded runner can shrink only by stretching the collection
+  to nearly the whole loop. Under its neuter, a countdown that never runs out, the collection returned after the
+  loop.
 - **§4 B-MM-1's host-call-return witness no longer fails a round whose host publisher ran late**
   ([#1912](https://github.com/scttfrdmn/burroughs/issues/1912)). A Windows runner on #1911's CI read 0 in one round
   of twenty: the publisher wrote after the 20 ms sleep returned, so that read and write were concurrent in the

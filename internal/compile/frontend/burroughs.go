@@ -4,6 +4,7 @@ package frontend
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/scttfrdmn/burroughs/internal/compile/leb128"
 	"github.com/scttfrdmn/burroughs/internal/compile/ssa"
@@ -13,6 +14,40 @@ import (
 // The runtime half's additions to the lowered code (ADRs 0202, 0203 and 0204). This file is
 // Burroughs's own, not a ported one, and lower.go calls it at the sites marked "Changed for
 // Burroughs".
+
+// The interpreter's canonical NaNs (`canonicalNaN32` and `canonicalNaN64`, internal/interp), which are
+// also arm64's default NaNs.
+const (
+	canonicalNaN32 = 0x7fc00000
+	canonicalNaN64 = 0x7ff8000000000000
+)
+
+// CanonicaliseNaN makes every arithmetic float result this compiler lowers the interpreter's canonical
+// NaN when it is any NaN. A backend whose ISA has no default-NaN mode needs it, which is amd64's (ADR
+// 0205). arm64's entry sets the FPCR's DN bit instead, at no cost per instruction (ADR 0203).
+func (c *Compiler) CanonicaliseNaN() { c.canonicaliseNaN = true }
+
+// canonNaN is CanonicaliseNaN's repair at one result: v becomes select(v != v, canonical, v). It covers the
+// instructions whose results the interpreter canonicalises (`canon32` and `canon64`, internal/interp):
+// add, sub, mul, div, min, max, sqrt, ceil, floor, trunc and nearest at both widths, f32.demote_f64 and
+// f64.promote_f32. abs, neg, copysign, the reinterpretations, loads and stores move bits, and keep a
+// NaN's payload on both tiers.
+func (c *Compiler) canonNaN(v ssa.Value) ssa.Value {
+	if !c.canonicaliseNaN {
+		return v
+	}
+	b := c.ssaBuilder
+	var canon ssa.Value
+	if v.Type() == ssa.TypeF32 {
+		canon = b.AllocateInstruction().AsF32const(math.Float32frombits(canonicalNaN32)).Insert(b).Return()
+	} else {
+		canon = b.AllocateInstruction().AsF64const(math.Float64frombits(canonicalNaN64)).Insert(b).Return()
+	}
+	ne := b.AllocateInstruction()
+	ne.AsFcmp(v, v, ssa.FloatCmpCondNotEqual)
+	b.InsertInstruction(ne)
+	return b.AllocateInstruction().AsSelect(ne.Return(), canon, v).Insert(b).Return()
+}
 
 // CallBudget is the interpreter's call depth bound (`callBudget`, internal/interp/call.go). A frame at
 // depth CallBudget, counting the entered function as depth 0, cannot call, so the tier exhausts the
@@ -246,4 +281,33 @@ func (c *Compiler) skipMemIndex() {
 		panic(fmt.Errorf("read memory index: %w", err))
 	}
 	state.pc += int(n)
+}
+
+// skipSelectTypes advances past `select t*`'s vector of value types, reading its length as a LEB128
+// u32 and each type as its encoding's width, where wazevo stepped two bytes on the premise that
+// validation fixes the length at one. Validation fixes the length's value, not its encoding: a valid
+// module may spell 1 as a non-minimal LEB128, and wazevo's step then read the rest of it as the type and
+// the type as an instruction, so the module failed to compile and was declined, on both ISAs. And the
+// interpreter runs what it is given with the annotation discarded: its own tests give it `select
+// (result)`, a zero-length vector, on a path that does not validate, and there wazevo's step read the
+// function's `end` as the type, so on amd64 the compiled function ran into the bytes past it. ADR 0205's
+// slice found this.
+func (c *Compiler) skipSelectTypes() {
+	state := c.state()
+	body := c.wasmFunctionBody
+	count, n, err := leb128.LoadUint32(body[state.pc+1:])
+	if err != nil {
+		panic(fmt.Errorf("read select's type count: %w", err))
+	}
+	state.pc += int(n)
+	for range count {
+		state.pc++
+		if t := body[state.pc]; t == 0x63 || t == 0x64 { // (ref null ht) and (ref ht) carry a heap type
+			_, n, err := leb128.LoadInt64(body[state.pc+1:])
+			if err != nil {
+				panic(fmt.Errorf("read select's heap type: %w", err))
+			}
+			state.pc += int(n)
+		}
+	}
 }

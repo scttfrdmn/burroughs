@@ -14,8 +14,9 @@
 # The arms, in this order:
 #   wazero    wazero v1.12.0's compiler, built from tools/go.mod's pin, run with no -cachedir.
 #   burroughs the interpreter, built from REV (default HEAD) — a commit, never the working tree.
-#   tier      REV with -tags burroughs_compiler, its compiler tier on, where the tier has a backend (arm64
-#             until amd64's slice). Its check also requires every program to compile whole (ADR 0204, T6).
+#   tier      REV with -tags burroughs_compiler, its compiler tier on, where the tier has a backend (arm64,
+#             and x86-64 on Linux, ADR 0205). Its check also requires every program to compile whole (ADR
+#             0204, T6).
 #   pad       REV again, with scripts/xbench-pad.sh's inert pad: the run's own layout floor (#580).
 #   wasmtime  wasmtime 49.0.3, oracle-fetch.sh's digest, run with its cache off. Context only (ADR 0196).
 #
@@ -116,10 +117,11 @@ echo "xbench: go-notebook $(sed -n 's/^version //p' "$nbdir/PIN") at $(sed -n 's
 # The engines. wazero's tool build reads only the module cache once tools/go.sum holds its sums.
 (cd "$root/tools" && go build -trimpath -o "$out/bin/wazero" github.com/tetratelabs/wazero/cmd/wazero) ||
 	die "wazero did not build from tools/go.mod"
-# The tier arm runs where the compiler tier has a backend, which is arm64 until amd64's slice (ADR 0204, T6;
-# A1 adds x86_64). Elsewhere every module would decline, and the tier arm's check refuses a declined module.
-case $(uname -m) in
-arm64 | aarch64) tier=$out/bin/burroughs-tier ;;
+# The tier arm runs where the compiler tier has a backend: arm64 on Linux and macOS, and x86-64 on Linux
+# (ADR 0205). Elsewhere every module would decline, and the tier arm's check refuses a declined module. This
+# comment named arm64 alone until amd64's slice.
+case $(uname -s)/$(uname -m) in
+Linux/aarch64 | Linux/arm64 | Darwin/arm64 | Linux/x86_64) tier=$out/bin/burroughs-tier ;;
 *) tier= ;;
 esac
 "$root/scripts/xbench-pad.sh" "$sha" "$out/bin/burroughs" "$out/bin/burroughs-pad" ${tier:+"$tier"}

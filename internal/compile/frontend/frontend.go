@@ -84,6 +84,9 @@ type Compiler struct {
 	// bulkMemorySig is the signature of the bulk-memory trampoline (frontend/burroughs.go).
 	// Changed for Burroughs.
 	bulkMemorySig ssa.Signature
+	// Changed for Burroughs: whether each arithmetic float result is canonicalised to the interpreter's
+	// NaN, for a backend with no default-NaN mode (CanonicaliseNaN, frontend/burroughs.go; ADR 0205).
+	canonicaliseNaN bool
 	// catchClauseTable accumulates catch clause info for each try_table during compilation.
 	catchClauseTable catchClauseTable
 
