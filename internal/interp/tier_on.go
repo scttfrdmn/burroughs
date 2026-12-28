@@ -5,6 +5,7 @@ package interp
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"unsafe"
 
@@ -46,7 +47,21 @@ func (in *Instance) tierInit() {
 	for i, g := range in.globals {
 		vals[i] = g.num.Load()
 	}
-	ci, err := cm.NewInstance(vals, (*tierHost)(in))
+	tables, err := in.tierTables()
+	if err != nil {
+		compile.RecordInstanceDecline(err)
+		return
+	}
+	hostImports := make([]bool, n)
+	for i := range hostImports {
+		c, rerr := in.resolveCall(uint32(i))
+		if rerr != nil {
+			compile.RecordInstanceDecline(rerr)
+			return
+		}
+		hostImports[i] = c.host != nil
+	}
+	ci, err := cm.NewInstance(compile.Binding{Globals: vals, Tables: tables, HostImports: hostImports}, (*tierHost)(in))
 	if err != nil {
 		compile.RecordInstanceDecline(err)
 		return
@@ -58,6 +73,35 @@ func (in *Instance) tierInit() {
 		}
 	}
 	in.tier.ci, in.tier.imports = ci, imports
+}
+
+// tierTables is each table's contents as the tier's shadow takes them (ADR 0204): a slot as the
+// function index it names in this instance's index space, or -1 for null. The tier compiles a module
+// only when its tables are its own and no instruction writes them (compile's adapt), so the contents
+// are what instantiation's element segments and start function left, and they are read once, here. A
+// slot naming another instance's function, which no such module can hold, is refused rather than
+// shadowed as this instance's.
+func (in *Instance) tierTables() ([][]int32, error) {
+	if len(in.tables) == 0 {
+		return nil, nil
+	}
+	out := make([][]int32, len(in.tables))
+	for t, tab := range in.tables {
+		slots := tab.img.Load().slots
+		s := make([]int32, len(slots))
+		for j, r := range slots {
+			switch {
+			case r.Null:
+				s[j] = -1
+			case r.Inst == in && r.Addr <= math.MaxInt32:
+				s[j] = int32(r.Addr)
+			default:
+				return nil, fmt.Errorf("table %d element %d is not one of this instance's functions", t, j)
+			}
+		}
+		out[t] = s
+	}
+	return out, nil
 }
 
 // tierHost is an instance seen as its compiled instance's compile.Host (ADR 0204): the same struct
@@ -152,6 +196,23 @@ func (h *tierHost) CallImport(agent any, idx int, depth uint64, vals []uint64) e
 		vals[i] = st.popNum()
 	}
 	return nil
+}
+
+// IndirectCallTrap is the trap this instance's own call_indirect raises for elem, where compiled code
+// found it out of bounds, null or of another type: the element index is pushed on the agent's stack,
+// where the instruction pops it, and the interpreter's resolution runs its checks in the reference's
+// order and names the trap in its own text (ADR 0204, the tables slice). A resolution that succeeds
+// is the two tiers disagreeing about a table the tier shadowed, which is an engine invariant broken.
+func (h *tierHost) IndirectCallTrap(agent any, typeIdx, tableIdx uint32, elem uint64) error {
+	in := (*Instance)(h)
+	st := stackOf(agent)
+	st.pushNum(elem)
+	_, _, err := in.resolveCallIndirect(binary.Instr{Op: 0x11, Imm0: uint64(typeIdx), Imm1: uint64(tableIdx)}, st)
+	if err == nil {
+		return fmt.Errorf("%w: compiled code trapped a call_indirect of table %d element %d, which the interpreter resolves",
+			ErrEngineInvariant, tableIdx, elem)
+	}
+	return err
 }
 
 // tierCall runs defined function idx on the tier when the module is compiled, and reports false when

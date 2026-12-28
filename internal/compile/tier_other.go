@@ -29,7 +29,7 @@ func compileArch(m *binary.Module) (*Module, *Decline) {
 var errNoBackend = fmt.Errorf("%w: no backend for this platform", ErrInvariant)
 
 // NewInstance is never reached, because compileArch never returns a module.
-func (cm *Module) NewInstance(globals []uint64, host Host) (*Instance, error) {
+func (cm *Module) NewInstance(b Binding, host Host) (*Instance, error) {
 	return nil, errNoBackend
 }
 

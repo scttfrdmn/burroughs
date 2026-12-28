@@ -71,6 +71,25 @@ type Host interface {
 	// arguments' bits on entry and receives the results' bits. An error is the callee's, and Call
 	// returns it unchanged.
 	CallImport(agent any, idx int, depth uint64, vals []uint64) error
+	// IndirectCallTrap is the trap the interpreter's own call_indirect raises for element elem of
+	// table tableIdx, called with type typeIdx, where compiled code found the element out of
+	// bounds, null or of another type (ADR 0204, the tables slice). An error that is not a trap
+	// the interpreter would have raised is an engine invariant broken.
+	IndirectCallTrap(agent any, typeIdx, tableIdx uint32, elem uint64) error
+}
+
+// Binding is what an instance's interpreter state gives its compiled instance at NewInstance.
+type Binding struct {
+	// Globals holds each global's value as the interpreter evaluated it (lo and hi halves; hi is
+	// zero for every type the tier compiles).
+	Globals []uint64
+	// Tables holds each table's contents once instantiation has filled it, a slot as the function
+	// index it names in the instance's own index space, or -1 for null. A table the tier compiles
+	// is not written after instantiation (adapt), so the contents are read once.
+	Tables [][]int32
+	// HostImports says, for each imported function, whether a host function fills it, which the
+	// interpreter's call_indirect runs without checking the call depth.
+	HostImports []bool
 }
 
 // stats is what the lane reads as the tier's reach: how many modules it compiled, and how many it

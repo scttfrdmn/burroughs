@@ -20,6 +20,12 @@ const (
 	FunctionInstanceModuleContextOpaquePtrOffset = 8
 	// FunctionInstanceTypeIDOffset is an offset of `typeID` field in wazevo.functionInstance
 	FunctionInstanceTypeIDOffset = 16
+	// FunctionInstanceDepthBoundOffset is a uint32 in the four bytes past typeID: the call depth a
+	// call_indirect to the function may not start from. Changed for Burroughs: the interpreter's
+	// call_indirect checks the call depth for a wasm callee and not for a host one (ADR 0204, the
+	// tables slice), so the bound is the interpreter's for the first and out of reach for the
+	// second, and wazevo leaves those bytes as padding.
+	FunctionInstanceDepthBoundOffset = 20
 )
 
 const (
@@ -78,7 +84,7 @@ const (
 	// written by handleException and read by compiled handler dispatch code.
 	ExecutionContextOffsetCaughtExceptionClauseIdx Offset = 1232
 
-	// Changed for Burroughs: four fields past wazevo's, for the runtime half ADRs 0202 and 0204
+	// Changed for Burroughs: five fields past wazevo's, for the runtime half ADRs 0202 and 0204
 	// name.
 	//
 	// ExecutionContextOffsetPollCountdown is the yield's countdown, decremented at every loop
@@ -94,6 +100,10 @@ const (
 	// memory.copy or memory.fill longer than one chunk leaves to Go through, to run the
 	// interpreter's own chunked operation (ADR 0204, Amendment 1).
 	ExecutionContextOffsetBulkMemoryTrampolineAddress Offset = 1264
+	// ExecutionContextOffsetIndirectOperand is a failed call_indirect's element, type and table
+	// index, stored by the check that failed, so Go has the operands the interpreter's own trap
+	// names (ADR 0204, the tables slice).
+	ExecutionContextOffsetIndirectOperand Offset = 1272
 )
 
 // ModuleContextOffsetData allows the compilers to get the information about offsets to the fields of wazevo.moduleContextOpaque,

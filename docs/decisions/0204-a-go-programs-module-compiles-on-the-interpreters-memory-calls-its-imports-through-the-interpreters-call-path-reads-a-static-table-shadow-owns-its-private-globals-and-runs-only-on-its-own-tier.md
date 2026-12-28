@@ -232,3 +232,44 @@ Each witness fails under its neuter.
 8. **A compiled call's import call is not a guest entry.** `TestEveryGuestEntryIsCounted` found the new `invoke`.
    It is classified as inside the entry it is part of, since the interpreter's call arm runs the same callee as a
    frame of the calling entry.
+
+## Amendment 3 (2026-12-28, the tables slice, #1899): what the tables slice found
+
+1. **The interpreter names a `call_indirect`'s trap.** Compiled code checks the bounds, the null slot and the type
+   ID in the reference's order, and a failed check leaves to Go with the element, type and table index. Go pushes
+   the element on the agent's stack and runs the interpreter's own `resolveCallIndirect`, whose error is the trap. Its
+   text is therefore the interpreter's, `expected … but got …` included. A resolution that succeeds is the two tiers
+   disagreeing about a shadowed table, and it is reported as an engine invariant.
+2. **The operands travel in the execution context, not in the exit code.** The arm64 backend loads an exit code as
+   one 16-bit immediate. The first draft packed the type and table index into the exit code's upper bits, and the
+   invariant in item 1 caught the loss on `table_copy.wast`: a call through table 1 came back naming table 0. The trap
+   arm now stores all three in one execution-context word, and a call that passes its checks pays only the branches,
+   as before.
+3. **The depth bound is per callee, and it is data.** The interpreter's `call_indirect` resolves its callee before it
+   checks the budget, and runs a host callee with no check at all. So each function's record holds its bound in the
+   four bytes past its type ID: the interpreter's for a wasm callee, and one no depth reaches for a host one. The
+   first draft compared twice and combined the results, which the backend refuses as an exit's condition. It
+   panicked the pipeline on 19 board modules, which the lane counted as `compile panic`.
+4. **Structural type IDs are exact only for a final type alone in its recursion group.** For such a type,
+   `match_deftype` and the host arm's structural equality are both "same parameters and results". A grouped or open
+   type is a different type from its structural twin. So a module with a table declines a grouped or open type, as
+   `table type`. That narrows the Tables section's "two function types with the same parameters and results get one
+   ID" to the types where it holds.
+5. **Element segments no longer decline a module.** The interpreter runs the active ones at instantiation, as it runs
+   data segments. Passive and declarative ones are inert without `table.init` and `elem.drop`, which stay outside the
+   subset. The shadow is read from the interpreter's tables at `tierInit`, after the segments and the start function
+   have run. Each slot is passed as a function index in the instance's own space, or -1 for null, so the compile
+   package reads no interpreter type. A slot naming another instance's function is refused there, as `instance`. No
+   module the tier compiles can hold one, since `ref.func` and element segments name the instance's own functions.
+6. **Declined by name:**
+   - `exported table`;
+   - `table64`;
+   - `table`: a table of anything but `funcref`, or more than 2^16 tables or types;
+   - `table type`, per item 4.
+
+   `return_call_indirect` stays outside the subset.
+7. **The witnesses:**
+   - **The Tables witness above,** with a structural twin type added. The neuter that was run keys the type IDs by
+     index, so the twin's rows fail as an engine invariant, where the interpreter answers.
+   - **A second witness for item 3.** At the deepest frame the budget allows, a wasm callee through the table is
+     exhausted and a host callee answers, on both tiers. Its neuter gives the host callee the wasm bound.

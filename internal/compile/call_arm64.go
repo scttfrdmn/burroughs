@@ -5,18 +5,20 @@ package compile
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"unsafe"
 
 	"github.com/scttfrdmn/burroughs/internal/compile/frontend"
+	"github.com/scttfrdmn/burroughs/internal/compile/wasm"
 	"github.com/scttfrdmn/burroughs/internal/compile/wazevoapi"
 )
 
 // executionContext is the block compiled code reads and writes through its first argument. Its layout
 // is wazevo's (wazevoapi's ExecutionContextOffset constants) up to callerModuleContextPtr's last
-// sibling, then five fields of Burroughs's own. Every field is a number, never a Go pointer:
+// sibling, then six fields of Burroughs's own. Every field is a number, never a Go pointer:
 // compiled code writes them with no write barrier, so the collector must have nothing to find here.
 // What they point at is kept alive by the call that owns the context.
 type executionContext struct {
@@ -52,6 +54,7 @@ type executionContext struct {
 	stopRequestPtr                          uintptr
 	callDepth                               uint64
 	bulkMemoryTrampolineAddress             uintptr
+	indirectOperand                         uint64
 	// savedFPCR is the FPCR an entry found, which it restores on the return to Go (entry_arm64.s).
 	// Only the assembly reads it; compiled code never does.
 	savedFPCR uint64
@@ -75,17 +78,23 @@ type Instance struct {
 	moduleCtx []uint64
 	host      Host
 	calls     sync.Pool
+	// shadow is the tables' shadow, which the module context names by address (bindTables): every
+	// function's instance record, each table's elements, and each table's header. It is pointer-free,
+	// so compiled code reads it with no barrier, and ci keeps it alive.
+	shadow struct {
+		funcs, headers []uint64
+		elems          [][]uint64
+	}
 }
 
-// NewInstance makes cm's instance, with globals holding each global's value as the interpreter
-// evaluated it (lo and hi halves; hi is zero for every type the tier compiles), and host the
-// interpreter's instance it belongs to.
-func (cm *Module) NewInstance(globals []uint64, host Host) (*Instance, error) {
-	if len(globals) != cm.globals {
-		return nil, fmt.Errorf("compile: %d global values for %d globals", len(globals), cm.globals)
+// NewInstance makes cm's instance from b, the interpreter's state for it, with host the interpreter's
+// instance it belongs to.
+func (cm *Module) NewInstance(b Binding, host Host) (*Instance, error) {
+	if len(b.Globals) != cm.globals {
+		return nil, fmt.Errorf("compile: %d global values for %d globals", len(b.Globals), cm.globals)
 	}
 	ci := &Instance{cm: cm, moduleCtx: make([]uint64, (cm.offsets.TotalSize+7)/8), host: host}
-	for i, v := range globals {
+	for i, v := range b.Globals {
 		ci.moduleCtx[(int(cm.offsets.GlobalInstanceOffset(uint32(i))))/8] = v
 	}
 	// Each import's slot names its trampoline as the code to call, and this instance's own module
@@ -97,8 +106,76 @@ func (cm *Module) NewInstance(globals []uint64, host Host) (*Instance, error) {
 		ci.moduleCtx[exe/8] = uint64(uintptr(unsafe.Pointer(p)))
 		ci.moduleCtx[ctx/8] = self
 	}
+	if err := ci.bindTables(b.Tables, b.HostImports, self); err != nil {
+		return nil, err
+	}
 	ci.calls.New = func() any { return newCall() }
 	return ci, nil
+}
+
+// bindTables builds the tables' shadow ADR 0204 names and writes its addresses into the module
+// context, where a call_indirect reads them in wazevo's layout: the type IDs' first element, and for
+// each table a header of its elements' base and its length, whose elements are the addresses of
+// function instance records, or zero for null. A record holds the code to call, the callee's module
+// context, which is this instance's for every function the tier compiles, its type's ID and, past
+// it, the depth a call_indirect to it may not start from: the interpreter's bound for a wasm callee,
+// and one out of reach for a host one, which the interpreter's call_indirect does not bound.
+func (ci *Instance) bindTables(tables [][]int32, hostImports []bool, self uint64) error {
+	cm := ci.cm
+	if len(tables) != cm.tables {
+		return fmt.Errorf("compile: %d tables' contents for %d tables", len(tables), cm.tables)
+	}
+	if cm.tables == 0 {
+		return nil
+	}
+	nImp := len(cm.importPtr)
+	if len(hostImports) != nImp {
+		return fmt.Errorf("compile: %d host import flags for %d imports", len(hostImports), nImp)
+	}
+	nf := nImp + len(cm.funcOffsets)
+	funcs := make([]uint64, 3*nf)
+	for i := range nf {
+		var exe uintptr
+		var typ wasm.Index
+		bound := uint64(frontend.CallBudget)
+		if i < nImp {
+			exe, typ = uintptr(unsafe.Pointer(cm.importPtr[i])), cm.imports[i]
+			if hostImports[i] {
+				bound = math.MaxUint32
+			}
+		} else {
+			exe, typ = uintptr(unsafe.Pointer(cm.funcPtr(i-nImp))), cm.funcTypes[i-nImp]
+		}
+		funcs[3*i], funcs[3*i+1], funcs[3*i+2] = uint64(exe), self, uint64(cm.typeIDs[typ])|bound<<32
+	}
+	headers := make([]uint64, 2*cm.tables)
+	elems := make([][]uint64, cm.tables)
+	for t, slots := range tables {
+		if uint64(len(slots)) > 1<<32-1 {
+			return fmt.Errorf("compile: table %d has %d elements", t, len(slots))
+		}
+		e := make([]uint64, len(slots))
+		for j, f := range slots {
+			switch {
+			case f == -1:
+			case f >= 0 && int(f) < nf:
+				e[j] = uint64(uintptr(unsafe.Pointer(&funcs[3*f])))
+			default:
+				return fmt.Errorf("compile: table %d element %d names function %d of %d", t, j, f, nf)
+			}
+		}
+		elems[t] = e
+		if len(e) > 0 {
+			headers[2*t] = uint64(uintptr(unsafe.Pointer(&e[0])))
+		}
+		headers[2*t+1] = uint64(len(e))
+		ci.moduleCtx[cm.offsets.TableOffset(t)/8] = uint64(uintptr(unsafe.Pointer(&headers[2*t])))
+	}
+	if len(cm.typeIDs) > 0 {
+		ci.moduleCtx[cm.offsets.TypeIDs1stElement/8] = uint64(uintptr(unsafe.Pointer(&cm.typeIDs[0])))
+	}
+	ci.shadow.funcs, ci.shadow.headers, ci.shadow.elems = funcs, headers, elems
+	return nil
 }
 
 // call is one invocation's machine state: its execution context and its Go-allocated stack. A call
@@ -276,6 +353,19 @@ func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *a
 			ec.exitCode = wazevoapi.ExitCodeOK
 			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
 				ec.stackPointerBeforeGoCall, ec.framePointerBeforeGoCall)
+		case wazevoapi.ExitCodeTableOutOfBounds, wazevoapi.ExitCodeIndirectCallNullPointer,
+			wazevoapi.ExitCodeIndirectCallTypeMismatch:
+			// A call_indirect's check failed, and the interpreter's own call_indirect names the trap
+			// from the operands compiled code left, so its text and its order of checks are the
+			// interpreter's (ADR 0204, the tables slice).
+			code := ec.exitCode
+			ec.exitCode = wazevoapi.ExitCodeOK
+			typeIdx, tabIdx, elem := frontend.IndirectOperands(ec.indirectOperand)
+			if err := host.IndirectCallTrap(agent, typeIdx, tabIdx, elem); err != nil {
+				return TrapNone, err
+			}
+			return TrapNone, fmt.Errorf("%w: a call_indirect failed its %s check where the interpreter raises no trap",
+				ErrInvariant, code&wazevoapi.ExitCodeMask)
 		default:
 			t := trapOf(ec.exitCode & wazevoapi.ExitCodeMask)
 			code := ec.exitCode
@@ -319,9 +409,11 @@ func trapOf(code wazevoapi.ExitCode) Trap {
 	case wazevoapi.ExitCodeCallStackExhausted:
 		return TrapCallStackExhausted
 	default:
-		// Every other code is either a resumable exit, which Call handles before asking, or one the
-		// subset cannot reach yet (tables, atomics, exceptions). TrapNone is how Call learns it is the
-		// second kind, and it reports that as an error naming the code rather than as a trap.
+		// Every other code is either an exit Call handles before asking, a resumable one or a
+		// call_indirect's trap, or one the subset cannot reach yet (table instructions, atomics,
+		// exceptions). TrapNone is how Call learns it is the last kind, and it reports that as an error
+		// naming the code rather than as a trap. This comment named tables among the last kind until
+		// the tables slice.
 		return TrapNone
 	}
 }

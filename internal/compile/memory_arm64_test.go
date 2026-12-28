@@ -39,7 +39,7 @@ const (
 func memInstance(t *testing.T) (*Instance, *testHost) {
 	t.Helper()
 	h := &testHost{mem: make([]byte, page), max: 3}
-	ci, err := compileWat(t, memSrc).NewInstance(nil, h)
+	ci, err := compileWat(t, memSrc).NewInstance(Binding{}, h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAGrowOnTheTierIsSeenByTheAccessAfterIt(t *testing.T) {
 // the same bytes.
 func TestALongBulkInstructionLeavesToTheHost(t *testing.T) {
 	h := &testHost{mem: make([]byte, 2*page), max: 3}
-	ci, err := compileWat(t, memSrc).NewInstance(nil, h)
+	ci, err := compileWat(t, memSrc).NewInstance(Binding{}, h)
 	if err != nil {
 		t.Fatal(err)
 	}

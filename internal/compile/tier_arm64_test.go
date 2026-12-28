@@ -47,18 +47,24 @@ func run(t *testing.T, ci *Instance, fn int, params ...uint64) ([]uint64, Trap) 
 
 // testHost is a Host for a compiled instance outside the interpreter. poll is its Poll, and mem is
 // a memory of at most max pages that grows by reallocation, as the interpreter's unmarked memory may.
-// imports is its CallImport, which a module with no imports never reaches.
+// imports is its CallImport, which a module with no imports never reaches, and indirect its
+// IndirectCallTrap, which a module with no call_indirect never reaches.
 type testHost struct {
-	poll    func()
-	mem     []byte
-	max     uint64
-	grows   int
-	bulks   int // the long bulk instructions run here rather than inline
-	imports func(idx int, depth uint64, vals []uint64) error
+	poll     func()
+	mem      []byte
+	max      uint64
+	grows    int
+	bulks    int // the long bulk instructions run here rather than inline
+	imports  func(idx int, depth uint64, vals []uint64) error
+	indirect func(typeIdx, tableIdx uint32, elem uint64) error
 }
 
 func (h *testHost) CallImport(_ any, idx int, depth uint64, vals []uint64) error {
 	return h.imports(idx, depth, vals)
+}
+
+func (h *testHost) IndirectCallTrap(_ any, typeIdx, tableIdx uint32, elem uint64) error {
+	return h.indirect(typeIdx, tableIdx, elem)
 }
 
 func (h *testHost) MemoryCopy(_ any, dst, src, n uint64) error {
@@ -95,7 +101,7 @@ func (h *testHost) GrowMemory(_ any, delta uint64) int64 {
 	return int64(old)
 }
 
-// The execution context's layout is wazevo's up to its last field, then Burroughs's three, and the
+// The execution context's layout is wazevo's up to its last field, then Burroughs's own, and the
 // compiled code addresses it by the wazevoapi constants. A field out of place would be read as
 // another, so each offset is asserted rather than trusted to the declaration order.
 func TestExecutionContextLayoutMatchesTheOffsetsCompiledCodeUses(t *testing.T) {
@@ -121,6 +127,7 @@ func TestExecutionContextLayoutMatchesTheOffsetsCompiledCodeUses(t *testing.T) {
 		{"stopRequestPtr", unsafe.Offsetof(ec.stopRequestPtr), wazevoapi.ExecutionContextOffsetStopRequestPtr},
 		{"callDepth", unsafe.Offsetof(ec.callDepth), wazevoapi.ExecutionContextOffsetCallDepth},
 		{"bulkMemoryTrampolineAddress", unsafe.Offsetof(ec.bulkMemoryTrampolineAddress), wazevoapi.ExecutionContextOffsetBulkMemoryTrampolineAddress},
+		{"indirectOperand", unsafe.Offsetof(ec.indirectOperand), wazevoapi.ExecutionContextOffsetIndirectOperand},
 	} {
 		if c.got != uintptr(c.want) {
 			t.Errorf("%s is at %d, and compiled code reads it at %d", c.name, c.got, c.want)
@@ -162,7 +169,7 @@ func TestACompiledModuleComputesWhatItsSourceSays(t *testing.T) {
 	    local.get 1 global.get $k i64.add)
 	  (func $sqrt (param f64) (result f64) local.get 0 f64.sqrt)
 	  (func $div (param i32 i32) (result i32) local.get 0 local.get 1 i32.div_s))`)
-	ci, err := cm.NewInstance([]uint64{1000}, &testHost{})
+	ci, err := cm.NewInstance(Binding{Globals: []uint64{1000}}, &testHost{})
 	if err != nil {
 		t.Fatal(err)
 	}
