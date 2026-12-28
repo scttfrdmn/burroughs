@@ -28,6 +28,20 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **The poll's cost has a chosen repair**
+  ([ADR 0206](docs/decisions/0206-the-polls-slow-path-is-a-call-the-register-allocator-does-not-see-through-a-trampoline-that-saves-every-register-it-can-assign-and-the-polls-two-conditions-branch-separately.md),
+  P1 of the v0.26.0 plan, [#1885](https://github.com/scttfrdmn/burroughs/issues/1885)).
+  - **The cause, read on amd64's compiled loops and in the allocator both ISAs share:** the poll's slow path is a
+    call, so the register allocator gives up every caller-saved register at it, taken or not, and a loop's values
+    live in stack slots.
+  - **The slow path:** each backend gets an instruction that is not a call to the allocator. It goes through a
+    trampoline that saves every register the allocator can assign and checks its own stack bounds, and exits to Go
+    as before.
+  - **The fast path:** the countdown and the stop request branch to the slow path separately, where the frontend
+    joined them into a value.
+  - **Unchanged:** where the poll is, its countdown, and what a poll observes.
+
+  Nothing compiles differently yet. The slice that builds it is P1's implementation, after A1 (#1903).
 - **Set P runs on the compiler tier, on arm64** (T6 of the v0.26.0 plan,
   [#1901](https://github.com/scttfrdmn/burroughs/issues/1901), under ADR 0204 and its fifth amendment).
   `gate:compiler` stays off, and a default build does not change.
