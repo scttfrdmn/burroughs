@@ -84,7 +84,8 @@ whose output `go test` asserts.
   are built. Growable stacks are the v2 rung: a `wasip1` guest opts into them, and a Go program built by the Phase 4
   fork parks its goroutines on them.
 - **Pure Go, and an interpreter.** No cgo, and Go assembly counts as pure Go (decision 0195). The phase is v5, a
-  compiler tier behind a gate with the interpreter kept as its oracle (decision 0194), and none of the tier is built.
+  compiler tier behind a gate with the interpreter kept as its oracle (decision 0194). Its first slice is built behind
+  a build tag that is off by default (decision 0203), so a default build runs the interpreter alone.
 - **Every outcome is told apart.** Malformed, invalid, declined, unsupported and gated are separate errors with separate
   exit codes, and a trap is a type a caller can match.
 - **Correctness-neutral.** The spec suite is the oracle, and nothing defaults on without its own suite green.
@@ -105,14 +106,19 @@ it does not show.
 
 ## Status
 
-*Written against `v0.24.0`.*
+*Written against `v0.25.0`.*
 
 - **A compiler tier**, v5, since 2026-12-22 (decision 0195, superseding 0190), on Scott's word at the approval of the
   v0.25.0 plan (#1845). The tier runs behind a gate with the interpreter kept as its oracle, and it is judged by every
   suite and lane, the census's requirement witnesses, and a speedup over the interpreter pre-registered before the
-  first measurement (decision 0194). Scott's bar beside it is parity with wazero's compiler, single-threaded. None of
-  the tier is built yet: the method, a cross-engine harness and the baselines come first, and then the tier's form,
-  which resolves contract §10.1 on his sign-off. v4's remainder runs beside it.
+  first measurement (decision 0194). Scott's bar beside it is parity with wazero's compiler, single-threaded. Both
+  thresholds were fixed before anything was measured (decision 0196). On Set P, the parity set's twelve programs, the
+  interpreter is 74.9× slower than wazero's compiler by geomean, which is the gap the tier has to close. The tier
+  generates machine code for amd64 and arm64 from an SSA pipeline ported from wazero's, entered through Go assembly
+  (decision 0202), and contract §10.1 is resolved on his sign-off. Its first slice is behind the `burroughs_compiler`
+  build tag, off by default (decision 0203). On arm64 Linux and macOS it compiles a module of numeric code with no
+  memory, imports, tables, mutable globals, or data or element segments, and declines every other module to the
+  interpreter. On the core board, no answer differs between the two. v4's remainder runs beside it.
 - **The Go port's host contract**, v4, from 2026-12-19 to 2026-12-22 (decision 0190). Contract §10.6 asks which of §§2–8 a Go port
   needs from its host, and v0.24.0 answers it for `GOOS=wasip3` (decision 0191). Each clause is classed for two ports:
   a single-agent one, the stock-shaped port an upstream proposal would start from, and the Phase 4 fork's threaded one,
@@ -127,14 +133,15 @@ it does not show.
   artifacts were built ahead of the phase line, and they are the WASI 0.3 bullets below. Both upstream suites are read on lanes in CI, with every non-pass
   mapped to a filed defect or to the ruling that refuses it. Those suites are WebAssembly/component-model's `test/`
   (decisions 0172 and 0175) and wasi-testsuite's wasip3 tests, run through the `burroughs` CLI (decision 0169). Since
-  v0.22.0, neither lane has a wrong answer in a default-on gate: a component is validated at load (decision 0177), and
+  v0.22.0, neither lane has a wrong answer in a default-on gate outside the files upstream's `nyi.txt` excludes: a
+  component is validated at load (decision 0177), and
   the async rows answer what the reference model answers. Two of them read, in some runs, an order the reference allows
   and wasmtime never makes, and are mapped flaky (#1831). v0.23.0 repaired six divergences found off the lanes' rows,
   and built guest-defined resources, nested component types, `thread.yield`, the sync stream copy, and a stream or
   future end crossing between components. v3's closing conditions are read as met again on the v0.23.0 plan (#1731).
   Contract §6 is witnessed on public paths or recorded vacuous with the reason, and §10.2 is resolved
-  (decision 0173). The lane's declines go on beside v4: v0.24.0 builds the three largest, and the component-model
-  lane's declined rows fall from 71 to 37.
+  (decision 0173). The lane's declines go on beside v4 and v5: v0.24.0 and v0.25.0 each build the three largest, and
+  the component-model lane's declined rows fall from 71 to 37, and then to 13.
 - **v2, stack switching, closed with `v0.20.0`.** Its engine half is built, behind
   `gate:stack-switching`, which is off by default. Behind it, the stack-switching proposal decodes, validates and runs,
   and its own suite is green on its lane. Since v0.20.0, a `wasip1` guest reaches it by naming one capability,
@@ -148,7 +155,8 @@ it does not show.
 - **WASI preview 1** runs, with explicit preopens and no default grant. A guest can start its own threads on that
   path. A host that starts the program with `WASIP1Config.Start` can join, fault-check, stop, resume and close
   them through the handle it returns. `WASIP1Config.Run` and `burroughs run` end on the first trap of a
-  thread the guest started.
+  thread the guest started. A module built by the Phase 4 fork, computing three Benchmarks Game benchmarks, runs
+  6.77× faster at GOMAXPROCS 8 than at 1, by geomean, measured on linux/amd64 (decision 0199).
 - **WASI 0.3** is served to a component: `wasi:cli`, `wasi:clocks`, `wasi:random`, `wasi:filesystem`, `wasi:sockets`
   TCP, UDP and name lookup, and `wasi:http` outgoing and incoming. Each grant is denied unless given: a directory with
   `--dir` (read-only) or `--scratch` (writable), the network with `--inherit-network` (TCP and UDP) or
