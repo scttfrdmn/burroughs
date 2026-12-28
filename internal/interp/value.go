@@ -846,14 +846,17 @@ const (
 	// (`runEntry`) and the start function.
 	recRoot
 	// recBarrier is a driver nested on a stack that may already hold frames: a canon lower's realloc
-	// (`CanonCaller.Realloc`), the one path that re-enters guest code from host code on the caller's stack. Its
+	// (`CanonCaller.Realloc`), and under `gate:compiler` a compiled call's import call into another instance
+	// (`CallImport`, ADR 0204), the two paths that re-enter guest code from Go code on the caller's stack. This
+	// sentence called the realloc the one path until the compiler tier's imports slice. A realloc's
 	// records sit above the adapter's caller's, with a host function's Go frames between them. The realloc is
 	// not always under the adapter that was handed the caller: an async lower's result store calls it through
 	// that caller later, possibly on another goroutine, so a barrier can sit above a frame suspended in a
 	// different host call.
 	//
-	// A barrier on a continuation's fiber counts itself on that continuation while its driver runs (`Realloc`), and
-	// a suspend's handler search stops there (ADR 0164 (f)), so no suspension captures the host frames under it.
+	// A barrier on a continuation's fiber counts itself on that continuation while its driver runs (`Realloc`,
+	// `CallImport`), and a suspend's handler search stops there (ADR 0164 (f)), so no suspension captures the Go
+	// frames under it.
 	recBarrier
 	// recCont is a continuation's bottom record: the frame of the function `cont.new` named, pushed by that
 	// continuation's first `resume` on its own fiber (ADR 0164 (d)). **It is a frame, not a floor**: its return is

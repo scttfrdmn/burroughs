@@ -3,7 +3,7 @@
 package compile
 
 import (
-	"errors"
+	"fmt"
 	"sync/atomic"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
@@ -26,7 +26,7 @@ func compileArch(m *binary.Module) (*Module, *Decline) {
 	return nil, decline("isa", "no backend for this platform in the first slice")
 }
 
-var errNoBackend = errors.New("compile: no backend for this platform")
+var errNoBackend = fmt.Errorf("%w: no backend for this platform", ErrInvariant)
 
 // NewInstance is never reached, because compileArch never returns a module.
 func (cm *Module) NewInstance(globals []uint64, host Host) (*Instance, error) {
@@ -34,6 +34,6 @@ func (cm *Module) NewInstance(globals []uint64, host Host) (*Instance, error) {
 }
 
 // Call is never reached, because NewInstance never returns an instance.
-func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, agent any) (Trap, error) {
+func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *atomic.Bool, agent any) (Trap, error) {
 	return TrapNone, errNoBackend
 }

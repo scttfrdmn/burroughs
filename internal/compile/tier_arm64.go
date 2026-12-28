@@ -36,6 +36,11 @@ type Module struct {
 	preambles   []byte
 	preamblePtr []*byte
 	shared      *sharedFunctions
+	// imports is each imported function's type index, and importPtr its trampoline in importCode,
+	// which exits to Go with the import's index (ADR 0204).
+	imports    []wasm.Index
+	importCode []byte
+	importPtr  []*byte
 }
 
 // sharedFunctions are the trampolines compiled code calls through the execution context: the
@@ -85,13 +90,20 @@ func compileModule(m *wasm.Module) (*Module, error) {
 	if perr := cm.compileEntryPreambles(machine, be); perr != nil {
 		return nil, perr
 	}
+	if ierr := cm.compileImports(machine, be, m); ierr != nil {
+		return nil, ierr
+	}
 
 	localFns := len(m.CodeSection)
 	interval, islandSize, err := machine.CallTrampolineIslandInfo(localFns)
 	if err != nil {
 		return nil, err
 	}
-	refToBinaryOffset := make([]int, localFns)
+	// A direct call names its callee by the module's function index, imports first, so the table a
+	// relocation is resolved by is indexed by it too, as wazevo's is (ADR 0204's imports slice found
+	// this: with no imports the two indices agree).
+	importedFns := int(m.ImportFunctionCount)
+	refToBinaryOffset := make([]int, importedFns+localFns)
 	cm.funcOffsets = make([]int, localFns)
 	var (
 		bodies        [][]byte
@@ -114,7 +126,7 @@ func compileModule(m *wasm.Module) (*Module, error) {
 
 		total = (total + 15) &^ 15
 		cm.funcOffsets[i] = total
-		refToBinaryOffset[frontend.FunctionIndexToFuncRef(wasm.Index(i))] = total
+		refToBinaryOffset[frontend.FunctionIndexToFuncRef(wasm.Index(i+importedFns))] = total
 		for _, rel := range relsPerFunc {
 			rel.Offset += int64(total)
 			rels = append(rels, rel)
@@ -132,7 +144,7 @@ func compileModule(m *wasm.Module) (*Module, error) {
 		copy(image[cm.funcOffsets[i]:], b)
 	}
 	if len(rels) > 0 {
-		machine.ResolveRelocations(refToBinaryOffset, 0, image, rels, islandOffsets)
+		machine.ResolveRelocations(refToBinaryOffset, importedFns, image, rels, islandOffsets)
 	}
 	exe, err := mapCode(image)
 	if err != nil {
@@ -167,6 +179,39 @@ func (cm *Module) compileEntryPreambles(machine backend.Machine, be backend.Comp
 	for i, s := range sizes {
 		cm.preamblePtr[i] = &exe[off]
 		off += s
+	}
+	return nil
+}
+
+// compileImports compiles one trampoline per imported function, as wazevo compiles one per Go host
+// function: it takes the import's own signature, which the frontend's call passes the execution and
+// module contexts ahead of, saves the arguments in its slots, and exits with the import's index. The
+// adapted module's import section holds only functions (adapt).
+func (cm *Module) compileImports(machine backend.Machine, be backend.Compiler, m *wasm.Module) error {
+	if len(m.ImportSection) == 0 {
+		return nil
+	}
+	var buf []byte
+	offs := make([]int, len(m.ImportSection))
+	cm.imports = make([]wasm.Index, len(m.ImportSection))
+	for i := range m.ImportSection {
+		t := m.ImportSection[i].DescFunc
+		cm.imports[i] = t
+		sig := frontend.SignatureForWasmFunctionType(&m.TypeSection[t])
+		be.Init()
+		offs[i] = len(buf)
+		buf = append(buf, machine.CompileGoFunctionTrampoline(
+			wazevoapi.ExitCodeCallGoModuleFunctionWithIndex(i, false), &sig, true)...)
+		buf = append(buf, make([]byte, 15&-len(buf))...)
+	}
+	exe, err := mapCode(buf)
+	if err != nil {
+		return err
+	}
+	cm.importCode = exe
+	cm.importPtr = make([]*byte, len(offs))
+	for i, o := range offs {
+		cm.importPtr[i] = &exe[o]
 	}
 	return nil
 }

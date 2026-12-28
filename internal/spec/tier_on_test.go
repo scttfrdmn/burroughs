@@ -19,10 +19,10 @@ import (
 // count is held rather than assumed. A platform the first slice has no backend for is written here
 // at 0 rather than skipped, so its row says what it is. arm64's floor is the latest slice's own
 // count, and a slice that widens the subset raises it to its own: 654 for the first slice (ADR 0203),
-// and 775 for the memory slice (ADR 0204).
+// 775 for the memory slice, and 792 for the imports slice (ADR 0204).
 var reachFloor = map[string]int{
-	"darwin/arm64":  775,
-	"linux/arm64":   775,
+	"darwin/arm64":  792,
+	"linux/arm64":   792,
 	"linux/amd64":   0,
 	"darwin/amd64":  0,
 	"windows/amd64": 0,

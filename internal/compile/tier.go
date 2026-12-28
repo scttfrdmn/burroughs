@@ -3,11 +3,18 @@
 package compile
 
 import (
+	"errors"
 	"maps"
 	"sync"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
 )
+
+// ErrInvariant marks an error that is the tier's own, an engine invariant broken. Every other error
+// Call returns is one a Host method returned from an import call, and it is returned unchanged, so a
+// host function's error, proc_exit's unwind among them, reaches the embedder as the interpreter
+// would have delivered it (ADR 0204).
+var ErrInvariant = errors.New("compile: engine invariant broken")
 
 // Compile compiles m whole, or declines it with the reason the lane counts. m must be validated.
 // Every outcome is counted (Counts).
@@ -58,6 +65,12 @@ type Host interface {
 	// bounds, so an error is an engine invariant broken.
 	MemoryCopy(agent any, dst, src, n uint64) error
 	MemoryFill(agent any, dst uint64, val byte, n uint64) error
+	// CallImport runs the module's imported function idx through the interpreter's own call path, on
+	// the agent's thread. depth is the call depth compiled code reached, counting this call, so a
+	// recursion that crosses tiers is bounded where the interpreter bounds it. vals holds the
+	// arguments' bits on entry and receives the results' bits. An error is the callee's, and Call
+	// returns it unchanged.
+	CallImport(agent any, idx int, depth uint64, vals []uint64) error
 }
 
 // stats is what the lane reads as the tier's reach: how many modules it compiled, and how many it
@@ -80,6 +93,12 @@ func record(d *Decline) {
 		stats.declined = map[string]int{}
 	}
 	stats.declined[d.Reason]++
+}
+
+// DeclineInstance counts a module the interpreter kept off the tier, before compiling it, for a
+// reason only its instance shows: what fills its imports.
+func DeclineInstance(reason, detail string) {
+	record(&Decline{Reason: reason, Detail: detail})
 }
 
 // RecordInstanceDecline counts a module that compiled but could not be instantiated on the tier, and

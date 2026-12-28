@@ -3,8 +3,10 @@
 package interp
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"unsafe"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/compile"
@@ -14,6 +16,9 @@ import (
 // the tier declined, or a tagged build with BURROUGHS_COMPILER=0, and it runs on the interpreter.
 type tierState struct {
 	ci *compile.Instance
+	// imports is each imported function's declared type, by import index, which an import call's
+	// values are read and written by.
+	imports []*binary.FuncType
 }
 
 // tierInit compiles the module whole or leaves it to the interpreter. It runs once, after build, so
@@ -22,6 +27,16 @@ type tierState struct {
 func (in *Instance) tierInit() {
 	if os.Getenv("BURROUGHS_COMPILER") == "0" {
 		return
+	}
+	// A component's core instance reaches its canonical ABI through adapters in its import slots, and
+	// components stay the interpreter's (ADR 0204), so such an instance is declined by name before
+	// anything is compiled.
+	n := in.mod.ImportedFuncs()
+	for i := 0; i < n && i < len(in.funcs); i++ {
+		if ext := in.funcs[i]; ext != nil && ext.host != nil && ext.host.canon != nil {
+			compile.DeclineInstance("canon import", fmt.Sprintf("import %d", i))
+			return
+		}
 	}
 	cm, d := compile.Compile(in.mod)
 	if d != nil {
@@ -36,18 +51,25 @@ func (in *Instance) tierInit() {
 		compile.RecordInstanceDecline(err)
 		return
 	}
-	in.tier.ci = ci
+	imports := make([]*binary.FuncType, 0, n)
+	for i := range in.mod.Imports {
+		if im := &in.mod.Imports[i]; im.Kind == binary.ExternFunc {
+			imports = append(imports, &in.mod.Types[im.Index].Func)
+		}
+	}
+	in.tier.ci, in.tier.imports = ci, imports
 }
 
 // tierHost is an instance seen as its compiled instance's compile.Host (ADR 0204): the same struct
 // under a second name, so the Host's methods are not the Instance's. It is bound once, at tierInit,
 // and each method is an exit a compiled call made, with the call's agent, which is the stack the call
-// would have run on in the interpreter: the instance's poll, and its memory's image, grow and long
-// bulk instructions, each on that stack's thread, which is the thread the interpreter's own
-// instructions pass.
+// would have run on in the interpreter: its poll, the instance's memory's image, grow and long bulk
+// instructions, and its import calls, each on that stack's thread, which is the thread the
+// interpreter's own instructions pass. That thread is the instance's own for a call from the
+// embedder, and the caller's for a call another instance made.
 type tierHost Instance
 
-func (h *tierHost) Poll(any) { h.host.poll() }
+func (h *tierHost) Poll(agent any) { stackOf(agent).t.poll() }
 
 func (h *tierHost) Memory() []byte { return h.mems[0].view() }
 
@@ -55,7 +77,7 @@ func (h *tierHost) GrowMemory(agent any, delta uint64) int64 {
 	return h.mems[0].grow(delta, stackOf(agent).t)
 }
 
-// stackOf is a compiled call's agent, which tierCall makes the call's stack. Anything else is the
+// stackOf is a compiled call's agent, which runTier makes the call's stack. Anything else is the
 // engine's own wiring broken, and it is reported as that rather than read as a stack.
 func stackOf(agent any) *stack {
 	st, ok := agent.(*stack)
@@ -85,12 +107,58 @@ func (h *tierHost) MemoryFill(agent any, dst uint64, val byte, n uint64) error {
 	return (*Instance)(h).execMemoryFill(binary.Instr{}, st)
 }
 
+// CallImport is a compiled call to import idx, run as the interpreter's call arm runs it (ADR 0204):
+// resolved through the import chain, a host function through runHost, which marks the caller blocked
+// (0069), and another instance's function through invoke, which runs it on that instance's tier if it
+// is compiled. The arguments are pushed on the agent's stack, where the callee pops them, and the
+// results are popped from where it leaves them.
+func (h *tierHost) CallImport(agent any, idx int, depth uint64, vals []uint64) error {
+	in := (*Instance)(h)
+	st := stackOf(agent)
+	ft := in.tier.imports[idx]
+	c, err := in.resolveCall(uint32(idx))
+	if err != nil {
+		return err
+	}
+	for i, p := range ft.Params {
+		st.pushNum(slotBits(p, vals[i]))
+	}
+	// Compiled code counted this call before it left, as the call arm checks the budget before it
+	// resolves the callee, so the caller's own depth is one less and the callee's frame is at depth.
+	caller := int(depth) - 1
+	if c.host != nil {
+		err = c.runHost(st, caller)
+	} else {
+		// The callee runs a nested driver on the agent's stack, over the compiled frames and this
+		// function's Go frames. On a continuation's fiber it counts itself there while it runs, as a
+		// canon lower's realloc does (ADR 0164 (f)), so a suspend's handler search stops at that
+		// continuation rather than capture them, and the suspend is refused as unhandled.
+		k := st.cont
+		if k != nil {
+			k.barriers++
+		}
+		err = c.inst.invoke(c.fn, c.ft, st, caller, recBarrier)
+		if k != nil {
+			k.barriers--
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if len(st.num) < len(ft.Results) {
+		return fmt.Errorf("%w: import %d returned %d values of %d", ErrEngineInvariant, idx, len(st.num), len(ft.Results))
+	}
+	for i := len(ft.Results) - 1; i >= 0; i-- {
+		vals[i] = st.popNum()
+	}
+	return nil
+}
+
 // tierCall runs defined function idx on the tier when the module is compiled, and reports false when
 // it is not. args are already checked against ft by invokeIndex, and st is the stack the call would
-// have run on in the interpreter.
+// have run on in the interpreter, whose root frame is at depth 0.
 func (in *Instance) tierCall(idx uint32, ft *binary.FuncType, args []Value, st *stack) ([]Value, bool, error) {
-	ci := in.tier.ci
-	if ci == nil {
+	if in.tier.ci == nil {
 		return nil, false, nil
 	}
 	def := int(idx) - in.mod.ImportedFuncs()
@@ -108,22 +176,116 @@ func (in *Instance) tierCall(idx uint32, ft *binary.FuncType, args []Value, st *
 		params = append(params, args[i].Bits)
 	}
 	bits = bits[:len(ft.Results)]
-	trap, err := ci.Call(def, params, bits, &in.host.stopReq, st)
-	if err != nil {
-		return nil, true, fmt.Errorf("%w: %w", ErrEngineInvariant, err)
-	}
-	if t := trapFor(trap); t != nil {
-		return nil, true, t
+	if err := in.runTier(def, 0, params, bits, st); err != nil {
+		return nil, true, err
 	}
 	out := make([]Value, len(ft.Results))
 	for i, t := range ft.Results {
-		b := bits[i]
-		if t == binary.I32 || t == binary.F32 {
-			b = uint64(uint32(b)) // a 32-bit result's slot carries no meaning above its low half
-		}
-		out[i] = Value{Type: t, Bits: b}
+		out[i] = Value{Type: t, Bits: slotBits(t, bits[i])}
 	}
 	return out, true, nil
+}
+
+// tierRun is the one-instance-one-tier rule's crossing from the interpreter (ADR 0204): where the
+// interpreter would run t, a wasm function of another instance, inline, it runs t on that instance's
+// tier instead when the instance is compiled, and reports false when it is not. t's arguments are on
+// st, where the interpreter's call would have popped them, and its results are pushed where the
+// interpreter's return would have left them. depth is the depth t's frame would have had.
+func (t funcTarget) tierRun(st *stack, depth int) (bool, error) {
+	if !t.onTier() {
+		return false, nil
+	}
+	return true, t.inst.tierEnter(t.fn, t.ft, st, depth)
+}
+
+// onTier reports whether t is a wasm function of a compiled instance.
+func (t funcTarget) onTier() bool { return t.fn != nil && t.inst.tier.ci != nil }
+
+// tailTier is a tail call's crossing into a compiled instance, and done is false where t is not one.
+// t runs on its tier at this frame's depth, which a tail call keeps, and this frame then returns t's
+// results, as `return_call`'s host arm returns a host function's. An error is the frame loop's to
+// raise, and its unwind pops this frame before it looks for a handler, so an exception from under t
+// escapes any `try_table` the tail call sat inside, as it does on the interpreter.
+func (s *stack) tailTier(t funcTarget, pc int, ctrl []label) (done, again bool, err error) {
+	if !t.onTier() {
+		return false, false, nil
+	}
+	s.publishCall(pc, ctrl)
+	if _, terr := t.tierRun(s, s.recs[len(s.recs)-1].depth); terr != nil {
+		return true, false, terr
+	}
+	again, err = s.returnCall()
+	return true, again, err
+}
+
+func (in *Instance) tierEnter(fn *binary.Func, ft *binary.FuncType, st *stack, depth int) error {
+	def, err := defIndex(in.mod, fn)
+	if err != nil {
+		return err
+	}
+	n := len(ft.Params)
+	if len(st.num) < n {
+		return fmt.Errorf("%w: a call into a compiled instance takes %d values and has %d", ErrEngineInvariant, n, len(st.num))
+	}
+	var pa, ra [8]uint64
+	params, bits := pa[:0], ra[:0]
+	if n > len(pa) {
+		params = make([]uint64, 0, n)
+	}
+	if len(ft.Results) > len(ra) {
+		bits = make([]uint64, 0, len(ft.Results))
+	}
+	params = params[:n]
+	for i := n - 1; i >= 0; i-- {
+		params[i] = st.popNum()
+	}
+	bits = bits[:len(ft.Results)]
+	if err := in.runTier(def, depth, params, bits, st); err != nil {
+		return err
+	}
+	for i, t := range ft.Results {
+		st.pushNum(slotBits(t, bits[i]))
+	}
+	return nil
+}
+
+// runTier runs defined function def on the instance's tier with its frame at depth, on st's thread:
+// its stop request is the one every poll reads, and st is the agent every exit is handed. An error
+// the tier reports as its own is an engine invariant broken; any other is an import call's, and is
+// returned unchanged.
+func (in *Instance) runTier(def, depth int, params, bits []uint64, st *stack) error {
+	trap, err := in.tier.ci.Call(def, uint64(depth), params, bits, &st.t.stopReq, st)
+	if err != nil {
+		if errors.Is(err, compile.ErrInvariant) {
+			return fmt.Errorf("%w: %w", ErrEngineInvariant, err)
+		}
+		return err
+	}
+	if t := trapFor(trap); t != nil {
+		return t
+	}
+	return nil
+}
+
+// defIndex is fn's index among mod's defined functions. resolveCall names a defined function by its
+// element of mod.Funcs, so the index is its offset from the first, checked rather than trusted.
+func defIndex(mod *binary.Module, fn *binary.Func) (int, error) {
+	if len(mod.Funcs) > 0 {
+		off := uintptr(unsafe.Pointer(fn)) - uintptr(unsafe.Pointer(&mod.Funcs[0]))
+		if i := int(off / unsafe.Sizeof(binary.Func{})); i >= 0 && i < len(mod.Funcs) && &mod.Funcs[i] == fn {
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("%w: a compiled instance's callee is not one of its module's functions", ErrEngineInvariant)
+}
+
+// slotBits is a value's bits as the interpreter's operand stack holds them: a 32-bit value's slot on
+// the tier carries no meaning above its low half.
+func slotBits(t binary.ValType, b uint64) uint64 {
+	if t == binary.I32 || t == binary.F32 {
+		return uint64(uint32(b))
+	}
+	return b
 }
 
 // trapFor is the interpreter's own *Trap for each kind the tier reports, so a trap reads the same on

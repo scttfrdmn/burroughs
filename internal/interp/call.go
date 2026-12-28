@@ -176,6 +176,11 @@ func (in *Instance) call(idx uint32, st *stack, depth int) (entered bool, err er
 		// host function the blocking `callHost` one (§5 H-2 amended, ADR 0084).
 		return false, c.runHost(st, depth)
 	}
+	// A compiled instance's function runs on its tier, never inline (ADR 0204), and like a host
+	// callee it has returned by the time this does. A default build compiles this to nothing.
+	if ran, err := c.tierRun(st, depth+1); ran {
+		return false, err
+	}
 	if err := st.pushCall(c.inst, c.fn, c.ft, depth+1, recFrame); err != nil {
 		return false, err
 	}
@@ -328,6 +333,11 @@ func (in *Instance) importedFunc(idx uint32) (*Extern, error) {
 //
 // [ADR 0162]: ../../docs/decisions/0162-a-wasm-frame-is-a-record-on-its-stack-rather-than-a-go-frame-so-a-call-a-return-and-a-tail-call-are-turns-of-one-frame-loop-and-adr-0026s-option-c-is-taken-on-the-trigger-it-named.md
 func (in *Instance) invoke(fn *binary.Func, ft *binary.FuncType, st *stack, depth int, kind recKind) error {
+	// A driver into a compiled instance is a call on its tier (ADR 0204): the start function's callee
+	// in another instance, a realloc, and a compiled call's own import calls into another instance.
+	if ran, err := (funcTarget{inst: in, fn: fn, ft: ft}).tierRun(st, depth+1); ran {
+		return err
+	}
 	if err := st.pushCall(in, fn, ft, depth+1, kind); err != nil {
 		return err
 	}
@@ -667,6 +677,10 @@ func (in *Instance) callIndirect(ins binary.Instr, st *stack, depth int) (entere
 	if depth >= callBudget {
 		return false, trapExhaustion
 	}
+	// `call`'s crossing, for `call`'s reason: a table can hold another instance's function.
+	if ran, err := (funcTarget{inst: t.inst, fn: t.fn, ft: ft}).tierRun(st, depth+1); ran {
+		return false, err
+	}
 	if err := st.pushCall(t.inst, t.fn, ft, depth+1, recFrame); err != nil {
 		return false, err
 	}
@@ -866,6 +880,10 @@ func (in *Instance) callRef(st *stack, depth int) (entered bool, err error) {
 	}
 	if depth >= callBudget {
 		return false, trapExhaustion
+	}
+	// `call`'s crossing, for `call`'s reason: a reference can name another instance's function.
+	if ran, err := (funcTarget{inst: t.inst, fn: t.fn, ft: ft}).tierRun(st, depth+1); ran {
+		return false, err
 	}
 	if err := st.pushCall(t.inst, t.fn, ft, depth+1, recFrame); err != nil {
 		return false, err

@@ -84,7 +84,7 @@ func TestEveryReturnToGoRestoresTheCallersFPCR(t *testing.T) {
 		}
 	}
 	h.poll = poll
-	if trap, err := ci.Call(2, []uint64{1000}, make([]uint64, 1), &stop, nil); err != nil || trap != TrapNone {
+	if trap, err := ci.Call(2, 0, []uint64{1000}, make([]uint64, 1), &stop, nil); err != nil || trap != TrapNone {
 		t.Fatalf("$spin: %v, %v", trap, err)
 	}
 	if exits == 0 {
