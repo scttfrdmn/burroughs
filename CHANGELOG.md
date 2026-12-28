@@ -147,6 +147,12 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **citecheck's ported-file control no longer reads a fixture commit's SHA as its probe**
+  ([#1918](https://github.com/scttfrdmn/burroughs/issues/1918)). A local `make strict` failed
+  `TestCitecheckReadsAPortedFilesMarkedCommentsAndNotItsUpstreamText`: the fixture's commit got the SHA `d99997a`,
+  and the test looked for the bare probe `9997` anywhere in citecheck's output, including the summary line that
+  names the range. The upstream probe is now judged by the FAIL row a scanned probe prints, as the other two probes
+  are. The recorded neuter still prints that row and fails the test.
 - **§4 B-MM-1's host-call-return witness no longer fails a round whose host publisher ran late**
   ([#1912](https://github.com/scttfrdmn/burroughs/issues/1912)). A Windows runner on #1911's CI read 0 in one round
   of twenty: the publisher wrote after the 20 ms sleep returned, so that read and write were concurrent in the
