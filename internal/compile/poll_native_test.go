@@ -58,6 +58,13 @@ func liveSrc() string {
 //
 // Its neuter is the poll trampoline saving only the callee-saved set (and lr on arm64, without which it
 // cannot return).
+//
+// Neuters, run (2026-12-28, darwin/arm64, and linux/amd64 on janus.local). With the callee-saved set
+// only, the held stop's loop never ended on either ISA: its counter was lost, and it failed at the
+// bound. The countdown's hung on arm64, and on amd64 returned an integer sum of 167733673830224. With
+// every integer register saved but only the callee-saved floats, the held stop's float sum was
+// 312868.125 on arm64 and 43056375.5625 on amd64, against 457090. The countdown passed there, because
+// nothing its exit runs touches a float register, so the float half rests on the held stop.
 func TestEveryRegisterSurvivesAPollThatFires(t *testing.T) {
 	const m = 12345
 	for _, tc := range []struct {

@@ -284,6 +284,10 @@ func (b *builder) splitCriticalEdge(pred, succ *basicBlock, predInfo *basicBlock
 	newBranch := b.AllocateInstruction()
 	newBranch.opcode = originalBranch.opcode
 	newBranch.rValue = Value(trampoline.ID())
+	// Changed for Burroughs: the new branch takes the original's place, so it takes its instruction group
+	// too. Allocated with group 0, it kept the backend from fusing an icmp in the same group into it, so a
+	// conditional branch on a split edge materialised its compare (ADR 0206, Amendment 1).
+	newBranch.gid = originalBranch.gid
 	switch originalBranch.opcode {
 	case OpcodeJump:
 	case OpcodeBrz, OpcodeBrnz:
