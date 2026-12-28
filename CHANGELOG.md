@@ -26,7 +26,7 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
-## [0.25.0] - 2026-12-27
+## [0.25.0] - 2026-12-28
 *Implements contract v0.1.*
 
 **What this release is: v5's opening.** The phase line moved from v4 to v5, a compiler tier behind a gate with the
