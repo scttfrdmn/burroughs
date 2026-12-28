@@ -93,6 +93,15 @@ cut only on Scott's separate word.
 
   Nothing compiles differently yet. The slices that build these seams follow (#1897 to #1900).
 
+### Fixed
+
+- **§2 T-2's witness no longer fails a run in which the host agent happens never to wait**
+  ([#1908](https://github.com/scttfrdmn/burroughs/issues/1908)). Main's CI at a0e0e074 read 125 waits woken and
+  none on the host agent. Nothing in p3multim makes that agent wait, and a loaded runner kept it busy for the whole
+  run. The clause is that the host agent *can* block and be woken, so `TestThreadedProfileReachesSection2` now runs
+  the guest up to three times until a run shows it. Every run's output is still checked against stock Go's, and every
+  run asserts T-1, T-3 and T-5.4. T-2's neuter, which answers the host agent's waits at once, fails all three runs.
+
 ## [0.25.0] - 2026-12-28
 *Implements contract v0.1.*
 

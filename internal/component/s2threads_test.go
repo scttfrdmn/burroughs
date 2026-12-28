@@ -50,7 +50,9 @@ import (
 // every agent shares the host's register bank. The run ends before READY with stderr empty.
 // NEUTER, run, T-2: `memory.wait` answers *not-equal* at once to the host agent, a main-thread carve-out. **The output
 // is still stock Go's**, since Go's lock loop treats the answer as a spurious wake and spins. The test fails on T-2
-// alone: "the host agent was never woken from a memory.atomic.wait (167 woken in all)".
+// alone: "the host agent was never woken from a memory.atomic.wait (167 woken in all)". Re-run on 2026-12-28 after
+// #1908's attempts, darwin/arm64: each of the three runs reads 127 to 133 woken, none on the host agent, and the test
+// fails on T-2 alone: "the host agent was never woken from a memory.atomic.wait in 3 runs".
 // NEUTER, run, T-3: `memory.notify` wakes no waiter. The run parks at READY, PeakLiveAgents 3, ExecutingAgents 0,
 // three goroutines in memory.atomic.wait32.
 // NEUTER, run, T-1: spawnAgent's run-slot arm set for a free instance too (ADR 0130's rollback), so agents take turns.
@@ -61,34 +63,49 @@ import (
 // ended, and the count above comes from the test's own Close, which runC3InProcess bounds by c3Guard. Why run does not
 // return under this neuter is not read here. internal/interp's TestCloseTrapsAWaiterOutOfItsWait is the mechanism's
 // own witness.
+//
+// **T-2 is read across up to s2T2Attempts runs (#1908).** Nothing in p3multim makes the host agent wait. Go parks an
+// M in a futex wait only when it finds nothing to run, and on a loaded CI runner the host agent once stayed busy for a
+// whole run: main's CI at a0e0e074 read 125 waits woken, none on the host agent. The clause says the host agent can
+// block and be woken. One run where that happens witnesses it, and a run where it does not says nothing against it.
+// So the test runs the guest again, up to the bound, until a run shows it. Every run's output is checked against
+// stock Go's, and T-1, T-3 and T-5.4 are asserted on every run. The T-2 neuter above answers every one of the host
+// agent's waits at once, so it fails all the attempts.
 func TestThreadedProfileReachesSection2(t *testing.T) {
 	t.Setenv(cmSharedMemoryGateEnv, "1")
 	t.Setenv(asyncGateEnv, "1")
-	r := runC3InProcess(t, "p3multim")
-	executing := r.core.PeakExecutingAgents()
-	waits, ok := r.core.MemoryWaits(0)
-	if !ok {
-		t.Fatal("the core instance has no memory 0")
+	var woken uint64
+	for attempt := 1; attempt <= s2T2Attempts && woken == 0; attempt++ {
+		r := runC3InProcess(t, "p3multim")
+		executing := r.core.PeakExecutingAgents()
+		waits, ok := r.core.MemoryWaits(0)
+		if !ok {
+			t.Fatal("the core instance has no memory 0")
+		}
+		ended := r.core.EndedByShutdown()
+		t.Logf("run %d: PeakExecutingAgents %d; memory 0 waits %+v; ended by shutdown %d", attempt, executing, waits, ended)
+		if executing < 4 {
+			t.Errorf("T-1: PeakExecutingAgents = %d, want at least 4: four agents never executed guest code at once",
+				executing)
+		}
+		if !regexp.MustCompile(`(?m)^rendezvous 4 of 4$`).MatchString(r.stderr) {
+			t.Errorf("T-1: the guest's stderr does not place its rendezvous at 4 of 4: %q", r.stderr)
+		}
+		if waits.Woken == 0 {
+			t.Error("T-3: no memory.atomic.wait was ended by a notify")
+		}
+		if ended == 0 {
+			t.Error("T-5.4: Close ended no spawned thread: none was left for shutdown to end")
+		}
+		woken = waits.WokenOnTheHostAgent
 	}
-	ended := r.core.EndedByShutdown()
-	t.Logf("PeakExecutingAgents %d; memory 0 waits %+v; ended by shutdown %d", executing, waits, ended)
-	if executing < 4 {
-		t.Errorf("T-1: PeakExecutingAgents = %d, want at least 4: four agents never executed guest code at once",
-			executing)
-	}
-	if !regexp.MustCompile(`(?m)^rendezvous 4 of 4$`).MatchString(r.stderr) {
-		t.Errorf("T-1: the guest's stderr does not place its rendezvous at 4 of 4: %q", r.stderr)
-	}
-	if waits.WokenOnTheHostAgent == 0 {
-		t.Errorf("T-2: the host agent was never woken from a memory.atomic.wait (%d woken in all)", waits.Woken)
-	}
-	if waits.Woken == 0 {
-		t.Error("T-3: no memory.atomic.wait was ended by a notify")
-	}
-	if ended == 0 {
-		t.Error("T-5.4: Close ended no spawned thread: none was left for shutdown to end")
+	if woken == 0 {
+		t.Errorf("T-2: the host agent was never woken from a memory.atomic.wait in %d runs", s2T2Attempts)
 	}
 }
+
+// s2T2Attempts bounds the runs TestThreadedProfileReachesSection2 takes to see the host agent woken (#1908).
+const s2T2Attempts = 3
 
 // t53PanicLine is the first line p3trap's panic prints, on both arms.
 const t53PanicLine = "panic: p3trap: a spawned M panics"
