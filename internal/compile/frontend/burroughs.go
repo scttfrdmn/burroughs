@@ -37,6 +37,90 @@ func (c *Compiler) enterCallDepth() ssa.Value {
 	return depth
 }
 
+// enterIndirectCallDepth is enterCallDepth for a call_indirect, after its table checks, where fi is
+// the callee's function instance. The bound is the callee's own, which its instance record holds:
+// CallBudget for a wasm callee, and one no depth reaches for a host one, because the interpreter's
+// call_indirect resolves the callee before it checks the budget, and runs a host callee with no
+// check at all (`callIndirect`, internal/interp/call.go). The depth is counted for both, so an
+// import call reads its caller's depth where a direct call leaves it. The bound is data rather than
+// a second comparison because the backend takes an exit's condition only as one comparison.
+func (c *Compiler) enterIndirectCallDepth(fi ssa.Value) ssa.Value {
+	b := c.ssaBuilder
+	off := wazevoapi.ExecutionContextOffsetCallDepth.U32()
+	depth := b.AllocateInstruction().AsLoad(c.execCtxPtrValue, off, ssa.TypeI64).Insert(b).Return()
+	bound32 := b.AllocateInstruction().
+		AsLoad(fi, wazevoapi.FunctionInstanceDepthBoundOffset, ssa.TypeI32).Insert(b).Return()
+	bound := b.AllocateInstruction().AsUExtend(bound32, 32, 64).Insert(b).Return()
+	atBound := b.AllocateInstruction().
+		AsIcmp(depth, bound, ssa.IntegerCmpCondUnsignedGreaterThanOrEqual).Insert(b).Return()
+	b.AllocateInstruction().
+		AsExitIfTrueWithCode(c.execCtxPtrValue, atBound, wazevoapi.ExitCodeCallStackExhausted).Insert(b)
+	one := b.AllocateInstruction().AsIconst64(1).Insert(b).Return()
+	next := b.AllocateInstruction().AsIadd(depth, one).Insert(b).Return()
+	b.AllocateInstruction().AsStore(ssa.OpcodeStore, next, c.execCtxPtrValue, off).Insert(b)
+	return depth
+}
+
+// MaxIndirectTypes and MaxIndirectTables bound the type and table indices a call_indirect's trap
+// operand carries (IndirectOperands). A module past either is declined.
+const (
+	MaxIndirectTypes  = 1 << 16
+	MaxIndirectTables = 1 << 16
+)
+
+// IndirectOperands reads a call_indirect trap's operand, which the trap stores in the execution
+// context: the element index in the low 32 bits, the instruction's type index in the next sixteen and
+// its table index in the top sixteen. They are what the interpreter's own call_indirect needs to name
+// the trap it would have raised (ADR 0204, the tables slice). They travel in the context rather than
+// in the exit code because the backend loads an exit code as one 16-bit immediate.
+func IndirectOperands(op uint64) (typeIndex, tableIndex uint32, elem uint64) {
+	return uint32(op>>32) & 0xffff, uint32(op >> 48), op & 0xffffffff
+}
+
+// indirectTrapIf leaves with kind when cond holds, storing the call_indirect's operand first: elem,
+// its i32 element index, with the type and table index IndirectOperands reads. The store is on the
+// trap's own arm, so a call that passes its checks pays only the branch, as wazevo's
+// ExitIfTrueWithCode does.
+func (c *Compiler) indirectTrapIf(cond, elem ssa.Value, kind wazevoapi.ExitCode, typeIndex, tableIndex uint32) {
+	b := c.ssaBuilder
+	trap, cont := b.AllocateBasicBlock(), b.AllocateBasicBlock()
+	b.AllocateInstruction().AsBrnz(cond, ssa.ValuesNil, trap).Insert(b)
+	b.AllocateInstruction().AsJump(ssa.ValuesNil, cont).Insert(b)
+
+	b.SetCurrentBlock(trap)
+	b.Seal(trap)
+	wide := b.AllocateInstruction().AsUExtend(elem, 32, 64).Insert(b).Return()
+	k := b.AllocateInstruction().AsIconst64(uint64(typeIndex)<<32 | uint64(tableIndex)<<48).Insert(b).Return()
+	op := b.AllocateInstruction()
+	op.AsBor(wide, k)
+	b.InsertInstruction(op)
+	b.AllocateInstruction().
+		AsStore(ssa.OpcodeStore, op.Return(), c.execCtxPtrValue, wazevoapi.ExecutionContextOffsetIndirectOperand.U32()).Insert(b)
+	exit := b.AllocateInstruction()
+	exit.AsExitWithCode(c.execCtxPtrValue, kind)
+	b.InsertInstruction(exit)
+
+	b.SetCurrentBlock(cont)
+	b.Seal(cont)
+}
+
+// indirectTableElement is lowerAccessTableWithBoundsCheck for a call_indirect: the address of
+// element elem of table tableIndex, with its bounds trap through indirectTrapIf. The table's base and
+// length are a shadow the instance built at instantiation (ADR 0204), at the offsets wazevo's
+// table instance has.
+func (c *Compiler) indirectTableElement(typeIndex, tableIndex uint32, elem ssa.Value) ssa.Value {
+	b := c.ssaBuilder
+	tab := b.AllocateInstruction().
+		AsLoad(c.moduleCtxPtrValue, c.offset.TableOffset(int(tableIndex)).U32(), ssa.TypeI64).Insert(b).Return()
+	n := b.AllocateInstruction().AsLoad(tab, tableInstanceLenOffset, ssa.TypeI32).Insert(b).Return()
+	oob := b.AllocateInstruction().AsIcmp(elem, n, ssa.IntegerCmpCondUnsignedGreaterThanOrEqual).Insert(b).Return()
+	c.indirectTrapIf(oob, elem, wazevoapi.ExitCodeTableOutOfBounds, typeIndex, tableIndex)
+	base := b.AllocateInstruction().AsLoad(tab, tableInstanceBaseAddressOffset, ssa.TypeI64).Insert(b).Return()
+	three := b.AllocateInstruction().AsIconst64(3).Insert(b).Return()
+	off := b.AllocateInstruction().AsIshl(elem, three).Insert(b).Return()
+	return b.AllocateInstruction().AsIadd(base, off).Insert(b).Return()
+}
+
 // leaveCallDepth restores the depth enterCallDepth read. A callee that returns has restored every
 // count it took, so the value before the call is the value after it.
 func (c *Compiler) leaveCallDepth(depth ssa.Value) {

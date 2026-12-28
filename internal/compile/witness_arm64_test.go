@@ -25,7 +25,7 @@ const depthSrc = `(module
     else local.get 0 i32.const 1 i32.sub return_call $t end))`
 
 func TestCompiledCallsExhaustTheStackAtTheInterpretersDepth(t *testing.T) {
-	ci, err := compileWat(t, depthSrc).NewInstance(nil, &testHost{})
+	ci, err := compileWat(t, depthSrc).NewInstance(Binding{}, &testHost{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ const spinSrc = `(module
 // because the poll's countdown leaves to Go and yields (ADR 0202's yield). Its neuter is the countdown
 // removed: the collection then waits for the loop.
 func TestACollectionDoesNotWaitForACallFreeCompiledLoop(t *testing.T) {
-	ci, err := compileWat(t, spinSrc).NewInstance(nil, &testHost{})
+	ci, err := compileWat(t, spinSrc).NewInstance(Binding{}, &testHost{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestACollectionDoesNotWaitForACallFreeCompiledLoop(t *testing.T) {
 // in the loop reads the request, and poll is never called.
 func TestAStopRequestReachesACallFreeCompiledLoop(t *testing.T) {
 	h := &testHost{}
-	ci, err := compileWat(t, spinSrc).NewInstance(nil, h)
+	ci, err := compileWat(t, spinSrc).NewInstance(Binding{}, h)
 	if err != nil {
 		t.Fatal(err)
 	}

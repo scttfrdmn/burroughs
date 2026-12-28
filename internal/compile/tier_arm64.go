@@ -41,6 +41,10 @@ type Module struct {
 	imports    []wasm.Index
 	importCode []byte
 	importPtr  []*byte
+	// tables is how many tables the module defines, and typeIDs each type's ID, by type index, which
+	// a call_indirect compares (ADR 0204, the tables slice). typeIDs is nil without a table.
+	tables  int
+	typeIDs []uint32
 }
 
 // sharedFunctions are the trampolines compiled code calls through the execution context: the
@@ -63,6 +67,9 @@ func compileArch(m *binary.Module) (*Module, *Decline) {
 	cm, err := compileModule(wm)
 	if err != nil {
 		return nil, decline("compile error", "%v", err)
+	}
+	if cm.tables = len(wm.TableSection); cm.tables > 0 {
+		cm.typeIDs = typeIDs(m)
 	}
 	return cm, nil
 }

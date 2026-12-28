@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
+	"github.com/scttfrdmn/burroughs/internal/compile/frontend"
 	"github.com/scttfrdmn/burroughs/internal/compile/leb128"
 	"github.com/scttfrdmn/burroughs/internal/compile/wasm"
 )
@@ -44,17 +45,37 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 	switch mems := m.ImportedMems() + len(m.Memories); {
 	case mems > 1:
 		return nil, decline("multi-memory", "%d memories", mems)
-	case len(m.Tables) > 0:
-		return nil, decline("table", "%d tables", len(m.Tables))
 	case len(m.Tags) > 0:
 		return nil, decline("tag", "%d tags", len(m.Tags))
-	case len(m.Elems) > 0:
-		return nil, decline("element segment", "%d segments", len(m.Elems))
 	case len(m.Funcs) == 0:
 		return nil, decline("no function", "")
 	}
 
 	out := &wasm.Module{}
+	// A table is static (ADR 0204): a funcref table the module defines, neither exported nor written
+	// by any instruction once instantiation has filled it, since table.set, table.grow, table.fill,
+	// table.copy, table.init and elem.drop are all outside the subset. So its contents are the ones
+	// the interpreter's element segments left, and the instance reads them once into a shadow. Its
+	// segments are the interpreter's to run, like the data segments.
+	if len(m.Tables) > 0 {
+		if len(m.Tables) > frontend.MaxIndirectTables || len(m.Types) > frontend.MaxIndirectTypes {
+			return nil, decline("table", "%d tables over %d types", len(m.Tables), len(m.Types))
+		}
+		for i := range m.Tables {
+			switch t := &m.Tables[i]; {
+			case t.ElemType.WithNull(true) != binary.FuncRef:
+				return nil, decline("table", "table %d holds %s", i, t.ElemType)
+			case t.Limits.Addr64:
+				return nil, decline("table64", "table %d", i)
+			}
+			out.TableSection = append(out.TableSection, wasm.Table{Type: wasm.ValueTypeFuncref})
+		}
+		for _, e := range m.Exports {
+			if e.Kind == binary.ExternTable {
+				return nil, decline("exported table", "table %d", e.Index)
+			}
+		}
+	}
 	var memLim *binary.Limits
 	if len(m.Memories) == 1 {
 		memLim = &m.Memories[0].Limits
@@ -115,6 +136,14 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 		if t.Kind != binary.CompFunc || len(t.Supertypes) > 0 {
 			return nil, decline("type", "type %d is %s or has a supertype", i, t.Kind)
 		}
+		// call_indirect compares the type IDs the instance holds, which are structural (typeIDs). For
+		// a final type alone in its recursion group, with numeric values only, that is the
+		// interpreter's own relation, match_deftype for a wasm callee and equality for a host one; a
+		// grouped or open type is a different type from its structural twin, so a module with a table
+		// keeps only the first kind.
+		if len(m.Tables) > 0 && (t.RecLen != 1 || !t.Final) {
+			return nil, decline("table type", "type %d is in a group of %d or is not final", i, t.RecLen)
+		}
 		ft := wasm.FunctionType{}
 		for _, p := range t.Func.Params {
 			vt, ok := numType(p)
@@ -169,6 +198,26 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 	return out, nil
 }
 
+// typeIDs gives each of m's types the ID a call_indirect compares: two types share one exactly when
+// their parameter and result types are equal. adapt keeps a module with a table only when each of its
+// types is final, alone in its recursion group and numeric, and for those that equality is the
+// interpreter's own check (ADR 0204, the tables slice).
+func typeIDs(m *binary.Module) []uint32 {
+	ids := make([]uint32, len(m.Types))
+	seen := make(map[string]uint32, len(m.Types))
+	for i := range m.Types {
+		f := &m.Types[i].Func
+		key := fmt.Sprint(f.Params, f.Results)
+		id, ok := seen[key]
+		if !ok {
+			id = uint32(len(seen))
+			seen[key] = id
+		}
+		ids[i] = id
+	}
+	return ids
+}
+
 // numType maps a numeric value type; the first slice compiles no reference or vector.
 func numType(t binary.ValType) (wasm.ValueType, bool) {
 	switch t {
@@ -186,11 +235,12 @@ func numType(t binary.ValType) (wasm.ValueType, bool) {
 
 // inSubset is the tier's instruction set: the first slice's (ADR 0203), which is numeric
 // instructions with their traps, locals, structured control, direct calls including return_call,
-// drop and select, and global.get; and the memory slice's (ADR 0204), which is every load and store,
-// memory.size, memory.grow, memory.copy and memory.fill. memory.init, data.drop, tables, indirect and
-// reference calls, references, exceptions, SIMD, atomics, GC and stack switching are all outside it,
-// and a module that uses one is declined whole. A memory instruction is validated against the
-// module's one memory, so its index is 0.
+// drop and select, and global.get; the memory slice's (ADR 0204), which is every load and store,
+// memory.size, memory.grow, memory.copy and memory.fill; and the tables slice's, which is
+// call_indirect. memory.init, data.drop, the table instructions, return_call_indirect, reference
+// calls, references, exceptions, SIMD, atomics, GC and stack switching are all outside it, and a
+// module that uses one is declined whole. A memory instruction is validated against the module's one
+// memory, so its index is 0.
 func inSubset(in binary.Instr) bool {
 	switch in.Prefix {
 	case 0:
@@ -204,7 +254,7 @@ func inSubset(in binary.Instr) bool {
 	switch {
 	case op <= 0x05: // unreachable, nop, block, loop, if, else
 		return true
-	case op >= 0x0B && op <= 0x10: // end, br, br_if, br_table, return, call
+	case op >= 0x0B && op <= 0x11: // end, br, br_if, br_table, return, call, call_indirect
 		return true
 	case op == 0x12: // return_call
 		return true

@@ -4009,12 +4009,15 @@ func (c *Compiler) lowerCall(fnIndex uint32) {
 	c.reloadAfterCall()
 }
 
-func (c *Compiler) prepareCallIndirect(typeIndex, tableIndex uint32) (ssa.Value, *wasm.FunctionType, ssa.Values) {
+// Changed for Burroughs: each of the three traps leaves through indirectTrapIf, with the element,
+// type and table index stored, so Go can ask the interpreter for the trap it would have raised; and
+// the callee's function instance is returned too, for the call's depth check (frontend/burroughs.go).
+func (c *Compiler) prepareCallIndirect(typeIndex, tableIndex uint32) (ssa.Value, *wasm.FunctionType, ssa.Values, ssa.Value) {
 	builder := c.ssaBuilder
 	state := c.state()
 
 	elementOffsetInTable := state.pop()
-	functionInstancePtrAddress := c.lowerAccessTableWithBoundsCheck(tableIndex, elementOffsetInTable)
+	functionInstancePtrAddress := c.indirectTableElement(typeIndex, tableIndex, elementOffsetInTable)
 	loadFunctionInstancePtr := builder.AllocateInstruction()
 	loadFunctionInstancePtr.AsLoad(functionInstancePtrAddress, 0, ssa.TypeI64)
 	builder.InsertInstruction(loadFunctionInstancePtr)
@@ -4027,9 +4030,7 @@ func (c *Compiler) prepareCallIndirect(typeIndex, tableIndex uint32) (ssa.Value,
 	checkNull := builder.AllocateInstruction()
 	checkNull.AsIcmp(functionInstancePtr, zero.Return(), ssa.IntegerCmpCondEqual)
 	builder.InsertInstruction(checkNull)
-	exitIfNull := builder.AllocateInstruction()
-	exitIfNull.AsExitIfTrueWithCode(c.execCtxPtrValue, checkNull.Return(), wazevoapi.ExitCodeIndirectCallNullPointer)
-	builder.InsertInstruction(exitIfNull)
+	c.indirectTrapIf(checkNull.Return(), elementOffsetInTable, wazevoapi.ExitCodeIndirectCallNullPointer, typeIndex, tableIndex)
 
 	// We need to do the type check. First, load the target function instance's typeID.
 	loadTypeID := builder.AllocateInstruction()
@@ -4052,9 +4053,7 @@ func (c *Compiler) prepareCallIndirect(typeIndex, tableIndex uint32) (ssa.Value,
 	checkTypeID := builder.AllocateInstruction()
 	checkTypeID.AsIcmp(actualTypeID, expectedTypeID, ssa.IntegerCmpCondNotEqual)
 	builder.InsertInstruction(checkTypeID)
-	exitIfNotMatch := builder.AllocateInstruction()
-	exitIfNotMatch.AsExitIfTrueWithCode(c.execCtxPtrValue, checkTypeID.Return(), wazevoapi.ExitCodeIndirectCallTypeMismatch)
-	builder.InsertInstruction(exitIfNotMatch)
+	c.indirectTrapIf(checkTypeID.Return(), elementOffsetInTable, wazevoapi.ExitCodeIndirectCallTypeMismatch, typeIndex, tableIndex)
 
 	// Now ready to call the function. Load the executable and moduleContextOpaquePtr from the function instance.
 	loadExecutablePtr := builder.AllocateInstruction()
@@ -4077,13 +4076,16 @@ func (c *Compiler) prepareCallIndirect(typeIndex, tableIndex uint32) (ssa.Value,
 	// into execContext.callerModuleContextPtr in case when the callee is a Go function.
 	c.storeCallerModuleContext()
 
-	return executablePtr, typ, args
+	return executablePtr, typ, args, functionInstancePtr
 }
 
 func (c *Compiler) lowerCallIndirect(typeIndex, tableIndex uint32) {
 	builder := c.ssaBuilder
 	state := c.state()
-	executablePtr, typ, args := c.prepareCallIndirect(typeIndex, tableIndex)
+	executablePtr, typ, args, fi := c.prepareCallIndirect(typeIndex, tableIndex)
+	// Changed for Burroughs: the call is counted against the interpreter's depth bound, after the
+	// table checks, as the interpreter's call_indirect counts it.
+	depth := c.enterIndirectCallDepth(fi)
 
 	call := builder.AllocateInstruction()
 	call.AsCallIndirect(executablePtr, c.signatures[typ], args)
@@ -4098,6 +4100,7 @@ func (c *Compiler) lowerCallIndirect(typeIndex, tableIndex uint32) {
 	}
 
 	c.reloadAfterCall()
+	c.leaveCallDepth(depth)
 }
 
 func (c *Compiler) lowerTailCallReturnCall(fnIndex uint32) {
@@ -4133,7 +4136,7 @@ func (c *Compiler) lowerTailCallReturnCall(fnIndex uint32) {
 func (c *Compiler) lowerTailCallReturnCallIndirect(typeIndex, tableIndex uint32) {
 	builder := c.ssaBuilder
 	state := c.state()
-	executablePtr, typ, args := c.prepareCallIndirect(typeIndex, tableIndex)
+	executablePtr, typ, args, _ := c.prepareCallIndirect(typeIndex, tableIndex)
 
 	call := builder.AllocateInstruction()
 	call.AsTailCallReturnCallIndirect(executablePtr, c.signatures[typ], args)

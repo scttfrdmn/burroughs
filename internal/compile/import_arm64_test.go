@@ -38,7 +38,7 @@ func TestACallToAnImportLeavesToTheHost(t *testing.T) {
 		vals[0] = 40
 		return nil
 	}}
-	ci, err := compileWat(t, importSrc).NewInstance(nil, h)
+	ci, err := compileWat(t, importSrc).NewInstance(Binding{}, h)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,7 +54,7 @@ func TestEveryReturnToGoRestoresTheCallersFPCR(t *testing.T) {
 			math.Float32bits(goAdd(math.Float32frombits(payloadNaN))), payloadNaN, quietedNaN)
 	}
 	h := &testHost{}
-	ci, err := compileWat(t, fpcrSrc).NewInstance(nil, h)
+	ci, err := compileWat(t, fpcrSrc).NewInstance(Binding{}, h)
 	if err != nil {
 		t.Fatal(err)
 	}

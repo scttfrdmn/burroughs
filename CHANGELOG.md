@@ -28,6 +28,23 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **The compiler tier compiles a module with a table, on arm64** (T4 of the v0.26.0 plan,
+  [#1899](https://github.com/scttfrdmn/burroughs/issues/1899), under ADR 0204 and its third amendment).
+  `gate:compiler` stays off, and a default build does not change.
+  - **What it adds to the subset:** a `funcref` table the module defines and does not export, its element
+    segments, and `call_indirect`. The table instructions, `elem.drop` and `return_call_indirect` stay outside the
+    subset, so nothing writes such a table once instantiation has filled it.
+  - **The tier reads a shadow of the table,** built once at instantiation from the interpreter's own table. Each
+    slot holds a function's code, its module context and its type's ID. The IDs are structural, which is the
+    interpreter's own check for the types such a module may declare.
+  - **A failed `call_indirect` is named by the interpreter.** Compiled code checks the bounds, the null slot and the
+    type, in the reference's order, and leaves with the operands. The interpreter's own resolution then raises the
+    trap, with its text. A call through the table to a wasm function is bounded at the interpreter's depth, and one
+    to a host function is not bounded, as on the interpreter.
+  - **Declined by name:** an exported table, a 64-bit table, a table of anything but `funcref`, and a type in a
+    recursion group or open to subtypes in a module with a table.
+  - The core board's lane compiles 852 modules, where it compiled 792. Every invocation on it gives the same answer
+    on both tiers, and the seeded wrong answer fails 29 rows by name.
 - **The compiler tier compiles a module with imports, on arm64** (T3 of the v0.26.0 plan,
   [#1898](https://github.com/scttfrdmn/burroughs/issues/1898), under ADR 0204 and its second amendment).
   `gate:compiler` stays off, and a default build does not change.
