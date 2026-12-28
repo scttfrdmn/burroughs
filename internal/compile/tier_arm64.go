@@ -30,6 +30,7 @@ type Module struct {
 	funcTypes   []wasm.Index
 	offsets     wazevoapi.ModuleContextOffsetData
 	globals     int
+	memory      bool // the module defines a memory, whose image Call binds (ADR 0204)
 	code        []byte
 	funcOffsets []int
 	preambles   []byte
@@ -38,11 +39,14 @@ type Module struct {
 }
 
 // sharedFunctions are the trampolines compiled code calls through the execution context: the
-// stack-grow sequence, and the poll's way back to Go.
+// stack-grow sequence, the poll's way back to Go, memory.grow's, and a long bulk memory
+// instruction's.
 type sharedFunctions struct {
-	code      []byte
-	stackGrow *byte
-	poll      *byte
+	code       []byte
+	stackGrow  *byte
+	poll       *byte
+	memoryGrow *byte
+	bulkMemory *byte
 }
 
 // compileArch compiles m whole on this platform's backend, or declines it.
@@ -69,6 +73,7 @@ func compileModule(m *wasm.Module) (*Module, error) {
 		funcTypes: m.FunctionSection,
 		offsets:   wazevoapi.NewModuleContextOffsetData(m, false),
 		globals:   len(m.GlobalSection),
+		memory:    m.MemorySection != nil,
 	}
 
 	shared, err := compileShared(machine, be)
@@ -169,7 +174,7 @@ func (cm *Module) compileEntryPreambles(machine backend.Machine, be backend.Comp
 // compileShared compiles the trampolines compiled code reaches through the execution context.
 func compileShared(machine backend.Machine, be backend.Compiler) (*sharedFunctions, error) {
 	var buf []byte
-	var offs [2]int
+	var offs [4]int
 	add := func(i int, code []byte) {
 		offs[i] = len(buf)
 		buf = append(buf, code...)
@@ -183,11 +188,24 @@ func compileShared(machine backend.Machine, be backend.Compiler) (*sharedFunctio
 	add(1, machine.CompileGoFunctionTrampoline(wazevoapi.ExitCodeCheckModuleExitCode, &ssa.Signature{
 		Params: []ssa.Type{ssa.TypeI64},
 	}, false))
+	be.Init()
+	// memory.grow's takes the execution context and the delta in pages, and returns the old size,
+	// matching the frontend's memoryGrowSig.
+	add(2, machine.CompileGoFunctionTrampoline(wazevoapi.ExitCodeGrowMemory, &ssa.Signature{
+		Params:  []ssa.Type{ssa.TypeI64, ssa.TypeI32},
+		Results: []ssa.Type{ssa.TypeI32},
+	}, false))
+	be.Init()
+	sig := frontend.BulkMemorySignature()
+	add(3, machine.CompileGoFunctionTrampoline(wazevoapi.ExitCodeBulkMemory, &sig, false))
 	exe, err := mapCode(buf)
 	if err != nil {
 		return nil, err
 	}
-	return &sharedFunctions{code: exe, stackGrow: &exe[offs[0]], poll: &exe[offs[1]]}, nil
+	return &sharedFunctions{
+		code: exe, stackGrow: &exe[offs[0]], poll: &exe[offs[1]],
+		memoryGrow: &exe[offs[2]], bulkMemory: &exe[offs[3]],
+	}, nil
 }
 
 // funcPtr is the address of local function i's machine code.

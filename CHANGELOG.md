@@ -26,6 +26,31 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+
+- **The compiler tier compiles a module with memory, on arm64** (T2 of the v0.26.0 plan,
+  [#1897](https://github.com/scttfrdmn/burroughs/issues/1897), under ADR 0204). `gate:compiler` stays off, and a
+  default build does not change.
+  - **What it adds to the subset:** one unshared 32-bit memory with its data segments, every load and store,
+    `memory.size`, `memory.grow`, `memory.copy` and `memory.fill`.
+  - **The tier works on the interpreter's own image.** Its base and length are written into the module context at
+    each entry and after each grow. `memory.grow` is an exit to the interpreter's own grow, so ADRs 0073 and 0076
+    hold unchanged.
+  - **`memory.copy` and `memory.fill` run inline up to one 64 KiB chunk,** as one `runtime.memmove` or wazevo's
+    doubling fill. A longer one leaves compiled code and runs as the interpreter's own instruction, which polls
+    between chunks, so a §3 stop lands inside it as it does on the interpreter (ADR 0204, Amendment 1).
+  - **Compiled loads and stores are plain at every alignment,** and ADR 0064 is amended to say so and why that is
+    admissible for a single agent's unshared memory.
+  - **A memory index is read as a LEB128** in the ported frontend, where wazevo stepped one byte, so an index in the
+    multi-memory encoding is not read as the next instruction.
+  - **Still declined, each counted by its name:** a shared memory, a 64-bit memory, more than one memory,
+    `memory.init`, `data.drop`, and every import, an imported memory among them, until T3.
+  - **On arm64 the core board compiles 775 modules, up from 654,** and `reachFloor` moves with it. The comparison
+    arm finds no difference over the board's invocations, and the seeded neuter fails 27 rows.
+  - **Witnesses:** a grow on the tier is seen by the access after it, and a compiled module and an interpreted
+    importer share one memory, each seeing the other's grows and stores. Removing either the rewrite at entry or
+    the rewrite after the grow fails them.
+
 ### Changed
 
 - **The compiler tier's seams for a single-agent Go program are chosen**

@@ -38,11 +38,55 @@ func run(t *testing.T, ci *Instance, fn int, params ...uint64) ([]uint64, Trap) 
 	t.Helper()
 	var stop atomic.Bool
 	res := make([]uint64, len(ci.cm.types[ci.cm.funcTypes[fn]].Results))
-	trap, err := ci.Call(fn, params, res, &stop, func() {})
+	trap, err := ci.Call(fn, params, res, &stop, nil)
 	if err != nil {
 		t.Fatalf("call %d: %v", fn, err)
 	}
 	return res, trap
+}
+
+// testHost is a Host for a compiled instance outside the interpreter. poll is its Poll, and mem is
+// a memory of at most max pages that grows by reallocation, as the interpreter's unmarked memory may.
+type testHost struct {
+	poll  func()
+	mem   []byte
+	max   uint64
+	grows int
+	bulks int // the long bulk instructions run here rather than inline
+}
+
+func (h *testHost) MemoryCopy(_ any, dst, src, n uint64) error {
+	h.bulks++
+	copy(h.mem[dst:dst+n], h.mem[src:src+n])
+	return nil
+}
+
+func (h *testHost) MemoryFill(_ any, dst uint64, val byte, n uint64) error {
+	h.bulks++
+	for i := range h.mem[dst : dst+n] {
+		h.mem[dst+uint64(i)] = val
+	}
+	return nil
+}
+
+func (h *testHost) Poll(any) {
+	if h.poll != nil {
+		h.poll()
+	}
+}
+
+func (h *testHost) Memory() []byte { return h.mem }
+
+func (h *testHost) GrowMemory(_ any, delta uint64) int64 {
+	h.grows++
+	old := uint64(len(h.mem)) / 65536
+	if old+delta > h.max {
+		return -1
+	}
+	n := make([]byte, (old+delta)*65536)
+	copy(n, h.mem)
+	h.mem = n
+	return int64(old)
 }
 
 // The execution context's layout is wazevo's up to its last field, then Burroughs's three, and the
@@ -62,12 +106,15 @@ func TestExecutionContextLayoutMatchesTheOffsetsCompiledCodeUses(t *testing.T) {
 		{"stackPointerBeforeGoCall", unsafe.Offsetof(ec.stackPointerBeforeGoCall), wazevoapi.ExecutionContextOffsetStackPointerBeforeGoCall},
 		{"stackGrowCallTrampolineAddress", unsafe.Offsetof(ec.stackGrowCallTrampolineAddress), wazevoapi.ExecutionContextOffsetStackGrowCallTrampolineAddress},
 		{"checkModuleExitCodeTrampolineAddress", unsafe.Offsetof(ec.checkModuleExitCodeTrampolineAddress), wazevoapi.ExecutionContextOffsetCheckModuleExitCodeTrampolineAddress},
+		{"memoryGrowTrampolineAddress", unsafe.Offsetof(ec.memoryGrowTrampolineAddress), wazevoapi.ExecutionContextOffsetMemoryGrowTrampolineAddress},
+		{"memmoveAddress", unsafe.Offsetof(ec.memmoveAddress), wazevoapi.ExecutionContextOffsetMemmoveAddress},
 		{"savedRegisters", unsafe.Offsetof(ec.savedRegisters), wazevoapi.ExecutionContextOffsetSavedRegistersBegin},
 		{"framePointerBeforeGoCall", unsafe.Offsetof(ec.framePointerBeforeGoCall), wazevoapi.ExecutionContextOffsetFramePointerBeforeGoCall},
 		{"caughtExceptionClauseIdx", unsafe.Offsetof(ec.caughtExceptionClauseIdx), wazevoapi.ExecutionContextOffsetCaughtExceptionClauseIdx},
 		{"pollCountdown", unsafe.Offsetof(ec.pollCountdown), wazevoapi.ExecutionContextOffsetPollCountdown},
 		{"stopRequestPtr", unsafe.Offsetof(ec.stopRequestPtr), wazevoapi.ExecutionContextOffsetStopRequestPtr},
 		{"callDepth", unsafe.Offsetof(ec.callDepth), wazevoapi.ExecutionContextOffsetCallDepth},
+		{"bulkMemoryTrampolineAddress", unsafe.Offsetof(ec.bulkMemoryTrampolineAddress), wazevoapi.ExecutionContextOffsetBulkMemoryTrampolineAddress},
 	} {
 		if c.got != uintptr(c.want) {
 			t.Errorf("%s is at %d, and compiled code reads it at %d", c.name, c.got, c.want)
@@ -109,7 +156,7 @@ func TestACompiledModuleComputesWhatItsSourceSays(t *testing.T) {
 	    local.get 1 global.get $k i64.add)
 	  (func $sqrt (param f64) (result f64) local.get 0 f64.sqrt)
 	  (func $div (param i32 i32) (result i32) local.get 0 local.get 1 i32.div_s))`)
-	ci, err := cm.NewInstance([]uint64{1000})
+	ci, err := cm.NewInstance([]uint64{1000}, &testHost{})
 	if err != nil {
 		t.Fatal(err)
 	}

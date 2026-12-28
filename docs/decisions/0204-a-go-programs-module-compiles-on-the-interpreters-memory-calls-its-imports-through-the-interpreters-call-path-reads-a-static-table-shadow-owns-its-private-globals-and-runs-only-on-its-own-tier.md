@@ -169,3 +169,25 @@ Each witness fails under its neuter.
   prints them.
 - **Threads, §4 on the tier, components on the tier and Set R** are the next plan's. So is a table shadow kept
   current under writes, which the spec suite's table modules would need.
+
+## Amendment 1 (2026-12-28, the memory slice, #1897): what the memory slice found
+
+1. **A `memory.copy` or `memory.fill` longer than one chunk leaves compiled code.** It runs as the interpreter's own
+   instruction, which polls between 64 KiB chunks (contract §3 SP-1, ADR 0104). Under the tag,
+   `TestAStopLandsInsideABulkFill` and `TestAStopLandsInsideABulkCopy` found no stop inside a fill or a copy while
+   both were one `memmove`: the tier had lengthened a stop's wait from one chunk to the whole instruction. Up to one
+   chunk the instruction stays inline, as one `memmove` or wazevo's doubling fill, because the interpreter does not
+   poll inside one chunk either. The two constants are held equal by a test, and the long arm's neuter fails both
+   stop tests.
+2. **Compiled code's accesses are plain, and ADR 0064 records it.** `tierHost.Memory` joined the population ADR
+   0064's control enumerates, as a `plain` row, and that decision's amendment for the tier says why plain is
+   admissible.
+3. **The poll's exit does not rewrite the memory slots.** "After every exit" in the Memory section above reads as
+   every exit that can change them: the grow exit now, and the import exit in T3. Compiled code does not reload the
+   slots after a poll, and for a single agent nothing can grow the memory while its only thread is parked.
+4. **A memory index is read as a LEB128.** The ported frontend stepped one byte past `memory.size`'s, `memory.grow`'s,
+   `memory.copy`'s and `memory.fill`'s index, and read a memory argument's multi-memory index as its offset. A module
+   with one memory may still encode its index 0 in the multi-memory form, so the frontend now reads it.
+5. **The Host is bound once per instance, and each call passes its stack.** The first draft allocated a host per
+   call, and `TestAnInvokeAllocatesInBasesSizeClasses` found the fourth allocation on an empty Invoke under the tag.
+   The interpreter's instance is the Host, under a second type name, and the call's stack travels as an opaque agent.

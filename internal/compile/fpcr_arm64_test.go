@@ -53,7 +53,8 @@ func TestEveryReturnToGoRestoresTheCallersFPCR(t *testing.T) {
 		t.Fatalf("precondition: Go's f32 add on this thread gives %#x for %#x before any compiled call, want %#x",
 			math.Float32bits(goAdd(math.Float32frombits(payloadNaN))), payloadNaN, quietedNaN)
 	}
-	ci, err := compileWat(t, fpcrSrc).NewInstance(nil)
+	h := &testHost{}
+	ci, err := compileWat(t, fpcrSrc).NewInstance(nil, h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,8 @@ func TestEveryReturnToGoRestoresTheCallersFPCR(t *testing.T) {
 			kept++
 		}
 	}
-	if trap, err := ci.Call(2, []uint64{1000}, make([]uint64, 1), &stop, poll); err != nil || trap != TrapNone {
+	h.poll = poll
+	if trap, err := ci.Call(2, []uint64{1000}, make([]uint64, 1), &stop, nil); err != nil || trap != TrapNone {
 		t.Fatalf("$spin: %v, %v", trap, err)
 	}
 	if exits == 0 {

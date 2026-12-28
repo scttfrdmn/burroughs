@@ -38,27 +38,38 @@ func decline(reason, format string, args ...any) *Decline {
 // below, chosen as a bound on the tier's work rather than a limit the spec imposes.
 const maxLocals = 1 << 16
 
-// adapt checks that m is inside the first slice's subset (ADR 0203) and converts it to the module
+// adapt checks that m is inside the tier's subset (ADRs 0203 and 0204) and converts it to the module
 // description the ported frontend reads. Its checks are of shape, not validity: m is validated.
 func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 	switch {
 	case len(m.Imports) > 0:
 		return nil, decline("import", "%d imports", len(m.Imports))
-	case len(m.Memories) > 0:
-		return nil, decline("memory", "%d memories", len(m.Memories))
+	case len(m.Memories) > 1:
+		return nil, decline("multi-memory", "%d memories", len(m.Memories))
 	case len(m.Tables) > 0:
 		return nil, decline("table", "%d tables", len(m.Tables))
 	case len(m.Tags) > 0:
 		return nil, decline("tag", "%d tags", len(m.Tags))
 	case len(m.Elems) > 0:
 		return nil, decline("element segment", "%d segments", len(m.Elems))
-	case len(m.Datas) > 0:
-		return nil, decline("data segment", "%d segments", len(m.Datas))
 	case len(m.Funcs) == 0:
 		return nil, decline("no function", "")
 	}
 
 	out := &wasm.Module{}
+	// One memory, unshared and 32-bit (ADR 0204). Its data segments are the interpreter's to run at
+	// instantiation, before the tier sees the instance, so they need nothing here; memory.init and
+	// data.drop, the two instructions that would read them later, are outside the subset.
+	if len(m.Memories) == 1 {
+		lim := m.Memories[0].Limits
+		switch {
+		case lim.Shared:
+			return nil, decline("shared memory", "")
+		case lim.Addr64:
+			return nil, decline("memory64", "")
+		}
+		out.MemorySection = &wasm.Memory{Min: uint32(lim.Min), Max: uint32(lim.Max), IsMaxEncoded: lim.HasMax}
+	}
 	for i := range m.Types {
 		t := &m.Types[i]
 		if t.Kind != binary.CompFunc || len(t.Supertypes) > 0 {
@@ -128,15 +139,19 @@ func numType(t binary.ValType) (wasm.ValueType, bool) {
 	return 0, false
 }
 
-// inSubset is the first slice's instruction set (ADR 0203): numeric instructions with their traps,
-// locals, structured control, direct calls including return_call, drop and select, and global.get.
-// Memory, tables, indirect and reference calls, references, exceptions, SIMD, atomics, GC and stack
-// switching are all outside it, and a module that uses one is declined whole.
+// inSubset is the tier's instruction set: the first slice's (ADR 0203), which is numeric
+// instructions with their traps, locals, structured control, direct calls including return_call,
+// drop and select, and global.get; and the memory slice's (ADR 0204), which is every load and store,
+// memory.size, memory.grow, memory.copy and memory.fill. memory.init, data.drop, tables, indirect and
+// reference calls, references, exceptions, SIMD, atomics, GC and stack switching are all outside it,
+// and a module that uses one is declined whole. A memory instruction is validated against the
+// module's one memory, so its index is 0.
 func inSubset(in binary.Instr) bool {
 	switch in.Prefix {
 	case 0:
 	case 0xFC:
-		return in.Op <= 0x07 // the saturating truncations
+		// the saturating truncations, then memory.copy and memory.fill
+		return in.Op <= 0x07 || in.Op == 0x0A || in.Op == 0x0B
 	default:
 		return false
 	}
@@ -151,6 +166,8 @@ func inSubset(in binary.Instr) bool {
 	case op >= 0x1A && op <= 0x1C: // drop, select, select t
 		return true
 	case op >= 0x20 && op <= 0x23: // local.get, local.set, local.tee, global.get
+		return true
+	case op >= 0x28 && op <= 0x40: // every load and store, memory.size, memory.grow
 		return true
 	case op >= 0x41 && op <= 0xC4: // the four consts, the MVP numeric set, and sign extension
 		return true

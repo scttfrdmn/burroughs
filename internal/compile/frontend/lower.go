@@ -634,7 +634,10 @@ func (c *Compiler) lowerCurrentOpcode() {
 			c.callMemmove(dstAddr, srcAddr, copySizeInBytes)
 
 		case wasm.OpcodeMiscMemoryCopy:
-			state.pc += 2 // +2 to skip two memory indexes which are fixed to zero.
+			// Changed for Burroughs: each memory index is read as a LEB128, where wazevo skipped two
+			// bytes (frontend/burroughs.go).
+			c.skipMemIndex()
+			c.skipMemIndex()
 			if state.unreachable {
 				break
 			}
@@ -652,10 +655,14 @@ func (c *Compiler) lowerCurrentOpcode() {
 			c.boundsCheckInMemory(memLen, srcOffset, copySize)
 
 			memBase := c.getMemoryBaseValue(false)
+			// Changed for Burroughs: a copy longer than one chunk runs as the interpreter's own, with
+			// its polls (frontend/burroughs.go).
+			done := c.bulkLong(BulkMemoryCopy, dstOffset, srcOffset, copySize)
 			dstAddr := builder.AllocateInstruction().AsIadd(memBase, dstOffset).Insert(builder).Return()
 			srcAddr := builder.AllocateInstruction().AsIadd(memBase, srcOffset).Insert(builder).Return()
 
 			c.callMemmove(dstAddr, srcAddr, copySize)
+			c.endBulk(done)
 
 		case wasm.OpcodeMiscTableFill:
 			tableIndex := c.readI32u()
@@ -734,7 +741,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 			builder.Seal(followingBlk)
 
 		case wasm.OpcodeMiscMemoryFill:
-			state.pc++ // Skip the memory index which is fixed to zero.
+			c.skipMemIndex() // Changed for Burroughs: a LEB128, where wazevo skipped one byte.
 			if state.unreachable {
 				break
 			}
@@ -748,8 +755,14 @@ func (c *Compiler) lowerCurrentOpcode() {
 			// Out of bounds check.
 			c.boundsCheckInMemory(c.getMemoryLenValue(false), offset, fillSize)
 
+			// Changed for Burroughs: a fill longer than one chunk runs as the interpreter's own, with
+			// its polls (frontend/burroughs.go).
+			memBase := c.getMemoryBaseValue(false)
+			value64 := builder.AllocateInstruction().AsUExtend(value, 32, 64).Insert(builder).Return()
+			bulkDone := c.bulkLong(BulkMemoryFill, offset, value64, fillSize)
+
 			// Calculate the base address:
-			addr := builder.AllocateInstruction().AsIadd(c.getMemoryBaseValue(false), offset).Insert(builder).Return()
+			addr := builder.AllocateInstruction().AsIadd(memBase, offset).Insert(builder).Return()
 
 			// Uses the copy trick for faster filling buffer, with a maximum chunk size of 8KB.
 			// https://github.com/golang/go/blob/go1.24.0/src/bytes/bytes.go#L664-L673
@@ -811,6 +824,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 			builder.Seal(beforeLoop)
 			builder.Seal(loopBlk)
 			builder.Seal(followingBlk)
+			c.endBulk(bulkDone) // Changed for Burroughs.
 
 		case wasm.OpcodeMiscMemoryInit:
 			index := c.readI32u()
@@ -1139,7 +1153,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		state.push(sl)
 
 	case wasm.OpcodeMemorySize:
-		state.pc++ // skips the memory index.
+		c.skipMemIndex() // Changed for Burroughs: a LEB128, where wazevo skipped one byte.
 		if state.unreachable {
 			break
 		}
@@ -1172,7 +1186,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 		state.push(memSize)
 
 	case wasm.OpcodeMemoryGrow:
-		state.pc++ // skips the memory index.
+		c.skipMemIndex() // Changed for Burroughs: a LEB128, where wazevo skipped one byte.
 		if state.unreachable {
 			break
 		}
@@ -4786,6 +4800,12 @@ func (c *Compiler) readMemArg() (align, offset uint32) {
 	}
 
 	state.pc += int(num)
+	// Changed for Burroughs: bit 6 of the flags says a memory index follows, in the multi-memory
+	// encoding, and wazevo read that index as the offset. It is skipped (frontend/burroughs.go).
+	if align&0x40 != 0 {
+		c.skipMemIndex()
+		align &^= 0x40
+	}
 	offset, num, err = leb128.LoadUint32(c.wasmFunctionBody[state.pc+1:])
 	if err != nil {
 		panic(fmt.Errorf("read memory offset: %v", err))

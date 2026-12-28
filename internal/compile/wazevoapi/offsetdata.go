@@ -78,7 +78,8 @@ const (
 	// written by handleException and read by compiled handler dispatch code.
 	ExecutionContextOffsetCaughtExceptionClauseIdx Offset = 1232
 
-	// Changed for Burroughs: three fields past wazevo's, for the runtime half ADR 0202 names.
+	// Changed for Burroughs: four fields past wazevo's, for the runtime half ADRs 0202 and 0204
+	// name.
 	//
 	// ExecutionContextOffsetPollCountdown is the yield's countdown, decremented at every loop
 	// header and function entry. Compiled code leaves to Go when it goes below zero.
@@ -89,6 +90,10 @@ const (
 	// ExecutionContextOffsetCallDepth is the count of compiled frames live on this call, held
 	// under the interpreter's bound so the call stack is exhausted at the same depth.
 	ExecutionContextOffsetCallDepth Offset = 1256
+	// ExecutionContextOffsetBulkMemoryTrampolineAddress is the address of the trampoline a
+	// memory.copy or memory.fill longer than one chunk leaves to Go through, to run the
+	// interpreter's own chunked operation (ADR 0204, Amendment 1).
+	ExecutionContextOffsetBulkMemoryTrampolineAddress Offset = 1264
 )
 
 // ModuleContextOffsetData allows the compilers to get the information about offsets to the fields of wazevo.moduleContextOpaque,

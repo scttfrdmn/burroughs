@@ -29,11 +29,11 @@ func compileArch(m *binary.Module) (*Module, *Decline) {
 var errNoBackend = errors.New("compile: no backend for this platform")
 
 // NewInstance is never reached, because compileArch never returns a module.
-func (cm *Module) NewInstance(globals []uint64) (*Instance, error) {
+func (cm *Module) NewInstance(globals []uint64, host Host) (*Instance, error) {
 	return nil, errNoBackend
 }
 
 // Call is never reached, because NewInstance never returns an instance.
-func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, poll func()) (Trap, error) {
+func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, agent any) (Trap, error) {
 	return TrapNone, errNoBackend
 }
