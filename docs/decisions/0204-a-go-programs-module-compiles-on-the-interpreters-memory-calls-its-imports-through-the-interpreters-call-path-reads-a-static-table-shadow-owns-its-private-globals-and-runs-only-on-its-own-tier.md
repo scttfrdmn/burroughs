@@ -273,3 +273,19 @@ Each witness fails under its neuter.
      index, so the twin's rows fail as an engine invariant, where the interpreter answers.
    - **A second witness for item 3.** At the deepest frame the budget allows, a wasm callee through the table is
      exhausted and a host callee answers, on both tiers. Its neuter gives the host callee the wasm bound.
+
+## Amendment 4 (2026-12-28, the globals slice, #1900): what the globals slice found
+
+1. **The slice is `global.set` and a flag.** The ported frontend already keeps a mutable global in the module
+   context. It also re-reads every mutable global after each call, which is how an import call that re-enters the
+   instance on its tier is seen by the caller's frame. So `adapt` passes each defined global's mutability through,
+   and `global.set` joins the subset.
+2. **The interpreter's copy goes stale, and nothing reads it.** The copy is taken at `tierInit`, after the start
+   function has run. After that, every reader of a private global is a compiled frame: interpreted callers cross to
+   the tier at the seven call sites of Amendment 2, item 4. `Instance.Global` and the harness's `get` read exported
+   globals only, and those are declined when mutable. Spawned threads, whose per-thread globals (ADR 0089) are
+   copied from the instance's, stay declined.
+3. **Declined by name:** `exported mutable global`. An imported mutable global was declined in the imports slice.
+4. **The witness is the Globals witness above.** A start function's value is copied in, and the tier's writes are
+   read back through an interpreted importer's calls. Its neuter lets the interpreter run the callee inline, and the
+   two tiers then keep two values.
