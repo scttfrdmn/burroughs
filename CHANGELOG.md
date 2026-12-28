@@ -207,6 +207,15 @@ cut only on Scott's separate word.
   run. The clause is that the host agent *can* block and be woken, so `TestThreadedProfileReachesSection2` now runs
   the guest up to three times until a run shows it. Every run's output is still checked against stock Go's, and every
   run asserts T-1, T-3 and T-5.4. T-2's neuter, which answers the host agent's waits at once, fails all three runs.
+- **The global tear controls run on the interpreter in a tagged build too**
+  ([#1923](https://github.com/scttfrdmn/burroughs/issues/1923)). CI's arm64 leg failed
+  `TestANumericGlobalIsNotWrittenAndReadWithoutSynchronisation` three times before this repair, each in its
+  `burroughs_compiler` step, with no trial overlapping. Since T5 the tier compiles that control's module, a private
+  mutable global, and each agent's compiled trips ended before the other agent started. The issue first called it a
+  loaded runner, before the failing step's name was read. The controls judge the interpreter's synchronisation of a global's storage (decision
+  0063), so `buildTearModule` now sets `BURROUGHS_COMPILER=0`, which a default build ignores.
+  `TestTheTearControlsRunOnTheInterpreter` compiles the same shape of module with the tier on, then asks
+  `buildTearModule` for it and fails if it is compiled. With the Setenv removed, it fails.
 
 ## [0.25.0] - 2026-12-28
 *Implements contract v0.1.*
