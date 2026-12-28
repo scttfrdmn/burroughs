@@ -3,18 +3,20 @@
 package compile
 
 import (
+	"encoding/binary"
 	"fmt"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/scttfrdmn/burroughs/internal/compile/frontend"
 	"github.com/scttfrdmn/burroughs/internal/compile/wazevoapi"
 )
 
 // executionContext is the block compiled code reads and writes through its first argument. Its layout
 // is wazevo's (wazevoapi's ExecutionContextOffset constants) up to callerModuleContextPtr's last
-// sibling, then four fields of Burroughs's own. Every field is a number, never a Go pointer:
+// sibling, then five fields of Burroughs's own. Every field is a number, never a Go pointer:
 // compiled code writes them with no write barrier, so the collector must have nothing to find here.
 // What they point at is kept alive by the call that owns the context.
 type executionContext struct {
@@ -49,6 +51,7 @@ type executionContext struct {
 	pollCountdown                           int64
 	stopRequestPtr                          uintptr
 	callDepth                               uint64
+	bulkMemoryTrampolineAddress             uintptr
 	// savedFPCR is the FPCR an entry found, which it restores on the return to Go (entry_arm64.s).
 	// Only the assembly reads it; compiled code never does.
 	savedFPCR uint64
@@ -66,20 +69,22 @@ const initialStack = 10240
 const stackCeiling = 64 << 20
 
 // Instance is a compiled module's per-instance state: its module context, which holds the globals'
-// values where compiled code reads them.
+// values and the memory's base and length where compiled code reads them, and the Host its exits run.
 type Instance struct {
 	cm        *Module
 	moduleCtx []uint64
+	host      Host
 	calls     sync.Pool
 }
 
 // NewInstance makes cm's instance, with globals holding each global's value as the interpreter
-// evaluated it (lo and hi halves; hi is zero for every type the first slice compiles).
-func (cm *Module) NewInstance(globals []uint64) (*Instance, error) {
+// evaluated it (lo and hi halves; hi is zero for every type the tier compiles), and host the
+// interpreter's instance it belongs to.
+func (cm *Module) NewInstance(globals []uint64, host Host) (*Instance, error) {
 	if len(globals) != cm.globals {
 		return nil, fmt.Errorf("compile: %d global values for %d globals", len(globals), cm.globals)
 	}
-	ci := &Instance{cm: cm, moduleCtx: make([]uint64, (cm.offsets.TotalSize+7)/8)}
+	ci := &Instance{cm: cm, moduleCtx: make([]uint64, (cm.offsets.TotalSize+7)/8), host: host}
 	for i, v := range globals {
 		ci.moduleCtx[(int(cm.offsets.GlobalInstanceOffset(uint32(i))))/8] = v
 	}
@@ -110,10 +115,10 @@ func (c *call) setStack(s []byte) {
 
 // Call runs local function fn with params, each a value's bits, and writes its results' bits to
 // results, or reports the trap it reached. stop is the calling thread's stop request, read inline by
-// every poll, and poll is called when a poll leaves to Go: it parks the thread while a stop is
-// requested. Neither slice is retained, so a caller's may live on its own stack.
-func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, poll func()) (Trap, error) {
-	cm := ci.cm
+// every poll, and agent is the interpreter's state for this call, which every exit hands to the
+// instance's Host (ADR 0204). No slice is retained, so a caller's may live on its own stack.
+func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, agent any) (Trap, error) {
+	cm, host := ci.cm, ci.host
 	if fn < 0 || fn >= len(cm.funcOffsets) {
 		return TrapNone, fmt.Errorf("compile: function %d of %d", fn, len(cm.funcOffsets))
 	}
@@ -144,8 +149,19 @@ func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, po
 	ec.stopRequestPtr = uintptr(unsafe.Pointer(stop))
 	ec.stackGrowCallTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.stackGrow))
 	ec.checkModuleExitCodeTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.poll))
+	ec.memoryGrowTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.memoryGrow))
+	ec.bulkMemoryTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.bulkMemory))
+	ec.memmoveAddress = memmoveAddress
 	ecPtr := uintptr(unsafe.Pointer(ec))
 	modCtx := (*byte)(unsafe.Pointer(&ci.moduleCtx[0]))
+	// The tier works on the interpreter's own image (ADR 0204): its base and length are written into
+	// the module context here, at entry, and again after every exit that can change them. img is held
+	// for the whole call, because the module context holds the image's address only as a number.
+	var img []byte
+	if cm.memory {
+		img = host.Memory()
+		ci.bindMemory(img)
+	}
 
 	entrypoint(cm.preamblePtr[cm.funcTypes[fn]], cm.funcPtr(fn), ecPtr, modCtx, &buf[0], c.top)
 	for {
@@ -153,8 +169,41 @@ func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, po
 		case wazevoapi.ExitCodeOK:
 			runtime.KeepAlive(ci)
 			runtime.KeepAlive(stop)
+			runtime.KeepAlive(img)
 			copy(results, buf[:typ.ResultNumInUint64])
 			return TrapNone, nil
+		case wazevoapi.ExitCodeGrowMemory:
+			// memory.grow runs the interpreter's own grow, so 0076's reservation and 0073's refusal to
+			// relocate hold unchanged. Compiled code reloads the base and length after the call, which
+			// is why they are written before it re-enters.
+			s := c.goCallArgs()
+			old := host.GrowMemory(agent, uint64(uint32(binary.LittleEndian.Uint64(c.stack[s:]))))
+			binary.LittleEndian.PutUint64(c.stack[s:], uint64(uint32(old))) // -1 is the i32 0xffffffff
+			img = host.Memory()
+			ci.bindMemory(img)
+			ec.exitCode = wazevoapi.ExitCodeOK
+			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
+				ec.stackPointerBeforeGoCall, ec.framePointerBeforeGoCall)
+		case wazevoapi.ExitCodeBulkMemory:
+			// A memory.copy or memory.fill longer than one chunk runs as the interpreter's own, which
+			// polls between chunks (§3 SP-1, ADR 0104), so a stop lands inside it where it lands on the
+			// interpreter (ADR 0204, Amendment 1). Compiled code checked the bounds before it left.
+			s := c.goCallArgs()
+			arg := func(i int) uint64 { return binary.LittleEndian.Uint64(c.stack[s+8*i:]) }
+			var err error
+			// The kind is an i32 argument, and its slot's upper half carries no meaning.
+			if kind := uint32(arg(0)); kind == frontend.BulkMemoryFill {
+				err = host.MemoryFill(agent, arg(1), byte(arg(2)), arg(3))
+			} else {
+				err = host.MemoryCopy(agent, arg(1), arg(2), arg(3))
+			}
+			if err != nil {
+				ec.exitCode = wazevoapi.ExitCodeOK
+				return TrapNone, fmt.Errorf("compile: a bulk memory instruction checked in bounds failed: %w", err)
+			}
+			ec.exitCode = wazevoapi.ExitCodeOK
+			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
+				ec.stackPointerBeforeGoCall, ec.framePointerBeforeGoCall)
 		case wazevoapi.ExitCodeGrowStack:
 			sp, fp, ok := c.grow()
 			if !ok {
@@ -170,8 +219,10 @@ func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, po
 				runtime.Gosched()
 			}
 			ec.pollCountdown = PollInterval
+			// The memory slots are not rewritten here: compiled code does not reload them after a poll,
+			// and for a single agent nothing can grow the memory while its only thread is parked.
 			if stop.Load() {
-				poll()
+				host.Poll(agent)
 			}
 			ec.exitCode = wazevoapi.ExitCodeOK
 			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
@@ -181,15 +232,32 @@ func (ci *Instance) Call(fn int, params, results []uint64, stop *atomic.Bool, po
 			code := ec.exitCode
 			ec.exitCode = wazevoapi.ExitCodeOK
 			if t == TrapNone {
-				return TrapNone, fmt.Errorf("compile: compiled code left with exit code %s, which the first slice does not handle", code)
+				return TrapNone, fmt.Errorf("compile: compiled code left with exit code %s, which the tier does not handle", code)
 			}
 			return t, nil
 		}
 	}
 }
 
+// bindMemory writes img's base and length into the module context's local-memory slots, where
+// compiled code reads them (wazevoapi's LocalMemoryBase and LocalMemoryLen). The base is a number,
+// as everything in the module context is; the caller holds img alive.
+func (ci *Instance) bindMemory(img []byte) {
+	off := &ci.cm.offsets
+	ci.moduleCtx[off.LocalMemoryBase()/8] = uint64(uintptr(unsafe.Pointer(unsafe.SliceData(img))))
+	ci.moduleCtx[off.LocalMemoryLen()/8] = uint64(len(img))
+}
+
+// goCallArgs is the index in c.stack of an exit's argument and result slots: the trampoline leaves
+// the frame size and the slots' count below them, at the stack pointer it records (abi_go_call.go).
+func (c *call) goCallArgs() int {
+	return int(c.execCtx.stackPointerBeforeGoCall-uintptr(unsafe.Pointer(&c.stack[0]))) + 16
+}
+
 func trapOf(code wazevoapi.ExitCode) Trap {
 	switch code {
+	case wazevoapi.ExitCodeMemoryOutOfBounds:
+		return TrapMemoryOutOfBounds
 	case wazevoapi.ExitCodeUnreachable:
 		return TrapUnreachable
 	case wazevoapi.ExitCodeIntegerDivisionByZero:
@@ -201,8 +269,8 @@ func trapOf(code wazevoapi.ExitCode) Trap {
 	case wazevoapi.ExitCodeCallStackExhausted:
 		return TrapCallStackExhausted
 	default:
-		// Every other code is either a resumable exit, which Call handles before asking, or one the first
-		// slice's subset cannot reach (memory, tables, exceptions). TrapNone is how Call learns it is the
+		// Every other code is either a resumable exit, which Call handles before asking, or one the
+		// subset cannot reach yet (tables, atomics, exceptions). TrapNone is how Call learns it is the
 		// second kind, and it reports that as an error naming the code rather than as a trap.
 		return TrapNone
 	}

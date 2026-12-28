@@ -31,7 +31,7 @@ func (in *Instance) tierInit() {
 	for i, g := range in.globals {
 		vals[i] = g.num.Load()
 	}
-	ci, err := cm.NewInstance(vals)
+	ci, err := cm.NewInstance(vals, (*tierHost)(in))
 	if err != nil {
 		compile.RecordInstanceDecline(err)
 		return
@@ -39,9 +39,56 @@ func (in *Instance) tierInit() {
 	in.tier.ci = ci
 }
 
+// tierHost is an instance seen as its compiled instance's compile.Host (ADR 0204): the same struct
+// under a second name, so the Host's methods are not the Instance's. It is bound once, at tierInit,
+// and each method is an exit a compiled call made, with the call's agent, which is the stack the call
+// would have run on in the interpreter: the instance's poll, and its memory's image, grow and long
+// bulk instructions, each on that stack's thread, which is the thread the interpreter's own
+// instructions pass.
+type tierHost Instance
+
+func (h *tierHost) Poll(any) { h.host.poll() }
+
+func (h *tierHost) Memory() []byte { return h.mems[0].view() }
+
+func (h *tierHost) GrowMemory(agent any, delta uint64) int64 {
+	return h.mems[0].grow(delta, stackOf(agent).t)
+}
+
+// stackOf is a compiled call's agent, which tierCall makes the call's stack. Anything else is the
+// engine's own wiring broken, and it is reported as that rather than read as a stack.
+func stackOf(agent any) *stack {
+	st, ok := agent.(*stack)
+	if !ok {
+		panic(fmt.Sprintf("interp: a compiled call's agent is %T, not its stack", agent))
+	}
+	return st
+}
+
+// MemoryCopy and MemoryFill run the interpreter's own instructions, so a long bulk instruction on
+// the tier polls between the interpreter's chunks and writes the interpreter's atomic edges (ADR 0204,
+// Amendment 1). Their operands are pushed on the agent's stack, which the instruction pops; the zero
+// Instr names memory 0 on both sides.
+func (h *tierHost) MemoryCopy(agent any, dst, src, n uint64) error {
+	st := stackOf(agent)
+	st.pushNum(dst)
+	st.pushNum(src)
+	st.pushNum(n)
+	return (*Instance)(h).execMemoryCopy(binary.Instr{}, st)
+}
+
+func (h *tierHost) MemoryFill(agent any, dst uint64, val byte, n uint64) error {
+	st := stackOf(agent)
+	st.pushNum(dst)
+	st.pushNum(uint64(val))
+	st.pushNum(n)
+	return (*Instance)(h).execMemoryFill(binary.Instr{}, st)
+}
+
 // tierCall runs defined function idx on the tier when the module is compiled, and reports false when
-// it is not. args are already checked against ft by invokeIndex.
-func (in *Instance) tierCall(idx uint32, ft *binary.FuncType, args []Value) ([]Value, bool, error) {
+// it is not. args are already checked against ft by invokeIndex, and st is the stack the call would
+// have run on in the interpreter.
+func (in *Instance) tierCall(idx uint32, ft *binary.FuncType, args []Value, st *stack) ([]Value, bool, error) {
 	ci := in.tier.ci
 	if ci == nil {
 		return nil, false, nil
@@ -61,7 +108,7 @@ func (in *Instance) tierCall(idx uint32, ft *binary.FuncType, args []Value) ([]V
 		params = append(params, args[i].Bits)
 	}
 	bits = bits[:len(ft.Results)]
-	trap, err := ci.Call(def, params, bits, &in.host.stopReq, in.host.poll)
+	trap, err := ci.Call(def, params, bits, &in.host.stopReq, st)
 	if err != nil {
 		return nil, true, fmt.Errorf("%w: %w", ErrEngineInvariant, err)
 	}
@@ -93,6 +140,8 @@ func trapFor(t compile.Trap) *Trap {
 		return trapBadConvert
 	case compile.TrapCallStackExhausted:
 		return trapExhaustion
+	case compile.TrapMemoryOutOfBounds:
+		return trapOOB
 	case compile.TrapNone:
 		return nil
 	}

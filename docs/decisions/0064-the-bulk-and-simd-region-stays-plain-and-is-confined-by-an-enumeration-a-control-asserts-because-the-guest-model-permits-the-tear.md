@@ -209,3 +209,33 @@ widens the region and leaves the carrier's plain side exactly where it was.
 [#622](https://github.com/scttfrdmn/burroughs/issues/622) buried, and not this one. What is new is only
 *who* can be the racing party: an embedder's goroutine can now be one, where before every party was a
 guest thread.
+
+## Amended by the compiler tier's memory slice: compiled code joins the region, under `gate:compiler`
+
+`TestNoGuestMemoryAccessSiteJoinsWithoutAClassification` fired on `tier_on.go:tierHost.Memory` in the tier's
+memory slice (T2 of the v0.26.0 plan, [#1897](https://github.com/scttfrdmn/burroughs/issues/1897), under
+[ADR 0204](0204-a-go-programs-module-compiles-on-the-interpreters-memory-calls-its-imports-through-the-interpreters-call-path-reads-a-static-table-shadow-owns-its-private-globals-and-runs-only-on-its-own-tier.md)).
+The function reads no guest byte itself. It hands the published image to compiled code, which keeps its base and
+length in its module context, and every load and store a compiled module makes is a machine instruction on that
+image, plain at every alignment. So the answer is plain, and this section is the saying. It holds only in a build
+with the `burroughs_compiler` tag, and the gate is off.
+
+**The tier is the region's first member that is not Go.** Its accesses are outside Go's memory model, so the race
+detector sees none of them. That narrows what `-race` can witness under the tag. It does not widen what the guest
+model permits.
+
+**Why plain is admissible:**
+- **The guest model permits the tear,** which is ruling 1's argument, as for the seven guest sites.
+- **ADR 0111's reason for the interpreter's atomic word path does not arise.** That reason is a Go access that
+  races a neighbour's disjoint bytes in the same word, which Go's memory model makes a race. A machine store
+  writes only its own bytes, and no Go-level race exists between two machine accesses. ADR 0112's edge words are
+  the same argument for an extent's ends, and an inline `memory.copy` or `memory.fill` of at most one chunk, a
+  single `memmove`, writes only its own extent.
+- **No guest thread can be the racing party.** The tier declines a shared memory and every atomic instruction (ADR
+  0204), so a compiled module's memory has one agent. An embedder's accessors stay the B-MM-1-edged rows above.
+
+**A bulk instruction longer than one chunk keeps `bulk.go`'s `edges` rows.** It leaves compiled code and runs as
+the interpreter's own `execMemoryCopy` or `execMemoryFill` (ADR 0204, Amendment 1).
+
+**The B-MM-2 obligation is untouched.** The region widens, and its carrier runs on the interpreter under the tag,
+because its module has a shared memory, which the tier declines.

@@ -1145,7 +1145,7 @@ func (in *Instance) invokeIndex(idx uint32, name string, args []Value, cmThread 
 	// The compiler tier's call arm (ADR 0203): a compiled module's call runs its machine code inside the
 	// same caller marks and the same `defer`, so Close, Stop and a fault are this function's as before.
 	// In a default build tierCall reports false and the arm is the interpreter's alone.
-	if out, ok, terr := in.tierCall(idx, ft, args); ok {
+	if out, ok, terr := in.tierCall(idx, ft, args, st); ok {
 		running = nil
 		st.t.leaveCall(st)
 		return out, terr

@@ -81,6 +81,9 @@ type Compiler struct {
 	tryTableEnterSig ssa.Signature
 	// tryTableLeaveSig is the signature for the try_table leave trampoline.
 	tryTableLeaveSig ssa.Signature
+	// bulkMemorySig is the signature of the bulk-memory trampoline (frontend/burroughs.go).
+	// Changed for Burroughs.
+	bulkMemorySig ssa.Signature
 	// catchClauseTable accumulates catch clause info for each try_table during compilation.
 	catchClauseTable catchClauseTable
 
@@ -307,6 +310,11 @@ func (c *Compiler) declareSignatures(listenerOn bool) {
 		Results: []ssa.Type{},
 	}
 	c.ssaBuilder.DeclareSignature(&c.tryTableLeaveSig)
+
+	// Changed for Burroughs: the bulk-memory trampoline's (frontend/burroughs.go).
+	c.bulkMemorySig = BulkMemorySignature()
+	c.bulkMemorySig.ID = c.tryTableLeaveSig.ID + 1
+	c.ssaBuilder.DeclareSignature(&c.bulkMemorySig)
 }
 
 // SignatureForWasmFunctionType returns the ssa.Signature for the given wasm.FunctionType.

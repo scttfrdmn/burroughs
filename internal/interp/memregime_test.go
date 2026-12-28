@@ -152,6 +152,12 @@ var guestMemoryRegimes = map[string]memRegime{
 	// what it is for — the access did not change regime, but the function holding it changed name.
 	"host.go:writeUnderGrowthLock": regimePlain,
 
+	// The compiler tier (ADR 0204, T2 of #1893): the image handed to compiled code, whose loads and stores
+	// are machine instructions on it, plain at every alignment and outside Go's memory model. The function
+	// reads no byte itself, but `bounds` would claim no guest byte crosses it, and every compiled access
+	// does. ADR 0064's amendment for the tier says why plain is admissible.
+	"tier_on.go:tierHost.Memory": regimePlain,
+
 	// Bounds and length only: no guest byte crosses these. `atomicNotify`'s `read` is the clearest
 	// case in the package — it discards both return values but the error, so the call is there to
 	// make the trap happen and nothing is read.

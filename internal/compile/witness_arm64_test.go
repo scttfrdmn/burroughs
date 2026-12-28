@@ -25,7 +25,7 @@ const depthSrc = `(module
     else local.get 0 i32.const 1 i32.sub return_call $t end))`
 
 func TestCompiledCallsExhaustTheStackAtTheInterpretersDepth(t *testing.T) {
-	ci, err := compileWat(t, depthSrc).NewInstance(nil)
+	ci, err := compileWat(t, depthSrc).NewInstance(nil, &testHost{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ const spinSrc = `(module
 // because the poll's countdown leaves to Go and yields (ADR 0202's yield). Its neuter is the countdown
 // removed: the collection then waits for the loop.
 func TestACollectionDoesNotWaitForACallFreeCompiledLoop(t *testing.T) {
-	ci, err := compileWat(t, spinSrc).NewInstance(nil)
+	ci, err := compileWat(t, spinSrc).NewInstance(nil, &testHost{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestACollectionDoesNotWaitForACallFreeCompiledLoop(t *testing.T) {
 	done := make(chan time.Duration, 1)
 	go func() {
 		var stop atomic.Bool
-		if tr, err := ci.Call(0, []uint64{n}, make([]uint64, 1), &stop, func() {}); err != nil || tr != TrapNone {
+		if tr, err := ci.Call(0, []uint64{n}, make([]uint64, 1), &stop, nil); err != nil || tr != TrapNone {
 			t.Errorf("spin: %v, %v", tr, err)
 		}
 		done <- time.Since(start)
@@ -87,7 +87,8 @@ func TestACollectionDoesNotWaitForACallFreeCompiledLoop(t *testing.T) {
 // park, recording that it ran and clearing the request. Its neuter is the poll removed: then nothing
 // in the loop reads the request, and poll is never called.
 func TestAStopRequestReachesACallFreeCompiledLoop(t *testing.T) {
-	ci, err := compileWat(t, spinSrc).NewInstance(nil)
+	h := &testHost{}
+	ci, err := compileWat(t, spinSrc).NewInstance(nil, h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,10 +101,11 @@ func TestAStopRequestReachesACallFreeCompiledLoop(t *testing.T) {
 		default:
 		}
 	}
+	h.poll = poll
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		if tr, err := ci.Call(0, []uint64{1 << 33}, make([]uint64, 1), &stop, poll); err != nil || tr != TrapNone {
+		if tr, err := ci.Call(0, []uint64{1 << 33}, make([]uint64, 1), &stop, nil); err != nil || tr != TrapNone {
 			t.Errorf("spin: %v, %v", tr, err)
 		}
 	}()

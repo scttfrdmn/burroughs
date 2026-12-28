@@ -59,6 +59,10 @@ const (
 	// ExitCodeCallStackExhausted is a call that would take the live compiled frames past the
 	// interpreter's bound. Changed for Burroughs: wazevo bounds its stack in bytes only.
 	ExitCodeCallStackExhausted
+	// ExitCodeBulkMemory is a memory.copy or memory.fill longer than one chunk, which Go runs as
+	// the interpreter's own chunked operation, with its polls (ADR 0204, Amendment 1). Changed for
+	// Burroughs: wazevo calls memmove for the whole length.
+	ExitCodeBulkMemory
 	exitCodeMax
 )
 
@@ -127,6 +131,8 @@ func (e ExitCode) String() string {
 		return "try_table_leave"
 	case ExitCodeCallStackExhausted:
 		return "call_stack_exhausted"
+	case ExitCodeBulkMemory:
+		return "bulk_memory"
 	}
 	panic("TODO")
 }

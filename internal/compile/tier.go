@@ -29,7 +29,7 @@ func Compile(m *binary.Module) (cm *Module, d *Decline) {
 // so an assert_trap row reads the same on both tiers.
 type Trap uint8
 
-// The traps the first slice can report.
+// The traps compiled code can report.
 const (
 	TrapNone Trap = iota
 	TrapUnreachable
@@ -37,7 +37,28 @@ const (
 	TrapIntegerOverflow
 	TrapInvalidConversion
 	TrapCallStackExhausted
+	TrapMemoryOutOfBounds
 )
+
+// Host is how a compiled instance reaches the interpreter's instance it belongs to (ADR 0204). It is
+// bound once, at NewInstance, and each exit to Go calls it with the agent Call was given: the
+// interpreter's state for that one call, which the tier passes through and never reads.
+type Host interface {
+	// Poll parks the calling agent while a stop is requested.
+	Poll(agent any)
+	// Memory is the instance's memory's current image. The tier reads its base and length at each
+	// entry and after every exit that can change them, and never retains the slice past the call.
+	Memory() []byte
+	// GrowMemory grows the instance's memory by delta pages on the agent's thread, through the
+	// interpreter's own grow, and returns its old size in pages, or -1 where the grow fails.
+	GrowMemory(agent any, delta uint64) int64
+	// MemoryCopy and MemoryFill run the interpreter's own memory.copy and memory.fill over the
+	// instance's memory on the agent's thread, polling between chunks (§3 SP-1, ADR 0104). The
+	// tier calls them only for a length longer than one chunk, and only once it has checked the
+	// bounds, so an error is an engine invariant broken.
+	MemoryCopy(agent any, dst, src, n uint64) error
+	MemoryFill(agent any, dst uint64, val byte, n uint64) error
+}
 
 // stats is what the lane reads as the tier's reach: how many modules it compiled, and how many it
 // declined, by reason (ADR 0203). A lane whose tier compiled nothing would pass every row on the

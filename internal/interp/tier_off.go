@@ -15,6 +15,6 @@ func (*Instance) tierInit() {}
 
 // tierCall reports false in a default build, so every call runs on the interpreter. It inlines to a
 // constant, and invokeIndex's tier arm compiles away.
-func (in *Instance) tierCall(uint32, *binary.FuncType, []Value) ([]Value, bool, error) {
+func (in *Instance) tierCall(uint32, *binary.FuncType, []Value, *stack) ([]Value, bool, error) {
 	return nil, in.tier.compiled(), nil
 }
