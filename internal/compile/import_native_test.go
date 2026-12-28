@@ -1,4 +1,4 @@
-//go:build burroughs_compiler && arm64 && (linux || darwin)
+//go:build burroughs_compiler && ((arm64 && (linux || darwin)) || (amd64 && linux))
 
 package compile
 

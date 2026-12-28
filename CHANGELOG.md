@@ -28,6 +28,40 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **The compiler tier runs on amd64, on Linux** (A1 of the v0.26.0 plan,
+  [#1903](https://github.com/scttfrdmn/burroughs/issues/1903), under ADR 0205 and its first amendment).
+  `gate:compiler` stays off, and a default build does not change.
+  - **What it compiles is what arm64 compiles.** wazero v1.12.0's amd64 backend is copied as arm64's was, and the
+    runtime half is shared, with what differs between the ISAs in one small file each. On the core board the lane
+    compiles 865 modules on amd64, as on arm64. Every invocation gives the same answer on both tiers, and the seeded
+    wrong answer fails 52 rows by name. Set P runs whole on the tier on `janus.local`, and `xbench`'s tier arm runs
+    on x86-64 Linux.
+  - **A CPU without SSE4.1 or POPCNT declines every module `cpu`,** naming the missing feature, because the backend
+    emits both with no fallback. A Go-assembly CPUID read replaces `x/sys/cpu`'s, and BMI1 and LZCNT are used where
+    the CPU has them.
+  - **Every NaN an arithmetic float instruction gives is the interpreter's canonical NaN,** as on arm64. SSE has no
+    default-NaN mode, so the frontend puts a select after each of the thirteen instructions whose results the
+    interpreter canonicalises. arm64 needs none, and pays nothing.
+  - **A stack that grows has its frame-pointer chain moved with it,** as wazero does, because amd64's epilogue
+    restores the stack pointer from the frame pointer.
+  - **`select t*` reads its type vector at its encoded length,** on both ISAs. wazero's frontend stepped two bytes.
+    So a valid module that spelled the length 1 as a non-minimal LEB128 failed to compile and was declined, and on
+    amd64 the zero-length vector the interpreter's own unvalidated tests use ran past its function's end.
+  - darwin/amd64 and windows/amd64 still decline every module by `isa`.
+- **The poll's cost has a chosen repair**
+  ([ADR 0206](docs/decisions/0206-the-polls-slow-path-is-a-call-the-register-allocator-does-not-see-through-a-trampoline-that-saves-every-register-it-can-assign-and-the-polls-two-conditions-branch-separately.md),
+  P1 of the v0.26.0 plan, [#1885](https://github.com/scttfrdmn/burroughs/issues/1885)).
+  - **The cause, read on amd64's compiled loops and in the allocator both ISAs share:** the poll's slow path is a
+    call, so the register allocator gives up every caller-saved register at it, taken or not, and a loop's values
+    live in stack slots.
+  - **The slow path:** each backend gets an instruction that is not a call to the allocator. It goes through a
+    trampoline that saves every register the allocator can assign and checks its own stack bounds, and exits to Go
+    as before.
+  - **The fast path:** the countdown and the stop request branch to the slow path separately, where the frontend
+    joined them into a value.
+  - **Unchanged:** where the poll is, its countdown, and what a poll observes.
+
+  Nothing compiles differently yet. The slice that builds it is P1's implementation, after A1 (#1903).
 - **Set P runs on the compiler tier, on arm64** (T6 of the v0.26.0 plan,
   [#1901](https://github.com/scttfrdmn/burroughs/issues/1901), under ADR 0204 and its fifth amendment).
   `gate:compiler` stays off, and a default build does not change.
@@ -162,6 +196,13 @@ cut only on Scott's separate word.
   and the test looked for the bare probe `9997` anywhere in citecheck's output, including the summary line that
   names the range. The upstream probe is now judged by the FAIL row a scanned probe prints, as the other two probes
   are. The recorded neuter still prints that row and fails the test.
+- **The tier's yield witness no longer fails when a loaded runner slows the collection**
+  ([#1914](https://github.com/scttfrdmn/burroughs/issues/1914)). On T5's PR, an `ubuntu-24.04-arm` runner took
+  2.92 s for `runtime.GC` against a 5.49 s loop, past the quarter of the loop that
+  `TestACollectionDoesNotWaitForACallFreeCompiledLoop` allowed. The witness now asks how much of the loop is left
+  when the collection returns, at least 100 ms, which a loaded runner can shrink only by stretching the collection
+  to nearly the whole loop. Under its neuter, a countdown that never runs out, the collection returned after the
+  loop.
 - **§4 B-MM-1's host-call-return witness no longer fails a round whose host publisher ran late**
   ([#1912](https://github.com/scttfrdmn/burroughs/issues/1912)). A Windows runner on #1911's CI read 0 in one round
   of twenty: the publisher wrote after the 20 ms sleep returned, so that read and write were concurrent in the
@@ -175,6 +216,15 @@ cut only on Scott's separate word.
   run. The clause is that the host agent *can* block and be woken, so `TestThreadedProfileReachesSection2` now runs
   the guest up to three times until a run shows it. Every run's output is still checked against stock Go's, and every
   run asserts T-1, T-3 and T-5.4. T-2's neuter, which answers the host agent's waits at once, fails all three runs.
+- **The global tear controls run on the interpreter in a tagged build too**
+  ([#1923](https://github.com/scttfrdmn/burroughs/issues/1923)). CI's arm64 leg failed
+  `TestANumericGlobalIsNotWrittenAndReadWithoutSynchronisation` three times before this repair, each in its
+  `burroughs_compiler` step, with no trial overlapping. Since T5 the tier compiles that control's module, a private
+  mutable global, and each agent's compiled trips ended before the other agent started. The issue first called it a
+  loaded runner, before the failing step's name was read. The controls judge the interpreter's synchronisation of a global's storage (decision
+  0063), so `buildTearModule` now sets `BURROUGHS_COMPILER=0`, which a default build ignores.
+  `TestTheTearControlsRunOnTheInterpreter` compiles the same shape of module with the tier on, then asks
+  `buildTearModule` for it and fails if it is compiled. With the Setenv removed, it fails.
 
 ## [0.25.0] - 2026-12-28
 *Implements contract v0.1.*

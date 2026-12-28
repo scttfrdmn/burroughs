@@ -1,4 +1,4 @@
-//go:build burroughs_compiler && !(arm64 && (linux || darwin))
+//go:build burroughs_compiler && !((arm64 && (linux || darwin)) || (amd64 && linux))
 
 package compile
 
@@ -9,21 +9,23 @@ import (
 	"github.com/scttfrdmn/burroughs/internal/binary"
 )
 
-// Module is a compiled module. On a platform the first slice has no backend for, none exists: every
-// module is declined (ADR 0203 orders amd64 after the subset grows on arm64).
+// Module is a compiled module. On a platform the tier has no backend for, none exists: every module is
+// declined. The tier runs on arm64 on linux and darwin, and on amd64 on linux (ADR 0205). darwin/amd64 has
+// no host to witness it, and Windows has no compiler lane. This comment named amd64 as the next slice until
+// ADR 0205's.
 type Module struct{}
 
 // Instance is a compiled module's instance. None exists on this platform.
 type Instance struct{}
 
 // compileArch declines every module on this platform. The subset check runs first, so a module
-// outside the subset is counted by the reason it would decline for on arm64 as well, and "isa"
-// counts only the modules the arm64 tier would have compiled.
+// outside the subset is counted by the reason it would decline for where the tier runs as well, and
+// "isa" counts only the modules the tier would have compiled there.
 func compileArch(m *binary.Module) (*Module, *Decline) {
 	if _, d := adapt(m); d != nil {
 		return nil, d
 	}
-	return nil, decline("isa", "no backend for this platform in the first slice")
+	return nil, decline("isa", "no backend for this platform")
 }
 
 var errNoBackend = fmt.Errorf("%w: no backend for this platform", ErrInvariant)

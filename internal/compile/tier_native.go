@@ -1,4 +1,4 @@
-//go:build burroughs_compiler && arm64 && (linux || darwin)
+//go:build burroughs_compiler && ((arm64 && (linux || darwin)) || (amd64 && linux))
 
 package compile
 
@@ -10,15 +10,15 @@ import (
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
 	"github.com/scttfrdmn/burroughs/internal/compile/backend"
-	"github.com/scttfrdmn/burroughs/internal/compile/backend/isa/arm64"
 	"github.com/scttfrdmn/burroughs/internal/compile/frontend"
 	"github.com/scttfrdmn/burroughs/internal/compile/ssa"
 	"github.com/scttfrdmn/burroughs/internal/compile/wasm"
 	"github.com/scttfrdmn/burroughs/internal/compile/wazevoapi"
 )
 
-// entrypoint and afterGoFunctionCallEntrypoint are compiled code's Go assembly entry and re-entry
-// (entry_arm64.s): wazevo's, changed to run compiled code with the FPCR's default-NaN bit set.
+// entrypoint and afterGoFunctionCallEntrypoint are compiled code's Go assembly entry and re-entry, one
+// file per ISA. entry_arm64.s is wazevo's, changed to run compiled code with the FPCR's default-NaN bit
+// set, and entry_amd64.s is wazevo's, moved into this package (ADR 0205).
 func entrypoint(preambleExecutable, functionExecutable *byte, executionContextPtr uintptr, moduleContextPtr *byte, paramResultStackPtr *uint64, goAllocatedStackSlicePtr uintptr)
 
 func afterGoFunctionCallEntrypoint(executable *byte, executionContextPtr, stackPointer, framePointer uintptr)
@@ -64,6 +64,11 @@ func compileArch(m *binary.Module) (*Module, *Decline) {
 	if d != nil {
 		return nil, d
 	}
+	// The subset is checked first, so a module outside it is counted by its own reason, as on a platform
+	// with no backend (tier_other.go).
+	if f := cpuMissing(); f != "" {
+		return nil, decline("cpu", "this CPU lacks %s, which the backend emits with no fallback (ADR 0205)", f)
+	}
 	cm, err := compileModule(wm)
 	if err != nil {
 		return nil, decline("compile error", "%v", err)
@@ -76,7 +81,7 @@ func compileArch(m *binary.Module) (*Module, *Decline) {
 
 func compileModule(m *wasm.Module) (*Module, error) {
 	ctx := context.Background()
-	machine := arm64.NewBackend()
+	machine := newMachine()
 	ssaBuilder := ssa.NewBuilder()
 	be := backend.NewCompiler(ctx, machine, ssaBuilder)
 
@@ -119,6 +124,9 @@ func compileModule(m *wasm.Module) (*Module, error) {
 		total         int
 	)
 	fe := frontend.NewFrontendCompiler(m, ssaBuilder, &cm.offsets, false, false, false)
+	if canonicaliseNaN {
+		fe.CanonicaliseNaN()
+	}
 	for i := range m.CodeSection {
 		typIndex := m.FunctionSection[i]
 		code := &m.CodeSection[i]
