@@ -11,11 +11,17 @@
 #   run     check, then the rounds. Its figures are figures only on janus's `measured` slot, through
 #           `make lab-xbench`, which queues this whole script as one task (xcheck-amd64.sh).
 #
-# The four arms, in this order:
+# The arms, in this order:
 #   wazero    wazero v1.12.0's compiler, built from tools/go.mod's pin, run with no -cachedir.
 #   burroughs the interpreter, built from REV (default HEAD) — a commit, never the working tree.
+#   tier      REV with -tags burroughs_compiler, its compiler tier on, where the tier has a backend (arm64
+#             until amd64's slice). Its check also requires every program to compile whole (ADR 0204, T6).
 #   pad       REV again, with scripts/xbench-pad.sh's inert pad: the run's own layout floor (#580).
 #   wasmtime  wasmtime 49.0.3, oracle-fetch.sh's digest, run with its cache off. Context only (ADR 0196).
+#
+# --rounds must be a multiple of the arm count (ADR 0196, item 4), and the harness refuses any other. Its
+# default is the smallest multiple at least 12, 0196's default for its four arms: 12 with four arms, and 15
+# with the tier arm's five.
 #
 # **A host with no network** (janus cannot resolve proxy.golang.org, #1423) gets what this needs from the
 # copied tree, since xcheck-amd64.sh copies the working tree with its gitignored files:
@@ -44,7 +50,7 @@ check | run) shift ;;
 *) die "usage: scripts/xbench.sh check|run [--rev REV] [--rounds N] [--out DIR] [--no-wasmtime]" ;;
 esac
 rev=HEAD
-rounds=12
+rounds=
 out=
 wasmtime=yes
 only=
@@ -110,9 +116,16 @@ echo "xbench: go-notebook $(sed -n 's/^version //p' "$nbdir/PIN") at $(sed -n 's
 # The engines. wazero's tool build reads only the module cache once tools/go.sum holds its sums.
 (cd "$root/tools" && go build -trimpath -o "$out/bin/wazero" github.com/tetratelabs/wazero/cmd/wazero) ||
 	die "wazero did not build from tools/go.mod"
-"$root/scripts/xbench-pad.sh" "$sha" "$out/bin/burroughs" "$out/bin/burroughs-pad"
-set -- -arm "wazero=wazero:$out/bin/wazero" -arm "burroughs=burroughs:$out/bin/burroughs" \
-	-arm "pad=burroughs:$out/bin/burroughs-pad"
+# The tier arm runs where the compiler tier has a backend, which is arm64 until amd64's slice (ADR 0204, T6;
+# A1 adds x86_64). Elsewhere every module would decline, and the tier arm's check refuses a declined module.
+case $(uname -m) in
+arm64 | aarch64) tier=$out/bin/burroughs-tier ;;
+*) tier= ;;
+esac
+"$root/scripts/xbench-pad.sh" "$sha" "$out/bin/burroughs" "$out/bin/burroughs-pad" ${tier:+"$tier"}
+set -- -arm "wazero=wazero:$out/bin/wazero" -arm "burroughs=burroughs:$out/bin/burroughs"
+[ -z "$tier" ] || set -- "$@" -arm "tier=tier:$tier"
+set -- "$@" -arm "pad=burroughs:$out/bin/burroughs-pad"
 if [ "$wasmtime" = yes ]; then
 	# The tree's own install, if it runs here: a copied tree's .oracle is the copying machine's platform,
 	# and a binary for another platform fails to execute, so it is never mistaken for this host's.
@@ -128,6 +141,11 @@ if [ "$wasmtime" = yes ]; then
 	fi
 	echo "xbench: $("$wt" --version) at $wt"
 	set -- "$@" -arm "wasmtime=wasmtime:$wt"
+fi
+# Each arm is two words, -arm and its value.
+if [ -z "$rounds" ]; then
+	arms=$(($# / 2))
+	rounds=$(((12 + arms - 1) / arms * arms))
 fi
 
 (cd "$root" && go build -o "$out/bin/xbench" ./internal/spec/xbench) || die "the harness did not build"
@@ -177,14 +195,14 @@ cat "$out/prov.txt" "$out/arms.tsv"
 # interpreter against wazero (Y's subject, and the gap B3 posts), against wasmtime (context), and against
 # its own pad (the floor F every ratio is read beside).
 cd "$out"
-for f in wazero burroughs pad wasmtime; do
+for f in wazero burroughs tier pad wasmtime; do
 	[ -f "$f.bench" ] || continue
 	echo
 	echo "xbench: ---- $f.bench ----"
 	cat "$f.bench"
 done
 # Run from $out with bare names, so benchstat's columns are the arms' names.
-for pair in "wazero burroughs" "burroughs pad" "wasmtime burroughs"; do
+for pair in "wazero burroughs" "burroughs pad" "wasmtime burroughs" "wazero tier" "burroughs tier"; do
 	a=${pair% *}
 	b=${pair#* }
 	[ -f "$a.bench" ] && [ -f "$b.bench" ] || continue

@@ -11,12 +11,17 @@
 #     functions off their 64-byte phase. A pad that moves nothing would make the floor read zero and
 #     prove nothing, so the script grows the pad until most of the functions move, and refuses if none does.
 #
-# Usage: scripts/xbench-pad.sh <rev> <base-out> <pad-out>
+#
+# With a fourth argument it also builds the tier arm there: the same commit with -tags burroughs_compiler,
+# whose compiler tier is on (ADR 0204, T6). It is built before the pad is written, so it carries none.
+#
+# Usage: scripts/xbench-pad.sh <rev> <base-out> <pad-out> [<tier-out>]
 set -eu
 
 rev=$1
 base_out=$2
 pad_out=$3
+tier_out=${4:-}
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 die() {
@@ -33,6 +38,10 @@ rmdir "$wt"
 git -C "$root" worktree add --detach --quiet "$wt" "$rev" || die "cannot check out $rev in a scratch worktree"
 
 (cd "$wt" && go build -trimpath -o "$base_out" ./cmd/burroughs) || die "the base arm did not build"
+if [ -n "$tier_out" ]; then
+	(cd "$wt" && go build -trimpath -tags burroughs_compiler -o "$tier_out" ./cmd/burroughs) ||
+		die "the tier arm did not build"
+fi
 
 # phase prints, for every internal/interp text symbol, its address mod 64, sorted by name. The modulus is
 # the shell's arithmetic, because awk's reading of a "0x…" string as a number is not portable. The order is

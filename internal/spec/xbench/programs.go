@@ -187,7 +187,9 @@ func sameJSON(path string, want, got any, tol float64) error {
 	return nil
 }
 
-// arm is one engine under measurement.
+// arm is one engine under measurement. A "tier" arm is a Burroughs CLI built with -tags burroughs_compiler,
+// whose compiler tier is on (ADR 0204, T6): it is invoked as a "burroughs" arm is, and its untimed runs
+// also prove that the program ran on the tier (tierReach).
 type arm struct{ name, kind, path string }
 
 func parseArm(v string) (arm, error) {
@@ -197,11 +199,53 @@ func parseArm(v string) (arm, error) {
 		return arm{}, fmt.Errorf("-arm %q: want NAME=KIND:PATH", v)
 	}
 	switch kind {
-	case "burroughs", "wazero", "wasmtime":
+	case "burroughs", "tier", "wazero", "wasmtime":
 	default:
-		return arm{}, fmt.Errorf("-arm %q: kind %q is not burroughs, wazero or wasmtime", v, kind)
+		return arm{}, fmt.Errorf("-arm %q: kind %q is not burroughs, tier, wazero or wasmtime", v, kind)
 	}
 	return arm{name: name, kind: kind, path: path}, nil
+}
+
+// tierReportPrefix starts the line a tagged CLI prints last under BURROUGHS_COMPILER_REPORT
+// (cmd/burroughs's tierReport).
+const tierReportPrefix = "burroughs: compiler tier: "
+
+// tierEnv is a tier arm's process environment: the caller's, with the tier forced on, since an inherited
+// BURROUGHS_COMPILER=0 would time the interpreter under the tier's name, and with the reach report asked
+// for when report is set.
+func tierEnv(environ []string, report bool) []string {
+	env := make([]string, 0, len(environ)+1)
+	for _, e := range environ {
+		if !strings.HasPrefix(e, "BURROUGHS_COMPILER=") && !strings.HasPrefix(e, "BURROUGHS_COMPILER_REPORT=") {
+			env = append(env, e)
+		}
+	}
+	if report {
+		env = append(env, "BURROUGHS_COMPILER_REPORT=1")
+	}
+	return env
+}
+
+// tierReach reads a tier arm's stderr for its reach report and accepts it only when the tier compiled every
+// module the program instantiated and declined none: the T6 witness that Set P runs on the tier, rather than
+// on the interpreter the tier falls back to. A missing report is a binary built without the tag. It returns the
+// report, which the check prints, so a passing check records each program's reach and not only its absence of a
+// refusal.
+func tierReach(stderr []byte) (string, error) {
+	i := bytes.LastIndex(stderr, []byte(tierReportPrefix))
+	if i < 0 {
+		return "", errors.New("the tier arm printed no compiler tier report, so it was not built with -tags burroughs_compiler")
+	}
+	line, _, _ := strings.Cut(string(stderr[i+len(tierReportPrefix):]), "\n")
+	var compiled, declined int
+	if _, err := fmt.Sscanf(line, "%d compiled, %d declined", &compiled, &declined); err != nil {
+		return "", fmt.Errorf("the tier arm's report %q does not parse: %w", line, err)
+	}
+	if compiled == 0 || declined != 0 {
+		return "", fmt.Errorf("the tier compiled %d modules and declined %d, so the program did not run whole on it: %s",
+			compiled, declined, line)
+	}
+	return line, nil
 }
 
 // command is the arm's CLI invocation of module with args, a read-only view of hostDir at guestDir (if
@@ -209,7 +253,7 @@ func parseArm(v string) (arm, error) {
 func (a arm) command(module string, args []string, hostDir, guestDir string, env []string) []string {
 	var cmd []string
 	switch a.kind {
-	case "burroughs":
+	case "burroughs", "tier":
 		cmd = []string{a.path, "run"}
 		if hostDir != "" {
 			cmd = append(cmd, "--dir", hostDir+":"+guestDir)
@@ -307,12 +351,28 @@ func runOnce(a arm, c common, goroot string, in inputs, p program, timed bool, s
 		cmd.Stdout = sink
 	}
 	cmd.Stderr = &stderr
+	// A tier arm's untimed run asks for the reach report, which its timed rounds do not print.
+	report := a.kind == "tier" && sink == nil
+	if a.kind == "tier" {
+		cmd.Env = tierEnv(os.Environ(), report)
+	}
 	if err := cmd.Run(); err != nil {
 		tail := stderr.String()
 		if len(tail) > 400 {
 			tail = tail[len(tail)-400:]
 		}
 		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(tail))
+	}
+	if report {
+		line, err := tierReach(stderr.Bytes())
+		if err != nil {
+			return nil, err
+		}
+		size := "test"
+		if timed {
+			size = "timed"
+		}
+		fmt.Fprintf(os.Stderr, "xbench: %s on %s at %s size: compiler tier %s\n", p.name, a.name, size, line)
 	}
 	return stdout.Bytes(), nil
 }

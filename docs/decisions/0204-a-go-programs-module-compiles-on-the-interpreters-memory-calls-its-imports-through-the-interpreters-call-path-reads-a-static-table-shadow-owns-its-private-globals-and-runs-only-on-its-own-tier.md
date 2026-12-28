@@ -289,3 +289,35 @@ Each witness fails under its neuter.
 4. **The witness is the Globals witness above.** A start function's value is copied in, and the tier's writes are
    read back through an interpreted importer's calls. Its neuter lets the interpreter run the callee inline, and the
    two tiers then keep two values.
+
+## Amendment 5 (2026-12-28, Set P on the tier, #1901): what T6 found
+
+1. **The four slices were enough.** T6 widens nothing. Set P's twelve programs and `empty`, built by stock Go,
+   each compile whole on arm64 and give stock Go's output on the tier. T0's census had predicted it.
+2. **A program's reach is read from outside its process.** The tagged CLI prints one line on stderr when
+   `BURROUGHS_COMPILER_REPORT` is set: `burroughs: compiler tier: N compiled, M declined`, with each decline's reason
+   and count. It is the last thing the CLI writes. Like `BURROUGHS_COMPILER`, it exists only in a tagged build, so a
+   default build has no such variable.
+3. **`xbench` has a tier arm** (`tier`). It is REV built with `-tags burroughs_compiler` in the pad arm's worktree,
+   and it runs where the tier has a backend.
+   - **Its check refuses a program that did not run whole on the tier:** no report, no module compiled, or any module
+     declined. Otherwise a program could pass its output check on the interpreter under the tier's name. A passing
+     check prints each program's reach.
+   - **Its environment drops any inherited `BURROUGHS_COMPILER`,** so an inherited `0` cannot time the interpreter
+     under the tier's name. The report is asked for only on untimed runs, so no timed round pays for it.
+4. **The arm that must agree is the default build's interpreter.** That is xbench's `burroughs` arm, built from the
+   same REV. This section asked for the outputs *"with the tier on and off"*. The tagged binary with
+   `BURROUGHS_COMPILER=0` would run the same interpreter with a check that returns at once, at an hour of interpreter
+   time per check on Set P. That off path is the lane's to witness, by instantiation (`make test-compiler`). Every arm
+   is also judged against stock Go's output, which is the oracle the check exists for.
+5. **The rounds follow the arm count.** ADR 0196's item 4 asks for a multiple of the arm count, and its *"12 by
+   default"* was written for four arms. Five arms refuse 12. `scripts/xbench.sh`'s default is now the smallest
+   multiple of the arm count that is at least 12: 12 with four arms, and 15 with five. *"At least 10"* and *"a
+   multiple"* hold unchanged.
+6. **The reading** (2026-12-28, darwin/arm64, local and unmeasured; a check and not a figure). `scripts/xbench.sh
+   check` at db8e33d8 reported *"13 programs agree on 5 arm(s)"*. A second check, with the reach line printed, read
+   `1 compiled, 0 declined` for every program at both its test and timed sizes. The reach witness's neuter is the
+   untagged binary given as the tier arm. On `nbody` it is refused with *"the tier arm printed no compiler tier
+   report, so it was not built with -tags burroughs_compiler"*.
+7. **amd64's tier arm is A1's.** Until then `xbench.sh` adds the arm only on arm64, so a check on janus has four arms,
+   as before.
