@@ -102,6 +102,47 @@ func TestParseArmRefuses(t *testing.T) {
 	if err != nil || a != (arm{name: "pad", kind: "burroughs", path: "/a/b:c"}) {
 		t.Errorf("parseArm(pad=burroughs:/a/b:c) = %+v, %v", a, err)
 	}
+	if a, err := parseArm("tier=tier:/b"); err != nil || a != (arm{name: "tier", kind: "tier", path: "/b"}) {
+		t.Errorf("parseArm(tier=tier:/b) = %+v, %v", a, err)
+	}
+}
+
+// TestTierReachAcceptsOnlyAWholeCompile is T6's reach witness read from outside the process (ADR 0204): a
+// tier arm's run counts only when its report says every module compiled and none declined. Each refused
+// report is a way a program could have passed its output check on the interpreter under the tier's name.
+func TestTierReachAcceptsOnlyAWholeCompile(t *testing.T) {
+	ok := "hello\nburroughs: compiler tier: 1 compiled, 0 declined\n"
+	if line, err := tierReach([]byte(ok)); err != nil || line != "1 compiled, 0 declined" {
+		t.Errorf("tierReach(%q) = %q, %v, want the report and nil", ok, line, err)
+	}
+	for _, c := range []struct{ stderr, want string }{
+		{"hello\n", "printed no compiler tier report"},
+		{"burroughs: compiler tier: 0 compiled, 1 declined (table=1)\n", "compiled 0 modules and declined 1"},
+		{"burroughs: compiler tier: 0 compiled, 0 declined\n", "compiled 0 modules and declined 0"},
+		{"burroughs: compiler tier: 2 compiled, 1 declined (canon import=1)\n", "compiled 2 modules and declined 1"},
+		{"burroughs: compiler tier: off\n", "does not parse"},
+	} {
+		if _, err := tierReach([]byte(c.stderr)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("tierReach(%q) = %v, want an error naming %q", c.stderr, err, c.want)
+		}
+	}
+	// The last report is the one that counts, since it is the CLI's final line.
+	late := "burroughs: compiler tier: 1 compiled, 0 declined\nburroughs: compiler tier: 1 compiled, 1 declined\n"
+	if _, err := tierReach([]byte(late)); err == nil {
+		t.Errorf("tierReach read an earlier report than the last")
+	}
+}
+
+// TestTierEnvForcesTheTierOn: an inherited BURROUGHS_COMPILER=0 would time the interpreter under the tier's
+// name, so a tier arm's environment drops it, and asks for the report only on an untimed run.
+func TestTierEnvForcesTheTierOn(t *testing.T) {
+	in := []string{"PATH=/bin", "BURROUGHS_COMPILER=0", "BURROUGHS_COMPILER_REPORT=1"}
+	if got, want := tierEnv(in, false), []string{"PATH=/bin"}; !slices.Equal(got, want) {
+		t.Errorf("tierEnv(timed) = %q, want %q", got, want)
+	}
+	if got, want := tierEnv(in, true), []string{"PATH=/bin", "BURROUGHS_COMPILER_REPORT=1"}; !slices.Equal(got, want) {
+		t.Errorf("tierEnv(untimed) = %q, want %q", got, want)
+	}
 }
 
 // TestArmCommandSpelling pins how each engine is told the same three things — a read-only directory, an

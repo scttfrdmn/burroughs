@@ -42,6 +42,17 @@ cut only on Scott's separate word.
   - **Unchanged:** where the poll is, its countdown, and what a poll observes.
 
   Nothing compiles differently yet. The slice that builds it is P1's implementation, after A1 (#1903).
+- **Set P runs on the compiler tier, on arm64** (T6 of the v0.26.0 plan,
+  [#1901](https://github.com/scttfrdmn/burroughs/issues/1901), under ADR 0204 and its fifth amendment).
+  `gate:compiler` stays off, and a default build does not change.
+  - **Every program compiles whole.** Set P's twelve programs and `empty`, built by stock Go, each read
+    `1 compiled, 0 declined` and give stock Go's output on the tier. No slice was needed beyond T2 to T5.
+  - **The tagged CLI reports its reach** on one stderr line when `BURROUGHS_COMPILER_REPORT` is set. The variable
+    exists only in a tagged build.
+  - **`xbench` has a tier arm** on arm64. Its check refuses any program that did not run whole on the tier, and it
+    prints each program's reach.
+  - **`scripts/xbench.sh`'s default rounds follow the arm count:** the smallest multiple that is at least 12, which
+    is 15 with the tier arm's five arms.
 - **The compiler tier compiles a module with mutable globals, on arm64** (T5 of the v0.26.0 plan,
   [#1900](https://github.com/scttfrdmn/burroughs/issues/1900), under ADR 0204 and its fourth amendment).
   `gate:compiler` stays off, and a default build does not change.
@@ -150,6 +161,13 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **§4 B-MM-1's host-call-return witness no longer fails a round whose host publisher ran late**
+  ([#1912](https://github.com/scttfrdmn/burroughs/issues/1912)). A Windows runner on #1911's CI read 0 in one round
+  of twenty: the publisher wrote after the 20 ms sleep returned, so that read and write were concurrent in the
+  unbroken engine too. `TestBMM1AHostWriteIsVisibleAfterAHostCallReturn` now re-asks such a round up to three
+  times, each on a fresh word with twice the last delay, and fails only if every attempt reads 0. The neuter's
+  verdict is a `-race` report, which a re-ask cannot withdraw. With the first attempt's delay set to 0, all twenty
+  rounds were re-asked and the case passed.
 - **§2 T-2's witness no longer fails a run in which the host agent happens never to wait**
   ([#1908](https://github.com/scttfrdmn/burroughs/issues/1908)). Main's CI at a0e0e074 read 125 waits woken and
   none on the host agent. Nothing in p3multim makes that agent wait, and a loaded runner kept it busy for the whole
