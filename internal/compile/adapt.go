@@ -163,16 +163,27 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 		out.TypeSection = append(out.TypeSection, ft)
 	}
 
+	// A defined mutable global is the tier's own (ADR 0204): its value is copied into the module context
+	// at instantiation, after the start function has run, and from then on only compiled code reads or
+	// writes it, because every call into a compiled instance runs on its tier and nothing outside the
+	// instance can name a global it does not export. So an exported one is declined, as is an imported
+	// one above, since its storage is shared with another instance.
+	exported := map[uint32]bool{}
+	for _, e := range m.Exports {
+		if e.Kind == binary.ExternGlobal {
+			exported[e.Index] = true
+		}
+	}
 	for i := range m.Globals {
 		g := &m.Globals[i]
-		if g.Mutable {
-			return nil, decline("mutable global", "global %d", i)
+		if idx := uint32(m.ImportedGlobals() + i); g.Mutable && exported[idx] {
+			return nil, decline("exported mutable global", "global %d", idx)
 		}
 		vt, ok := numType(g.Type)
 		if !ok {
 			return nil, decline("value type", "global %d is %s", i, g.Type)
 		}
-		out.GlobalSection = append(out.GlobalSection, wasm.Global{Type: wasm.GlobalType{ValType: vt}})
+		out.GlobalSection = append(out.GlobalSection, wasm.Global{Type: wasm.GlobalType{ValType: vt, Mutable: g.Mutable}})
 	}
 
 	for i := range m.Funcs {
@@ -236,11 +247,11 @@ func numType(t binary.ValType) (wasm.ValueType, bool) {
 // inSubset is the tier's instruction set: the first slice's (ADR 0203), which is numeric
 // instructions with their traps, locals, structured control, direct calls including return_call,
 // drop and select, and global.get; the memory slice's (ADR 0204), which is every load and store,
-// memory.size, memory.grow, memory.copy and memory.fill; and the tables slice's, which is
-// call_indirect. memory.init, data.drop, the table instructions, return_call_indirect, reference
-// calls, references, exceptions, SIMD, atomics, GC and stack switching are all outside it, and a
-// module that uses one is declined whole. A memory instruction is validated against the module's one
-// memory, so its index is 0.
+// memory.size, memory.grow, memory.copy and memory.fill; the tables slice's, which is call_indirect;
+// and the globals slice's, which is global.set. memory.init, data.drop, the table instructions,
+// return_call_indirect, reference calls, references, exceptions, SIMD, atomics, GC and stack
+// switching are all outside it, and a module that uses one is declined whole. A memory instruction is
+// validated against the module's one memory, so its index is 0.
 func inSubset(in binary.Instr) bool {
 	switch in.Prefix {
 	case 0:
@@ -260,7 +271,7 @@ func inSubset(in binary.Instr) bool {
 		return true
 	case op >= 0x1A && op <= 0x1C: // drop, select, select t
 		return true
-	case op >= 0x20 && op <= 0x23: // local.get, local.set, local.tee, global.get
+	case op >= 0x20 && op <= 0x24: // local.get, local.set, local.tee, global.get, global.set
 		return true
 	case op >= 0x28 && op <= 0x40: // every load and store, memory.size, memory.grow
 		return true

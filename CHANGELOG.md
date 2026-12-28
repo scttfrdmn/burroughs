@@ -28,6 +28,16 @@ cut only on Scott's separate word.
 
 ### Added
 
+- **The compiler tier compiles a module with mutable globals, on arm64** (T5 of the v0.26.0 plan,
+  [#1900](https://github.com/scttfrdmn/burroughs/issues/1900), under ADR 0204 and its fourth amendment).
+  `gate:compiler` stays off, and a default build does not change.
+  - **What it adds to the subset:** a defined mutable global the module does not export, and `global.set`.
+  - **Such a global is the tier's own.** Its value is copied in at instantiation, after the start function has run.
+    From then on only compiled code reads or writes it, because every call into a compiled instance runs on its
+    tier.
+  - **Declined by name:** an exported mutable global. An imported one was declined already.
+  - The core board's lane compiles 865 modules, where it compiled 852. Every invocation on it gives the same answer
+    on both tiers, and the seeded wrong answer fails 52 rows by name.
 - **The compiler tier compiles a module with a table, on arm64** (T4 of the v0.26.0 plan,
   [#1899](https://github.com/scttfrdmn/burroughs/issues/1899), under ADR 0204 and its third amendment).
   `gate:compiler` stays off, and a default build does not change.

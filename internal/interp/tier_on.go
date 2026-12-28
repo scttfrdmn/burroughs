@@ -23,8 +23,12 @@ type tierState struct {
 }
 
 // tierInit compiles the module whole or leaves it to the interpreter. It runs once, after build, so
-// each global already holds the value the interpreter evaluated for it. The environment variable is
-// read here, at each instantiation, so one tagged binary can run a module on both tiers.
+// each global already holds the value the interpreter evaluated for it, and the start function's
+// writes. From then on a compiled module's private mutable global lives in its module context alone,
+// and the interpreter's copy of it is stale and read by nothing: every call into the instance runs on
+// its tier, and nothing outside the instance can name a global it does not export (ADR 0204). The
+// environment variable is read here, at each instantiation, so one tagged binary can run a module on
+// both tiers.
 func (in *Instance) tierInit() {
 	if os.Getenv("BURROUGHS_COMPILER") == "0" {
 		return
