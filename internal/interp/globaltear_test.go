@@ -17,8 +17,15 @@ const tearAgentIters = 200_000
 
 // buildTearModule compiles src and instantiates it, failing the test at whichever stage goes wrong.
 // Shared by the two controls because the only thing that differs between them is the wat.
+//
+// **On the interpreter, in a tagged build too (#1923).** The controls' subject is the interpreter's
+// synchronisation of a global's storage (decision 0063), and the race detector sees only the
+// interpreter's accesses. A tagged build compiled the numeric control's module from T5 on, and its
+// agents' 200,000 compiled trips ended before the other agent started, so no trial overlapped. The
+// tier reads BURROUGHS_COMPILER at each instantiation, and a default build ignores it.
 func buildTearModule(t *testing.T, src string) *Instance {
 	t.Helper()
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	img, err := text.EncodeModule([]byte(src))
 	if err != nil {
 		t.Fatalf("encode: %v", err)
