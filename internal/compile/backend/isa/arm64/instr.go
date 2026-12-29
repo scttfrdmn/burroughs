@@ -94,6 +94,7 @@ var defKinds = [numInstructionKinds]defKind{
 	store32:              defKindNone,
 	store64:              defKindNone,
 	exitSequence:         defKindNone,
+	pollCall:             defKindNone, // Changed for Burroughs (ADR 0206).
 	condBr:               defKindNone,
 	br:                   defKindNone,
 	brTableSequence:      defKindNone,
@@ -234,6 +235,7 @@ var useKinds = [numInstructionKinds]useKind{
 	store32:              useKindRNAMode,
 	store64:              useKindRNAMode,
 	exitSequence:         useKindRN,
+	pollCall:             useKindRNRM, // Changed for Burroughs (ADR 0206).
 	condBr:               useKindCond,
 	br:                   useKindNone,
 	brTableSequence:      useKindRN,
@@ -1462,6 +1464,8 @@ func (i *instruction) String() (str string) {
 		str = fmt.Sprintf("br_table_sequence %s, table_index=%d", formatVRegSized(i.rn.nr(), 64), targetIndex)
 	case exitSequence:
 		str = fmt.Sprintf("exit_sequence %s", formatVRegSized(i.rn.nr(), 64))
+	case pollCall: // Changed for Burroughs (ADR 0206).
+		str = fmt.Sprintf("poll_call %s, %s", formatVRegSized(i.rn.nr(), 64), formatVRegSized(i.rm.nr(), 64))
 	case atomicRmw:
 		m := atomicRmwOp(i.u1).String()
 		size := byte(32)
@@ -1770,6 +1774,10 @@ const (
 	// emitSourceOffsetInfo is a dummy instruction to emit source offset info.
 	// The existence of this instruction does not affect the execution.
 	emitSourceOffsetInfo
+
+	// pollCall is the poll's call to its trampoline, which the allocator does not treat as a call
+	// (poll.go). Changed for Burroughs (ADR 0206).
+	pollCall
 
 	// ------------------- do not define below this line -------------------
 	numInstructionKinds
@@ -2407,6 +2415,8 @@ func (i *instruction) size() int64 {
 	switch i.kind {
 	case exitSequence:
 		return exitSequenceSize // 5 instructions as in encodeExitSequence.
+	case pollCall: // Changed for Burroughs (ADR 0206).
+		return pollCallSize
 	case nop0, loadConstBlockArg:
 		return 0
 	case emitSourceOffsetInfo:

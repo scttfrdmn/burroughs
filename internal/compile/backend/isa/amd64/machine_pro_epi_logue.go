@@ -168,6 +168,17 @@ func (m *machine) postRegAlloc() {
 			}
 			linkInstr(cur, next)
 			continue
+		case pollCall: // Changed for Burroughs (ADR 0206).
+			m.pendingInstructions = m.pendingInstructions[:0]
+			m.lowerPollCallAfterRegAlloc(cur)
+			prev := cur.prev
+			next := cur.next
+			cur := prev
+			for _, instr := range m.pendingInstructions {
+				cur = linkInstr(cur, instr)
+			}
+			linkInstr(cur, next)
+			continue
 		case idivRemSequence:
 			m.pendingInstructions = m.pendingInstructions[:0]
 			m.lowerIDivRemSequenceAfterRegAlloc(cur)

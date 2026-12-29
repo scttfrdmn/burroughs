@@ -296,6 +296,8 @@ func (i *instruction) String() string {
 
 	case nopUseReg:
 		return fmt.Sprintf("nop_use_reg %s", i.op1.format(true))
+	case pollCall: // Changed for Burroughs (ADR 0206).
+		return fmt.Sprintf("poll_call %s, %s", i.op1.format(true), i.op2.format(true))
 
 	case tailCall:
 		return fmt.Sprintf("tailCall %s", ssa.FuncRef(i.u1))
@@ -861,6 +863,10 @@ const (
 	// tailCallIndirect is a meta instruction that emits a tail call with an indirect call.
 	tailCallIndirect
 
+	// pollCall is the poll's call to its trampoline, which the allocator does not treat as a call and
+	// postRegAlloc expands (poll.go). Changed for Burroughs (ADR 0206).
+	pollCall
+
 	instrMax
 )
 
@@ -1106,6 +1112,8 @@ func (k instructionKind) String() string {
 		return "tailCall"
 	case tailCallIndirect:
 		return "tailCallIndirect"
+	case pollCall: // Changed for Burroughs (ADR 0206).
+		return "pollCall"
 	default:
 		panic("BUG")
 	}
@@ -2392,6 +2400,7 @@ var defKinds = [instrMax]defKind{
 	nopUseReg:              defKindNone,
 	tailCall:               defKindCall,
 	tailCallIndirect:       defKindCall,
+	pollCall:               defKindNone, // Changed for Burroughs (ADR 0206).
 }
 
 // String implements fmt.Stringer.
@@ -2478,6 +2487,7 @@ var useKinds = [instrMax]useKind{
 	nopUseReg:              useKindOp1,
 	tailCall:               useKindCall,
 	tailCallIndirect:       useKindTailCallInd,
+	pollCall:               useKindOp1Op2Reg, // Changed for Burroughs (ADR 0206).
 }
 
 func (u useKind) String() string {

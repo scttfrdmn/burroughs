@@ -169,9 +169,11 @@ func (c *Compiler) leaveCallDepth(depth ssa.Value) {
 // countdown has gone below zero or a stop is requested.
 //
 // Go cannot preempt code it did not compile, so without this a call-free loop would hold every
-// collection in the process and never reach §3's stop. The slow path is the check-module-exit-code
-// trampoline, which saves the frame and returns to Go resumably; Go resets the countdown, yields,
-// parks the thread if a stop is requested, and re-enters at the trampoline's return.
+// collection in the process and never reach §3's stop. The slow path is the poll trampoline, which
+// saves every register the allocator can assign and returns to Go resumably; Go resets the countdown,
+// yields, parks the thread if a stop is requested, and re-enters at the trampoline's return. Its call
+// is marked as preserving registers, so the allocator keeps a loop's values in registers across it
+// (ADR 0206). The two conditions branch to it separately, so neither is materialised as a value.
 func (c *Compiler) insertPoll() {
 	b := c.ssaBuilder
 	countOff := wazevoapi.ExecutionContextOffsetPollCountdown.U32()
@@ -184,16 +186,15 @@ func (c *Compiler) insertPoll() {
 		AsLoad(c.execCtxPtrValue, wazevoapi.ExecutionContextOffsetStopRequestPtr.U32(), ssa.TypeI64).Insert(b).Return()
 	stop := b.AllocateInstruction().AsLoad(stopPtr, 0, ssa.TypeI32).Insert(b).Return()
 
+	check, slow, cont := b.AllocateBasicBlock(), b.AllocateBasicBlock(), b.AllocateBasicBlock()
 	zero64 := b.AllocateInstruction().AsIconst64(0).Insert(b).Return()
 	expired := b.AllocateInstruction().AsIcmp(next, zero64, ssa.IntegerCmpCondSignedLessThan).Insert(b).Return()
-	zero32 := b.AllocateInstruction().AsIconst32(0).Insert(b).Return()
-	stopped := b.AllocateInstruction().AsIcmp(stop, zero32, ssa.IntegerCmpCondNotEqual).Insert(b).Return()
-	either := b.AllocateInstruction()
-	either.AsBor(expired, stopped)
-	b.InsertInstruction(either)
+	b.AllocateInstruction().AsBrnz(expired, ssa.ValuesNil, slow).Insert(b)
+	b.AllocateInstruction().AsJump(ssa.ValuesNil, check).Insert(b)
 
-	slow, cont := b.AllocateBasicBlock(), b.AllocateBasicBlock()
-	b.AllocateInstruction().AsBrnz(either.Return(), ssa.ValuesNil, slow).Insert(b)
+	b.SetCurrentBlock(check)
+	b.Seal(check)
+	b.AllocateInstruction().AsBrnz(stop, ssa.ValuesNil, slow).Insert(b)
 	b.AllocateInstruction().AsJump(ssa.ValuesNil, cont).Insert(b)
 
 	b.SetCurrentBlock(slow)

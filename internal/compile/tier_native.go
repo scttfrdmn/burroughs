@@ -243,11 +243,9 @@ func compileShared(machine backend.Machine, be backend.Compiler) (*sharedFunctio
 	be.Init()
 	add(0, machine.CompileStackGrowCallSequence())
 	be.Init()
-	// The poll's slow path takes the execution context and returns nothing, matching the
-	// frontend's checkModuleExitCodeSig that insertPoll calls it with.
-	add(1, machine.CompileGoFunctionTrampoline(wazevoapi.ExitCodeCheckModuleExitCode, &ssa.Signature{
-		Params: []ssa.Type{ssa.TypeI64},
-	}, false))
+	// The poll's slow path saves every register the allocator can assign, because its call site is
+	// not a call to the allocator (ADR 0206).
+	add(1, machine.CompilePollTrampoline())
 	be.Init()
 	// memory.grow's takes the execution context and the delta in pages, and returns the old size,
 	// matching the frontend's memoryGrowSig.

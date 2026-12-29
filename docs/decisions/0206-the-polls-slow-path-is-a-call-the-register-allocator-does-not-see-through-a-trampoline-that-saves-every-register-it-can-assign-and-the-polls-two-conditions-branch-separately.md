@@ -97,3 +97,94 @@ read it. It is reported, not judged, and M1 reads Y after this lands.
   saved the callee-saved set. A fired poll is one in `PollInterval` trips, or a stop.
 - **The copied backends carry a Burroughs instruction kind each,** marked in place, and `ssa.Signature` carries one
   field. A later wazero change to call lowering is merged around them.
+
+## Amendment 1 (2026-12-28, the poll's implementation, #1885): what the implementation found
+
+Recorded in P1's implementation PR, before it merged. None of it changes the Decision's intent: the poll's call is not
+a call to the allocator, its trampoline saves every register the allocator can assign, and the two conditions branch
+separately.
+
+1. **The trampoline has no stack bounds check of its own, and has the stack-grow sequence's shape.** The Decision gave
+   it the Go-function trampoline's check (`insertStackBoundsCheck`). That check calls the stack-grow sequence when the
+   stack is short, and on arm64 the grow sequence saves `saveRequiredRegs`, which leaves out x8 to x17, x29 and v8 to
+   v17. A grow is otherwise only a prologue's, where no caller-saved register holds a live value. At the poll they do,
+   so a grow inside the trampoline would lose them. So:
+   - the function that polls counts the poll's stack in its own budget, `pollCallFrame`, which is 32 bytes on both
+     ISAs: the call site's 16-byte save area, then a call's 16. Its prologue's bounds check already covers that;
+   - the trampoline (`CompilePollTrampoline`, a new `backend.Machine` method) takes no stack beyond it. It saves,
+     exits with `ExitCodeCheckModuleExitCode`, and restores on re-entry, as `CompileStackGrowCallSequence` does. It has
+     no Go-call slice, because Go reads nothing from the poll's stack;
+   - so no grow can happen while the trampoline is live, and the Decision's *"Nothing walks a stack across it"* holds
+     without exception.
+2. **The call sites.** Each moves the trampoline's address off its register before the execution context moves into
+   the context register, because the allocator may have put the address there.
+   - **arm64:** one instruction kind, `pollCall`, encoded as five words. They are `stp x0, lr, [sp, #-16]!`, then
+     `mov x27, addr`, `mov x0, ctx`, `blr x27`, and `ldp x0, lr, [sp], #16`. x27 is the backend's temporary, which the
+     allocator never assigns.
+   - **amd64:** `pollCall` is expanded after allocation, as the backend's other sequences are, so RSP moves only after
+     every RSP-relative spill slot is placed. The expansion is `sub $16, %rsp`, then `mov %rax, 8(%rsp)` and
+     `mov addr, (%rsp)`. Then comes `mov ctx, %rax` (unless ctx is rax), then `call *(%rsp)`, `mov 8(%rsp), %rax`, and
+     `add $16, %rsp`.
+3. **The save set is derived, not listed:** every register in the backend's `regInfo.AllocatableRegisters` but the
+   context register (x0, rax). That is 58 on arm64, lr included, since lr holds the trampoline's own return address
+   while Go runs. It is 29 on amd64. Both fit the execution context's 64 slots, which the trampoline asserts.
+4. **The stop request is tested as its own value:** `brnz` on the loaded word, which arm64 lowers to one `cbnz`. It is
+   not compared against a zero first.
+5. **The witness, `TestEveryRegisterSurvivesAPollThatFires`,** keeps 20 i64 and 20 f64 values live across a call-free
+   loop and fires the poll two ways.
+   - **The stop request held set:** every trip leaves to Go.
+   - **The countdown:** it runs out once in each `PollInterval` trips, not on every trip as the Decision worded it,
+     because making it run out every trip would need a seam into the engine's countdown.
+   - **The test's poll keeps 24 float64 values live in Go,** standing in for the goroutines a yielding thread runs.
+     Without it the float half could not fail, because the poll's own Go side touches no float register. With only
+     the callee-saved floats saved, the float half passed until the stand-in was added.
+   - **A lost loop counter hangs rather than miscounts,** so the loop is bounded at 30 s.
+   - **The neuters' records.** Each was run on the slice's first commit, before item 6's fix and before the rebase
+     onto A1, with the neuter applied to the tree. janus's runs were in pueue's `build` group.
+
+     | Neuter | Platform | Held stop | Countdown |
+     |---|---|---|---|
+     | Only the callee-saved set (and lr on arm64) | darwin/arm64 | hung; failed at the 30 s bound | hung; failed at the 30 s bound |
+     | Only the callee-saved set | linux/amd64, task 417 | hung; failed at the 30 s bound | integer sum 167733673830224, want 660851440 |
+     | Every integer register, callee-saved floats only | darwin/arm64 | float sum 312868.125, want 457090 | passed |
+     | Every integer register, callee-saved floats only | linux/amd64, task 418 | float sum 43056375.5625, want 457090 | passed |
+
+     In the float neuter the countdown case passes on both ISAs, because nothing its exit runs in Go touches a float
+     register. So the float half is witnessed by the held stop, and the integer half by both cases.
+6. **A branch on a split critical edge kept no compare fused into it, in every compiled function.** The countdown's
+   `icmp` and its `brnz` lowered as a materialised compare and a test: `cset` and `cbnz` on arm64, and `setl`,
+   `movzbq`, `test` and `jne` on amd64. The backend fuses a compare into a branch only when both are in one
+   instruction group. `splitCriticalEdge`, in wazero v1.12.0's `ssa` passes, gives the branch it puts in the original's
+   place group 0, so no compare could fuse into a conditional branch on a split edge, the poll's or any other. The
+   new branch now takes the original's group (`pass_blk_layouts.go`, marked as changed for Burroughs).
+   - **The witness,** `TestASplitEdgesBranchKeepsItsComparesGroup`, lowers a loop whose exit and two polls branch on
+     compares, and asserts each conditional branch's group equals its compare's. Under the neuter, the line removed,
+     all three branches were in group 0, against their compares' 1, 9 and 16.
+   - **The code:** the countdown's test is one `cmp` and `b.lt` on arm64, and `cmp $0` and `jl` on amd64 (janus,
+     task 421). loopbench's Tight function on arm64 is 204 bytes, from 212.
+   - **The lane** is green with `reachFloor` unchanged on both ISAs, and the comparison arm finds no difference. The
+     change reaches every module the tier compiles, so the lane's 865 modules are its witness on behaviour, and the
+     test above its witness on the mechanism.
+   - **It is upstream's defect too.** Reporting it to wazero is outward-facing, so it is Scott's, and nothing here
+     depends on it.
+7. **The reading.** loopbench, ten interleaved rounds through `scripts/ab.sh`, at the slice's head before its rebase
+   onto A1. Every arm is unmeasured: darwin/arm64 is the author's machine, and linux/amd64 is janus's `build` group
+   (task 422). The base arms are the old poll, at A1's head (a512b704, merged as 000938bc), and no poll at all, a
+   throwaway arm whose `insertPoll` returns at once.
+
+   | Base → head | ISA | Tight | Wide |
+   |---|---|---|---|
+   | old poll → this slice | arm64 | ~ (77.29 → 77.61µs) | **−40.10%** (385.8 → 231.1µs) |
+   | old poll → this slice | amd64 | **−18.30%** (141.9 → 116.0µs) | **−26.10%** (282.0 → 208.4µs) |
+   | no poll → this slice | arm64 | +50.01% (51.88 → 77.82µs) | ~ (232.2 → 231.4µs) |
+   | no poll → this slice | amd64 | +117.43% (53.48 → 116.28µs) | ~ (208.6 → 208.7µs) |
+
+   - **#1885's hypothesis holds.** Its reading was +58.64% on Tight and +77.34% on Wide against no poll, on
+     arm64. Wide's cost is gone on both ISAs: with the call out of the allocator's sight, the loop's live values stay
+     in registers.
+   - **Tight's cost is the poll's own instructions,** a load, a subtract, a store, two loads for the stop request and
+     two branches, against a loop body of a few. It is recorded here, beside M1's reading, and not repaired: removing
+     it means polling less often than once a trip, which is a different decision.
+   - **Item 6 is what turned amd64's Tight from a loss into a gain.** Before it, this slice read +14.24% on Tight
+     against the old poll on janus (142.1 → 162.3µs, task 419), and item 6 alone reads −28.28% (162.6 → 116.6µs,
+     task 422). On arm64 item 6 alone reads no difference on either loop.

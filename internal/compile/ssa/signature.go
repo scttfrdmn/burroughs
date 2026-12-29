@@ -19,6 +19,11 @@ type Signature struct {
 	// Params and Results are the types of the parameters and results of the function.
 	Params, Results []Type
 
+	// PreservesRegisters marks a call whose callee saves and restores every register the allocator can
+	// assign, so the backend lowers it to an instruction the allocator does not treat as a call. Changed
+	// for Burroughs: only the poll's slow path sets it (ADR 0206).
+	PreservesRegisters bool
+
 	// used is true if this is used by the currently-compiled function.
 	// Debugging only.
 	used bool

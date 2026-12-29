@@ -268,6 +268,9 @@ func (m *machine) resolveAddressModeForOffset(offset int64, dstBits byte, rn reg
 
 func (m *machine) lowerCall(si *ssa.Instruction) {
 	isDirectCall := si.Opcode() == ssa.OpcodeCall
+	if !isDirectCall && m.lowerPollCall(si) { // Changed for Burroughs (ADR 0206).
+		return
+	}
 	indirectCalleePtr, directCallee, calleeABI, stackSlotSize := m.prepareCall(si, isDirectCall)
 
 	if isDirectCall {

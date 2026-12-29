@@ -38,6 +38,8 @@ func (i *instruction) encode(m *machine) {
 	case nop0, emitSourceOffsetInfo, loadConstBlockArg:
 	case exitSequence:
 		encodeExitSequence(c, i.rn.reg())
+	case pollCall: // Changed for Burroughs (ADR 0206).
+		encodePollCall(c, i.rn.realReg(), i.rm.realReg())
 	case ret:
 		// https://developer.arm.com/documentation/ddi0596/2020-12/Base-Instructions/RET--Return-from-subroutine-?lang=en
 		c.Emit4Bytes(encodeRet())
