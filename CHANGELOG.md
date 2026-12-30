@@ -26,6 +26,18 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Fixed
+
+- **On amd64, the compiler tier lowers a select's fused compare once**
+  ([#1928](https://github.com/scttfrdmn/burroughs/issues/1928)). wazero v1.12.0's `lowerSelect` fused an integer
+  compare into the select's flags, then called the instruction's `Lowered` getter where `MarkLowered` was meant, so
+  the block's lowering loop reached the compare again and emitted a `cmp` and a `setcc` that nothing read. Answers
+  were unaffected, and arm64 never had it. `gate:compiler` stays off, and a default build does not change. Upstream's
+  open pull request 2529 makes the same one-line change, and the line is marked as changed for Burroughs. The
+  witness, `TestASelectsFusedCompareIsLoweredOnce` on linux/amd64, finds no `setcc` in a function whose only compare
+  feeds a select. With the getter restored it finds one, beside a second `cmp` (janus `build` group, tasks 425 and
+  426).
+
 ## [0.26.0] - 2026-12-30
 *Implements contract v0.1.*
 
