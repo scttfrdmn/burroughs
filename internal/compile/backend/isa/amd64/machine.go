@@ -1289,7 +1289,10 @@ func (m *machine) lowerSelect(x, y, cval, ret ssa.Value) {
 		xc, yc, cc := icmp.IcmpData()
 		m.lowerIcmpToFlag(m.c.ValueDefinition(xc), m.c.ValueDefinition(yc), xc.Type() == ssa.TypeI64)
 		cond = condFromSSAIntCmpCond(cc)
-		icmp.Lowered()
+		// Changed for Burroughs: wazero v1.12.0 called the Lowered getter here and discarded its result, so
+		// the fused compare was lowered a second time as a setcc nothing reads (#1928; upstream's open pull
+		// request 2529 makes the same change).
+		icmp.MarkLowered()
 	default: // TODO: match ssa.OpcodeFcmp for optimization, but seems a bit complex.
 		cv := m.getOperand_Reg(cvalDef)
 		test := m.allocateInstr().asCmpRmiR(false, cv, cv.reg(), false)
