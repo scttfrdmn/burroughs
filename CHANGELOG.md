@@ -34,22 +34,28 @@ cut only on Scott's separate word.
 answers: *"Go programs + amd64 + Y"* and *"Defer threads"*. `gate:compiler` stays off, and a default build does not
 contain the tier.
 - **What the tier compiles:** the whole of a single-agent Go program, on arm64 Linux and macOS and on amd64 Linux.
-  That covers memory with its data segments and the bulk-memory instructions, imports and host calls through the
+  That covers memory with its data segments, `memory.copy` and `memory.fill`, imports and host calls through the
   interpreter's call path, tables with `call_indirect` and element segments, and private mutable globals
   (ADRs 0204 and 0205). On the core board, every invocation gives the same answer on both tiers, on both ISAs.
 - **Set P runs on it** (T6, [#1901](https://github.com/scttfrdmn/burroughs/issues/1901), and A1,
   [#1903](https://github.com/scttfrdmn/burroughs/issues/1903)). Each of the parity set's twelve Go programs compiles
-  whole on both ISAs, as one module the tier does not decline, and gives stock Go's output, as it does with the tier
-  off.
+  whole on both ISAs, as one module the tier does not decline, and gives its oracle's output, as it does with the
+  tier off. The oracle at the test size is the Game's expected output, a test binary's PASS, or a native build's
+  output, and at the timed size it is the interpreter arm's. On amd64, M1's own check read this at 47892689 at both
+  sizes. On arm64, T6 read it at e0e01e6b, before P1. A test-size re-read on darwin/arm64, at the engine this release
+  carries, matched the interpreter's output byte for byte, or printed PASS, before the cut.
 - **The poll no longer costs a loop its registers** (P1, [#1885](https://github.com/scttfrdmn/burroughs/issues/1885),
-  ADR 0206). loopbench's Wide loop now reads no difference from no poll at all, on either ISA, where it read +77% on arm64.
+  ADR 0206). loopbench's Wide loop now reads no difference from no poll at all, on either ISA, where it read +77% on
+  arm64. These loopbench readings are unmeasured: local on arm64, and in janus's `build` group on amd64.
   Tight's remaining cost is the poll's own few instructions, and it is recorded beside Y's reading, not repaired.
 - **Y's first reading,** on janus's `measured` group (M1, [#1904](https://github.com/scttfrdmn/burroughs/issues/1904)):
   over Set P's twelve programs, the tier's time is **1.340×** wazero's compiler's by geomean, against a
   pre-registered 1.10, and its largest ratio is **1.798** (nbody), against 1.50. mandelbrot (1.741) and spectralnorm
   (1.636) are over 1.50 too. The layout floor, read on the interpreter arm, is +0.21%, so neither margin is within it.
+  The tier arm carries no pad, so its own layout floor is not read.
   Beside it, the tier runs Set P 56× faster than the interpreter by geomean, with every program faster at p=0.000.
-  That is Set P's part of Set R, not threshold X, which is not read. **It is reported, not judged.** Judging belongs to the flip, which is no part of this release.
+  That is Set P's part of Set R, not threshold X, which is not read. **It is reported, not judged.** Judging belongs
+  to the flip, which is no part of this release.
 - **What stays the interpreter's:** a module with a shared memory, or one importing `spawn`, is declined, by Scott's
   answer. Threads and §4 on the tier are the next plan's, and with them Set R and X. #1925 records the §4 question
   the tier's private globals raise.
@@ -57,8 +63,8 @@ contain the tier.
   returned, so a whole response could resolve `connection-terminated` (grave
   [#1920](https://github.com/scttfrdmn/burroughs/issues/1920)).
 
-  Five harness defects are repaired too: #1908, #1912, #1914, #1918, and #1923, whose global tear controls had been
-  judging the tier rather than the interpreter since T5.
+  Five harness defects are repaired too: #1908, #1912, #1914, #1918, and #1923, whose numeric global tear control
+  had run its agents on the tier in a tagged build since T5, where no trial overlapped.
 
 No gate flips, and `DefaultFeatures` does not move.
 
@@ -71,8 +77,8 @@ tier is the one M1 measured.
 `ok` however late its delivery runs (grave #1920). Nothing else a default build does changes.
 
 **Instruments:**
-- **`make test-compiler` runs on every leg of CI's `build` job,** linux/amd64 included, with `reachFloor` keyed by
-  platform. The seeded wrong answer fails its rows by name on both ISAs.
+- **`make test-compiler`'s linux/amd64 leg compiles modules,** where at v0.25.0 it declined them all: its
+  `reachFloor` moves from 0 to 865. The seeded wrong answer fails its rows by name on both ISAs.
 - **`xbench`'s tier arm** (T6): every Set P program is checked under the tier, with a reach report, read from outside
   its process, that the arm refuses to pass without.
 - **`TestEveryRegisterSurvivesAPollThatFires`** and **`TestASplitEdgesBranchKeepsItsComparesGroup`**, P1's witnesses,
@@ -94,7 +100,7 @@ platform declines each module and runs the interpreter.
 
 **Under `burroughs_compiler`** (`internal/spec` under the tag, as `make test-compiler` runs it): on darwin/arm64, 865
 of the core board's modules compile and 1424 are declined. The largest reasons are an instruction outside the set
-(369), a module with no function (304) and a 64-bit table (283). linux/amd64 compiles the same 865, read on janus. The
+(369), a module with no function (304) and a 64-bit table (283). linux/amd64 compiles 865 too, read on janus. The
 comparison arm runs all 56864 of the board's invocations with the tier off and on, and none differs. A declined module
 runs on the interpreter both times.
 
@@ -326,8 +332,14 @@ runs on the interpreter both times.
   - **It compiles a single-agent module only, on arm64 Linux and macOS and on amd64 Linux.** A module with a shared
     memory, or one that imports `spawn`, is declined whole to the interpreter, by Scott's answer *"Defer threads"*.
     So are multiple memories, a 64-bit memory or table, a tag, an imported or exported mutable global, an imported or
-    exported table, and any type, value type or instruction outside the slices' set. darwin/amd64 and windows/amd64
-    decline every module as `isa`.
+    exported table, a table of anything but `funcref` or past the frontend's table and type caps, a `return_call` to
+    an import, a body with more than 65536 locals, and any type, value type or instruction outside the slices' set.
+    On every other platform, a module inside the subset is declined as `isa`.
+  - **The tier's startup includes compiling the module:** `empty`, M1's startup control, runs 4.61× slower on the
+    tier than on the interpreter, in Y's first reading.
+  - **On amd64, every arithmetic float result pays a NaN select,** ten instructions with one branch (ADR 0205,
+    Amendment 1, item 1). It is a candidate cause, not measured, for the three Set P programs over 1.50 in Y's
+    first reading.
   - **Two agents invoking one unshared compiled instance** read and write its private mutable globals with plain
     loads and stores, which are not synchronised in the Go memory model's sense
     ([#1925](https://github.com/scttfrdmn/burroughs/issues/1925)). §4 on the tier is the next plan's.
@@ -335,8 +347,8 @@ runs on the interpreter both times.
     poll, on loopbench's Tight, unmeasured (ADR 0206, Amendment 1, item 7). It is the poll's few instructions per
     trip, and `PollInterval` stays 1<<20.
   - **On amd64, a select on a compare lowers the compare twice,** a defect copied from wazero v1.12.0 and tracked
-    upstream in wazero's open pull request 2529 ([#1928](https://github.com/scttfrdmn/burroughs/issues/1928)). Answers are
-    unaffected.
+    upstream in wazero's open pull request 2529 ([#1928](https://github.com/scttfrdmn/burroughs/issues/1928)).
+    Answers are unaffected.
   - **X is not read:** Set R is not measured on the tier, and which of the census's witnesses it compiles is not
     counted.
 

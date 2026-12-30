@@ -84,7 +84,7 @@ whose output `go test` asserts.
   are built. Growable stacks are the v2 rung: a `wasip1` guest opts into them, and a Go program built by the Phase 4
   fork parks its goroutines on them.
 - **Pure Go, and an interpreter.** No cgo, and Go assembly counts as pure Go (decision 0195). The phase is v5, a
-  compiler tier behind a gate with the interpreter kept as its oracle (decision 0194). The tier is built behind a
+  compiler tier behind a gate with the interpreter kept as its oracle (decisions 0194 and 0195). The tier is built behind a
   build tag that is off by default (decision 0203), so a default build runs the interpreter alone.
 - **Every outcome is told apart.** Malformed, invalid, declined, unsupported and gated are separate errors with separate
   exit codes, and a trap is a type a caller can match.
@@ -112,16 +112,16 @@ it does not show.
   v0.25.0 plan (#1845). The tier runs behind a gate with the interpreter kept as its oracle, and it is judged by every
   suite and lane, the census's requirement witnesses, and a speedup over the interpreter pre-registered before the
   first measurement (decision 0194). Scott's bar beside it is parity with wazero's compiler, single-threaded. Both
-  thresholds were fixed before anything was measured (decision 0196). The tier generates machine code for amd64 and
+  thresholds were fixed before B3's first measurement (decision 0196). The tier generates machine code for amd64 and
   arm64 from an SSA pipeline ported from wazero's, entered through Go assembly (decision 0202), and contract §10.1 is
   resolved on his sign-off. It is behind the `burroughs_compiler` build tag, off by default (decision 0203). Since
   v0.26.0 it compiles the whole of a single-agent Go program, on arm64 Linux and macOS and on amd64 Linux: memory,
   imports and host calls, tables and `call_indirect`, and private mutable globals (decisions 0204 and 0205). A module
   with a shared memory, or one that imports `spawn`, is declined to the interpreter. Every program in Set P, the
-  parity set, compiles whole on both ISAs and gives stock Go's output, and on the core board no answer differs between
-  the tier and the interpreter. On Set P the interpreter is 75.0× slower than wazero's compiler by geomean, and
-  Y's first reading puts the tier at 1.340× wazero's time, against the pre-registered 1.10, with its slowest program
-  at 1.798×, against 1.50. So the tier runs Set P 56× faster than the interpreter. That reading is reported, not
+  parity set, compiles whole on both ISAs and gives its oracle's output, and on the core board no answer differs
+  between the tier and the interpreter. On Set P the interpreter is 75.0× slower than wazero's compiler by geomean,
+  and Y's first reading puts the tier at 1.340× wazero's time, against the pre-registered 1.10, with its largest
+  per-program ratio, nbody's, at 1.798, against 1.50. So the tier runs Set P 56× faster than the interpreter. That reading is reported, not
   judged. v4's remainder runs beside it.
 - **The Go port's host contract**, v4, from 2026-12-19 to 2026-12-22 (decision 0190). Contract §10.6 asks which of §§2–8 a Go port
   needs from its host, and v0.24.0 answers it for `GOOS=wasip3` (decision 0191). Each clause is classed for two ports:
