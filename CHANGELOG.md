@@ -26,6 +26,27 @@ cut only on Scott's separate word.
 
 ## [Unreleased]
 
+### Added
+
+- **Threads on the compiler tier have a chosen form**
+  ([ADR 0207](docs/decisions/0207-threads-on-the-tier-a-shared-memory-is-one-binding-every-agent-reads-atomics-keep-the-references-trap-order-wait-and-notify-run-the-interpreters-own-instructions-and-each-spawned-agent-has-its-own-module-context.md),
+  H1 of the v0.27.0 plan, [#1936](https://github.com/scttfrdmn/burroughs/issues/1936)). It is written from H0's
+  census ([#1935](https://github.com/scttfrdmn/burroughs/issues/1935)). That census found that every Go module the census
+  witnesses run uses `0xFE` opcodes outside today's subset, single-profile builds included: 11 in all, of which the
+  single-profile builds use 9.
+  - **A shared memory** is one pointer-free binding of base and length. The interpreter's `grow` writes it, and every
+    compiled agent reads it, so a grow by any agent is seen.
+  - **Atomics:** the whole `0xFE` set is admitted, with alignment checked before bounds, as the reference orders
+    them. wazevo checks them the other way.
+  - **`wait` and `notify`** run the interpreter's own instruction through an exit. Its futex, its trap order and its
+    blocked mark are therefore the ones a `Stop` reads.
+  - **Each spawned agent** gets its own module context, holding its own copy of the globals (T-6).
+  - **Two embedder agents** in one unshared compiled instance read its globals with plain aligned words, which are
+    single-copy atomic. That is #1925's answer, and it is witnessed in H3.
+
+  Nothing compiles differently yet. The slices that build it are H2 ([#1937](https://github.com/scttfrdmn/burroughs/issues/1937))
+  and H3 ([#1938](https://github.com/scttfrdmn/burroughs/issues/1938)).
+
 ### Fixed
 
 - **On amd64, the compiler tier lowers a select's fused compare once**
