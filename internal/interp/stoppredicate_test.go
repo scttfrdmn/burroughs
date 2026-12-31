@@ -131,8 +131,17 @@ func stopPlainTailModule(t *testing.T) *Instance {
 // a plain store in the guest against a plain read from the host is a data race on guest memory whatever
 // the stop protocol does. `entry` is `Spawn`-shaped (one `i32`, no results, T-1); `tail` is the same body
 // for a host-side `Invoke`; `waiter` suspends; `read` is the host's window onto a word.
+//
+// **On the interpreter, in a tagged build too (ADR 0207, H2 of #1933).** The witnesses' subject is SP-2's
+// predicate over a thread's callers (decisions 0067 and 0074), and each needs the tail still in flight
+// while the waiter queues and the stop runs. The tier compiles this module since H2, and compiled, the tail
+// ran in 3.4 ms where the interpreter took 63 ms (darwin/arm64). C1's premise then failed, `callers=1`,
+// once in ten local runs and on CI's amd64 leg. So the tier is off here, as #1923 turned it off for the tear
+// controls. A compiled waiter's stop is H2's own witness, TestACompiledWaitIsWokenByACompiledNotifyAndAStopReachesTheWaiter.
+// The tier reads BURROUGHS_COMPILER at each instantiation, and a default build ignores it.
 func stopSharedTailModule(t *testing.T, waitNanos int64) *Instance {
 	t.Helper()
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	return instantiateThreads1(t, `(module
 		(memory 64 64 shared)
 		(func (export "entry") (param $base i32)
