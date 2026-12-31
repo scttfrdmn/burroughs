@@ -104,7 +104,23 @@ cut only on Scott's separate word.
   - **What it elides, by a prototype's static count:** in nbody's `main.advance`, 22 of 31 canonicalisations.
   - **Its reading:** xbench's ablation arms run again after the pass merges, pre-registered with its forecast.
 
-  Nothing compiles differently yet. arm64's code will not change, since it canonicalises nothing.
+  The amendment's own PR changed no code. The pass, below, is its implementation. arm64's code does not change,
+  since it canonicalises nothing.
+- **On amd64, the compiler tier elides a NaN canonicalisation no use can observe** (A3 of the v0.27.0 plan,
+  [#1945](https://github.com/scttfrdmn/burroughs/issues/1945), under ADR 0205's Amendment 2).
+  - **What the pass is:** `passNaNCanonElisionOpt`, in `internal/compile/ssa/pass_nan.go`. It runs after nop
+    elimination, and dead-code elimination then removes each elided compare and select.
+  - **`TestANaNThroughAnElidedChainHasTheInterpretersBitsAtEveryObservation`:** a payload NaN and inf − inf go
+    through a chain to each observing use. Every observed value has the interpreter's bits. The uses include a
+    return, a store, a global, a call, a block argument, a loop, a select, a reinterpretation, `abs`, `neg`, both of
+    `copysign`'s operands, and `demote` and `promote`. Its neuter, every use read as insensitive, fails every
+    observing row on amd64.
+  - **`TestTheNaNElisionKeepsOnlyTheCanonicalisationsAnObservationReads`:** read from the SSA on both ISAs.
+    - A chain a return reads keeps one canonicalisation of four.
+    - A chain only a compare reads keeps none.
+    - A loop-carried chain keeps one.
+
+    Under its neuter, the pass not run, the counts are 4, 2 and 2.
 - **The compiler tier compiles shared memories and atomics** (H2 of the v0.27.0 plan,
   [#1937](https://github.com/scttfrdmn/burroughs/issues/1937), under ADR 0207's choices 1 to 3). Behind
   `burroughs_compiler`, off.
