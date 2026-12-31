@@ -30,6 +30,9 @@ type (
 		unreachableDepth int
 		tmpForBrTable    []uint32
 		pc               int
+		// Changed for Burroughs: how many opcodes the function has lowered so far, which is what a
+		// poll is weighed by (insertPoll and weighPoll, frontend/burroughs.go; ADR 0206, Amendment 2).
+		opcodes int
 	}
 	controlFrame struct {
 		kind controlFrameKind
@@ -43,6 +46,9 @@ type (
 		blockType *wasm.FunctionType
 		// clonedArgs hold the arguments to Else block.
 		clonedArgs ssa.Values
+		// Changed for Burroughs: a loop's or a function's poll, which the frame's end weighs by the
+		// opcodes between them (weighPoll, frontend/burroughs.go).
+		poll pollSite
 	}
 
 	controlFrameKind byte
@@ -106,6 +112,7 @@ func (l *loweringState) reset() {
 	l.pc = 0
 	l.unreachable = false
 	l.unreachableDepth = 0
+	l.opcodes = 0 // Changed for Burroughs.
 }
 
 func (l *loweringState) peek() (ret ssa.Value) {
@@ -157,8 +164,8 @@ func (c *Compiler) lowerBody(entryBlk ssa.BasicBlock) {
 	c.ssaBuilder.Seal(entryBlk)
 
 	// Changed for Burroughs: every function entry polls (frontend/burroughs.go), so a recursion with
-	// no loop in it still yields.
-	c.insertPoll()
+	// no loop in it still yields. Its weight is the whole body, set at the function's end.
+	poll := c.insertPoll()
 
 	if c.needListener {
 		c.callListenerBefore()
@@ -169,10 +176,12 @@ func (c *Compiler) lowerBody(entryBlk ssa.BasicBlock) {
 		kind:           controlFrameKindFunction,
 		blockType:      c.wasmFunctionTyp,
 		followingBlock: c.ssaBuilder.ReturnBlock(),
+		poll:           poll, // Changed for Burroughs.
 	})
 
 	for c.loweringState.pc < len(c.wasmFunctionBody) {
 		blkBeforeLowering := c.ssaBuilder.CurrentBlock()
+		c.loweringState.opcodes++ // Changed for Burroughs: what a poll is weighed by.
 		c.lowerCurrentOpcode()
 		blkAfterLowering := c.ssaBuilder.CurrentBlock()
 		if blkBeforeLowering != blkAfterLowering {
@@ -1388,8 +1397,9 @@ func (c *Compiler) lowerCurrentOpcode() {
 		c.switchTo(originalLen, loopHeader)
 
 		// Changed for Burroughs: every loop header polls (frontend/burroughs.go), in place of
-		// wazevo's ensureTermination, which called out to Go on every iteration.
-		c.insertPoll()
+		// wazevo's ensureTermination, which called out to Go on every iteration. Its weight is the
+		// loop's body, set at the loop's end.
+		state.ctrlPeekAt(0).poll = c.insertPoll()
 	case wasm.OpcodeIf:
 		bt := c.readBlockType()
 
@@ -1469,6 +1479,7 @@ func (c *Compiler) lowerCurrentOpcode() {
 
 		ctrl := state.ctrlPop()
 		followingBlk := ctrl.followingBlock
+		c.weighPoll(ctrl.poll) // Changed for Burroughs: a loop's or a function's poll is weighed here.
 
 		unreachable := state.unreachable
 		if !unreachable {

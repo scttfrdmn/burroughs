@@ -54,7 +54,8 @@ func liveSrc() string {
 // the poll trampoline saves and restores them all (ADR 0206). The loop keeps more values live than
 // either ISA's callee-saved set holds, of each class, and fires the poll two ways: by a stop request held
 // set, so every trip's poll leaves to Go, and by the countdown, which runs out once in each PollInterval
-// trips. Each sum is exact in its type, so a lost register shows as a wrong sum.
+// instructions its polls weigh. The loop's body is over 160 of them, so 3<<20 trips run it out dozens
+// of times (#1963). Each sum is exact in its type, so a lost register shows as a wrong sum.
 //
 // Its neuter is the poll trampoline saving only the callee-saved set (and lr on arm64, without which it
 // cannot return).
@@ -73,7 +74,7 @@ func TestEveryRegisterSurvivesAPollThatFires(t *testing.T) {
 		stop  bool
 	}{
 		{"stop held", 1000, true},
-		{"countdown", 3*PollInterval + 7, false},
+		{"countdown", 3<<20 + 7, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := &testHost{}

@@ -161,6 +161,20 @@ cut only on Scott's separate word.
   Cross-built for linux/amd64 at b478aafd, the arm takes 1 and 2 statements, moving 28 of 29 and 511 of 511
   functions. On darwin/arm64 it takes 2 and 1. The interpreter's pad arm, which ADR 0196's runs carry, still takes
   one statement, and moves 493 of 496 functions.
+- **A collection no longer waits for a compiled loop with a long body**
+  ([#1963](https://github.com/scttfrdmn/burroughs/issues/1963), ADR 0206, Amendment 2). Go cannot preempt compiled
+  code, which therefore returns to Go when the poll's countdown runs out. Each poll subtracted one, so the countdown
+  ran out once in 1<<20 trips of a loop, however long its body was.
+  - **The specimen:** a 40000-instruction loop body, which has compiled since H2 because its memory is shared, held a
+    stop-the-world until `internal/interp`'s tagged run timed out on #1962's CI.
+  - **The repair:** each poll now subtracts its region's opcode count, its loop's body or its function's. The
+    countdown is 1<<23 instructions, which is 0203's 1<<20 times the 9 instructions of the loop its latency was read
+    on, so a loop of that shape returns to Go about as often as it did. The fast path keeps its instructions.
+  - **The witness:** `TestACollectionDoesNotWaitForALongCompiledRegion`, a long loop body and a short loop calling a
+    long function. A collection must return with at least 100 ms of each run left. With every weight one, both runs
+    failed. With only the entry polls' or only the loops' weights one, only that site's row failed.
+
+  `gate:compiler` stays off, and a default build does not change.
 
 ## [0.26.0] - 2026-12-30
 *Implements contract v0.1.*
