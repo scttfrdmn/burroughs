@@ -4,6 +4,7 @@ package compile
 
 import (
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,6 +89,90 @@ func TestACollectionDoesNotWaitForACallFreeCompiledLoop(t *testing.T) {
 		t.Errorf("runtime.GC returned with %v of the compiled loop left (collection %v, loop %v), under the %v a prompt collection leaves: the collection waited for compiled code", left, gc, loop, margin)
 	}
 	t.Logf("loop %v, collection %v, %v of the loop left when it returned", loop, gc, left)
+}
+
+// longBody is how many Wasm instructions longSrc's two long regions hold: half the 40000-instruction
+// body that held a collection for minutes on #1962's CI (#1963).
+const longBody = 20000
+
+// longSrc's $loop(n, x) adds n to x longBody/4 times on each of n trips of one loop, so its loop's body
+// is long. $calls(n, x) runs a short loop that calls $long on each of n trips, and $long adds its
+// argument to itself longBody/2 times with no loop in it, so its function's body is long. Each add
+// reads the one before it, so the work is as long as the code.
+func longSrc() string {
+	var s strings.Builder
+	s.WriteString("(module\n")
+	s.WriteString("  (func $loop (param $n i64) (param $x i64) (result i64)\n    block loop\n")
+	s.WriteString("      local.get $n i64.eqz br_if 1\n")
+	for range longBody / 4 {
+		s.WriteString("      local.get $x local.get $n i64.add local.set $x\n")
+	}
+	s.WriteString("      local.get $n i64.const 1 i64.sub local.set $n\n      br 0 end end\n    local.get $x)\n")
+	s.WriteString("  (func $calls (param $n i64) (param $x i64) (result i64)\n    block loop\n")
+	s.WriteString("      local.get $n i64.eqz br_if 1\n      local.get $x call $long local.set $x\n")
+	s.WriteString("      local.get $n i64.const 1 i64.sub local.set $n\n      br 0 end end\n    local.get $x)\n")
+	s.WriteString("  (func $long (param $x i64) (result i64)\n    local.get $x\n")
+	for range longBody / 2 {
+		s.WriteString("    local.get $x i64.add\n")
+	}
+	s.WriteString("  ))")
+	return s.String()
+}
+
+// A collection requested while compiled code runs a long loop body, or a short loop that calls a long
+// function, returns while the code still has far to run, because each poll weighs its countdown by
+// the instructions of its region (ADR 0206, Amendment 2, #1963). A poll that subtracted one charged a
+// whole longBody-instruction trip as one instruction, so the countdown ran out once in PollInterval
+// trips, far past the end of either run here, and the collection waited for the code.
+//
+// The trip count is fixed, so a slow runner stretches the run rather than shrinking what is left of it.
+// With every weight one, neither run's countdown can run out: trips times the instructions a trip's
+// polls charged is under PollInterval. With the weights, each runs out every few hundred trips.
+//
+// Neuters, run (2026-12-31, darwin/arm64). With every weight one, both runs failed: the collection
+// returned 178µs and 385µs after the code did, having taken 345ms and 754ms. With the entry polls'
+// weights one and the loops' kept, the long loop body passed and the long function failed; with the
+// loops' one and the entry polls' kept, the reverse. Each row is its own site's witness.
+func TestACollectionDoesNotWaitForALongCompiledRegion(t *testing.T) {
+	const trips = 300_000
+	const margin = 100 * time.Millisecond // far above a call's return, far below either run
+	if 2*trips >= PollInterval {          // with every weight one, a trip's polls charge at most two
+		t.Fatalf("%d trips could run the countdown out with every weight one, so the neuter could pass", trips)
+	}
+	mod := compileWat(t, longSrc())
+	for _, tc := range []struct {
+		name string
+		fn   int
+	}{
+		{"a long loop body", 0},
+		{"a short loop calling a long function", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ci, err := mod.NewInstance(Binding{}, &testHost{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			done := make(chan time.Time, 1)
+			go func() {
+				var stop atomic.Bool
+				if tr, err := ci.Call(tc.fn, 0, []uint64{trips, 1}, make([]uint64, 1), &stop, nil); err != nil || tr != TrapNone {
+					t.Errorf("%s: %v, %v", tc.name, tr, err)
+				}
+				done <- time.Now()
+			}()
+			time.Sleep(50 * time.Millisecond) // the code is running
+			gcStart := time.Now()
+			runtime.GC()
+			gcEnd := time.Now()
+			end := <-done
+			gc, run, left := gcEnd.Sub(gcStart), end.Sub(start), end.Sub(gcEnd)
+			if left < margin {
+				t.Errorf("runtime.GC returned with %v of the compiled run left (collection %v, run %v), under the %v a prompt collection leaves: the collection waited for compiled code", left, gc, run, margin)
+			}
+			t.Logf("run %v, collection %v, %v of the run left when it returned", run, gc, left)
+		})
+	}
 }
 
 // §3's stop reaches a call-free compiled loop: a stop request is read by the loop's own poll, which

@@ -193,15 +193,23 @@ func (c *Compiler) leaveCallDepth(depth ssa.Value) {
 // yields, parks the thread if a stop is requested, and re-enters at the trampoline's return. Its call
 // is marked as preserving registers, so the allocator keeps a loop's values in registers across it
 // (ADR 0206). The two conditions branch to it separately, so neither is materialised as a value.
-func (c *Compiler) insertPoll() {
+//
+// The countdown counts Wasm instructions, not polls: each poll subtracts its region's opcode count,
+// which weighPoll sets when the loop or the function ends (ADR 0206, Amendment 2, #1963). A poll that
+// subtracted one held a collection for PollInterval trips of its loop however long the loop's body
+// was, and a 40000-instruction body held one for minutes. Wasm's control flow is structured, so a path
+// from a poll that meets no other poll only moves forward through the code: the work a frame does
+// after a poll and before its next is at most the poll's region, and a callee's work is charged to
+// the callee's own polls.
+func (c *Compiler) insertPoll() pollSite {
 	if c.ablatePoll {
-		return
+		return pollSite{}
 	}
 	b := c.ssaBuilder
 	countOff := wazevoapi.ExecutionContextOffsetPollCountdown.U32()
 	count := b.AllocateInstruction().AsLoad(c.execCtxPtrValue, countOff, ssa.TypeI64).Insert(b).Return()
-	one := b.AllocateInstruction().AsIconst64(1).Insert(b).Return()
-	next := b.AllocateInstruction().AsIsub(count, one).Insert(b).Return()
+	weight := b.AllocateInstruction().AsIconst64(1).Insert(b) // weighPoll sets it
+	next := b.AllocateInstruction().AsIsub(count, weight.Return()).Insert(b).Return()
 	b.AllocateInstruction().AsStore(ssa.OpcodeStore, next, c.execCtxPtrValue, countOff).Insert(b)
 
 	stopPtr := b.AllocateInstruction().
@@ -230,6 +238,25 @@ func (c *Compiler) insertPoll() {
 
 	b.SetCurrentBlock(cont)
 	b.Seal(cont)
+	return pollSite{weight: weight, from: c.loweringState.opcodes}
+}
+
+// pollSite is one poll's weight, a constant set once its region is lowered, and the opcode count when
+// the poll was inserted. Its zero value is no poll, as AblatePoll's build inserts none.
+type pollSite struct {
+	weight *ssa.Instruction
+	from   int
+}
+
+// weighPoll sets a poll's weight to the opcodes lowered since it, at the end of its loop or function:
+// the loop's body, or the whole function's. A nested loop's opcodes are counted in its enclosing
+// region as well, so the weight is a bound, not a count of one path. Nothing reads the constant until
+// the function is lowered, so setting it here is the same as having known it when it was inserted.
+func (c *Compiler) weighPoll(p pollSite) {
+	if p.weight == nil {
+		return
+	}
+	p.weight.AsIconst64(uint64(max(1, c.loweringState.opcodes-p.from)))
 }
 
 // BulkChunk is the most a bulk memory instruction does between two safepoint polls in the interpreter
