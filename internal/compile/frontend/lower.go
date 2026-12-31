@@ -3141,67 +3141,25 @@ func (c *Compiler) lowerCurrentOpcode() {
 		}
 	case wasm.OpcodeAtomicPrefix:
 		state.pc++
-		atomicOp := c.wasmFunctionBody[state.pc]
+		// Changed for Burroughs: an atomic opcode is a LEB128 u32, read as the misc prefix's is, where
+		// wazevo read one byte. A valid module may spell it in more than one byte.
+		atomicOpUint, num, err := leb128.LoadUint32(c.wasmFunctionBody[state.pc:])
+		if err != nil || atomicOpUint > 0xff {
+			panic(fmt.Sprintf("failed to read atomic opcode: %d, %v", atomicOpUint, err))
+		}
+		state.pc += int(num - 1)
+		atomicOp := wasm.OpcodeAtomic(atomicOpUint)
 		switch atomicOp {
-		case wasm.OpcodeAtomicMemoryWait32, wasm.OpcodeAtomicMemoryWait64:
+		case wasm.OpcodeAtomicMemoryWait32, wasm.OpcodeAtomicMemoryWait64, wasm.OpcodeAtomicMemoryNotify:
 			_, offset := c.readMemArg()
 			if state.unreachable {
 				break
 			}
-
-			c.storeCallerModuleContext()
-
-			var opSize uint64
-			var trampoline wazevoapi.Offset
-			var sig *ssa.Signature
-			switch atomicOp {
-			case wasm.OpcodeAtomicMemoryWait32:
-				opSize = 4
-				trampoline = wazevoapi.ExecutionContextOffsetMemoryWait32TrampolineAddress
-				sig = &c.memoryWait32Sig
-			case wasm.OpcodeAtomicMemoryWait64:
-				opSize = 8
-				trampoline = wazevoapi.ExecutionContextOffsetMemoryWait64TrampolineAddress
-				sig = &c.memoryWait64Sig
-			}
-
-			timeout := state.pop()
-			exp := state.pop()
-			baseAddr := state.pop()
-			addr := c.atomicMemOpSetup(baseAddr, uint64(offset), opSize)
-
-			memoryWaitPtr := builder.AllocateInstruction().
-				AsLoad(c.execCtxPtrValue,
-					trampoline.U32(),
-					ssa.TypeI64,
-				).Insert(builder).Return()
-
-			args := c.allocateVarLengthValues(4, c.execCtxPtrValue, timeout, exp, addr)
-			memoryWaitRet := builder.AllocateInstruction().
-				AsCallIndirect(memoryWaitPtr, sig, args).
-				Insert(builder).Return()
-			state.push(memoryWaitRet)
-		case wasm.OpcodeAtomicMemoryNotify:
-			_, offset := c.readMemArg()
-			if state.unreachable {
-				break
-			}
-
-			c.storeCallerModuleContext()
-			count := state.pop()
-			baseAddr := state.pop()
-			addr := c.atomicMemOpSetup(baseAddr, uint64(offset), 4)
-
-			memoryNotifyPtr := builder.AllocateInstruction().
-				AsLoad(c.execCtxPtrValue,
-					wazevoapi.ExecutionContextOffsetMemoryNotifyTrampolineAddress.U32(),
-					ssa.TypeI64,
-				).Insert(builder).Return()
-			args := c.allocateVarLengthValues(3, c.execCtxPtrValue, count, addr)
-			memoryNotifyRet := builder.AllocateInstruction().
-				AsCallIndirect(memoryNotifyPtr, &c.memoryNotifySig, args).
-				Insert(builder).Return()
-			state.push(memoryNotifyRet)
+			// Changed for Burroughs: wait and notify leave to Go with their raw operands, and Go runs the
+			// interpreter's own instruction, so its checks, their order and its futex are the
+			// interpreter's (frontend/burroughs.go, ADR 0207). wazevo checked bounds and alignment here,
+			// in its own order, and called a futex of its own.
+			state.push(c.waitNotify(atomicOp, uint64(offset)))
 		case wasm.OpcodeAtomicI32Load, wasm.OpcodeAtomicI64Load, wasm.OpcodeAtomicI32Load8U, wasm.OpcodeAtomicI32Load16U, wasm.OpcodeAtomicI64Load8U, wasm.OpcodeAtomicI64Load16U, wasm.OpcodeAtomicI64Load32U:
 			_, offset := c.readMemArg()
 			if state.unreachable {
@@ -4319,8 +4277,21 @@ func (c *Compiler) memOpSetup(baseAddr ssa.Value, constOffset, operationSizeInBy
 
 // atomicMemOpSetup inserts the bounds check and calculates the address of the memory operation (loads/stores), including
 // the constant offset and performs an alignment check on the final address.
+//
+// Changed for Burroughs: the alignment is checked first, on the effective address, and the bounds
+// after it, which is the reference's order (`check_align addr; Memory.load_num`) and the interpreter's
+// (execFE). wazevo checked the bounds first, so an access both unaligned and out of bounds trapped out
+// of bounds here and unaligned on the interpreter (ADR 0207).
 func (c *Compiler) atomicMemOpSetup(baseAddr ssa.Value, constOffset, operationSizeInBytes uint64) (address ssa.Value) {
 	builder := c.ssaBuilder
+
+	// The effective address is the operand plus the offset, exact in 64 bits, as checkAlign reads it.
+	ea := builder.AllocateInstruction().AsUExtend(baseAddr, 32, 64).Insert(builder).Return()
+	if constOffset != 0 {
+		offset := builder.AllocateInstruction().AsIconst64(constOffset).Insert(builder).Return()
+		ea = builder.AllocateInstruction().AsIadd(ea, offset).Insert(builder).Return()
+	}
+	c.memAlignmentCheck(ea, operationSizeInBytes)
 
 	addrWithoutOffset := c.memOpSetup(baseAddr, constOffset, operationSizeInBytes)
 	var addr ssa.Value
@@ -4330,9 +4301,6 @@ func (c *Compiler) atomicMemOpSetup(baseAddr ssa.Value, constOffset, operationSi
 		offset := builder.AllocateInstruction().AsIconst64(constOffset).Insert(builder).Return()
 		addr = builder.AllocateInstruction().AsIadd(addrWithoutOffset, offset).Insert(builder).Return()
 	}
-
-	c.memAlignmentCheck(addr, operationSizeInBytes)
-
 	return addr
 }
 

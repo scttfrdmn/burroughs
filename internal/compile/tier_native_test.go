@@ -48,7 +48,8 @@ func run(t *testing.T, ci *Instance, fn int, params ...uint64) ([]uint64, Trap) 
 // testHost is a Host for a compiled instance outside the interpreter. poll is its Poll, and mem is
 // a memory of at most max pages that grows by reallocation, as the interpreter's unmarked memory may.
 // imports is its CallImport, which a module with no imports never reaches, and indirect its
-// IndirectCallTrap, which a module with no call_indirect never reaches.
+// IndirectCallTrap, which a module with no call_indirect never reaches. wait and notify are its
+// AtomicWait and AtomicNotify, which a module with neither instruction never reaches.
 type testHost struct {
 	poll     func()
 	mem      []byte
@@ -57,6 +58,16 @@ type testHost struct {
 	bulks    int // the long bulk instructions run here rather than inline
 	imports  func(idx int, depth uint64, vals []uint64) error
 	indirect func(typeIdx, tableIdx uint32, elem uint64) error
+	wait     func(width int, addr, expected uint64, timeout int64, offset uint64) (uint32, error)
+	notify   func(addr uint64, count uint32, offset uint64) (uint32, error)
+}
+
+func (h *testHost) AtomicWait(_ any, width int, addr, expected uint64, timeout int64, offset uint64) (uint32, error) {
+	return h.wait(width, addr, expected, timeout, offset)
+}
+
+func (h *testHost) AtomicNotify(_ any, addr uint64, count uint32, offset uint64) (uint32, error) {
+	return h.notify(addr, count, offset)
 }
 
 func (h *testHost) CallImport(_ any, idx int, depth uint64, vals []uint64) error {
@@ -127,6 +138,9 @@ func TestExecutionContextLayoutMatchesTheOffsetsCompiledCodeUses(t *testing.T) {
 		{"stopRequestPtr", unsafe.Offsetof(ec.stopRequestPtr), wazevoapi.ExecutionContextOffsetStopRequestPtr},
 		{"callDepth", unsafe.Offsetof(ec.callDepth), wazevoapi.ExecutionContextOffsetCallDepth},
 		{"bulkMemoryTrampolineAddress", unsafe.Offsetof(ec.bulkMemoryTrampolineAddress), wazevoapi.ExecutionContextOffsetBulkMemoryTrampolineAddress},
+		{"memoryWait32TrampolineAddress", unsafe.Offsetof(ec.memoryWait32TrampolineAddress), wazevoapi.ExecutionContextOffsetMemoryWait32TrampolineAddress},
+		{"memoryWait64TrampolineAddress", unsafe.Offsetof(ec.memoryWait64TrampolineAddress), wazevoapi.ExecutionContextOffsetMemoryWait64TrampolineAddress},
+		{"memoryNotifyTrampolineAddress", unsafe.Offsetof(ec.memoryNotifyTrampolineAddress), wazevoapi.ExecutionContextOffsetMemoryNotifyTrampolineAddress},
 		{"indirectOperand", unsafe.Offsetof(ec.indirectOperand), wazevoapi.ExecutionContextOffsetIndirectOperand},
 	} {
 		if c.got != uintptr(c.want) {

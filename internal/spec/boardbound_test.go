@@ -112,6 +112,7 @@ import (
 //	componentLaneUnsupportedCeiling 132 exact re-base 0     its named declines, the C3–C8 work plan
 //	componentLaneBlockedCeiling 238   exact re-base  0      commands whose instance an earlier one did not bring up
 //	reachFloor               654      exact re-base  0      core-board modules the compiler tier compiles, per platform (ADR 0203)
+//	threadsReachFloor        22       exact re-base  0      threads-lane modules the compiler tier compiles, per platform (ADR 0207)
 //
 // `kindGateNumericFloor`'s violation means the *census* stopped, not that the gate went quiet:
 // every numeric `assert_return` in the corpus reaches the gate it counts, so a low figure leaves
@@ -471,7 +472,9 @@ func TestEveryBoardBoundIsChecked(t *testing.T) {
 	// 30 → 31 with `reachFloor` (#1852, ADR 0203), the compiler tier's reach. It is declared and
 	// checked in a file only the burroughs_compiler tag builds, and this walk parses every file, so
 	// the row is counted in every build and checked only where the tier exists.
-	const boundPopulation = 31 // 23 until #467's encoderComparableFloor
+	// 31 → 32 with `threadsReachFloor` (#1937, ADR 0207), the tier's reach over the threads proposal's
+	// lane, declared and checked as `reachFloor` is.
+	const boundPopulation = 32 // 23 until #467's encoderComparableFloor
 	if len(bounds) != boundPopulation {
 		t.Errorf("found %d board bounds, want exactly %d. A new bound is welcome — add its row to "+
 			"this file's table with its kind and its reason, and re-base this constant in the same "+

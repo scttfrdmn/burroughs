@@ -65,7 +65,14 @@ func (in *Instance) tierInit() {
 		}
 		hostImports[i] = c.host != nil
 	}
-	ci, err := cm.NewInstance(compile.Binding{Globals: vals, Tables: tables, HostImports: hostImports}, (*tierHost)(in))
+	var shared *compile.MemoryBinding
+	if len(in.mems) == 1 && in.mems[0].limits.Shared {
+		if shared, err = in.mems[0].tierBinding(); err != nil {
+			compile.RecordInstanceDecline(err)
+			return
+		}
+	}
+	ci, err := cm.NewInstance(compile.Binding{Globals: vals, Tables: tables, HostImports: hostImports, SharedMemory: shared}, (*tierHost)(in))
 	if err != nil {
 		compile.RecordInstanceDecline(err)
 		return
@@ -106,6 +113,41 @@ func (in *Instance) tierTables() ([][]int32, error) {
 		out[t] = s
 	}
 	return out, nil
+}
+
+// memBinding is a shared memory's binding for the tier (ADR 0207): nil until the first compiled
+// instance that reaches the memory makes it, and from then on the one every such instance's module
+// context names.
+type memBinding struct{ p *compile.MemoryBinding }
+
+// publish stores a grown length in the binding, where one exists. `grow` calls it under `growMu`,
+// after the image of n bytes is published, so compiled code that loads the length can index every byte
+// of an image already visible to any agent.
+func (b *memBinding) publish(n uint64) {
+	if b.p != nil {
+		b.p[1].Store(n)
+	}
+}
+
+// tierBinding is m's binding, made on first use under `growMu`: a concurrent grow either runs first,
+// and the binding starts at the grown length, or after, and stores the grown length into it. Only a
+// memory that never moves has one, since compiled code holds the base as a number for as long as it
+// runs. A shared memory always carries the mark (decisions 0056 and 0076), so a refusal here is an
+// engine invariant broken, which declines the instance.
+func (m *memory) tierBinding() (*compile.MemoryBinding, error) {
+	m.growMu.Lock()
+	defer m.growMu.Unlock()
+	if m.bind.p == nil {
+		if !m.noMove {
+			return nil, fmt.Errorf("%w: a shared memory lacks the no-move mark its binding needs", ErrEngineInvariant)
+		}
+		cur := m.view()
+		b := new(compile.MemoryBinding)
+		b[0].Store(uint64(uintptr(unsafe.Pointer(unsafe.SliceData(cur)))))
+		b[1].Store(uint64(len(cur)))
+		m.bind.p = b
+	}
+	return m.bind.p, nil
 }
 
 // tierHost is an instance seen as its compiled instance's compile.Host (ADR 0204): the same struct
@@ -153,6 +195,40 @@ func (h *tierHost) MemoryFill(agent any, dst uint64, val byte, n uint64) error {
 	st.pushNum(uint64(val))
 	st.pushNum(n)
 	return (*Instance)(h).execMemoryFill(binary.Instr{}, st)
+}
+
+// AtomicWait and AtomicNotify run the interpreter's own wait or notify on the operands compiled code
+// popped (ADR 0207). They are pushed on the agent's stack, where execFE pops them, and the memarg's
+// offset is the instruction's immediate, so the alignment, shared and bounds checks in the reference's
+// order, the compare under the queue's lock, the blocked mark a stop waits on and the timeout are all
+// the interpreter's. The operands are popped before any check, so a trap leaves nothing on the stack.
+func (h *tierHost) AtomicWait(agent any, width int, addr, expected uint64, timeout int64, offset uint64) (uint32, error) {
+	st := stackOf(agent)
+	op, align := uint32(0x01), uint32(2) // memory.atomic.wait32
+	if width == 8 {
+		op, align = 0x02, 3 // memory.atomic.wait64
+	}
+	st.pushNum(addr)
+	st.pushNum(expected)
+	st.pushNum(uint64(timeout))
+	return h.execAtomic(st, op, align, offset)
+}
+
+func (h *tierHost) AtomicNotify(agent any, addr uint64, count uint32, offset uint64) (uint32, error) {
+	st := stackOf(agent)
+	st.pushNum(addr)
+	st.pushNum(uint64(count))
+	return h.execAtomic(st, 0x00, 2, offset) // memory.atomic.notify
+}
+
+// execAtomic runs 0xFE instruction op, of alignment exponent align and memory 0, with offset, on st,
+// and pops its i32 result.
+func (h *tierHost) execAtomic(st *stack, op, align uint32, offset uint64) (uint32, error) {
+	ins := binary.Instr{Prefix: 0xFE, Op: op, Imm0: offset, Imm1: binary.StageMemarg(0, align)}
+	if err := (*Instance)(h).execFE(ins, st); err != nil {
+		return 0, err
+	}
+	return uint32(st.popNum()), nil
 }
 
 // CallImport is a compiled call to import idx, run as the interpreter's call arm runs it (ADR 0204):
@@ -369,6 +445,8 @@ func trapFor(t compile.Trap) *Trap {
 		return trapExhaustion
 	case compile.TrapMemoryOutOfBounds:
 		return trapOOB
+	case compile.TrapUnalignedAtomic:
+		return trapUnalignedAtomic
 	case compile.TrapNone:
 		return nil
 	}

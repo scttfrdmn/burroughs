@@ -85,6 +85,9 @@ type Instance struct {
 		funcs, headers []uint64
 		elems          [][]uint64
 	}
+	// binding is the shared memory's binding, which the module context names by address (ADR 0207),
+	// held here so it lives as long as compiled code can read it. nil for an unshared memory or none.
+	binding *MemoryBinding
 }
 
 // NewInstance makes cm's instance from b, the interpreter's state for it, with host the interpreter's
@@ -108,6 +111,18 @@ func (cm *Module) NewInstance(b Binding, host Host) (*Instance, error) {
 	}
 	if err := ci.bindTables(b.Tables, b.HostImports, self); err != nil {
 		return nil, err
+	}
+	// A shared memory is an imported one to compiled code (adapt): its slot names the memory's one
+	// binding, whose base and length the memory keeps, so nothing rebinds it at any entry or exit.
+	// The slot beside it, the owner's module context in wazevo's layout, is read by nothing here.
+	switch {
+	case cm.sharedMemory && b.SharedMemory == nil:
+		return nil, fmt.Errorf("compile: a module with a shared memory was given no binding for it")
+	case !cm.sharedMemory && b.SharedMemory != nil:
+		return nil, fmt.Errorf("compile: a module with no shared memory was given a binding")
+	case cm.sharedMemory:
+		ci.binding = b.SharedMemory
+		ci.moduleCtx[cm.offsets.ImportedMemoryBegin/8] = uint64(uintptr(unsafe.Pointer(b.SharedMemory)))
 	}
 	ci.calls.New = func() any { return newCall() }
 	return ci, nil
@@ -246,6 +261,9 @@ func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *a
 	ec.checkModuleExitCodeTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.poll))
 	ec.memoryGrowTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.memoryGrow))
 	ec.bulkMemoryTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.bulkMemory))
+	ec.memoryWait32TrampolineAddress = uintptr(unsafe.Pointer(cm.shared.memoryWait32))
+	ec.memoryWait64TrampolineAddress = uintptr(unsafe.Pointer(cm.shared.memoryWait64))
+	ec.memoryNotifyTrampolineAddress = uintptr(unsafe.Pointer(cm.shared.memoryNotify))
 	ec.memmoveAddress = memmoveAddress
 	ecPtr := uintptr(unsafe.Pointer(ec))
 	modCtx := (*byte)(unsafe.Pointer(&ci.moduleCtx[0]))
@@ -271,12 +289,15 @@ func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *a
 		case wazevoapi.ExitCodeGrowMemory:
 			// memory.grow runs the interpreter's own grow, so 0076's reservation and 0073's refusal to
 			// relocate hold unchanged. Compiled code reloads the base and length after the call, which
-			// is why they are written before it re-enters.
+			// is why they are written before it re-enters. A shared memory's grow has already written
+			// its binding (ADR 0207).
 			s := c.goCallArgs()
 			old := host.GrowMemory(agent, uint64(uint32(binary.LittleEndian.Uint64(c.stack[s:]))))
 			binary.LittleEndian.PutUint64(c.stack[s:], uint64(uint32(old))) // -1 is the i32 0xffffffff
-			img = host.Memory()
-			ci.bindMemory(img)
+			if cm.memory {
+				img = host.Memory()
+				ci.bindMemory(img)
+			}
 			ec.exitCode = wazevoapi.ExitCodeOK
 			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
 				ec.stackPointerBeforeGoCall, ec.framePointerBeforeGoCall)
@@ -298,6 +319,32 @@ func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *a
 				return TrapNone, fmt.Errorf("%w: a bulk memory instruction checked in bounds failed: %w", ErrInvariant, err)
 			}
 			ec.exitCode = wazevoapi.ExitCodeOK
+			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
+				ec.stackPointerBeforeGoCall, ec.framePointerBeforeGoCall)
+		case wazevoapi.ExitCodeMemoryWait32, wazevoapi.ExitCodeMemoryWait64, wazevoapi.ExitCodeMemoryNotify:
+			// A wait or a notify runs as the interpreter's own instruction on the operands compiled code
+			// popped, with no check before it (ADR 0207), so its traps, their order, its futex and the
+			// blocked mark a stop waits on are the interpreter's. An error is the instruction's trap. Each
+			// address and 32-bit operand is an i32 argument, whose slot's upper half carries no meaning.
+			s := c.goCallArgs()
+			arg := func(i int) uint64 { return binary.LittleEndian.Uint64(c.stack[s+8*i:]) }
+			var (
+				res uint32
+				err error
+			)
+			switch ec.exitCode & wazevoapi.ExitCodeMask {
+			case wazevoapi.ExitCodeMemoryNotify:
+				res, err = host.AtomicNotify(agent, uint64(uint32(arg(0))), uint32(arg(1)), arg(2))
+			case wazevoapi.ExitCodeMemoryWait32:
+				res, err = host.AtomicWait(agent, 4, uint64(uint32(arg(0))), uint64(uint32(arg(1))), int64(arg(2)), arg(3))
+			default:
+				res, err = host.AtomicWait(agent, 8, uint64(uint32(arg(0))), arg(1), int64(arg(2)), arg(3))
+			}
+			ec.exitCode = wazevoapi.ExitCodeOK
+			if err != nil {
+				return TrapNone, err
+			}
+			binary.LittleEndian.PutUint64(c.stack[s:], uint64(res))
 			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr,
 				ec.stackPointerBeforeGoCall, ec.framePointerBeforeGoCall)
 		case wazevoapi.ExitCodeCallGoModuleFunction:
@@ -347,7 +394,8 @@ func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *a
 			}
 			ec.pollCountdown = PollInterval
 			// The memory slots are not rewritten here: compiled code does not reload them after a poll,
-			// and for a single agent nothing can grow the memory while its only thread is parked.
+			// and for a single agent nothing can grow the memory while its only thread is parked. A
+			// shared memory has no slots to rewrite, since its length is read afresh at every access.
 			if stop.Load() {
 				host.Poll(agent)
 			}
@@ -409,12 +457,14 @@ func trapOf(code wazevoapi.ExitCode) Trap {
 		return TrapInvalidConversion
 	case wazevoapi.ExitCodeCallStackExhausted:
 		return TrapCallStackExhausted
+	case wazevoapi.ExitCodeUnalignedAtomic:
+		return TrapUnalignedAtomic
 	default:
 		// Every other code is either an exit Call handles before asking, a resumable one or a
-		// call_indirect's trap, or one the subset cannot reach yet (table instructions, atomics,
+		// call_indirect's trap, or one the subset cannot reach yet (table instructions and
 		// exceptions). TrapNone is how Call learns it is the last kind, and it reports that as an error
 		// naming the code rather than as a trap. This comment named tables among the last kind until
-		// the tables slice.
+		// the tables slice, and atomics until the threads slice.
 		return TrapNone
 	}
 }

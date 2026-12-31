@@ -264,31 +264,18 @@ func (c *Compiler) declareSignatures(listenerOn bool) {
 
 	c.ssaBuilder.DeclareSignature(&c.memmoveSig)
 
-	c.memoryWait32Sig = ssa.Signature{
-		ID: c.memmoveSig.ID + 1,
-		// exec context, timeout, expected, addr
-		Params: []ssa.Type{ssa.TypeI64, ssa.TypeI64, ssa.TypeI32, ssa.TypeI64},
-		// Returns the status.
-		Results: []ssa.Type{ssa.TypeI32},
-	}
+	// Changed for Burroughs: the wait and notify trampolines carry the raw operands and the memarg's
+	// offset, and Go runs the interpreter's own instruction (frontend/burroughs.go, ADR 0207).
+	c.memoryWait32Sig = MemoryWaitSignature(4)
+	c.memoryWait32Sig.ID = c.memmoveSig.ID + 1
 	c.ssaBuilder.DeclareSignature(&c.memoryWait32Sig)
 
-	c.memoryWait64Sig = ssa.Signature{
-		ID: c.memoryWait32Sig.ID + 1,
-		// exec context, timeout, expected, addr
-		Params: []ssa.Type{ssa.TypeI64, ssa.TypeI64, ssa.TypeI64, ssa.TypeI64},
-		// Returns the status.
-		Results: []ssa.Type{ssa.TypeI32},
-	}
+	c.memoryWait64Sig = MemoryWaitSignature(8)
+	c.memoryWait64Sig.ID = c.memoryWait32Sig.ID + 1
 	c.ssaBuilder.DeclareSignature(&c.memoryWait64Sig)
 
-	c.memoryNotifySig = ssa.Signature{
-		ID: c.memoryWait64Sig.ID + 1,
-		// exec context, count, addr
-		Params: []ssa.Type{ssa.TypeI64, ssa.TypeI32, ssa.TypeI64},
-		// Returns the number notified.
-		Results: []ssa.Type{ssa.TypeI32},
-	}
+	c.memoryNotifySig = MemoryNotifySignature()
+	c.memoryNotifySig.ID = c.memoryWait64Sig.ID + 1
 	c.ssaBuilder.DeclareSignature(&c.memoryNotifySig)
 
 	c.throwAllocSig = ssa.Signature{

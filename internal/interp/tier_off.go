@@ -25,6 +25,12 @@ func (funcTarget) tierRun(*stack, int) (bool, error) {
 	return false, nil
 }
 
+// memBinding is zero-width in a default build, where no compiled instance reads a memory's binding
+// (ADR 0207), and its publish is a no-op that inlines away from `grow`.
+type memBinding struct{}
+
+func (*memBinding) publish(uint64) {}
+
 // tailTier reports false in a default build, so a tail call into another instance rebuilds its frame
 // on the interpreter. It inlines to a constant, and the tail-call arms' tier branch compiles away.
 func (*stack) tailTier(funcTarget, int, []label) (done, again bool, err error) {

@@ -83,15 +83,17 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 	// The imports the tier binds (ADR 0204): a function, which is called through the interpreter's
 	// call path; a memory, which is bound as a defined one is, because the interpreter's instance
 	// holds the exporter's own memory at its index 0; and an immutable global, which is copied by
-	// value at instantiation as a defined one is. Neither of the last two is an import to the
-	// frontend, so the adapted module's import section holds only functions. An imported global
-	// keeps its place at the front of the global index space.
+	// value at instantiation as a defined one is. An imported global is not an import to the frontend,
+	// and keeps its place at the front of the global index space. A memory is one only when it is
+	// shared, and then whether the module defines it or imports it (below), so the adapted module's
+	// import section holds functions and at most that one memory.
 	var importedGlobals []wasm.Global
 	for i := range m.Imports {
 		im := &m.Imports[i]
 		switch im.Kind {
 		case binary.ExternFunc:
-			// Threads stay declined (ADR 0204), and the spawn door is how a guest starts one.
+			// The spawn door is how a guest starts a thread, and it stays declined until each spawned
+			// agent has its own module context (ADR 0207, H3).
 			if im.Module == "burroughs" && im.Name == "spawn" {
 				return nil, decline("spawn", "import %d", i)
 			}
@@ -118,17 +120,25 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 			return nil, decline("import", "import %d is a %s", i, im.Kind)
 		}
 	}
-	// One memory, unshared and 32-bit (ADR 0204). Its data segments are the interpreter's to run at
-	// instantiation, before the tier sees the instance, so they need nothing here; memory.init and
-	// data.drop, the two instructions that would read them later, are outside the subset.
+	// One memory, 32-bit (ADR 0204). Its data segments are the interpreter's to run at instantiation,
+	// before the tier sees the instance, so they need nothing here; memory.init and data.drop, the two
+	// instructions that would read them later, are outside the subset.
+	//
+	// A shared memory, defined or imported, is presented to the frontend as an imported one (ADR 0207):
+	// every agent's module context then names the memory's one binding, which the memory itself keeps
+	// current, and compiled code reads its length with an atomic load before each access and never
+	// caches it. An unshared memory is bound as a defined one, in each instance's own slots.
 	if memLim != nil {
-		switch {
-		case memLim.Shared:
-			return nil, decline("shared memory", "")
-		case memLim.Addr64:
+		if memLim.Addr64 {
 			return nil, decline("memory64", "")
 		}
-		out.MemorySection = &wasm.Memory{Min: uint32(memLim.Min), Max: uint32(memLim.Max), IsMaxEncoded: memLim.HasMax}
+		mem := &wasm.Memory{Min: uint32(memLim.Min), Max: uint32(memLim.Max), IsMaxEncoded: memLim.HasMax, IsShared: memLim.Shared}
+		if memLim.Shared {
+			out.ImportSection = append(out.ImportSection, wasm.Import{Type: wasm.ExternTypeMemory, DescMem: mem})
+			out.ImportMemoryCount = 1
+		} else {
+			out.MemorySection = mem
+		}
 	}
 	out.GlobalSection = importedGlobals
 	for i := range m.Types {
@@ -174,10 +184,19 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 			exported[e.Index] = true
 		}
 	}
+	//
+	// A spawned agent has its own copy of each of them (T-6, ADR 0089), and an instance can be spawned
+	// on exactly when its memory is shared. Until each spawned agent has its own module context (ADR
+	// 0207, H3), such an instance's mutable global is declined, since every agent would read one copy.
+	shared := memLim != nil && memLim.Shared
 	for i := range m.Globals {
 		g := &m.Globals[i]
-		if idx := uint32(m.ImportedGlobals() + i); g.Mutable && exported[idx] {
+		idx := uint32(m.ImportedGlobals() + i)
+		switch {
+		case g.Mutable && exported[idx]:
 			return nil, decline("exported mutable global", "global %d", idx)
+		case g.Mutable && shared:
+			return nil, decline("per-agent global", "global %d beside a shared memory", idx)
 		}
 		vt, ok := numType(g.Type)
 		if !ok {
@@ -248,16 +267,21 @@ func numType(t binary.ValType) (wasm.ValueType, bool) {
 // instructions with their traps, locals, structured control, direct calls including return_call,
 // drop and select, and global.get; the memory slice's (ADR 0204), which is every load and store,
 // memory.size, memory.grow, memory.copy and memory.fill; the tables slice's, which is call_indirect;
-// and the globals slice's, which is global.set. memory.init, data.drop, the table instructions,
-// return_call_indirect, reference calls, references, exceptions, SIMD, atomics, GC and stack
-// switching are all outside it, and a module that uses one is declined whole. A memory instruction is
-// validated against the module's one memory, so its index is 0.
+// and the globals slice's, which is global.set; and the threads slice's, which is the whole 0xFE set
+// (ADR 0207). memory.init, data.drop, the table instructions, return_call_indirect, reference calls,
+// references, exceptions, SIMD, GC and stack switching are all outside it, and a module that uses one
+// is declined whole. A memory instruction is validated against the module's one memory, so its index
+// is 0.
 func inSubset(in binary.Instr) bool {
 	switch in.Prefix {
 	case 0:
 	case 0xFC:
 		// the saturating truncations, then memory.copy and memory.fill
 		return in.Op <= 0x07 || in.Op == 0x0A || in.Op == 0x0B
+	case 0xFE:
+		// notify, the two waits and the fence, then every atomic load, store, read-modify-write and
+		// compare-exchange, which validation has already matched to an opcode the proposal defines
+		return true
 	default:
 		return false
 	}
@@ -277,6 +301,20 @@ func inSubset(in binary.Instr) bool {
 		return true
 	case op >= 0x41 && op <= 0xC4: // the four consts, the MVP numeric set, and sign extension
 		return true
+	}
+	return false
+}
+
+// usesAtomicRMW reports whether m uses an atomic read-modify-write or compare-exchange, the 0xFE
+// opcodes 0x1E through 0x4E. arm64's backend emits each as a FEAT_LSE instruction with no fallback,
+// so only such a module needs the feature (ADR 0207).
+func usesAtomicRMW(m *binary.Module) bool {
+	for i := range m.Funcs {
+		for _, in := range m.Funcs[i].Body {
+			if in.Prefix == 0xFE && in.Op >= 0x1E && in.Op <= 0x4E {
+				return true
+			}
+		}
 	}
 	return false
 }

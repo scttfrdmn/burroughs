@@ -84,6 +84,33 @@ cut only on Scott's separate word.
 
   Every default build is unchanged: the tags are read only by their own files, and `countExit` is empty without its
   tag.
+- **The compiler tier compiles shared memories and atomics** (H2 of the v0.27.0 plan,
+  [#1937](https://github.com/scttfrdmn/burroughs/issues/1937), under ADR 0207's choices 1 to 3). Behind
+  `burroughs_compiler`, off.
+  - **A shared memory** is presented to the frontend as an imported one. Its one binding, made by the first compiled
+    instance to reach the memory, is written by the interpreter's `grow` after each in-place growth. Every compiled
+    agent reads the length from it before each access, so a grow by any agent, compiled or not, in this instance or
+    another, is seen.
+  - **The whole `0xFE` set** is admitted. The alignment check runs on the effective address before the bounds check,
+    so an access both unaligned and out of bounds traps `unaligned atomic` on both tiers. The atomic opcode is read
+    as a LEB128, where wazevo read one byte.
+  - **`wait` and `notify`** leave compiled code with their raw operands and the memarg's offset, and run as the
+    interpreter's own instruction. So a `Stop` reaches a compiled waiter through its blocked mark.
+  - **arm64's CPU floor** is FEAT_LSE, for a module that uses a read-modify-write or a compare-exchange, read from
+    `AT_HWCAP` on Linux and from `hw.optional.arm.FEAT_LSE` on darwin. Such a module on a CPU without it is declined
+    `cpu`.
+  - **Still declined:** a mutable global beside a shared memory (`per-agent global`), until H3 gives each spawned
+    agent its own module context, and the `spawn` import.
+  - **Witnesses,** each failing under its neuter:
+    - a compiled wait is woken by a compiled notify, and a `Stop` reaches the waiter;
+    - a compiled agent sees another instance's interpreted grow;
+    - an unaligned atomic access that is also out of bounds traps `unaligned atomic` on both tiers.
+  - **Reach:** the threads proposal's lane gains a reach floor (`threadsReachFloor`) and a comparison arm. The
+    battery's one-memory modules are held compiled.
+  - **ADR 0064 is amended** for the region's new racing parties.
+
+  Every default build is unchanged. The interpreter's one new call, `grow`'s store to the binding, is a no-op
+  through `tier_off.go`.
 
 ### Fixed
 
