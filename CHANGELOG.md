@@ -99,8 +99,8 @@ cut only on Scott's separate word.
   - **arm64's CPU floor** is FEAT_LSE, for a module that uses a read-modify-write or a compare-exchange, read from
     `AT_HWCAP` on Linux and from `hw.optional.arm.FEAT_LSE` on darwin. Such a module on a CPU without it is declined
     `cpu`.
-  - **Still declined:** a mutable global beside a shared memory (`per-agent global`), until H3 gives each spawned
-    agent its own module context, and the `spawn` import.
+  - **Still declined at H2:** a mutable global beside a shared memory (`per-agent global`), and the `spawn` import.
+    H3, below, admits both.
   - **Witnesses,** each failing under its neuter:
     - a compiled wait is woken by a compiled notify, and a `Stop` reaches the waiter;
     - a compiled agent sees another instance's interpreted grow;
@@ -111,6 +111,26 @@ cut only on Scott's separate word.
 
   Every default build is unchanged. The interpreter's one new call, `grow`'s store to the binding, is a no-op
   through `tier_off.go`.
+- **Threaded Go programs compile whole on the compiler tier** (H3 of the v0.27.0 plan,
+  [#1938](https://github.com/scttfrdmn/burroughs/issues/1938), under ADR 0207's choices 4 to 6). Behind
+  `burroughs_compiler`, off.
+  - **Each spawned agent has its own module context** (T-6): a second compiled instance of the module, with the agent's
+    freshly initialised globals and the instance's code, tables and memory binding. A call on a thread spawned on the
+    instance runs in the thread's context, and any other runs in the instance's.
+  - **`"burroughs" "spawn"` is admitted,** and a mutable global beside a shared memory is no longer declined.
+  - **Two agents invoking one unshared compiled instance from the embedder** share its context, whose globals are
+    plain aligned 8-byte slots, single-copy atomic on both ISAs
+    ([#1925](https://github.com/scttfrdmn/burroughs/issues/1925)).
+  - **Witnesses,** each failing under its neuter:
+    - two agents spawned on a compiled instance keep their own global 0, find it freshly initialised, and leave the
+      instance's unchanged;
+    - the numeric tear control runs on the tier, with its agents' overlap asserted;
+    - `threads012.wasm` and go-notebook's `ensemble.wasm`, both built by the Phase 4 fork, compile whole and give the
+      same output with the tier on and off, with more than one agent running guest code at once.
+  - **Clause 2's witness stays on the interpreter in a tagged build.** Its guest now compiles, but its compiled spin
+    finishes inside the hold its reading needs it to outlast. ADR 0207 is amended with that, and with what H3 found.
+
+  Every default build is unchanged. The context made at spawn is zero-width through `tier_off.go`.
 
 ### Fixed
 

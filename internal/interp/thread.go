@@ -157,6 +157,13 @@ type thread struct {
 	// calls into another instance's mutable globals — at which point the storage wants keying by
 	// instance, and the cost of that keying is the thing to measure rather than assume.
 	globalsOf *Instance
+
+	// tier is this thread's own module context on globalsOf's compiled instance (ADR 0207, choice 4): the
+	// globals above, as compiled code reads them. It is made at spawn beside them, and is zero for the
+	// host thread, for an instance the tier declined, and in a default build, where it is zero-width. A
+	// call into globalsOf on this thread runs in it, and a call into any other instance runs in that
+	// instance's own context, which is the interpreter's rule for globals (`globalFor`).
+	tier tierAgent
 	//
 
 	// stopReq is contract §3 SP-1's epoch/stop flag: set by `Stop` on another goroutine, read by
@@ -792,11 +799,17 @@ func (in *Instance) spawn(entry uint32, arg int32, stackHint int, hooks AgentHoo
 	if err != nil {
 		return nil, err
 	}
+	// The compiled instance's context for this thread, from the same globals and on the same rule: made
+	// before `newThread`, so a refusal leaves nothing behind (ADR 0207, choice 4).
+	agent, err := in.tierAgentFor(globals)
+	if err != nil {
+		return nil, err
+	}
 	t, err := in.newThread(waitOutStop)
 	if err != nil {
 		return nil, err
 	}
-	t.globals, t.globalsOf = globals, in
+	t.globals, t.globalsOf, t.tier = globals, in, agent
 	// **Registration has already happened, and that ordering is the whole soundness argument for the
 	// window this `go` opens.** Between `admit` returning and the goroutine's first guest instruction,
 	// a `Stop` can begin: it sets `stopReq` on this thread because it is already a member, and

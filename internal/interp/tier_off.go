@@ -25,6 +25,12 @@ func (funcTarget) tierRun(*stack, int) (bool, error) {
 	return false, nil
 }
 
+// tierAgent is zero-width in a default build, where no thread has a compiled context (ADR 0207).
+type tierAgent struct{}
+
+// tierAgentFor makes nothing in a default build, and inlines away from spawn.
+func (*Instance) tierAgentFor([]*global) (tierAgent, error) { return tierAgent{}, nil }
+
 // memBinding is zero-width in a default build, where no compiled instance reads a memory's binding
 // (ADR 0207), and its publish is a no-op that inlines away from `grow`.
 type memBinding struct{}

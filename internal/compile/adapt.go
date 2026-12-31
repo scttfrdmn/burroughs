@@ -92,11 +92,9 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 		im := &m.Imports[i]
 		switch im.Kind {
 		case binary.ExternFunc:
-			// The spawn door is how a guest starts a thread, and it stays declined until each spawned
-			// agent has its own module context (ADR 0207, H3).
-			if im.Module == "burroughs" && im.Name == "spawn" {
-				return nil, decline("spawn", "import %d", i)
-			}
+			// The spawn door, "burroughs" "spawn", is an import like any other (ADR 0207, choice 5): a
+			// call to it exits through CallImport into wasi's host function, which spawns through the
+			// interpreter, and the new agent's entry crosses onto the tier in a module context of its own.
 			out.ImportSection = append(out.ImportSection, wasm.Import{
 				Type: wasm.ExternTypeFunc, DescFunc: im.Index, IndexPerType: out.ImportFunctionCount,
 			})
@@ -185,18 +183,15 @@ func adapt(m *binary.Module) (*wasm.Module, *Decline) {
 		}
 	}
 	//
-	// A spawned agent has its own copy of each of them (T-6, ADR 0089), and an instance can be spawned
-	// on exactly when its memory is shared. Until each spawned agent has its own module context (ADR
-	// 0207, H3), such an instance's mutable global is declined, since every agent would read one copy.
-	shared := memLim != nil && memLim.Shared
+	// A spawned agent has its own copy of each of them (T-6, ADR 0089), which is its own module context's
+	// slot (ADR 0207, choice 4, and Instance.Agent). Two agents that invoke one instance's exports from the
+	// embedder share its context, as they share the interpreter's globals: every global's slot is an
+	// aligned 8 bytes, and an aligned 8-byte access is single-copy atomic on both ISAs (choice 6, #1925).
 	for i := range m.Globals {
 		g := &m.Globals[i]
 		idx := uint32(m.ImportedGlobals() + i)
-		switch {
-		case g.Mutable && exported[idx]:
+		if g.Mutable && exported[idx] {
 			return nil, decline("exported mutable global", "global %d", idx)
-		case g.Mutable && shared:
-			return nil, decline("per-agent global", "global %d beside a shared memory", idx)
 		}
 		vt, ok := numType(g.Type)
 		if !ok {
