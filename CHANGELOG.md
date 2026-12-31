@@ -198,6 +198,17 @@ cut only on Scott's separate word.
       [#1948](https://github.com/scttfrdmn/burroughs/issues/1948));
     - clause 3's, whose not-stopped arm verified 3 of 9 runs on the tier, where it must verify none. That has been
       so since H3, before this change ([#1969](https://github.com/scttfrdmn/burroughs/issues/1969)).
+- **Set R's census members, and how they are read, are fixed before any Set R figure exists** (ADR 0196,
+  Amendment 3, R1 of the v0.27.0 plan, [#1941](https://github.com/scttfrdmn/burroughs/issues/1941)).
+  - **The members:** the seven programs the census's requirement witnesses run, by program and profile. Three are
+    single-profile and four threaded, with `p3exit0` as the empty member.
+  - **How they run:** each as a `burroughs run` process, with its witness's own grants and inputs. Each is judged by
+    its witness's oracle before any round, and none is resized.
+  - **The startup rule:** a member under 1 s on the interpreter is startup-dominated. It is reported beside the empty
+    member, and counted by neither of X's clauses. The geomean over every member is reported beside X's as context.
+  - **The forecast:** five members are expected to be excluded, and X's per-program clause to fail on `p3multim`.
+
+  No threshold changes, and no member or rule of Set P's.
 
 ### Fixed
 

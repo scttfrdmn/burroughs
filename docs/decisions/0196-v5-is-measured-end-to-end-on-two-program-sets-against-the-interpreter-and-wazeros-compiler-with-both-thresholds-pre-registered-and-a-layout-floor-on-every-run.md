@@ -273,3 +273,53 @@ no threshold.** It adds the one member item 3 provided for, and says how it is b
      `turing` read at most 1.6e-15 apart at n=500, and 6e-7 at n=6000, where the drift has grown over the steps.
    - **At the timed size** every arm must equal the first arm byte for byte, as every program must. The Wasm arms
      run one module, and agree exactly.
+
+## Amendment 3 (2026-12-31, R1 of the v0.27.0 plan, #1941): Set R's census members, how they run, and how the startup rule reads them
+
+Written before any Set R figure exists, as the v0.27.0 plan's R1 requires (#1933, approved by Scott in plan mode on
+2026-12-30). **It changes no threshold, no member of Set P, and no rule of Set P's.** It names Set R's census members,
+says how each is run and judged, and fixes how the anti-pass list's third item reads them. The timings below were read
+on the dev box (darwin/arm64) at a load set by other sessions. They are sizing aids, not figures.
+
+1. **The members are the programs the census's seven requirement witnesses run, one per program and profile.** A
+   program two witnesses run is one member.
+   - **single:** `p3multim-1m` (M-1, §6), `p3stdin` (§4, §5) and `p3sleep` (SP-3);
+   - **threaded:** `p3multim` (M-1, §2, §5, §6), `p3trap` (T-5.3), `p3stdin-spawn` (§4, §5) and `p3sleep-spawn` (SP-3).
+   - **The empty member is `p3exit0`,** the fork's stock `wasip3` build of an empty `main`. No spawn build of an empty
+     `main` is committed, so it stands beside both profiles' members. The spawn door's setup is therefore inside a
+     threaded member's time and not inside the empty member's.
+2. **Each runs as a `burroughs run` process with its witness's own grants and inputs,** under the interpreter and the
+   tier arms. Before any round, each is judged as its witness judges it:
+   - `p3stdin` and `p3stdin-spawn` read `internal/component/testdata/p3cat.stdin`, and are judged by stock Go's
+     output on the same input;
+   - `p3multim` and `p3multim-1m` run with `--inherit-network`. A driver in the harness issues the witness's
+     requests, and the stdout and every response are judged by `p3multim.reading`;
+   - `p3sleep`, `p3sleep-spawn` and `p3trap` are judged by their witnesses' oracles, `p3trap` with its trap exit.
+
+   The threaded members run with `gate:cm-shared-memory` on, and every member runs with `gate:async` on.
+3. **Sizing is not applied to them.** None has a size parameter except `p3multim`'s procs. Resizing one would mean
+   rebuilding a census witness's program, and Set R takes the census's programs as they are.
+4. **The startup rule, for a census member:** a member whose interpreter-arm median is under 1 s, Set P's sizing
+   floor, is startup-dominated.
+   - **What follows:** it is reported beside the empty member and not counted, as X's text already provides for an
+     excluded program. This amendment reads "not counted" as covering both of X's clauses: the geomean is taken over
+     the counted members, since a startup-dominated ratio measures the front end in a geomean too.
+   - **That reading favours the tier,** since the tier's startup is the larger, so the reading over every member is
+     reported beside it as context, and judges nothing.
+   - **Which arm it reads:** the interpreter's alone. So no change to the tier's own startup can move a member into
+     the count or out of it.
+   - **No other exclusion is added for these members.** The anti-pass list's other items stand as written.
+5. **What the sizing aids forecast, stated so the reading cannot be fitted to them afterwards:**
+   - five members read under 0.2 s on the interpreter: `p3trap` 0.11 s, `p3stdin` and `p3stdin-spawn` 0.09 s,
+     `p3sleep` and `p3sleep-spawn` 0.19 s, of which 0.1 s is their sleeps. The empty member read 0.065 s. All five
+     are expected to be excluded by item 4;
+   - `p3multim-1m` read 6.04 s on the interpreter and 2.21 s on the tier, in-process through the witness's driver.
+     That is the median of three on main at 6e13ff8a, after C2. It read 5.95 s and 2.30 s before C2;
+   - **`p3multim` read 1.92 s on the interpreter and 2.21 s on the tier,** in-process through §2's witness, as the
+     median of three on 6e13ff8a. It read 2.14 s and 2.44 s before C2. Four agents already run its CPU phase in
+     parallel on the interpreter. What is left is its driver's requests and the tier's compile time. It is counted.
+     So on these aids, X's per-program clause is forecast to fail on it. That is reported, and no exclusion is added
+     after seeing it.
+6. **The tier's startup on these programs** is about 0.35 s over the interpreter's for each, the empty member's 0.414 s
+   against 0.065 s. That is the compile at instantiation of a program's whole core module. It is recorded on #1931's
+   startup family (#1953), whose subject it is.
