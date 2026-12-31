@@ -29,25 +29,25 @@ func hostImports(fns map[string]Extern) Imports {
 // Features are a parameter rather than a constant because two rows need gates `link1` does not open —
 // `return_call` for the tail-call arm and `threads` for the shared memory `Spawn` requires — and a
 // helper per gate would put the same three steps in the file three times.
-func hostLink(t *testing.T, src string, feats binary.Features, imp Imports) *Instance {
-	t.Helper()
+func hostLink(tb testing.TB, src string, feats binary.Features, imp Imports) *Instance {
+	tb.Helper()
 	img, err := text.EncodeModule([]byte(src))
 	if err != nil {
-		t.Fatalf("encode: %v", err)
+		tb.Fatalf("encode: %v", err)
 	}
 	m, err := (&binary.Decoder{Features: feats}).DecodeModule(img)
 	if err != nil {
-		t.Fatalf("decode: %v", err)
+		tb.Fatalf("decode: %v", err)
 	}
 	in, trap, lerr := InstantiateLinked(m, imp)
 	if lerr != nil {
-		t.Fatalf("link: %v", lerr)
+		tb.Fatalf("link: %v", lerr)
 	}
 	if trap != nil {
-		t.Fatalf("instantiate trapped: %v", trap)
+		tb.Fatalf("instantiate trapped: %v", trap)
 	}
 	if derr := in.Deferred(); derr != nil {
-		t.Fatalf("instantiation fell short: %v", derr)
+		tb.Fatalf("instantiation fell short: %v", derr)
 	}
 	return in
 }

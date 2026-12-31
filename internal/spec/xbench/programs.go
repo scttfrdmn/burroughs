@@ -210,6 +210,10 @@ func parseArm(v string) (arm, error) {
 // (cmd/burroughs's tierReport).
 const tierReportPrefix = "burroughs: compiler tier: "
 
+// tierExitsPrefix starts the line the exit-count build prints with each exit code's count (burroughs_exitcount,
+// ADR 0209; cmd/burroughs's exitsLine). tierReportPrefix is not a prefix of it, so tierReach never reads it.
+const tierExitsPrefix = "burroughs: compiler tier exits: "
+
 // tierEnv is a tier arm's process environment: the caller's, with the tier forced on, since an inherited
 // BURROUGHS_COMPILER=0 would time the interpreter under the tier's name, and with the reach report asked
 // for when report is set.
@@ -246,6 +250,17 @@ func tierReach(stderr []byte) (string, error) {
 			compiled, declined, line)
 	}
 	return line, nil
+}
+
+// tierExits reads an arm's stderr for the exit-count build's line, and reports whether there was one. Only
+// that build prints it, so for every other arm the check prints nothing more.
+func tierExits(stderr []byte) (string, bool) {
+	i := bytes.LastIndex(stderr, []byte(tierExitsPrefix))
+	if i < 0 {
+		return "", false
+	}
+	line, _, _ := strings.Cut(string(stderr[i+len(tierExitsPrefix):]), "\n")
+	return line, true
 }
 
 // command is the arm's CLI invocation of module with args, a read-only view of hostDir at guestDir (if
@@ -373,6 +388,9 @@ func runOnce(a arm, c common, goroot string, in inputs, p program, timed bool, s
 			size = "timed"
 		}
 		fmt.Fprintf(os.Stderr, "xbench: %s on %s at %s size: compiler tier %s\n", p.name, a.name, size, line)
+		if exits, ok := tierExits(stderr.Bytes()); ok {
+			fmt.Fprintf(os.Stderr, "xbench: %s on %s at %s size: exits %s\n", p.name, a.name, size, exits)
+		}
 	}
 	return stdout.Bytes(), nil
 }

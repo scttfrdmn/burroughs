@@ -133,6 +133,22 @@ func TestTierReachAcceptsOnlyAWholeCompile(t *testing.T) {
 	}
 }
 
+// The exit-count build's line (ADR 0209) is read by its own prefix, and it is not mistaken for the reach
+// report that follows it, which still decides the arm's reach.
+func TestTheExitCountLineIsReadApartFromTheReachReport(t *testing.T) {
+	both := "hello\nburroughs: compiler tier exits: call_go_module_function=3, ok=1\n" +
+		"burroughs: compiler tier: 1 compiled, 0 declined\n"
+	if exits, ok := tierExits([]byte(both)); !ok || exits != "call_go_module_function=3, ok=1" {
+		t.Errorf("tierExits(%q) = %q, %v; want the counts", both, exits, ok)
+	}
+	if line, err := tierReach([]byte(both)); err != nil || line != "1 compiled, 0 declined" {
+		t.Errorf("tierReach(%q) = %q, %v; want the report after the counts", both, line, err)
+	}
+	if _, ok := tierExits([]byte("burroughs: compiler tier: 1 compiled, 0 declined\n")); ok {
+		t.Error("tierExits read a reach report as the exit counts")
+	}
+}
+
 // TestTierEnvForcesTheTierOn: an inherited BURROUGHS_COMPILER=0 would time the interpreter under the tier's
 // name, so a tier arm's environment drops it, and asks for the report only on an untimed run.
 func TestTierEnvForcesTheTierOn(t *testing.T) {

@@ -69,6 +69,21 @@ cut only on Scott's separate word.
     corrected for startup, exceeds Y's 1.10 and the exit count accounts for less than half of the excess.
 
   No threshold changes. No lane runs under an ablation tag.
+- **ADR 0209's arms build** (A1's implementation, [#1943](https://github.com/scttfrdmn/burroughs/issues/1943)).
+  - **Three ablation tags,** one file each under `internal/compile`: `burroughs_ablate_nan`, `burroughs_ablate_poll`
+    and `burroughs_ablate_depth`. Each one removes its seam from what the frontend lowers, and nothing else.
+  - **Each tag's witness** reads the backend's listing of one compiled function. The seam is gone under the tag and
+    present without it, so an arm cannot silently measure nothing. Its neuter, the tag set with the seam left in,
+    fails on the seam's mark.
+  - **The exit-count build,** `burroughs_exitcount`, prints at exit each exit code's count in the process.
+    `BenchmarkTierExit` prices one exit.
+  - **The arms are built and checked:** `scripts/xbench-pad.sh --ablate` builds the arms and the tier's own pad arm,
+    and `scripts/xbench.sh --ablate` checks or times them. It refuses an arm whose tag selects no file at the
+    commit, which would otherwise build the tier arm under another name.
+  - **Nothing rots unbuilt:** the compiler lane builds every arm's CLI and runs each tag's witness under it.
+
+  Every default build is unchanged: the tags are read only by their own files, and `countExit` is empty without its
+  tag.
 
 ### Fixed
 

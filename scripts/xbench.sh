@@ -2,7 +2,13 @@
 # xbench.sh — ADR 0196's cross-engine run, end to end: Set P built, every arm's output checked against its
 # oracle, and then (for `run`) the timed rounds and benchstat over one file per arm.
 #
-# Usage: scripts/xbench.sh check|run [--rev REV] [--rounds N] [--out DIR] [--no-wasmtime] [--only PROG]
+# Usage: scripts/xbench.sh check|run [--rev REV] [--rounds N] [--out DIR] [--no-wasmtime] [--only PROG] [--ablate]
+#
+#   --ablate  ADR 0209's arms in place of the arms below, where the tier has a backend: wazero, then tier,
+#             tier-pad (the tier's own layout floor, F_tier), and the ablation arms tier-nonan, tier-nopoll,
+#             tier-nodepth and tier-none, all built by scripts/xbench-pad.sh --ablate. `check` adds tier-exits,
+#             the unmeasured exit-count build, and prints each program's exit counts. `run` times the seven and
+#             then runs BenchmarkTierExit in the same task, the per-exit cost the reading prices the counts at.
 #
 #   --only  check one program, printing each run's wall time: a sizing aid, never a figure.
 #
@@ -55,6 +61,7 @@ rounds=
 out=
 wasmtime=yes
 only=
+ablate=
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--rev) rev=$2; shift 2 ;;
@@ -62,6 +69,7 @@ while [ "$#" -gt 0 ]; do
 	--out) out=$2; shift 2 ;;
 	--no-wasmtime) wasmtime=no; shift ;;
 	--only) only=$2; shift 2 ;;
+	--ablate) ablate=yes; wasmtime=no; shift ;;
 	*) die "unknown argument $1" ;;
 	esac
 done
@@ -124,10 +132,20 @@ case $(uname -s)/$(uname -m) in
 Linux/aarch64 | Linux/arm64 | Darwin/arm64 | Linux/x86_64) tier=$out/bin/burroughs-tier ;;
 *) tier= ;;
 esac
-"$root/scripts/xbench-pad.sh" "$sha" "$out/bin/burroughs" "$out/bin/burroughs-pad" ${tier:+"$tier"}
-set -- -arm "wazero=wazero:$out/bin/wazero" -arm "burroughs=burroughs:$out/bin/burroughs"
-[ -z "$tier" ] || set -- "$@" -arm "tier=tier:$tier"
-set -- "$@" -arm "pad=burroughs:$out/bin/burroughs-pad"
+if [ -n "$ablate" ]; then
+	[ -n "$tier" ] || die "--ablate needs the tier, which has no backend on $(uname -s)/$(uname -m)"
+	"$root/scripts/xbench-pad.sh" --ablate "$sha" "$out/bin"
+	set -- -arm "wazero=wazero:$out/bin/wazero"
+	for a in tier tier-pad tier-nonan tier-nopoll tier-nodepth tier-none; do
+		set -- "$@" -arm "$a=tier:$out/bin/burroughs-$a"
+	done
+	[ "$mode" = run ] || set -- "$@" -arm "tier-exits=tier:$out/bin/burroughs-tier-exits"
+else
+	"$root/scripts/xbench-pad.sh" "$sha" "$out/bin/burroughs" "$out/bin/burroughs-pad" ${tier:+"$tier"}
+	set -- -arm "wazero=wazero:$out/bin/wazero" -arm "burroughs=burroughs:$out/bin/burroughs"
+	[ -z "$tier" ] || set -- "$@" -arm "tier=tier:$tier"
+	set -- "$@" -arm "pad=burroughs:$out/bin/burroughs-pad"
+fi
 if [ "$wasmtime" = yes ]; then
 	# The tree's own install, if it runs here: a copied tree's .oracle is the copying machine's platform,
 	# and a binary for another platform fails to execute, so it is never mistaken for this host's.
@@ -197,20 +215,34 @@ cat "$out/prov.txt" "$out/arms.tsv"
 # interpreter against wazero (Y's subject, and the gap B3 posts), against wasmtime (context), and against
 # its own pad (the floor F every ratio is read beside).
 cd "$out"
-for f in wazero burroughs tier pad wasmtime; do
+for f in wazero burroughs tier pad wasmtime tier-pad tier-nonan tier-nopoll tier-nodepth tier-none; do
 	[ -f "$f.bench" ] || continue
 	echo
 	echo "xbench: ---- $f.bench ----"
 	cat "$f.bench"
 done
 # Run from $out with bare names, so benchstat's columns are the arms' names.
-for pair in "wazero burroughs" "burroughs pad" "wasmtime burroughs" "wazero tier" "burroughs tier"; do
-	a=${pair% *}
-	b=${pair#* }
+# Under --ablate there is no interpreter arm, so the pairs are ADR 0209's: each arm against the tier, and the
+# tier and tier-none against wazero.
+pairs="wazero:burroughs burroughs:pad wasmtime:burroughs wazero:tier burroughs:tier"
+[ -z "$ablate" ] ||
+	pairs="tier:tier-pad tier:tier-nonan tier:tier-nopoll tier:tier-nodepth tier:tier-none wazero:tier wazero:tier-none"
+for pair in $pairs; do
+	a=${pair%:*}
+	b=${pair#*:}
 	[ -f "$a.bench" ] && [ -f "$b.bench" ] || continue
 	echo
 	echo "xbench: benchstat $a.bench $b.bench"
 	"$out/bin/benchstat" "$a.bench" "$b.bench"
 done
+if [ -n "$ablate" ]; then
+	# The per-exit cost, from the copied tree's tests, in the same task as the arms it prices.
+	echo
+	echo "xbench: BenchmarkTierExit, the per-exit cost ADR 0209 prices the exit counts at"
+	(cd "$root" && go test -run '^$' -bench '^BenchmarkTierExit$' -count 10 -tags burroughs_compiler ./internal/interp/) \
+		>"$out/exit.bench" || die "BenchmarkTierExit failed"
+	cat "$out/exit.bench"
+	"$out/bin/benchstat" "$out/exit.bench"
+fi
 echo
 echo "xbench: done; $rounds rounds, results in $out"
