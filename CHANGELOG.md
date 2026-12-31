@@ -129,6 +129,10 @@ cut only on Scott's separate word.
       same output with the tier on and off, with more than one agent running guest code at once.
   - **Clause 2's witness stays on the interpreter in a tagged build.** Its guest now compiles, but its compiled spin
     finishes inside the hold its reading needs it to outlast. ADR 0207 is amended with that, and with what H3 found.
+  - **So does C1's chunks-in-flight witness,** whose floor of 2 was set against the interpreter.
+    - On CI's tagged ubuntu-24.04 leg, compiled fannkuch-redux chunks at size 7 never overlapped: the mark read 1,
+      while the engine read 2 agents executing at once.
+    - `TestTheC1ModuleComputesTheGamesAnswerOnTheTier` keeps the module's answers asserted on the tier.
 
   Every default build is unchanged. The context made at spawn is zero-width through `tier_off.go`.
 

@@ -58,7 +58,15 @@ var c1MarkRE = regexp.MustCompile(`at most (\d+) chunk\(s\) in flight at once, o
 //     Game's sha256. The engine's mark read 3, 4 and 3, because the slot is taken after the transition that mark
 //     counts, so an agent waiting for the slot counts as executing. That is why the module's mark is the one asserted
 //     at a floor.
+//
+// **It runs on the interpreter under the compiler tag too** (H3, #1938). The floor of 2 was set against the
+// interpreter's population above. Since H3 the module compiles whole, and the tier shortens a chunk below what a
+// loaded runner overlaps. On CI's ubuntu-24.04 leg of the tagged step (run 52935900756), fannkuch-redux at width 4
+// read a mark of 1, while the engine's read 2. On darwin/arm64 the same row read 4 on 10 of 10 tagged runs. So the
+// witness is the interpreter's by choice, and TestTheC1ModuleComputesTheGamesAnswerOnTheTier holds what the tier
+// does with the module.
 func TestAForkBuiltModuleRunsItsChunksOnAsManyAgentsAsGOMAXPROCSGivesIt(t *testing.T) {
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	wasm, err := os.ReadFile(filepath.Join("testdata", "c1threads", "c1threads.wasm"))
 	if err != nil {
 		t.Fatalf("the committed fork-built module is missing, so this witness has no subject: %v", err)

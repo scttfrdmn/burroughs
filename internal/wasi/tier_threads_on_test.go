@@ -3,6 +3,8 @@
 package wasi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +87,53 @@ func TestThreadedGoProgramsCompileWholeAndAnswerAsOnTheInterpreter(t *testing.T)
 				}
 			})
 		}
+	}
+}
+
+// C1's fork-built module compiles whole on the tier and computes each of its three benchmarks' Game answers there at
+// GOMAXPROCS 4. TestAForkBuiltModuleRunsItsChunksOnAsManyAgentsAsGOMAXPROCSGivesIt turns the tier off, because its
+// floor on chunks in flight at once is the interpreter's (H3, #1938). This keeps the tier's answer on the same
+// module asserted, without that floor.
+//
+// NEUTER, run (2026-12-31, darwin/arm64): with BURROUGHS_COMPILER set to 0 here, every row fails with `the tier
+// compiled 0 instances and declined 0 [], want 1 compiled and none declined`.
+func TestTheC1ModuleComputesTheGamesAnswerOnTheTier(t *testing.T) {
+	wasm, err := os.ReadFile(filepath.Join("testdata", "c1threads", "c1threads.wasm"))
+	if err != nil {
+		t.Fatalf("the committed fork-built module is missing: %v", err)
+	}
+	t.Setenv("BURROUGHS_COMPILER", "1")
+	for _, row := range c1ThreadsRows {
+		t.Run(row.name, func(t *testing.T) {
+			compiledBefore, declinedBefore := compile.Counts()
+			var out, errOut strings.Builder
+			code, err := Run(Config{
+				Wasm:   wasm,
+				Args:   []string{"c1threads", row.name, row.n},
+				Env:    []string{"GOMAXPROCS=4"},
+				Stdout: &out,
+				Stderr: &errOut,
+			})
+			if err != nil || code != 0 {
+				t.Fatalf("Run: exit %d, %v (stderr: %s)", code, err, errOut.String())
+			}
+			compiledAfter, declinedAfter := compile.Counts()
+			declined, reasons := 0, []string{}
+			for r, n := range declinedAfter {
+				if d := n - declinedBefore[r]; d > 0 {
+					declined += d
+					reasons = append(reasons, r)
+				}
+			}
+			if compiled := compiledAfter - compiledBefore; compiled != 1 || declined != 0 {
+				t.Fatalf("the tier compiled %d instances and declined %d %v, want 1 compiled and none declined",
+					compiled, declined, reasons)
+			}
+			sum := sha256.Sum256([]byte(out.String()))
+			if got := hex.EncodeToString(sum[:]); got != row.sum {
+				t.Errorf("stdout's sha256 is %s, want the Game's %s (%d bytes)", got, row.sum, out.Len())
+			}
+		})
 	}
 }
 
