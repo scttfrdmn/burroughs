@@ -172,6 +172,32 @@ cut only on Scott's separate word.
     - `TestTheC1ModuleComputesTheGamesAnswerOnTheTier` keeps the module's answers asserted on the tier.
 
   Every default build is unchanged. The context made at spawn is zero-width through `tier_off.go`.
+- **A component's core instances compile on the compiler tier** (C2 of the v0.27.0 plan,
+  [#1940](https://github.com/scttfrdmn/burroughs/issues/1940), under ADR 0208). Behind `burroughs_compiler`, off.
+  - **`tierInit` no longer declines a core instance a canon lower fills an import of.** A compiled call to the
+    adapter runs it through `CallImport`'s host arm, on the agent's own stack, and its realloc re-enters the compiled
+    instance as it re-enters an interpreted one.
+  - **What stays the interpreter's:** wit-component's shim, by `exported table`, and its fixup, by `no function`.
+  - **A decoded module compiles once**, and its later instances share that compile, so a serve pool's next instance
+    does not pay the pipeline again. Without this, the tagged lane's `internal/component` package went past the
+    10-minute `go test` limit on macOS. Every instantiation is still counted.
+  - **Witnesses,** each failing under its neuter:
+    - each of the census's seven requirement witnesses runs with every program it instantiates compiled, on each
+      profile it runs;
+    - four async callback lifts run on the tier, judged by their own tests' oracles: a task.return's value, a YIELD's
+      re-entry, a string lifted before its buffer is reused, and a realloc's own context;
+    - a compiled instance's canon lower takes two words from its own realloc and reads both back;
+    - two instances of one decoded module share one compiled module, each with its own globals and memory, and the
+      shared compile is dropped with its module.
+  - **The lanes under the tag read what they read untagged.** The component-model lane's board is the same row for
+    row, apart from #1831's two flaky rows, which failed 0, 1 or 2 of 2 in both builds over ten runs each. The WASI
+    0.3 lane's 57 rows are identical.
+  - **Five witnesses stay on the interpreter in a tagged build,** each with its reason at its pin:
+    - the two run-slot result-store witnesses, whose loop and spin finish before the waits that sample them;
+    - the two frame-record witnesses, since a compiled frame is not a record (S-3, *cannot*, on
+      [#1948](https://github.com/scttfrdmn/burroughs/issues/1948));
+    - clause 3's, whose not-stopped arm verified 3 of 9 runs on the tier, where it must verify none. That has been
+      so since H3, before this change ([#1969](https://github.com/scttfrdmn/burroughs/issues/1969)).
 
 ### Fixed
 

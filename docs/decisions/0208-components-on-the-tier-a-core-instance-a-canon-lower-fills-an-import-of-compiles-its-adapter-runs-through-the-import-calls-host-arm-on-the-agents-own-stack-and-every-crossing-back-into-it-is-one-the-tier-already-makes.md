@@ -69,3 +69,45 @@ fixup decline on their own, as `exported table` and `imported table`.
 - **`reachFloor`** is re-based exactly, per ISA.
 - **The owned pipeline's contract family (#1948)** moves H-4 and R-1 to R-5 from *none* to a witness on the tier
   once C2 lands.
+
+## Amendment 1: what C2 found
+
+Recorded with C2's implementation (#1940). No choice above changes.
+
+1. **The fixup declines as `no function`, not `imported table`.** adapt asks whether a module defines a function
+   before it asks about tables, and the fixup defines none. The Context's *"as `exported table` and `imported
+   table`"* names the second reason wrongly. The reach witness accepts exactly `exported table` and `no function`.
+2. **The census witnesses run no callback loop.** The fork's Go programs lift `run` without `async`, so the table's
+   third witness could not be met by them. It is met by four async callback lifts in the component package, run on
+   the tier under the same reach check: `TestAnAsyncLiftsCallbackRunsOnTheTier`.
+3. **The realloc witness's neuter, as run:** a fresh stack for the host arm leaves the adapter no arguments to read,
+   and the call fails as an engine invariant. The table's *"so its scoped window is not the arguments"* describes a
+   scoped binding. The witness's lower is not scoped, and the neuter fails it before any window is lent.
+4. **`reachFloor` does not move.** No core-board module has an import a canon lower fills, so the consequence above
+   names a re-base that has no subject.
+5. **Five witnesses are pinned to the interpreter in a tagged build,** each for a premise the tier's speed or frame
+   shape breaks, as #1923 pinned the tear controls:
+   - the two run-slot result-store witnesses, whose guest's loop finished 1.3 ms after its resolve on the tier,
+     against 48.7 ms on the interpreter, before the waits that sample it;
+   - the two frame-record witnesses (ADR 0162): a compiled frame is not a record, which is S-3's *cannot* on #1948;
+   - clause 3's (#1969), whose not-stopped arm verified 3 of 9 runs on the tier, two of them without this change.
+6. **A decoded module compiles once, and every instance of it after the first shares that compile.** This was added
+   because CI went red without it.
+   - **The problem:** a serve pool makes each instance from one decoded component, and `tierInit` compiled its core
+     modules again for each instance. Under the tag, `internal/component` grew from 231–264 s to 554–600 s across
+     CI's three legs, and was killed at 600 s on macOS. `cmd/burroughs` grew from 124–155 s to 489–594 s.
+   - **Where the cost was:** locally, three serve-pool witnesses carried 99 s of the package's 132 s of extra time.
+     Each compile also mapped fresh code, and that mapping is never unmapped, so a pool that churns instances grew
+     without bound.
+   - **The change:** `compile.CompileShared` keeps each module's compile, keyed by a weak pointer to the module, and a
+     cleanup on the module drops the entry. `Instance.Agent` already shared a compiled module between contexts.
+   - **What stays the same:**
+     - every call still counts its outcome, so `Counts` stays a count of instantiations and no floor moves;
+     - `Compile` is not memoised, because a CPU feature's decline test compiles one module twice under different
+       features.
+   - **The local reading after the change:** 182.5 s tagged, against 156.4 s with the tier pinned off. This was taken
+     on darwin/arm64 beside another project's test run, so it is not a measurement.
+   - **Witnesses,** each failing under its neuter:
+     - `TestAModuleInstantiatedTwiceCompilesOnce`: two instances share one compiled module and keep their own globals
+       and memory;
+     - `TestASharedCompileIsDroppedWithItsModule`: the entry goes with its module.
