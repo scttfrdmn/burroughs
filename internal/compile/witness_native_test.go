@@ -133,6 +133,12 @@ func longSrc() string {
 // returned 178µs and 385µs after the code did, having taken 345ms and 754ms. With the entry polls'
 // weights one and the loops' kept, the long loop body passed and the long function failed; with the
 // loops' one and the entry polls' kept, the reverse. Each row is its own site's witness.
+//
+// It carries the yield's repair too (#1965), though not deterministically. With the slow path calling
+// runtime.Gosched directly, the long loop body's row failed on three of six Linux CI legs: a stack scan
+// missed the microseconds Gosched left the goroutine runnable, and the collection took 356–610 ms of a
+// run of 456–652 ms. The failure needs OS-level CPU contention, so the neuter's reading is ADR 0206's
+// Amendment 3, from a loaded container, not a row here.
 func TestACollectionDoesNotWaitForALongCompiledRegion(t *testing.T) {
 	const trips = 300_000
 	const margin = 100 * time.Millisecond // far above a call's return, far below either run

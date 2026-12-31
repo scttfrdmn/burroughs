@@ -196,6 +196,19 @@ cut only on Scott's separate word.
     failed. With only the entry polls' or only the loops' weights one, only that site's row failed.
 
   `gate:compiler` stays off, and a default build does not change.
+- **A collection's stack scan no longer waits for compiled code under CPU contention**
+  ([#1965](https://github.com/scttfrdmn/burroughs/issues/1965), ADR 0206, Amendment 3). When the poll's countdown ran
+  out, its slow path called `runtime.Gosched()`, inlined, and re-entered compiled code through an entry with no stack
+  check. A stack scan's pending request was therefore honoured only if the scan sampled the goroutine inside the
+  microseconds Gosched left it runnable.
+  - **The specimen:** the entry above's witness failed on three of six Linux CI legs. Its collections took
+    356–610 ms of 456–652 ms runs.
+  - **The repair:** the slow path calls `pollYield`, a non-inlined function whose prologue enters the runtime's
+    `newstack` when a request is pending. There a stack scan parks the goroutine, and a stop-the-world yields.
+  - **The reading:** in a loaded linux/arm64 container, the slowest of twelve collections took 2.43 s with Gosched
+    called directly, and 108 ms with `pollYield`.
+
+  `gate:compiler` stays off, and a default build does not change.
 
 ## [0.26.0] - 2026-12-30
 *Implements contract v0.1.*

@@ -60,6 +60,21 @@ type executionContext struct {
 	savedFPCR uint64
 }
 
+// pollYield is how the poll's slow path gives way when its countdown has run out (#1965). It is a
+// function of its own, never inlined, because its prologue is what honours a preemption request that is
+// already pending.
+//
+// Go cannot preempt compiled code, so a collection's request waits for this goroutine to reach Go code
+// that checks it. A request sets the goroutine's stack guard, and a call to a function with a stack
+// check then enters the runtime's newstack. There a stack scan's request parks the goroutine where the
+// scan finds it, and a stop-the-world's request yields. Called directly, runtime.Gosched is inlined
+// into Call's loop, and nothing between it and the re-entry into compiled code checks the guard: the
+// entry is assembly with no stack check. So a stack scan had to sample the goroutine inside the
+// microseconds Gosched left it runnable, and under CPU contention it missed for up to seconds.
+//
+//go:noinline
+func pollYield() { runtime.Gosched() }
+
 // PollInterval is how many Wasm instructions compiled code runs between returns to Go when no stop is
 // requested, as its polls weigh them (insertPoll, frontend/burroughs.go). It is a bound on a stop-the-
 // world's wait for a goroutine in compiled code, whatever the shape of the loop it is in.
@@ -414,7 +429,7 @@ func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *a
 			// goroutine can stop it; a stop request parks the thread at this safepoint. The countdown
 			// is in instructions, so the wait is bounded by PollInterval of them (#1963).
 			if ec.pollCountdown < 0 {
-				runtime.Gosched()
+				pollYield()
 			}
 			ec.pollCountdown = PollInterval
 			// The memory slots are not rewritten here: compiled code does not reload them after a poll,
