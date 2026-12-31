@@ -35,6 +35,11 @@ func (cm *Module) NewInstance(b Binding, host Host) (*Instance, error) {
 	return nil, errNoBackend
 }
 
+// Agent is never reached, because NewInstance never returns an instance.
+func (ci *Instance) Agent(globals []uint64) (*Instance, error) {
+	return nil, errNoBackend
+}
+
 // Call is never reached, because NewInstance never returns an instance.
 func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *atomic.Bool, agent any) (Trap, error) {
 	return TrapNone, errNoBackend

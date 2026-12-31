@@ -88,6 +88,10 @@ type Instance struct {
 	// binding is the shared memory's binding, which the module context names by address (ADR 0207),
 	// held here so it lives as long as compiled code can read it. nil for an unshared memory or none.
 	binding *MemoryBinding
+	// tables and hostImports are the binding's, kept so that Agent can build another context's shadow
+	// from them. The tier admits no instruction that writes a table, so they stay what tierInit read.
+	tables      [][]int32
+	hostImports []bool
 }
 
 // NewInstance makes cm's instance from b, the interpreter's state for it, with host the interpreter's
@@ -124,8 +128,21 @@ func (cm *Module) NewInstance(b Binding, host Host) (*Instance, error) {
 		ci.binding = b.SharedMemory
 		ci.moduleCtx[cm.offsets.ImportedMemoryBegin/8] = uint64(uintptr(unsafe.Pointer(b.SharedMemory)))
 	}
+	ci.tables, ci.hostImports = b.Tables, b.HostImports
 	ci.calls.New = func() any { return newCall() }
 	return ci, nil
+}
+
+// Agent is the context of one agent spawned on ci (ADR 0207, choice 4), whose globals are globals,
+// the values the interpreter's threadGlobals gave the agent. It is a compiled instance of ci's module
+// with ci's code, host, tables and memory binding, and a module context of its own. That context holds
+// the agent's globals, and its import slots and its table shadow's function records name it, so a
+// call that enters it stays in it until the call leaves the instance. No codegen changes: compiled
+// code reads its globals from whichever context it was entered with.
+func (ci *Instance) Agent(globals []uint64) (*Instance, error) {
+	return ci.cm.NewInstance(Binding{
+		Globals: globals, Tables: ci.tables, HostImports: ci.hostImports, SharedMemory: ci.binding,
+	}, ci.host)
 }
 
 // bindTables builds the tables' shadow ADR 0204 names and writes its addresses into the module

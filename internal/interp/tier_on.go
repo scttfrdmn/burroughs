@@ -115,6 +115,28 @@ func (in *Instance) tierTables() ([][]int32, error) {
 	return out, nil
 }
 
+// tierAgent is a spawned thread's own module context on the compiled instance it was spawned on (ADR
+// 0207, choice 4), or nil where that instance is not compiled.
+type tierAgent struct{ ci *compile.Instance }
+
+// tierAgentFor makes a thread's context from globals, the storage threadGlobals made for it, when the
+// instance is compiled. A defined global's value is its fresh initialisation, as the interpreter's copy
+// holds it, and an imported one's is the exporter's, which the tier admits only immutable.
+func (in *Instance) tierAgentFor(globals []*global) (tierAgent, error) {
+	if in.tier.ci == nil {
+		return tierAgent{}, nil
+	}
+	vals := make([]uint64, len(globals))
+	for i, g := range globals {
+		vals[i] = g.num.Load()
+	}
+	ci, err := in.tier.ci.Agent(vals)
+	if err != nil {
+		return tierAgent{}, fmt.Errorf("%w: a spawned thread's compiled context: %w", ErrEngineInvariant, err)
+	}
+	return tierAgent{ci: ci}, nil
+}
+
 // memBinding is a shared memory's binding for the tier (ADR 0207): nil until the first compiled
 // instance that reaches the memory makes it, and from then on the one every such instance's module
 // context names.
@@ -391,11 +413,16 @@ func (in *Instance) tierEnter(fn *binary.Func, ft *binary.FuncType, st *stack, d
 }
 
 // runTier runs defined function def on the instance's tier with its frame at depth, on st's thread:
-// its stop request is the one every poll reads, and st is the agent every exit is handed. An error
-// the tier reports as its own is an engine invariant broken; any other is an import call's, and is
-// returned unchanged.
+// its stop request is the one every poll reads, and st is the agent every exit is handed. The call
+// runs in the thread's own context where the thread was spawned on this instance, and in the
+// instance's otherwise (ADR 0207, choice 4). An error the tier reports as its own is an engine
+// invariant broken; any other is an import call's, and is returned unchanged.
 func (in *Instance) runTier(def, depth int, params, bits []uint64, st *stack) error {
-	trap, err := in.tier.ci.Call(def, uint64(depth), params, bits, &st.t.stopReq, st)
+	ci := in.tier.ci
+	if st.t.globalsOf == in && st.t.tier.ci != nil {
+		ci = st.t.tier.ci
+	}
+	trap, err := ci.Call(def, uint64(depth), params, bits, &st.t.stopReq, st)
 	if err != nil {
 		if errors.Is(err, compile.ErrInvariant) {
 			return fmt.Errorf("%w: %w", ErrEngineInvariant, err)
