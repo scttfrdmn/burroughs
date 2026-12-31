@@ -240,3 +240,90 @@ natively, and the PR names that instrument.
    - The witnesses of items 2 to 4 and the NaN witness fail under their neuters: tasks 408 and 409 hold those runs,
      and task 410 holds the lane's. Item 8's neuter was run on darwin/arm64. The countdown it changes is set in
      `call_native.go`, which both ISAs share.
+
+## Amendment 2 (2026-12-31, A3 of the v0.27.0 plan, #1945): option 5, in a local form
+
+**Why now.** The Decision said that option 5's elision *"is the repair if that figure shows it, under its own
+witness"*. A2's reading shows it ([#1944](https://github.com/scttfrdmn/burroughs/issues/1944); janus, pueue's
+`measured` group, task 435, at a0f6b710, by [0209](0209-ys-gap-is-attributed-by-ablation-one-measurement-only-build-per-burroughs-change-to-wazevo-an-arm-with-all-three-removed-the-tiers-own-layout-floor-and-a-pre-registered-reading-of-1931s-second-trigger.md)'s
+rule):
+- Removing NaN canonicalisation moves Set P's geomean by −9.28%, the largest of the three changes.
+- It holds the largest share of four programs' gaps to wazero: mandelbrot 0.77, nbody 0.75, turing 0.64 and
+  spectralnorm 0.54.
+
+Amendment 1, item 1, explains why the cost is that large: each canonicalisation is ten instructions, one of them a
+branch.
+
+**The rule.** A pass in the copied SSA package elides a canonicalisation that no use can observe. It runs after
+nop elimination and before dead-code elimination, which then removes the elided compare and select.
+- **A canonicalisation** is any `s = select(fcmp ne r r, k, r)` whose `k` is a constant. When `r` is a NaN, `s` is `k`
+  whatever `r`'s payload was, so the shape erases a payload whoever wrote it. The frontend's `canonNaN` writes it
+  with the interpreter's canonical NaN as `k`.
+- **`s` is elided, and its uses take `r`,** when every use of `s` is one of these:
+  - an instruction whose result does not depend on a NaN operand's payload or sign: a float compare, or a conversion
+    to an integer, which traps or saturates on every NaN;
+  - one of the thirteen arithmetic instructions the Decision names, whose own result is canonicalised by the same
+    shape. Each gives a NaN whenever an operand is a NaN.
+- **Every other use observes the bits,** and keeps the canonicalisation:
+  - a store, which covers a global;
+  - a call's argument, or a return;
+  - a block argument;
+  - a select;
+  - a reinterpretation;
+  - `abs`, `neg` and `copysign`, in either of `copysign`'s operands. A NaN's sign reaches their results, and
+    `copysign(1, s)` reads `s`'s sign whether or not `s` is a NaN.
+
+**Why it is right, by induction over the uses.** Take the values an observing use reads. Each one is either a kept
+canonicalisation's result, or a value the pass never touched: a load, a parameter, a bit move's result. Take any
+value whose canonicalisation was elided. It reaches only payload-insensitive uses, and arithmetic whose own result
+is canonicalised in its turn. Where it is a NaN on one tier, it is a NaN on the other, and a value that is not a NaN
+has the same bits on both tiers. So the tiers agree on every bit an observing use reads.
+
+**Why it is local, and what that costs.** The Decision declined option 5 because *"the rule is correct only with a
+use analysis that follows block parameters"*. This rule follows none. A block argument observes, so it needs no
+analysis past one instruction's uses. The cost is that a loop-carried value keeps its canonicalisation once per
+iteration. Following block parameters is a later slice's, if the reading below shows what remains is there.
+
+**What it elides, read before any code is committed.** This was read from a prototype of the pass at 3877a008, on
+darwin/arm64, with canonicalisation forced on as amd64 has it. It counts the canonicalisations left in each
+function's SSA after the passes, in the Game's programs built as xbench builds them. These are static counts, not
+weighted by execution:
+
+| Program | Functions read | Kept without the pass | Kept with it |
+|---|---|---|---|
+| nbody | `main.advance`, `main.energy`, `main.nbody` | 60 | 17 (`main.advance`: 31 → 9) |
+| mandelbrot | `main.main` | 15 | 6 |
+| spectralnorm | `main.eval_AtA_times_u`, `main.main` | 12 | 7 |
+| fasta | `main.randomFasta` | 2 | 2 |
+
+**Where it runs.** The pass matches the shape and not an ISA. arm64's frontend writes no canonicalisation, because
+the entry sets the default-NaN mode, so arm64's code is unchanged. The ablation arm `tier-nonan` writes none either.
+
+**Witnesses, each failing under its neuter:**
+1. **A chain at every observation.** A payload NaN, and an invalid operation's negative NaN, go through a chain of
+   arithmetic whose inner canonicalisations the pass elides. The chain reaches each observing use above in turn,
+   and also `f32.demote_f64` and `f64.promote_f32` in the chain. Every observed value has the interpreter's bits.
+   - On amd64 the comparison is in the bits.
+   - On arm64 the same rows pass trivially, under the default-NaN mode.
+   - **Neuter:** the pass treats every use as payload-insensitive. It runs on janus, and every observation row must
+     fail, so the witness is known to cover each one.
+2. **The yield.** A function's canonicalisations are counted in its SSA after the passes, with canonicalisation
+   forced on, on both ISAs. A chain ending in a return keeps exactly one. A chain read only by a compare keeps none.
+   **Neuter:** the pass not run, which keeps every one.
+3. **The lanes.** The tagged core board's comparison arm runs on amd64 on janus. The spec suite's NaN rows are among
+   its 56,864 invocations, and no answer may differ from the interpreter's.
+
+**The reading, pre-registered here, before any figure is taken.**
+- After the implementation merges, xbench's `--ablate` arms are run again on janus's `measured` group, by 0209's
+  protocol.
+- NaN canonicalisation's share of each program's gap is posted on #1945 beside A2's.
+- **Forecast:** the share falls in each of the four programs above. It is reported, not judged, and it sets no
+  threshold.
+
+**What it does not change:**
+- the thirteen instructions canonicalised;
+- the frontend's select;
+- the copied backend;
+- any answer.
+
+Fusing the compare into the select (Amendment 1, item 1) stays a later slice's.
