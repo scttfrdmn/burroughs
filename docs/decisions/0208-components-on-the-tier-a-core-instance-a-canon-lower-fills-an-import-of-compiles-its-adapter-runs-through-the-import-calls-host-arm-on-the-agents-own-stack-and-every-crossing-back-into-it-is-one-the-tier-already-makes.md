@@ -91,3 +91,23 @@ Recorded with C2's implementation (#1940). No choice above changes.
      against 48.7 ms on the interpreter, before the waits that sample it;
    - the two frame-record witnesses (ADR 0162): a compiled frame is not a record, which is S-3's *cannot* on #1948;
    - clause 3's (#1969), whose not-stopped arm verified 3 of 9 runs on the tier, two of them without this change.
+6. **A decoded module compiles once, and every instance of it after the first shares that compile.** This was added
+   because CI went red without it.
+   - **The problem:** a serve pool makes each instance from one decoded component, and `tierInit` compiled its core
+     modules again for each instance. Under the tag, `internal/component` grew from 231–264 s to 554–600 s across
+     CI's three legs, and was killed at 600 s on macOS. `cmd/burroughs` grew from 124–155 s to 489–594 s.
+   - **Where the cost was:** locally, three serve-pool witnesses carried 99 s of the package's 132 s of extra time.
+     Each compile also mapped fresh code, and that mapping is never unmapped, so a pool that churns instances grew
+     without bound.
+   - **The change:** `compile.CompileShared` keeps each module's compile, keyed by a weak pointer to the module, and a
+     cleanup on the module drops the entry. `Instance.Agent` already shared a compiled module between contexts.
+   - **What stays the same:**
+     - every call still counts its outcome, so `Counts` stays a count of instantiations and no floor moves;
+     - `Compile` is not memoised, because a CPU feature's decline test compiles one module twice under different
+       features.
+   - **The local reading after the change:** 182.5 s tagged, against 156.4 s with the tier pinned off. This was taken
+     on darwin/arm64 beside another project's test run, so it is not a measurement.
+   - **Witnesses,** each failing under its neuter:
+     - `TestAModuleInstantiatedTwiceCompilesOnce`: two instances share one compiled module and keep their own globals
+       and memory;
+     - `TestASharedCompileIsDroppedWithItsModule`: the entry goes with its module.

@@ -37,8 +37,11 @@ func (in *Instance) tierInit() {
 	// is a host function, so a compiled call to one runs it through CallImport's host arm, on the
 	// agent's own stack, and every crossing back into the instance is one the tier already makes (ADR
 	// 0208). Such an instance compiles like any other.
+	//
+	// A module is compiled once, and every instance of it after the first shares that compile, so a
+	// serve pool's next instance does not pay the pipeline again (ADR 0208, Amendment 1, item 6).
 	n := in.mod.ImportedFuncs()
-	cm, d := compile.Compile(in.mod)
+	cm, d := compile.CompileShared(in.mod)
 	if d != nil {
 		return
 	}

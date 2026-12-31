@@ -5,8 +5,10 @@ package compile
 import (
 	"errors"
 	"maps"
+	"runtime"
 	"sync"
 	"sync/atomic"
+	"weak"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
 )
@@ -31,6 +33,43 @@ func Compile(m *binary.Module) (cm *Module, d *Decline) {
 		record(d)
 	}()
 	return compileArch(m)
+}
+
+// shared holds each decoded module's one compile, keyed weakly, so an entry lives only while its
+// module does: a cleanup on the module deletes it.
+var shared sync.Map // weak.Pointer[binary.Module] -> *sharedCompile
+
+// sharedCompile is one module's compile, run once and read by every instantiation after it.
+type sharedCompile struct {
+	once sync.Once
+	cm   *Module
+	d    *Decline
+}
+
+// CompileShared is Compile run once per decoded module. A module instantiated again, as a serve pool's
+// instances instantiate one component's core modules, shares the first instantiation's compiled module:
+// its code is not written once mapped and NewInstance only reads it, as an agent's context already
+// shares it (Instance.Agent). Every call counts its outcome, as Compile does, so Counts stays a count
+// of instantiations, which is what the lanes' floors read (ADR 0208, Amendment 1, item 6).
+//
+// Compile itself is not memoised, because its outcome is also a function of the CPU features it reads,
+// which a test of a feature's decline changes between two compiles of one module.
+func CompileShared(m *binary.Module) (*Module, *Decline) {
+	k := weak.Make(m)
+	v, loaded := shared.LoadOrStore(k, new(sharedCompile))
+	e := v.(*sharedCompile)
+	if !loaded {
+		runtime.AddCleanup(m, func(k weak.Pointer[binary.Module]) { shared.Delete(k) }, k)
+	}
+	ran := false
+	e.once.Do(func() {
+		ran = true
+		e.cm, e.d = Compile(m)
+	})
+	if !ran {
+		record(e.d)
+	}
+	return e.cm, e.d
 }
 
 // Trap is a trap compiled code reported, by kind. The interpreter maps each to its own *Trap value,

@@ -154,6 +154,9 @@ func (cm *Module) NewInstance(b Binding, host Host) (*Instance, error) {
 	return ci, nil
 }
 
+// Module is the compiled module ci is an instance of.
+func (ci *Instance) Module() *Module { return ci.cm }
+
 // Agent is the context of one agent spawned on ci (ADR 0207, choice 4), whose globals are globals,
 // the values the interpreter's threadGlobals gave the agent. It is a compiled instance of ci's module
 // with ci's code, host, tables and memory binding, and a module context of its own. That context holds

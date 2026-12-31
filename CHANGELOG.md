@@ -178,12 +178,17 @@ cut only on Scott's separate word.
     adapter runs it through `CallImport`'s host arm, on the agent's own stack, and its realloc re-enters the compiled
     instance as it re-enters an interpreted one.
   - **What stays the interpreter's:** wit-component's shim, by `exported table`, and its fixup, by `no function`.
+  - **A decoded module compiles once**, and its later instances share that compile, so a serve pool's next instance
+    does not pay the pipeline again. Without this, the tagged lane's `internal/component` package went past the
+    10-minute `go test` limit on macOS. Every instantiation is still counted.
   - **Witnesses,** each failing under its neuter:
     - each of the census's seven requirement witnesses runs with every program it instantiates compiled, on each
       profile it runs;
     - four async callback lifts run on the tier, judged by their own tests' oracles: a task.return's value, a YIELD's
       re-entry, a string lifted before its buffer is reused, and a realloc's own context;
-    - a compiled instance's canon lower takes two words from its own realloc and reads both back.
+    - a compiled instance's canon lower takes two words from its own realloc and reads both back;
+    - two instances of one decoded module share one compiled module, each with its own globals and memory, and the
+      shared compile is dropped with its module.
   - **The lanes under the tag read what they read untagged.** The component-model lane's board is the same row for
     row, apart from #1831's two flaky rows, which failed 0, 1 or 2 of 2 in both builds over ten runs each. The WASI
     0.3 lane's 57 rows are identical.
