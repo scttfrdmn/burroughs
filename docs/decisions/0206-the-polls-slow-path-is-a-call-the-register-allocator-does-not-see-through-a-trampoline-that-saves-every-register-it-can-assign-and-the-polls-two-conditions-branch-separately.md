@@ -271,3 +271,41 @@ Only the countdown's unit changes.
 6. **What it does not touch:** no contract text, no public symbol, no default, and no gate's default. The tier stays
    behind the `burroughs_compiler` build tag, off. No stamped ADR is reversed. 0203's choice of interval is restated in
    the new unit, not reversed.
+
+## Amendment 3 (2026-12-31, #1965): the yield is a call whose prologue honours a pending preemption
+
+Recorded in #1965's repair PR, before it merged. The poll's place, its countdown and its trampoline are unchanged.
+Only what the slow path calls when the countdown runs out changes.
+
+1. **The defect.** The slow path called `runtime.Gosched()`, and then re-entered compiled code through
+   `afterGoFunctionCallEntrypoint`. Gosched is inlined into `Call`'s loop, and that entry is assembly with no stack
+   check, so nothing on the path checked a preemption request that was already pending.
+   - **A stop-the-world was honoured,** because `schedule()` stops a P while `gcwaiting` is set.
+   - **A collection's stack scan was not.** `suspendG` waits for the goroutine to stop at a safe point, and async
+     preemption cannot land in compiled code. Gosched left the goroutine runnable only for the microseconds before
+     its P ran it again, so the scan caught it only by sampling inside that window. Under OS-level CPU contention it
+     missed for up to seconds.
+   - **The specimen** is Amendment 2's witness. Its long-loop row failed on three of six Linux CI legs after #1964
+     merged: main's ubuntu-24.04, and both of #1962's. The collections took 356–610 ms of runs of 456–652 ms. #1914's
+     stretched collections, on a loaded arm64 runner, were probably the same defect; that issue repaired the witness's
+     verdict instead.
+2. **The repair.** The slow path calls `pollYield`, a `//go:noinline` function that calls Gosched. It makes a call, so
+   it has a stack-check prologue, and a pending request has set the goroutine's guard. So the call enters the
+   runtime's `newstack`, where a stack scan's request parks the goroutine (`preemptPark`) until the scan resumes it,
+   and a stop-the-world's yields. With no request pending, it is Gosched as before.
+   - The prologue was read in the darwin/arm64 listing: `CMP R16, RSP` and `BLS` to `runtime.morestack_noctxt`.
+     `-gcflags=-m` reports Gosched inlined into it.
+3. **The reading.** The witness was run in a linux/arm64 container (`--cpus=4`, under 12 busy shell loops), six runs
+   a binary. Both binaries were built with `go test -c` on darwin, at 021a8d9e, the second with this change:
+
+   | Yield | Long loop body's collection | Long function's collection |
+   |---|---|---|
+   | Gosched, called directly | 1.245 s, 108 ms, 15 ms, 608 ms, 32 ms, 34 ms | 142 ms, 27 ms, 23 ms, 1.727 s, 10 ms, 2.430 s |
+   | `pollYield` | 11 ms, 26 ms, 31 ms, 17 ms, 18 ms, 18 ms | 29 ms, 108 ms, 106 ms, 16 ms, 9 ms, 11 ms |
+
+   In a quiet container, and on darwin, both binaries' collections were 2–9 ms.
+4. **The witness's limit.** The defect needs contention from outside the process. Go code that competes inside it is
+   preemptible, and keeps the goroutine runnable longer, which closes the window rather than widening it. So no
+   in-test neuter fails deterministically. The CI row is the standing witness, and it failed under the defect on
+   three of six legs. The table above is the neuter's reading.
+5. **What it does not touch:** no contract text, no public symbol, no default, and no gate's default.
