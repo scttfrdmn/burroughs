@@ -27,6 +27,15 @@ const (
 // 0205). arm64's entry sets the FPCR's DN bit instead, at no cost per instruction (ADR 0203).
 func (c *Compiler) CanonicaliseNaN() { c.canonicaliseNaN = true }
 
+// AblatePoll leaves the poll out of everything this compiler lowers. It is for ADR 0209's measurement-only
+// arms, which price each seam by removing it, and is set only by its build's tag (internal/compile's
+// ablate_poll.go). No lane runs under it: without the poll, a §3 stop cannot reach a call-free loop.
+func (c *Compiler) AblatePoll() { c.ablatePoll = true }
+
+// AblateDepth leaves the call-depth count out, as AblatePoll leaves the poll (ablate_depth.go). No lane runs
+// under it: without the count, only the stack's ceiling bounds a compiled recursion.
+func (c *Compiler) AblateDepth() { c.ablateDepth = true }
+
 // canonNaN is CanonicaliseNaN's repair at one result: v becomes select(v != v, canonical, v). It covers the
 // instructions whose results the interpreter canonicalises (`canon32` and `canon64`, internal/interp):
 // add, sub, mul, div, min, max, sqrt, ceil, floor, trunc and nearest at both widths, f32.demote_f64 and
@@ -58,6 +67,9 @@ const CallBudget = 10000
 // when the calling frame is already at the bound. It returns the depth before the call, which
 // leaveCallDepth stores back once the callee returns.
 func (c *Compiler) enterCallDepth() ssa.Value {
+	if c.ablateDepth {
+		return ssa.ValueInvalid
+	}
 	b := c.ssaBuilder
 	off := wazevoapi.ExecutionContextOffsetCallDepth.U32()
 	depth := b.AllocateInstruction().AsLoad(c.execCtxPtrValue, off, ssa.TypeI64).Insert(b).Return()
@@ -80,6 +92,9 @@ func (c *Compiler) enterCallDepth() ssa.Value {
 // import call reads its caller's depth where a direct call leaves it. The bound is data rather than
 // a second comparison because the backend takes an exit's condition only as one comparison.
 func (c *Compiler) enterIndirectCallDepth(fi ssa.Value) ssa.Value {
+	if c.ablateDepth {
+		return ssa.ValueInvalid
+	}
 	b := c.ssaBuilder
 	off := wazevoapi.ExecutionContextOffsetCallDepth.U32()
 	depth := b.AllocateInstruction().AsLoad(c.execCtxPtrValue, off, ssa.TypeI64).Insert(b).Return()
@@ -159,6 +174,9 @@ func (c *Compiler) indirectTableElement(typeIndex, tableIndex uint32, elem ssa.V
 // leaveCallDepth restores the depth enterCallDepth read. A callee that returns has restored every
 // count it took, so the value before the call is the value after it.
 func (c *Compiler) leaveCallDepth(depth ssa.Value) {
+	if !depth.Valid() {
+		return // AblateDepth's build counted nothing to restore
+	}
 	b := c.ssaBuilder
 	b.AllocateInstruction().
 		AsStore(ssa.OpcodeStore, depth, c.execCtxPtrValue, wazevoapi.ExecutionContextOffsetCallDepth.U32()).Insert(b)
@@ -175,6 +193,9 @@ func (c *Compiler) leaveCallDepth(depth ssa.Value) {
 // is marked as preserving registers, so the allocator keeps a loop's values in registers across it
 // (ADR 0206). The two conditions branch to it separately, so neither is materialised as a value.
 func (c *Compiler) insertPoll() {
+	if c.ablatePoll {
+		return
+	}
 	b := c.ssaBuilder
 	countOff := wazevoapi.ExecutionContextOffsetPollCountdown.U32()
 	count := b.AllocateInstruction().AsLoad(c.execCtxPtrValue, countOff, ssa.TypeI64).Insert(b).Return()

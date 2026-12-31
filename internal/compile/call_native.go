@@ -260,6 +260,7 @@ func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *a
 
 	entrypoint(cm.preamblePtr[cm.funcTypes[fn]], cm.funcPtr(fn), ecPtr, modCtx, &buf[0], c.top)
 	for {
+		countExit(ec.exitCode) // counts only in the burroughs_exitcount build (ADR 0209)
 		switch ec.exitCode & wazevoapi.ExitCodeMask {
 		case wazevoapi.ExitCodeOK:
 			runtime.KeepAlive(ci)

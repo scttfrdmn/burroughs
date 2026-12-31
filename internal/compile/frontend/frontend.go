@@ -87,6 +87,9 @@ type Compiler struct {
 	// Changed for Burroughs: whether each arithmetic float result is canonicalised to the interpreter's
 	// NaN, for a backend with no default-NaN mode (CanonicaliseNaN, frontend/burroughs.go; ADR 0205).
 	canonicaliseNaN bool
+	// Changed for Burroughs: whether the poll and the call-depth count are left out, for ADR 0209's
+	// measurement-only arms (AblatePoll and AblateDepth, frontend/burroughs.go).
+	ablatePoll, ablateDepth bool
 	// catchClauseTable accumulates catch clause info for each try_table during compilation.
 	catchClauseTable catchClauseTable
 

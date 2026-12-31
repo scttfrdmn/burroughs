@@ -79,6 +79,26 @@ func compileArch(m *binary.Module) (*Module, *Decline) {
 	return cm, nil
 }
 
+// ablateNaN, ablatePoll and ablateDepth are ADR 0209's measurement-only arms. Each is set by its own build
+// tag's file (ablate_nan.go, ablate_poll.go and ablate_depth.go), and is false in every other build.
+var ablateNaN, ablatePoll, ablateDepth bool
+
+// newFrontend is the frontend compileModule lowers every function with. A test's listing of one function
+// (ablate_native_test.go) therefore shows the code that the build under test runs.
+func newFrontend(m *wasm.Module, b ssa.Builder, offsets *wazevoapi.ModuleContextOffsetData) *frontend.Compiler {
+	fe := frontend.NewFrontendCompiler(m, b, offsets, false, false, false)
+	if canonicaliseNaN && !ablateNaN {
+		fe.CanonicaliseNaN()
+	}
+	if ablatePoll {
+		fe.AblatePoll()
+	}
+	if ablateDepth {
+		fe.AblateDepth()
+	}
+	return fe
+}
+
 func compileModule(m *wasm.Module) (*Module, error) {
 	ctx := context.Background()
 	machine := newMachine()
@@ -123,10 +143,7 @@ func compileModule(m *wasm.Module) (*Module, error) {
 		islandOffsets []int
 		total         int
 	)
-	fe := frontend.NewFrontendCompiler(m, ssaBuilder, &cm.offsets, false, false, false)
-	if canonicaliseNaN {
-		fe.CanonicaliseNaN()
-	}
+	fe := newFrontend(m, ssaBuilder, &cm.offsets)
 	for i := range m.CodeSection {
 		typIndex := m.FunctionSection[i]
 		code := &m.CodeSection[i]
