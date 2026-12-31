@@ -173,7 +173,14 @@ func onlyCallAt(t *testing.T, in *Instance, idx, op uint32) int {
 //   - a floor's record is not popped (at F1, `enterFrame`'s pop left out on a frame's nil return; at F3, `popCall`
 //     returns at a floor before it pops): the walk at the stop still matches, and "after run returned its stack
 //     holds 1 records, want 0" (3 at F1, where every record was its own driver's floor).
+//
+// **On the interpreter, in a tagged build too (ADR 0208, C2 of #1933).** A record is the interpreter's frame, and a
+// compiled frame is not one: the walk over compiled frames is S-3's row on #1948, whose status is *cannot*. Until C2
+// the tier declined this guest by its canon import. Since C2 it compiles, and every record read 'missing'. So the
+// tier is off here, as #1923 turned it off for the tear controls. The tier reads BURROUGHS_COMPILER at each
+// instantiation, and a default build ignores it.
 func TestEveryFrameIsARecordAtAStop(t *testing.T) {
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	// The function index space: the import, then the definitions in order.
 	const inner, mid, run = 1, 2, 4
 
@@ -305,7 +312,11 @@ const reallocRecordsSrc = `(module
 //     returns at a floor before it pops): "after the realloc returned the stack holds 3 records, want the 2 it held
 //     before". TestReentryOnOneStackKeepsEveryFramesLabels, which re-enters through a realloc at every depth up to
 //     six, stays green under it at both, since nothing it reads is a record.
+//
+// **On the interpreter, in a tagged build too,** for TestEveryFrameIsARecordAtAStop's reason. Compiled, every record
+// read 'missing', and the stack held 0 records before the realloc, where the interpreter's holds 2.
 func TestAReallocsRecordsSitAboveItsCallersOnABarrier(t *testing.T) {
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	const f, cabiRealloc, run = 2, 3, 4
 
 	var inside []frameAt

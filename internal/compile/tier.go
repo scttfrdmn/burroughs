@@ -134,12 +134,6 @@ func record(d *Decline) {
 	stats.declined[d.Reason]++
 }
 
-// DeclineInstance counts a module the interpreter kept off the tier, before compiling it, for a
-// reason only its instance shows: what fills its imports.
-func DeclineInstance(reason, detail string) {
-	record(&Decline{Reason: reason, Detail: detail})
-}
-
 // RecordInstanceDecline counts a module that compiled but could not be instantiated on the tier, and
 // so ran on the interpreter. It moves the module from the compiled count to the declined one.
 func RecordInstanceDecline(err error) {

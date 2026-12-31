@@ -217,8 +217,18 @@ func TestClause3GCAcrossTwoAgents(t *testing.T) {
 }
 
 // runClause3Arm runs one guest once and reads its verdict block out of the zero page.
+//
+// **On the interpreter, in a tagged build too (#1969, found by C2 of #1933).** The negative arm is what makes the
+// positive arm's green mean anything, and on the tier it does not discriminate. Both guests compile whole since H3
+// (#1938), and there the not-stopped world verified 3 of 9 runs (2026-12-31, darwin/arm64), where it must verify
+// none. Two of the three were in a tree without C2's change. The witness's subject is the fork's collector across two
+// agents, judged at the interpreter's speed it was registered at, so the tier is off here, as #1923 turned it off for
+// the tear controls and H3 for clause 2. The tier reads BURROUGHS_COMPILER at each instantiation, and a default build
+// ignores it. TestTheClause3GuestsCompileOnTheTier holds that both guests are in the tier's reach, so this is not a
+// decline under another name.
 func runClause3Arm(t *testing.T, file, mode string) (c3Result, error) {
 	t.Helper()
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	var zero c3Result
 	img, rerr := os.ReadFile(filepath.Join("testdata", "clause3", file))
 	if rerr != nil {

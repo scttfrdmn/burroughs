@@ -161,3 +161,27 @@ func TestTheClause2GuestCompilesOnTheTier(t *testing.T) {
 		}
 	}
 }
+
+// TestTheClause3GuestsCompileOnTheTier holds the reason runClause3Arm turns the tier off: both of clause 3's guests
+// are in the tier's reach since H3, so the witness runs on the interpreter because its negative arm does not
+// discriminate on the tier, and not because the tier declines it (C2 of #1933).
+//
+// NEUTER, run (2026-12-31, darwin/arm64): with adapt's decline of "burroughs" "spawn" restored, both rows fail with
+// `declined spawn`.
+func TestTheClause3GuestsCompileOnTheTier(t *testing.T) {
+	feats := GuestFeatures()
+	feats.Threads = true
+	for _, file := range []string{"c3_stopped.wasm", "c3_notstopped.wasm"} {
+		img, err := os.ReadFile(filepath.Join("testdata", "clause3", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := decodeGuest(Config{Wasm: img, Features: &feats})
+		if err != nil {
+			t.Fatalf("%s: decode: %v", file, err)
+		}
+		if _, d := compile.Compile(m); d != nil {
+			t.Errorf("%s: declined %s", file, d.Reason)
+		}
+	}
+}

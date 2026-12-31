@@ -33,16 +33,11 @@ func (in *Instance) tierInit() {
 	if os.Getenv("BURROUGHS_COMPILER") == "0" {
 		return
 	}
-	// A component's core instance reaches its canonical ABI through adapters in its import slots, and
-	// components stay the interpreter's (ADR 0204), so such an instance is declined by name before
-	// anything is compiled.
+	// A component's core instance reaches its canonical ABI through adapters in its import slots. Each
+	// is a host function, so a compiled call to one runs it through CallImport's host arm, on the
+	// agent's own stack, and every crossing back into the instance is one the tier already makes (ADR
+	// 0208). Such an instance compiles like any other.
 	n := in.mod.ImportedFuncs()
-	for i := 0; i < n && i < len(in.funcs); i++ {
-		if ext := in.funcs[i]; ext != nil && ext.host != nil && ext.host.canon != nil {
-			compile.DeclineInstance("canon import", fmt.Sprintf("import %d", i))
-			return
-		}
-	}
 	cm, d := compile.Compile(in.mod)
 	if d != nil {
 		return

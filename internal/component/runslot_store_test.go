@@ -41,8 +41,16 @@ import (
 // **Neuter, run:** skipping the acquisition in `asyncLowerFunc`'s `onResolve` lets the store land while X
 // executes, and this fails on X's value. Under `-race` it also reports the race. On the callback shape it
 // failed 5 of 5 with `0x10002`, and the race was reported under `-race`.
+//
+// **On the interpreter, in a tagged build too (ADR 0208, C2 of #1933).** The witness's subject is the run slot's
+// acquisition, and it needs X's loop still running when the wait for "X executing" samples it. The tier compiles
+// this component's core instance since C2. Compiled, that wait timed out at 10 s (darwin/arm64). A probe of X
+// alone read its return 1.3 ms after its resolve on the tier, and 48.7 ms on the interpreter, against the wait's
+// 1 ms between samples. So the tier is off here, as #1923 turned it off for the tear controls. The tier reads
+// BURROUGHS_COMPILER at each instantiation, and a default build ignores it.
 func TestAResultStoreWaitsForTheExecutingTask(t *testing.T) {
 	t.Setenv(asyncGateEnv, "1")
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	b, err := os.ReadFile("testdata/result-store-heap-cb.wasm")
 	if err != nil {
 		t.Fatalf("the committed fixture is missing: %v", err)
@@ -145,8 +153,13 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 //
 // **Neuter, run:** skipping the acquisition in `onResolve` lets the store land mid-spin. Caller 1 returns
 // `1<<16 | 101`, and this fails on the value.
+//
+// **On the interpreter, in a tagged build too,** for TestAResultStoreWaitsForTheExecutingTask's reason. Compiled,
+// the wait for "caller 1 spinning under the parent's slot" timed out at 10 s (darwin/arm64). That wait needs the
+// slot held for 20 samples 250 µs apart.
 func TestAChildsResultStoreWaitsForTheParentsExecutingTask(t *testing.T) {
 	t.Setenv(asyncGateEnv, "1")
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	b, err := os.ReadFile("testdata/xc-gated.wasm")
 	if err != nil {
 		t.Fatalf("the committed fixture is missing: %v", err)
