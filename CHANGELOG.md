@@ -96,6 +96,20 @@ cut only on Scott's separate word.
   witness, `TestASelectsFusedCompareIsLoweredOnce` on linux/amd64, finds no `setcc` in a function whose only compare
   feeds a select. With the getter restored it finds one, beside a second `cmp` (janus `build` group, tasks 425 and
   426).
+- **ADR 0209's tier-pad arm builds on amd64**, where `xbench.sh check --ablate` refused it at b478aafd (A2 of
+  #1933, [#1944](https://github.com/scttfrdmn/burroughs/issues/1944); janus task 431). Two defects in
+  `scripts/xbench-pad.sh` meant no pad could move `internal/interp`'s functions:
+  - **the pad could not grow.** The compiler folds a chain of `x = x*c + i` into one multiply-add, so from two
+    statements on the pad was 29 bytes, whatever its count. Each statement now ends in a rotate, and the pad grows
+    by about 12 bytes a statement;
+  - **both packages got one size.** On amd64 a function is 32-byte aligned, and `internal/compile` is laid out
+    before `internal/interp`. So a pad that moved `internal/compile` by 32 bytes moved `internal/interp` by 64,
+    back to its old phase. The two sizes are now searched separately, and the pair is accepted only when it moves
+    most of each package.
+
+  Cross-built for linux/amd64 at b478aafd, the arm takes 1 and 2 statements, moving 28 of 29 and 511 of 511
+  functions. On darwin/arm64 it takes 2 and 1. The interpreter's pad arm, which ADR 0196's runs carry, still takes
+  one statement, and moves 493 of 496 functions.
 
 ## [0.26.0] - 2026-12-30
 *Implements contract v0.1.*
