@@ -46,6 +46,29 @@ cut only on Scott's separate word.
 
   Nothing compiles differently yet. The slices that build it are H2 ([#1937](https://github.com/scttfrdmn/burroughs/issues/1937))
   and H3 ([#1938](https://github.com/scttfrdmn/burroughs/issues/1938)).
+- **Components on the compiler tier have a chosen form**
+  ([ADR 0208](docs/decisions/0208-components-on-the-tier-a-core-instance-a-canon-lower-fills-an-import-of-compiles-its-adapter-runs-through-the-import-calls-host-arm-on-the-agents-own-stack-and-every-crossing-back-into-it-is-one-the-tier-already-makes.md),
+  C1 of the v0.27.0 plan, [#1939](https://github.com/scttfrdmn/burroughs/issues/1939)).
+  - **What lifts:** `tierInit` stops declining a core instance that a canon lower fills an import of. Every census
+    requirement witness runs such an instance.
+  - **How the adapter runs:** through the host arm of a compiled call's import call, on the agent's own stack, at the
+    depth compiled code counted. So its realloc, a lifted export's calls and a blocking built-in each take a path the
+    tier already has.
+  - **What stays declined:** wit-component's shim and fixup modules, by their own table reasons, and the stackful arm.
+
+  Nothing compiles differently yet. The slice that builds it is C2 ([#1940](https://github.com/scttfrdmn/burroughs/issues/1940)),
+  after H3.
+- **Y's gap has a pre-registered attribution**
+  ([ADR 0209](docs/decisions/0209-ys-gap-is-attributed-by-ablation-one-measurement-only-build-per-burroughs-change-to-wazevo-an-arm-with-all-three-removed-the-tiers-own-layout-floor-and-a-pre-registered-reading-of-1931s-second-trigger.md),
+  A1 of the v0.27.0 plan, [#1943](https://github.com/scttfrdmn/burroughs/issues/1943)).
+  - **The arms:** each is a measurement-only build that removes one Burroughs change to wazevo: NaN canonicalisation,
+    the poll, or the call-depth count. One arm removes all three, and the tier also gets a layout-floor arm of its
+    own.
+  - **How the runtime half is read:** through an exit count and the `empty` row.
+  - **The reading:** each change's share of the gap. #1931's second trigger is read as fired only if the residual,
+    corrected for startup, exceeds Y's 1.10 and the exit count accounts for less than half of the excess.
+
+  No threshold changes. No lane runs under an ablation tag.
 
 ### Fixed
 
