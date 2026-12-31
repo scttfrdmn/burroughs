@@ -157,6 +157,10 @@ var guestMemoryRegimes = map[string]memRegime{
 	// reads no byte itself, but `bounds` would claim no guest byte crosses it, and every compiled access
 	// does. ADR 0064's amendment for the tier says why plain is admissible.
 	"tier_on.go:tierHost.Memory": regimePlain,
+	// A shared memory's binding (ADR 0207), whose base every compiled agent's accesses use: plain at every
+	// alignment for a load or a store, as above, and the 0xFE instructions machine atomics. Guest threads are
+	// now the racing parties, which ADR 0064's amendment for the tier's threads slice says.
+	"tier_on.go:memory.tierBinding": regimePlain,
 
 	// Bounds and length only: no guest byte crosses these. `atomicNotify`'s `read` is the clearest
 	// case in the package — it discards both return values but the error, so the call is there to

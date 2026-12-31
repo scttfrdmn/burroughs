@@ -257,6 +257,12 @@ type memory struct {
 	// for §2 T-2's and T-3's witness (#1813). `countWoken` (futex.go) writes them, and `Instance.MemoryWaits`
 	// reads them.
 	waitsWoken, waitsWokenOnTheHostAgent atomic.Uint64
+
+	// bind is a shared memory's binding for gate:compiler's tier (ADR 0207): the base and length compiled
+	// code reads, which `grow` keeps current. It is made, under `growMu`, by the first compiled instance to
+	// reach the memory, and read and written only under `growMu` after that. Zero-width in a default build
+	// (tier_off.go), where `publish` is a no-op.
+	bind memBinding
 }
 
 // newMemory allocates a memory at its declared minimum.
@@ -1005,6 +1011,15 @@ func (m *memory) grow(delta uint64, self *thread) int64 {
 			return -1
 		}
 		m.img.Store(&memImage{bytes: cur[:n]})
+		// The tier's binding, where one exists, learns the length after the image it describes is
+		// published (ADR 0207). Only a memory that never moves has one, so this arm is the only one that
+		// reaches it.
+		//
+		// NEUTER, run (2026-12-31, darwin/arm64): delete this line, and under the tag
+		// TestACompiledAgentSeesAGrowByAnotherInstancesInterpretedAgent fails with `the compiled memory.size is
+		// 1 after the interpreter grew the memory to 2`, then its atomic load past the old end traps `out of
+		// bounds memory access`.
+		m.bind.publish(n)
 		m.grewInPlace.Add(1)
 		if self != nil && self.spawned {
 			m.grewInPlaceOnASpawnedAgent.Add(1)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/scttfrdmn/burroughs/internal/compile/leb128"
 	"github.com/scttfrdmn/burroughs/internal/compile/ssa"
+	"github.com/scttfrdmn/burroughs/internal/compile/wasm"
 	"github.com/scttfrdmn/burroughs/internal/compile/wazevoapi"
 )
 
@@ -290,6 +291,63 @@ func (c *Compiler) endBulk(done ssa.BasicBlock) {
 	b.AllocateInstruction().AsJump(ssa.ValuesNil, done).Insert(b)
 	b.SetCurrentBlock(done)
 	b.Seal(done)
+}
+
+// MemoryWaitSignature is the trampoline's signature for a wait of width bytes, 4 or 8: the execution
+// context, then the address operand, the expected value, the timeout and the memarg's offset, as the
+// instruction has them. MemoryNotifySignature is notify's: the execution context, then the address
+// operand, the count and the offset. Each returns the instruction's i32 result.
+func MemoryWaitSignature(width int) ssa.Signature {
+	exp := ssa.TypeI32
+	if width == 8 {
+		exp = ssa.TypeI64
+	}
+	return ssa.Signature{
+		Params:  []ssa.Type{ssa.TypeI64, ssa.TypeI32, exp, ssa.TypeI64, ssa.TypeI64},
+		Results: []ssa.Type{ssa.TypeI32},
+	}
+}
+
+// MemoryNotifySignature is notify's trampoline signature (MemoryWaitSignature).
+func MemoryNotifySignature() ssa.Signature {
+	return ssa.Signature{
+		Params:  []ssa.Type{ssa.TypeI64, ssa.TypeI32, ssa.TypeI32, ssa.TypeI64},
+		Results: []ssa.Type{ssa.TypeI32},
+	}
+}
+
+// waitNotify lowers memory.atomic.wait32, memory.atomic.wait64 or memory.atomic.notify, whose memarg
+// has offset, as an exit to Go with the instruction's operands as it popped them, and pushes nothing:
+// it returns the result, which the caller pushes. No check runs here. Go runs the interpreter's own
+// instruction on the operands, so the alignment check, the shared check, the bounds check and their
+// order, the compare under the queue's lock, the blocked mark a §3 stop waits on, and the timeout are
+// all the interpreter's (ADR 0207). The base and length need no reload after it: a wait on an unshared
+// memory traps, a notify writes nothing, and a shared memory's length is read afresh at every access.
+func (c *Compiler) waitNotify(op wasm.OpcodeAtomic, offset uint64) ssa.Value {
+	b, state := c.ssaBuilder, c.state()
+	off := b.AllocateInstruction().AsIconst64(offset).Insert(b).Return()
+	var (
+		trampoline wazevoapi.Offset
+		sig        *ssa.Signature
+		args       ssa.Values
+	)
+	switch op {
+	case wasm.OpcodeAtomicMemoryNotify:
+		count, addr := state.pop(), state.pop()
+		trampoline, sig = wazevoapi.ExecutionContextOffsetMemoryNotifyTrampolineAddress, &c.memoryNotifySig
+		args = c.allocateVarLengthValues(4, c.execCtxPtrValue, addr, count, off)
+	case wasm.OpcodeAtomicMemoryWait32, wasm.OpcodeAtomicMemoryWait64:
+		timeout, exp, addr := state.pop(), state.pop(), state.pop()
+		trampoline, sig = wazevoapi.ExecutionContextOffsetMemoryWait32TrampolineAddress, &c.memoryWait32Sig
+		if op == wasm.OpcodeAtomicMemoryWait64 {
+			trampoline, sig = wazevoapi.ExecutionContextOffsetMemoryWait64TrampolineAddress, &c.memoryWait64Sig
+		}
+		args = c.allocateVarLengthValues(5, c.execCtxPtrValue, addr, exp, timeout, off)
+	default:
+		panic(fmt.Sprintf("waitNotify: atomic opcode %#x is neither a wait nor a notify", op))
+	}
+	ptr := b.AllocateInstruction().AsLoad(c.execCtxPtrValue, trampoline.U32(), ssa.TypeI64).Insert(b).Return()
+	return b.AllocateInstruction().AsCallIndirect(ptr, sig, args).Insert(b).Return()
 }
 
 // skipMemIndex advances past a memory instruction's memory index, which the multi-memory encoding

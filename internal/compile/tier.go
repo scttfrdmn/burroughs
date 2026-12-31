@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"sync"
+	"sync/atomic"
 
 	"github.com/scttfrdmn/burroughs/internal/binary"
 )
@@ -45,6 +46,7 @@ const (
 	TrapInvalidConversion
 	TrapCallStackExhausted
 	TrapMemoryOutOfBounds
+	TrapUnalignedAtomic
 )
 
 // Host is how a compiled instance reaches the interpreter's instance it belongs to (ADR 0204). It is
@@ -53,8 +55,9 @@ const (
 type Host interface {
 	// Poll parks the calling agent while a stop is requested.
 	Poll(agent any)
-	// Memory is the instance's memory's current image. The tier reads its base and length at each
-	// entry and after every exit that can change them, and never retains the slice past the call.
+	// Memory is the instance's memory's current image, where that memory is unshared. The tier reads
+	// its base and length at each entry and after every exit that can change them, and never retains
+	// the slice past the call. A shared memory is read through its binding instead (MemoryBinding).
 	Memory() []byte
 	// GrowMemory grows the instance's memory by delta pages on the agent's thread, through the
 	// interpreter's own grow, and returns its old size in pages, or -1 where the grow fails.
@@ -76,7 +79,22 @@ type Host interface {
 	// bounds, null or of another type (ADR 0204, the tables slice). An error that is not a trap
 	// the interpreter would have raised is an engine invariant broken.
 	IndirectCallTrap(agent any, typeIdx, tableIdx uint32, elem uint64) error
+	// AtomicWait and AtomicNotify run the interpreter's own memory.atomic.wait32 (width 4),
+	// memory.atomic.wait64 (width 8) and memory.atomic.notify on the agent's thread, over the
+	// instance's memory, with the operands compiled code popped and the memarg's offset (ADR 0207).
+	// Compiled code checks nothing first, so every trap, and its order, is the interpreter's, and the
+	// error is the trap. The result is the instruction's.
+	AtomicWait(agent any, width int, addr, expected uint64, timeout int64, offset uint64) (uint32, error)
+	AtomicNotify(agent any, addr uint64, count uint32, offset uint64) (uint32, error)
 }
+
+// MemoryBinding is a shared memory's one binding (ADR 0207): its base and its length in bytes, in the
+// layout compiled code reads an imported memory by, with no Go pointer in it. Every compiled instance
+// that reaches the memory names the same binding in its module context. The memory writes the length
+// with an atomic store after each grow has published its image, and compiled code reads it with an
+// atomic load before each access. The base is written once, before any instance can see the binding:
+// a shared memory never moves (decisions 0056 and 0076).
+type MemoryBinding [2]atomic.Uint64
 
 // Binding is what an instance's interpreter state gives its compiled instance at NewInstance.
 type Binding struct {
@@ -90,6 +108,8 @@ type Binding struct {
 	// HostImports says, for each imported function, whether a host function fills it, which the
 	// interpreter's call_indirect runs without checking the call depth.
 	HostImports []bool
+	// SharedMemory is the instance's memory's binding when that memory is shared, and nil otherwise.
+	SharedMemory *MemoryBinding
 }
 
 // stats is what the lane reads as the tier's reach: how many modules it compiled, and how many it

@@ -233,9 +233,46 @@ model permits.
   single `memmove`, writes only its own extent.
 - **No guest thread can be the racing party.** The tier declines a shared memory and every atomic instruction (ADR
   0204), so a compiled module's memory has one agent. An embedder's accessors stay the B-MM-1-edged rows above.
+  This bullet held until the tier's threads slice, whose amendment is below.
 
 **A bulk instruction longer than one chunk keeps `bulk.go`'s `edges` rows.** It leaves compiled code and runs as
 the interpreter's own `execMemoryCopy` or `execMemoryFill` (ADR 0204, Amendment 1).
 
 **The B-MM-2 obligation is untouched.** The region widens, and its carrier runs on the interpreter under the tag,
-because its module has a shared memory, which the tier declines.
+because its module has a shared memory, which the tier declines. This sentence held until the tier's threads
+slice, whose amendment is below.
+
+## Amended by the compiler tier's threads slice: guest threads join the racing parties, under `gate:compiler`
+
+`TestNoGuestMemoryAccessSiteJoinsWithoutAClassification` fired on `tier_on.go:memory.tierBinding` in the tier's
+threads slice (H2 of the v0.27.0 plan, [#1937](https://github.com/scttfrdmn/burroughs/issues/1937), under
+[ADR 0207](0207-threads-on-the-tier-a-shared-memory-is-one-binding-every-agent-reads-atomics-keep-the-references-trap-order-wait-and-notify-run-the-interpreters-own-instructions-and-each-spawned-agent-has-its-own-module-context.md)).
+The function reads no guest byte itself. It makes a shared memory's one binding, whose base every compiled agent
+over that memory uses, in this instance or another. So the answer is plain, as for `tierHost.Memory`, and this
+section is the saying. It holds only in a build with the `burroughs_compiler` tag, and the gate is off.
+
+**What compiled code does through it:**
+- a load or a store is a plain machine instruction, at every alignment;
+- a `0xFE` instruction is a sequentially consistent machine sequence. On amd64 an atomic store is an `xchg` and a
+  read-modify-write is `lock`-prefixed. On arm64 loads and stores are `ldar` and `stlr`, and read-modify-writes
+  are FEAT_LSE's;
+- a wait or a notify leaves compiled code and runs as the interpreter's own instruction.
+
+**Why plain is still admissible:**
+- **The guest model permits the tear,** ruling 1's argument, unchanged. Guest threads are now racing parties, which
+  the previous section's third bullet said they could not be. A guest's racing plain accesses are the guest's.
+- **ADR 0111's reason still does not arise.** A machine store writes only its own bytes, and no Go-level race
+  exists between two machine accesses, or between a machine access and the interpreter's atomic word path.
+- **A compiled atomic and an interpreted one agree.** Both are the hardware's sequentially consistent accesses to
+  the same naturally aligned address, so a compiled agent and an interpreted agent over one memory see one order of
+  atomic accesses to a word. The threads proposal's lane gives the same answer on both tiers.
+
+**The B-MM-2 obligation is still untouched, though its carrier now compiles.**
+- `TestAResumedAgentSeesASiblingFieldWrittenBeforeTheNotify`'s two modules compile under the tag
+  (`TestTheLitmusBatterysModulesCompile`).
+- The waker's `memory.fill` is then machine stores, followed in program order by the notify's exit into Go. There,
+  the interpreter's `notify` takes `waitMu`, a release on both ISAs, before it wakes the waiter. The waiter resumes
+  through Go's acquire before compiled code's load. So the case's value assertion judges the tier's ordering.
+- **The race detector sees neither side under the tag.** But no `-race` run builds the tag: `make race` and CI's
+  `race` step build the default tree. So the carrier's `-race` verdict is still the interpreter's, in the default
+  build, which is the build the obligation is about.

@@ -29,5 +29,7 @@ func adjustClonedStack(oldSP, oldTop, sp, fp, top uintptr) {
 const canonicaliseNaN = true
 
 // cpuMissing names the first feature the backend emits with no fallback that this CPU lacks: SSE4.1
-// or POPCNT. The module is declined `cpu` and runs on the interpreter.
-func cpuMissing() string { return amd64.Missing(amd64.Features) }
+// or POPCNT. The module is declined `cpu` and runs on the interpreter. An atomic read-modify-write
+// needs nothing more, since a `lock`-prefixed instruction is base ISA (ADR 0207), so whether the module
+// uses one is unread.
+func cpuMissing(_ bool) string { return amd64.Missing(amd64.Features) }

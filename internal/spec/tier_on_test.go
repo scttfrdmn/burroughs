@@ -100,17 +100,25 @@ func TestTheTiersGiveEveryBoardInvocationTheSameAnswer(t *testing.T) {
 	}
 }
 
-// answers runs file f with the tier set by setting and returns each invocation's answer, in order.
+// answers runs the core board's file f with the tier set by setting and returns each invocation's
+// answer, in order.
 func answers(t *testing.T, f, setting string) ([]string, bool) {
 	t.Helper()
+	return answersFrom(t, filepath.Join(suiteDir, f), setting, engine)
+}
+
+// answersFrom runs the file at path on the engine engineFor makes, with the tier set by setting, and
+// returns each invocation's answer, in order.
+func answersFrom(t *testing.T, path, setting string, engineFor func() Engine) ([]string, bool) {
+	t.Helper()
 	t.Setenv("BURROUGHS_COMPILER", setting)
-	s, err := ParseFile(filepath.Join(suiteDir, f))
+	s, err := ParseFile(path)
 	if err != nil {
-		t.Errorf("%s: parse: %v", f, err)
+		t.Errorf("%s: parse: %v", filepath.Base(path), err)
 		return nil, false
 	}
 	var log []string
-	e := engine()
+	e := engineFor()
 	e.Invoke = func(in Instance, name string, args []Val) ([]Val, error) {
 		out, err := invoke(in, name, args)
 		var b strings.Builder
@@ -154,6 +162,25 @@ func (tierReach) rows(t *testing.T, file string, r *Result) {
 
 func (r tierReach) check(t *testing.T) {
 	t.Helper()
+	compiled, on := r.count(t, "the board")
+	if !on {
+		return
+	}
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	floor, ok := reachFloor[platform]
+	if !ok {
+		t.Logf("compiler tier: no floor row for %s, so its floor is 0", platform)
+	}
+	boardBound(t, "reachFloor", compiled, floor, 0, floorBound,
+		"the compiler tier compiled fewer of the core board's modules on "+platform+
+			" than its floor, so the lane judges less of the tier than it did (ADR 0203)")
+}
+
+// count prints the walk's reach over what, the population it walked, with its declines by reason, and
+// returns how many of its modules the tier compiled. It reports false where the tier is off in this
+// run, and then no floor is held.
+func (r tierReach) count(t *testing.T, what string) (int, bool) {
+	t.Helper()
 	c, d := compile.Counts()
 	compiled := c - r.compiled
 	var reasons []string
@@ -172,18 +199,11 @@ func (r tierReach) check(t *testing.T) {
 	})
 	if os.Getenv("BURROUGHS_COMPILER") == "0" {
 		t.Logf("compiler tier: off in this run (BURROUGHS_COMPILER=0), so the floor is not held")
-		return
+		return 0, false
 	}
-	t.Logf("compiler tier: %d of the board's modules compiled, %d declined", compiled, total)
+	t.Logf("compiler tier: %d of %s's modules compiled, %d declined", compiled, what, total)
 	for _, k := range reasons {
 		t.Logf("  declined %5d  %s", d[k]-r.declined[k], k)
 	}
-	platform := runtime.GOOS + "/" + runtime.GOARCH
-	floor, ok := reachFloor[platform]
-	if !ok {
-		t.Logf("compiler tier: no floor row for %s, so its floor is 0", platform)
-	}
-	boardBound(t, "reachFloor", compiled, floor, 0, floorBound,
-		"the compiler tier compiled fewer of the core board's modules on "+platform+
-			" than its floor, so the lane judges less of the tier than it did (ADR 0203)")
+	return compiled, true
 }

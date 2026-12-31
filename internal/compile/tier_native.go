@@ -26,16 +26,19 @@ func afterGoFunctionCallEntrypoint(executable *byte, executionContextPtr, stackP
 // Module is a compiled module: its functions' machine code, one entry preamble per type, and the
 // trampolines every module shares, all in read-execute memory that is never written again.
 type Module struct {
-	types       []wasm.FunctionType
-	funcTypes   []wasm.Index
-	offsets     wazevoapi.ModuleContextOffsetData
-	globals     int
-	memory      bool // the module defines a memory, whose image Call binds (ADR 0204)
-	code        []byte
-	funcOffsets []int
-	preambles   []byte
-	preamblePtr []*byte
-	shared      *sharedFunctions
+	types     []wasm.FunctionType
+	funcTypes []wasm.Index
+	offsets   wazevoapi.ModuleContextOffsetData
+	globals   int
+	memory    bool // the module has an unshared memory, whose image Call binds (ADR 0204)
+	// sharedMemory is whether the module has a shared memory, whose one binding NewInstance names in
+	// the module context (ADR 0207).
+	sharedMemory bool
+	code         []byte
+	funcOffsets  []int
+	preambles    []byte
+	preamblePtr  []*byte
+	shared       *sharedFunctions
 	// imports is each imported function's type index, and importPtr its trampoline in importCode,
 	// which exits to Go with the import's index (ADR 0204).
 	imports    []wasm.Index
@@ -48,14 +51,17 @@ type Module struct {
 }
 
 // sharedFunctions are the trampolines compiled code calls through the execution context: the
-// stack-grow sequence, the poll's way back to Go, memory.grow's, and a long bulk memory
-// instruction's.
+// stack-grow sequence, the poll's way back to Go, memory.grow's, a long bulk memory instruction's,
+// and the two waits' and notify's (ADR 0207).
 type sharedFunctions struct {
-	code       []byte
-	stackGrow  *byte
-	poll       *byte
-	memoryGrow *byte
-	bulkMemory *byte
+	code         []byte
+	stackGrow    *byte
+	poll         *byte
+	memoryGrow   *byte
+	bulkMemory   *byte
+	memoryWait32 *byte
+	memoryWait64 *byte
+	memoryNotify *byte
 }
 
 // compileArch compiles m whole on this platform's backend, or declines it.
@@ -66,8 +72,8 @@ func compileArch(m *binary.Module) (*Module, *Decline) {
 	}
 	// The subset is checked first, so a module outside it is counted by its own reason, as on a platform
 	// with no backend (tier_other.go).
-	if f := cpuMissing(); f != "" {
-		return nil, decline("cpu", "this CPU lacks %s, which the backend emits with no fallback (ADR 0205)", f)
+	if f := cpuMissing(usesAtomicRMW(m)); f != "" {
+		return nil, decline("cpu", "this CPU lacks %s, which the backend emits with no fallback (ADRs 0205 and 0207)", f)
 	}
 	cm, err := compileModule(wm)
 	if err != nil {
@@ -111,6 +117,8 @@ func compileModule(m *wasm.Module) (*Module, error) {
 		offsets:   wazevoapi.NewModuleContextOffsetData(m, false),
 		globals:   len(m.GlobalSection),
 		memory:    m.MemorySection != nil,
+		// adapt presents a shared memory, and only a shared one, as an imported memory (ADR 0207).
+		sharedMemory: m.ImportMemoryCount > 0,
 	}
 
 	shared, err := compileShared(machine, be)
@@ -218,16 +226,20 @@ func (cm *Module) compileEntryPreambles(machine backend.Machine, be backend.Comp
 // compileImports compiles one trampoline per imported function, as wazevo compiles one per Go host
 // function: it takes the import's own signature, which the frontend's call passes the execution and
 // module contexts ahead of, saves the arguments in its slots, and exits with the import's index. The
-// adapted module's import section holds only functions (adapt).
+// adapted module's import section holds functions and at most one shared memory (adapt), which an
+// imported function's index skips.
 func (cm *Module) compileImports(machine backend.Machine, be backend.Compiler, m *wasm.Module) error {
-	if len(m.ImportSection) == 0 {
+	if m.ImportFunctionCount == 0 {
 		return nil
 	}
 	var buf []byte
-	offs := make([]int, len(m.ImportSection))
-	cm.imports = make([]wasm.Index, len(m.ImportSection))
-	for i := range m.ImportSection {
-		t := m.ImportSection[i].DescFunc
+	offs := make([]int, m.ImportFunctionCount)
+	cm.imports = make([]wasm.Index, m.ImportFunctionCount)
+	for j := range m.ImportSection {
+		if m.ImportSection[j].Type != wasm.ExternTypeFunc {
+			continue
+		}
+		i, t := int(m.ImportSection[j].IndexPerType), m.ImportSection[j].DescFunc
 		cm.imports[i] = t
 		sig := frontend.SignatureForWasmFunctionType(&m.TypeSection[t])
 		be.Init()
@@ -251,7 +263,7 @@ func (cm *Module) compileImports(machine backend.Machine, be backend.Compiler, m
 // compileShared compiles the trampolines compiled code reaches through the execution context.
 func compileShared(machine backend.Machine, be backend.Compiler) (*sharedFunctions, error) {
 	var buf []byte
-	var offs [4]int
+	var offs [7]int
 	add := func(i int, code []byte) {
 		offs[i] = len(buf)
 		buf = append(buf, code...)
@@ -273,6 +285,19 @@ func compileShared(machine backend.Machine, be backend.Compiler) (*sharedFunctio
 	be.Init()
 	sig := frontend.BulkMemorySignature()
 	add(3, machine.CompileGoFunctionTrampoline(wazevoapi.ExitCodeBulkMemory, &sig, false))
+	// The waits' and notify's carry their raw operands and the memarg's offset, and Go runs the
+	// interpreter's own instruction on them (frontend's waitNotify, ADR 0207).
+	for i, w := range [...]struct {
+		code wazevoapi.ExitCode
+		sig  ssa.Signature
+	}{
+		{wazevoapi.ExitCodeMemoryWait32, frontend.MemoryWaitSignature(4)},
+		{wazevoapi.ExitCodeMemoryWait64, frontend.MemoryWaitSignature(8)},
+		{wazevoapi.ExitCodeMemoryNotify, frontend.MemoryNotifySignature()},
+	} {
+		be.Init()
+		add(4+i, machine.CompileGoFunctionTrampoline(w.code, &w.sig, false))
+	}
 	exe, err := mapCode(buf)
 	if err != nil {
 		return nil, err
@@ -280,6 +305,7 @@ func compileShared(machine backend.Machine, be backend.Compiler) (*sharedFunctio
 	return &sharedFunctions{
 		code: exe, stackGrow: &exe[offs[0]], poll: &exe[offs[1]],
 		memoryGrow: &exe[offs[2]], bulkMemory: &exe[offs[3]],
+		memoryWait32: &exe[offs[4]], memoryWait64: &exe[offs[5]], memoryNotify: &exe[offs[6]],
 	}, nil
 }
 

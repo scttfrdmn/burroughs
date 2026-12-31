@@ -26,5 +26,13 @@ func adjustClonedStack(_, _, _, _, _ uintptr) {}
 // arithmetic instruction makes is already the interpreter's (entry_arm64.s, ADR 0203).
 const canonicaliseNaN = false
 
-// cpuMissing is empty on arm64: the subset the tier compiles needs nothing beyond the base ISA.
-func cpuMissing() string { return "" }
+// cpuMissing names FEAT_LSE when the module uses an atomic read-modify-write or compare-exchange and
+// this CPU lacks it, since the backend emits those as LSE's instructions with no fallback (ADR 0207).
+// Such a module is declined `cpu` and runs on the interpreter. Every other module needs nothing
+// beyond the base ISA. hasLSE is read per OS (isa_arm64_linux.go, isa_arm64_darwin.go).
+func cpuMissing(rmw bool) string {
+	if rmw && !hasLSE() {
+		return "FEAT_LSE"
+	}
+	return ""
+}
