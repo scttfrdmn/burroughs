@@ -187,3 +187,40 @@ multi-memory. `canon import` stays declined until C2.
   Each compiles to a no-op through `tier_off.go` in a default build, so every default lane reads as before.
 - **The owned pipeline's requirements** (O1, #1946) gain four seams from this ADR: the trap order of atomics, the
   exits for `wait` and `notify`, a shared memory presented as imported, and one context per agent.
+
+## Amendment 1: what H3 found
+
+Recorded with H3's implementation (#1938). No choice above changes.
+
+1. **`runEntry` gained no tier check, because it needed none.** It runs an entry through `invoke`, and `invoke` already
+   crosses onto a compiled instance's tier (ADR 0204). So the H3 bullet's *"`runEntry` gains the tier's check"*, and
+   the second of the three changes listed above, describe a change that was never made. The interpreter's changes
+   outside the tag's files are two:
+   - `memory.grow`'s store to a binding (H2);
+   - the context made at spawn, beside `threadGlobals`, as `thread.tier`. It is zero-width in a default build.
+
+   The context choice is in `runTier`, the one place an interpreter crossing calls `compile.Instance.Call`. A thread
+   whose `globalsOf` is the instance runs in its own context, and any other thread runs in the instance's.
+2. **A spawned agent's context is the module's second compiled instance**, built by `compile.Instance.Agent` from the
+   agent's globals and the instance's tables, host imports and memory binding. So its import slots and its table
+   shadow's records name its own context, as choice 4 requires, by the same code that builds the instance's.
+3. **T-6's battery rows still run on the interpreter under the tag.** Their module now compiles, but it links `spawn`
+   through a canon-lowered host import, and `tierInit` declines a canon import until C2 (#1940). T-6 on the tier is
+   held instead by H3's own witness, which spawns through `Instance.Spawn` and asserts fresh initialisation, per-agent
+   values and the parent's unchanged value.
+4. **Clause 2's witness is kept on the interpreter in a tagged build.** Its guest compiles whole since H3, but the
+   reading's ordering premise fails on the tier: sibling A's compiled 8,000,000-iteration spin ends inside the 400 ms
+   hold, and B then advances on the P that A freed (`testdata/clause2/PROVENANCE`). The bound is compiled into the
+   guest, so running the witness on both tiers needs a fork rebuild with a bound the tier cannot finish inside the
+   hold. That is the same reason #1923 turned the tier off for the tear controls.
+5. **C1's chunks-in-flight witness is kept on the interpreter in a tagged build, for the same reason,** found by
+   CI on H3's PR.
+   - **What failed:** on the tagged step's ubuntu-24.04 leg, fannkuch-redux at size 7 and width 4 read a mark of 1.
+     The engine read 2 agents executing at once. The compiled chunks neither allocate nor yield, and finished before
+     a second was entered.
+   - **Whose floor it is:** the floor of 2 was set against the interpreter's population (ADR 0199). On darwin/arm64
+     the same row read 4 on 10 of 10 tagged runs.
+   - **What the tier keeps:** a tagged witness asserts the module compiles whole and computes the Game's three
+     answers on the tier at width 4.
+   - **Why ensemble's floor stays on the tier:** its cells' overlap comes from collections parking a mid-cell M. Its
+     width-4 row read 4 on 3 of 3 tagged runs, in the same time as its width-1 row.

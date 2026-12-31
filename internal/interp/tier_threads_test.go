@@ -170,8 +170,8 @@ func TestAnUnalignedOutOfBoundsAtomicTrapsUnalignedOnBothTiers(t *testing.T) {
 	}
 }
 
-// The litmus battery's modules compile (ADR 0207's H2 reach): each named source of the battery's that
-// uses one memory and no other declined feature, so its cases judge the tier under the tag. The rest
+// The litmus battery's modules compile (ADR 0207's H2 and H3 reach): each named source of the battery's
+// that uses one memory and no other declined feature, so its cases judge the tier under the tag. The rest
 // are named with the reason the tier declines them, so a widening that admits one is seen here.
 func TestTheLitmusBatterysModulesCompile(t *testing.T) {
 	for _, c := range []struct {
@@ -185,7 +185,7 @@ func TestTheLitmusBatterysModulesCompile(t *testing.T) {
 		{"litmusFirstWaiterSrc", litmusFirstWaiterSrc, ""},
 		{"litmusTwoMemWakerSrc", litmusTwoMemWakerSrc, "multi-memory"},
 		{"litmusTwoMemWaiterSrc", litmusTwoMemWaiterSrc, "multi-memory"},
-		{"t6Module", t6Module, "per-agent global"}, // H3 gives each spawned agent its own context
+		{"t6Module", t6Module, ""}, // H3 gives each spawned agent its own context (ADR 0207, choice 4)
 	} {
 		_, d := compile.Compile(tierModule(t, c.src))
 		switch {

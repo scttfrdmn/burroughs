@@ -60,9 +60,15 @@ type executionContext struct {
 	savedFPCR uint64
 }
 
-// PollInterval is how many polls compiled code runs between returns to Go when no stop is requested.
-// It is set from the first slice's poll-cost measurement and recorded in its PR (ADR 0203).
-const PollInterval = 1 << 20
+// PollInterval is how many Wasm instructions compiled code runs between returns to Go when no stop is
+// requested, as its polls weigh them (insertPoll, frontend/burroughs.go). It is a bound on a stop-the-
+// world's wait for a goroutine in compiled code, whatever the shape of the loop it is in.
+//
+// It counted polls until #1963, at 1<<20, which the first slice's poll-cost measurement chose (ADR 0203,
+// Amendment 1, item 4). It is that interval times the 9 instructions of the loop that measurement read
+// its latency on, rounded down to a power of two, so a loop of that shape returns to Go about as often
+// as it did (ADR 0206, Amendment 2).
+const PollInterval = 1 << 23
 
 // initialStack is the first size of a call's Go-allocated stack, in bytes; it grows on demand.
 const initialStack = 10240
@@ -88,6 +94,10 @@ type Instance struct {
 	// binding is the shared memory's binding, which the module context names by address (ADR 0207),
 	// held here so it lives as long as compiled code can read it. nil for an unshared memory or none.
 	binding *MemoryBinding
+	// tables and hostImports are the binding's, kept so that Agent can build another context's shadow
+	// from them. The tier admits no instruction that writes a table, so they stay what tierInit read.
+	tables      [][]int32
+	hostImports []bool
 }
 
 // NewInstance makes cm's instance from b, the interpreter's state for it, with host the interpreter's
@@ -124,8 +134,21 @@ func (cm *Module) NewInstance(b Binding, host Host) (*Instance, error) {
 		ci.binding = b.SharedMemory
 		ci.moduleCtx[cm.offsets.ImportedMemoryBegin/8] = uint64(uintptr(unsafe.Pointer(b.SharedMemory)))
 	}
+	ci.tables, ci.hostImports = b.Tables, b.HostImports
 	ci.calls.New = func() any { return newCall() }
 	return ci, nil
+}
+
+// Agent is the context of one agent spawned on ci (ADR 0207, choice 4), whose globals are globals,
+// the values the interpreter's threadGlobals gave the agent. It is a compiled instance of ci's module
+// with ci's code, host, tables and memory binding, and a module context of its own. That context holds
+// the agent's globals, and its import slots and its table shadow's function records name it, so a
+// call that enters it stays in it until the call leaves the instance. No codegen changes: compiled
+// code reads its globals from whichever context it was entered with.
+func (ci *Instance) Agent(globals []uint64) (*Instance, error) {
+	return ci.cm.NewInstance(Binding{
+		Globals: globals, Tables: ci.tables, HostImports: ci.hostImports, SharedMemory: ci.binding,
+	}, ci.host)
 }
 
 // bindTables builds the tables' shadow ADR 0204 names and writes its addresses into the module
@@ -388,7 +411,8 @@ func (ci *Instance) Call(fn int, depth uint64, params, results []uint64, stop *a
 			afterGoFunctionCallEntrypoint(codePtr(&ec.goCallReturnAddress), ecPtr, sp, fp)
 		case wazevoapi.ExitCodeCheckModuleExitCode:
 			// The poll's slow path. A countdown that ran out yields, so a collection waiting on this
-			// goroutine can stop it; a stop request parks the thread at this safepoint.
+			// goroutine can stop it; a stop request parks the thread at this safepoint. The countdown
+			// is in instructions, so the wait is bounded by PollInterval of them (#1963).
 			if ec.pollCountdown < 0 {
 				runtime.Gosched()
 			}

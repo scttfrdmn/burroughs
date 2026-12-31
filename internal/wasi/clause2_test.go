@@ -137,8 +137,19 @@ func TestClause2BlockedGoroutinesPIsHandedOff(t *testing.T) {
 
 // runClause2Arm runs one guest once and returns sibling A's and sibling B's counter deltas across the
 // host's hold of `fd_read`.
+//
+// **On the interpreter, in a tagged build too (ADR 0207, H3 of #1933).** The registered reading rests on an
+// ordering the PROVENANCE states: sibling A must not finish its 8,000,000-iteration spin during the hold.
+// The spin bound is compiled into the guest, and the guest compiles whole on the tier since H3, where A
+// finishes inside the hold: deltaA read exactly 8000000 in the absent arm, 3 of 3, and B advanced on the P
+// A freed, for a reason unrelated to the handoff. The witness's subject is the fork's runtime, judged at the
+// interpreter's speed it was registered at, so the tier is off here, as #1923 turned it off for the tear
+// controls. The tier reads BURROUGHS_COMPILER at each instantiation, and a default build ignores it.
+// TestTheClause2GuestCompilesOnTheTier holds that the guest is in the tier's reach, so this is not a
+// decline under another name.
 func runClause2Arm(t *testing.T, file string) (deltaA, deltaB uint32, err error) {
 	t.Helper()
+	t.Setenv("BURROUGHS_COMPILER", "0")
 	img, rerr := os.ReadFile(filepath.Join("testdata", "clause2", file))
 	if rerr != nil {
 		return 0, 0, fmt.Errorf("read guest: %w", rerr)

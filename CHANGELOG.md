@@ -120,8 +120,8 @@ cut only on Scott's separate word.
   - **arm64's CPU floor** is FEAT_LSE, for a module that uses a read-modify-write or a compare-exchange, read from
     `AT_HWCAP` on Linux and from `hw.optional.arm.FEAT_LSE` on darwin. Such a module on a CPU without it is declined
     `cpu`.
-  - **Still declined:** a mutable global beside a shared memory (`per-agent global`), until H3 gives each spawned
-    agent its own module context, and the `spawn` import.
+  - **Still declined at H2:** a mutable global beside a shared memory (`per-agent global`), and the `spawn` import.
+    H3, below, admits both.
   - **Witnesses,** each failing under its neuter:
     - a compiled wait is woken by a compiled notify, and a `Stop` reaches the waiter;
     - a compiled agent sees another instance's interpreted grow;
@@ -132,6 +132,30 @@ cut only on Scott's separate word.
 
   Every default build is unchanged. The interpreter's one new call, `grow`'s store to the binding, is a no-op
   through `tier_off.go`.
+- **Threaded Go programs compile whole on the compiler tier** (H3 of the v0.27.0 plan,
+  [#1938](https://github.com/scttfrdmn/burroughs/issues/1938), under ADR 0207's choices 4 to 6). Behind
+  `burroughs_compiler`, off.
+  - **Each spawned agent has its own module context** (T-6): a second compiled instance of the module, with the agent's
+    freshly initialised globals and the instance's code, tables and memory binding. A call on a thread spawned on the
+    instance runs in the thread's context, and any other runs in the instance's.
+  - **`"burroughs" "spawn"` is admitted,** and a mutable global beside a shared memory is no longer declined.
+  - **Two agents invoking one unshared compiled instance from the embedder** share its context, whose globals are
+    plain aligned 8-byte slots, single-copy atomic on both ISAs
+    ([#1925](https://github.com/scttfrdmn/burroughs/issues/1925)).
+  - **Witnesses,** each failing under its neuter:
+    - two agents spawned on a compiled instance keep their own global 0, find it freshly initialised, and leave the
+      instance's unchanged;
+    - the numeric tear control runs on the tier, with its agents' overlap asserted;
+    - `threads012.wasm` and go-notebook's `ensemble.wasm`, both built by the Phase 4 fork, compile whole and give the
+      same output with the tier on and off, with more than one agent running guest code at once.
+  - **Clause 2's witness stays on the interpreter in a tagged build.** Its guest now compiles, but its compiled spin
+    finishes inside the hold its reading needs it to outlast. ADR 0207 is amended with that, and with what H3 found.
+  - **So does C1's chunks-in-flight witness,** whose floor of 2 was set against the interpreter.
+    - On CI's tagged ubuntu-24.04 leg, compiled fannkuch-redux chunks at size 7 never overlapped: the mark read 1,
+      while the engine read 2 agents executing at once.
+    - `TestTheC1ModuleComputesTheGamesAnswerOnTheTier` keeps the module's answers asserted on the tier.
+
+  Every default build is unchanged. The context made at spawn is zero-width through `tier_off.go`.
 
 ### Fixed
 
@@ -158,6 +182,20 @@ cut only on Scott's separate word.
   Cross-built for linux/amd64 at b478aafd, the arm takes 1 and 2 statements, moving 28 of 29 and 511 of 511
   functions. On darwin/arm64 it takes 2 and 1. The interpreter's pad arm, which ADR 0196's runs carry, still takes
   one statement, and moves 493 of 496 functions.
+- **A collection no longer waits for a compiled loop with a long body**
+  ([#1963](https://github.com/scttfrdmn/burroughs/issues/1963), ADR 0206, Amendment 2). Go cannot preempt compiled
+  code, which therefore returns to Go when the poll's countdown runs out. Each poll subtracted one, so the countdown
+  ran out once in 1<<20 trips of a loop, however long its body was.
+  - **The specimen:** a 40000-instruction loop body, which has compiled since H2 because its memory is shared, held a
+    stop-the-world until `internal/interp`'s tagged run timed out on #1962's CI.
+  - **The repair:** each poll now subtracts its region's opcode count, its loop's body or its function's. The
+    countdown is 1<<23 instructions, which is 0203's 1<<20 times the 9 instructions of the loop its latency was read
+    on, so a loop of that shape returns to Go about as often as it did. The fast path keeps its instructions.
+  - **The witness:** `TestACollectionDoesNotWaitForALongCompiledRegion`, a long loop body and a short loop calling a
+    long function. A collection must return with at least 100 ms of each run left. With every weight one, both runs
+    failed. With only the entry polls' or only the loops' weights one, only that site's row failed.
+
+  `gate:compiler` stays off, and a default build does not change.
 
 ## [0.26.0] - 2026-12-30
 *Implements contract v0.1.*

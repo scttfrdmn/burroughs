@@ -188,3 +188,86 @@ separately.
    - **Item 6 is what turned amd64's Tight from a loss into a gain.** Before it, this slice read +14.24% on Tight
      against the old poll on janus (142.1 → 162.3µs, task 419), and item 6 alone reads −28.28% (162.6 → 116.6µs,
      task 422). On arm64 item 6 alone reads no difference on either loop.
+
+## Amendment 2 (2026-12-31, #1963): the countdown counts instructions, and each poll is weighed by its region
+
+Recorded in #1963's repair PR, before it merged. The Decision's intent is unchanged. The poll stays at every function
+entry and loop header, its call is still out of the allocator's sight, and its two conditions still branch separately.
+Only the countdown's unit changes.
+
+1. **The defect.** Each poll subtracted one, so compiled code returned to Go once in `PollInterval` (1<<20) polls,
+   however much work lay between two of them. Go cannot preempt compiled code, so a stop-the-world waits for the
+   countdown, and it waited 1<<20 trips of a loop whatever the loop's length.
+   - **The specimen** is `TestAThreadIsAtASafepointOnlyWhenEveryCallerOnItIsSuspended`. Its loop body is 40000
+     unrolled `i32.atomic.rmw.add`, and its module has compiled on the tier since H2 (#1937), because its memory is
+     shared.
+   - **What it did:** on #1962's CI it held a collection until `internal/interp`'s 660 s timeout. The dump shows a GC
+     worker `[stopping the world]` and the compiled loop `[running]`.
+   - **What it falsified** is the Decision's *"a collection does not wait for"* a call-free loop, for loops with long
+     bodies. 0203's yield witness spins a loop of 9 instructions, so it could not see this.
+   - **Not reproduced in isolation.** Under `GOGC=5`, ten runs of the test alone passed with the weights neutered. The
+     hang needs a collection to start inside the loop's window, which the package's other tests supplied on CI. The
+     mechanism's witness is item 4.
+2. **The repair.** Each poll subtracts its region's opcode count, as the frontend lowered it: a loop header its loop's
+   body, from the `loop` to its `end`, and a function entry the whole body. The subtracted constant is set when the
+   region's `end` is lowered (`weighPoll`, `frontend/burroughs.go`). Nothing reads it before the function is lowered,
+   so this is the same as having known it at the poll. `PollInterval` becomes a count of instructions.
+   - **Why that is a bound.** Wasm's control flow is structured, so the only backward edges go to loop headers, and
+     every loop header polls. So a path from a poll that meets no other poll moves only forward through its frame's
+     code. A frame's work between two of its polls is therefore at most the last poll's region, and a callee's work is
+     charged to the callee's own polls. A nested loop's opcodes are counted in its enclosing region too, so the weight
+     is a bound, not one path's count.
+   - **The fast path keeps its instructions.** The subtrahend is a different constant, and no instruction is added. On
+     arm64, a weight past `sub`'s 12-bit immediate is first moved into a register. Only a region over 4095 opcodes
+     has such a weight, and there one instruction is a negligible share of the region.
+3. **`PollInterval` is 1<<23**: 0203's 1<<20 times the 9 instructions of the loop its latency was read on, rounded
+   down to a power of two. A loop of that shape returns to Go about as often as it did.
+   - **Under the weights,** 0203's yield witness's collection took 2.6 ms.
+   - **With every weight neutered to one,** it took 23.5 ms: 1<<23 polls of that loop, the old interval's unit at the
+     new size.
+4. **The witness is `TestACollectionDoesNotWaitForALongCompiledRegion`**, which has two rows. Each takes 300000 trips
+   of a 20000-instruction region, and a collection requested during the run must return with at least 100 ms of it
+   left.
+   - **A long loop body:** under the weights, 346 ms of the run was left (darwin/arm64).
+   - **A short loop calling a long function:** 717 ms was left.
+   - **Its neuters**, run on darwin/arm64:
+     - **Every weight one:** both rows failed. The collections took 345 ms and 754 ms, and returned after the code.
+     - **Entry polls' weights one:** only the long function's row failed.
+     - **Loop headers' weights one:** only the long loop body's row failed.
+   - **The trip count is a constant,** so a slow runner lengthens the run without shrinking what is left of it. The
+     test asserts that with every weight one, no run's countdown can run out.
+   - **`TestEveryRegisterSurvivesAPollThatFires`'s countdown row** now takes 3<<20 trips, not `3*PollInterval`. Its
+     loop's polls charge 169 instructions a trip, so the countdown runs out dozens of times in it.
+5. **The reading.** `loopbench` on the tier, ten interleaved rounds through `make ab`, main (3877a008) against this
+   change, on darwin/arm64, local and unmeasured. The host's load was about half its cores throughout, so the figures
+   are not results:
+   - **Tight:** ~, 77.31 → 77.09µs (p=0.796);
+   - **Wide:** ~, 232.4 → 232.1µs (p=0.353).
+
+   Loopbench's loops are not Go's shape, so the Go programs' fired polls are counted as well.
+
+   5a. **Go programs return to Go far more often, and it costs under 0.3% of a run.** Go's wasm port wraps each function
+   in one resume loop, so a loop header's weight is a whole function, while a trip runs a few of its blocks. The
+   exit-count build (`burroughs_exitcount`, ADR 0209) counted each program's fired polls at its timed size, for main
+   (3877a008) and for this change (2154c23b, this change on 3877a008, before its rebase onto H3), on darwin/arm64, unmeasured. Main's counts
+   equal janus task 432's at b478aafd, so they are the module's and not the host's.
+
+   | Program | Fired polls, main → this | Run | Priced at 97 ns |
+   |---|---|---|---|
+   | fasta | 211 → 23446 | 1.56 s | 0.15% |
+   | mandelbrot | 301 → 36667 | 1.30 s | 0.27% |
+   | nbody | 192 → 8038 | 1.31 s | 0.06% |
+   | spectralnorm | 299 → 19118 | 1.26 s | 0.15% |
+
+   - **The price** is two local benchmarks, unmeasured, which were not committed. A poll whose stop request is held
+     costs 43.9 ns a trip over the countdown's 0.50 ns: the trampoline's exit and return. `runtime.Gosched()` costs
+     53.4 ns.
+   - **The trade is kept.** A larger interval would cut the cost and lengthen every wait. At 1<<23, a collection's
+     wait is bounded by 1<<23 instructions for any loop. For a Go program that is about 35 µs, from mandelbrot's
+     rate, where at 1<<20 polls it was 1.30 s / 301, about 4 ms.
+   - **No forecast is registered against a timed run.** A3's post-merge `--ablate` run on janus's `measured` group
+     (#1945) will carry this change. It times arms of one engine, so it cannot separate this change from A3's own.
+     Its poll share is reported beside A2's. The table above is this change's reading.
+6. **What it does not touch:** no contract text, no public symbol, no default, and no gate's default. The tier stays
+   behind the `burroughs_compiler` build tag, off. No stamped ADR is reversed. 0203's choice of interval is restated in
+   the new unit, not reversed.
