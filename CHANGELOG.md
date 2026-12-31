@@ -84,6 +84,27 @@ cut only on Scott's separate word.
 
   Every default build is unchanged: the tags are read only by their own files, and `countExit` is empty without its
   tag.
+- **Y's gap is attributed** (A2 of the v0.27.0 plan, [#1944](https://github.com/scttfrdmn/burroughs/issues/1944)).
+  The run was on janus's `measured` group, task 435, at a0f6b710, read by ADR 0209's rule.
+  - **#1931's second trigger does not fire.** With all three changes removed, the residual against wazero, corrected
+    for startup, has a geomean of 1.039, against the bar of 1.10. The runtime half's exits are under 0.2% of every
+    program's gap.
+  - **What holds the gap:**
+
+    | Change | Geomean delta from the tier arm | Largest share in |
+    |---|---|---|
+    | NaN canonicalisation | −9.28% | mandelbrot, nbody, spectralnorm and turing |
+    | The poll | −7.17% | the other eight programs |
+    | The call-depth count | −2.47% | none |
+- **NaN canonicalisation's repair has a chosen form** (ADR 0205, Amendment 2, A3 of the v0.27.0 plan,
+  [#1945](https://github.com/scttfrdmn/burroughs/issues/1945)).
+  - **What the pass does:** it elides a canonicalisation whose every use is a float compare, a conversion to an
+    integer, or an arithmetic instruction whose own result is canonicalised. Every other use observes the bits and
+    keeps it, including a block argument, so no analysis has to follow block parameters.
+  - **What it elides, by a prototype's static count:** in nbody's `main.advance`, 22 of 31 canonicalisations.
+  - **Its reading:** xbench's ablation arms run again after the pass merges, pre-registered with its forecast.
+
+  Nothing compiles differently yet. arm64's code will not change, since it canonicalises nothing.
 - **The compiler tier compiles shared memories and atomics** (H2 of the v0.27.0 plan,
   [#1937](https://github.com/scttfrdmn/burroughs/issues/1937), under ADR 0207's choices 1 to 3). Behind
   `burroughs_compiler`, off.
