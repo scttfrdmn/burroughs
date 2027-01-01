@@ -40,6 +40,12 @@
 #     verifies by digest. The tree's .oracle is this machine's platform, so it is never used on the far side;
 #   - wazero: from the host's module cache, as tools/go.mod pins it.
 #
+# **--setr adds Set R** (ADR 0196, Amendment 3, R1 of #1933, #1941): after Set P's check, `xbench setr check` judges
+# the census's members on two arms, `burroughs` and `tier`, by their witnesses' oracles, and after Set P's rounds
+# `xbench setr run` times them, into $out/setr. So one task reads X and re-reads Y. The members are the copied tree's
+# internal/component/testdata/forkp3, and their oracles are built with the host's `go`. It needs the tier, and takes
+# neither --only nor --ablate.
+#
 # --out defaults to $XBENCH_OUT, else $TMPDIR, else /tmp, outside the tree: a queued task removes its tree
 # when it ends, and a copy of the tree must not carry an earlier run's binaries. Everything a figure needs is
 # printed to stdout as well, so `pueue log --full <id>` is the record.
@@ -54,7 +60,7 @@ die() {
 mode=${1:-}
 case "$mode" in
 check | run) shift ;;
-*) die "usage: scripts/xbench.sh check|run [--rev REV] [--rounds N] [--out DIR] [--no-wasmtime]" ;;
+*) die "usage: scripts/xbench.sh check|run [--rev REV] [--rounds N] [--out DIR] [--no-wasmtime] [--setr]" ;;
 esac
 rev=HEAD
 rounds=
@@ -62,6 +68,7 @@ out=
 wasmtime=yes
 only=
 ablate=
+setr=
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--rev) rev=$2; shift 2 ;;
@@ -70,13 +77,19 @@ while [ "$#" -gt 0 ]; do
 	--no-wasmtime) wasmtime=no; shift ;;
 	--only) only=$2; shift 2 ;;
 	--ablate) ablate=yes; wasmtime=no; shift ;;
+	--setr) setr=yes; shift ;;
 	*) die "unknown argument $1" ;;
 	esac
 done
 [ -z "$only" ] || [ "$mode" = check ] || die "--only is check's sizing aid; a run times the whole of Set P"
+[ -z "$setr" ] || [ -z "$only$ablate" ] || die "--setr runs Set P whole beside Set R, so it takes neither --only nor --ablate"
 
 sha=$(git -C "$root" rev-parse --verify "$rev^{commit}") || die "$rev is not a commit"
 short=$(git -C "$root" rev-parse --short "$sha")
+# Set R's members are read from this tree, and its arms are built from REV, so the two agree only at the tree's own
+# commit: a spawn build rebuilt since REV would be timed on an engine older than it.
+[ -z "$setr" ] || [ "$sha" = "$(git -C "$root" rev-parse HEAD)" ] ||
+	die "--setr reads Set R's members from this tree, so it runs at HEAD, not at $rev"
 [ -n "$out" ] || out=${XBENCH_OUT:-${TMPDIR:-/tmp}}/xbench-$short-$(date +%Y%m%dT%H%M%S)-$$
 mkdir -p "$out/bin"
 out=$(cd "$out" && pwd)
@@ -132,6 +145,7 @@ case $(uname -s)/$(uname -m) in
 Linux/aarch64 | Linux/arm64 | Darwin/arm64 | Linux/x86_64) tier=$out/bin/burroughs-tier ;;
 *) tier= ;;
 esac
+[ -z "$setr" ] || [ -n "$tier" ] || die "--setr needs the tier, which has no backend on $(uname -s)/$(uname -m)"
 if [ -n "$ablate" ]; then
 	[ -n "$tier" ] || die "--ablate needs the tier, which has no backend on $(uname -s)/$(uname -m)"
 	"$root/scripts/xbench-pad.sh" --ablate "$sha" "$out/bin"
@@ -183,6 +197,14 @@ if [ -n "$only" ]; then
 else
 	"$xb" check -game "$game" -out "$out" "$@"
 fi
+# Set R's arms are Set P's `burroughs` and `tier`, built from REV, and its members the copied tree's.
+run_setr() {
+	sub=$1
+	shift
+	"$xb" setr "$sub" -interp "$out/bin/burroughs" -tier "$tier" -forkp3 "$root/internal/component/testdata/forkp3" \
+		-stdin "$root/internal/component/testdata/p3cat.stdin" -out "$out/setr" "$@"
+}
+[ -z "$setr" ] || run_setr check -v
 [ "$mode" = run ] || exit 0
 
 # Contention, per group, at the rounds' start and end. labprov's count is the submitter's, at queueing; these
@@ -235,6 +257,22 @@ for pair in $pairs; do
 	echo "xbench: benchstat $a.bench $b.bench"
 	"$out/bin/benchstat" "$a.bench" "$b.bench"
 done
+if [ -n "$setr" ]; then
+	# Set R's rounds, after Set P's, with the same provenance block. setr run checks again before its first round.
+	echo
+	echo "xbench: Set R (ADR 0196, Amendment 3)"
+	run_setr run -prov "$out/prov.txt"
+	echo "xbench: running at Set R's end, per group (this task included): $(running)"
+	cat "$out/setr/arms.tsv"
+	for f in interp tier; do
+		echo
+		echo "xbench: ---- setr/$f.bench ----"
+		cat "$out/setr/$f.bench"
+	done
+	echo
+	echo "xbench: benchstat setr/interp.bench setr/tier.bench"
+	(cd "$out/setr" && "$out/bin/benchstat" interp.bench tier.bench)
+fi
 if [ -n "$ablate" ]; then
 	# The per-exit cost, from the copied tree's tests, in the same task as the arms it prices.
 	echo

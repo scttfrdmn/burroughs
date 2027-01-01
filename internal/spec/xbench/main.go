@@ -11,6 +11,7 @@
 //	xbench check -game DIR -out DIR -arm NAME=KIND:PATH...
 //	xbench run   -game DIR -out DIR -arm NAME=KIND:PATH... [-rounds N] [-prov FILE]
 //	xbench threads check|run ...   ADR 0199's thread-scaling run (threads.go; scripts/xthreads.sh drives it)
+//	xbench setr check|run ...      Set R's census members (setr.go; scripts/xbench.sh --setr drives it)
 //
 // KIND is burroughs, wazero or wasmtime. Every arm is one process per measurement, with no warm cache:
 // wazero is run without -cachedir and wasmtime with its cache off.
@@ -45,6 +46,8 @@ func main() {
 		err = cmdRun(os.Args[2:])
 	case "threads":
 		err = cmdThreads(os.Args[2:])
+	case "setr":
+		err = cmdSetR(os.Args[2:])
 	default:
 		usage()
 	}
@@ -56,7 +59,8 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: xbench build|check|run -game DIR -out DIR [-arm NAME=KIND:PATH]... [-rounds N] [-go GO]\n"+
-		"       xbench threads check|run -module PATH -engine PATH -native PATH -game DIR -out DIR [-pin] [-rounds N] [-prov FILE]")
+		"       xbench threads check|run -module PATH -engine PATH -native PATH -game DIR -out DIR [-pin] [-rounds N] [-prov FILE]\n"+
+		"       xbench setr check|run -interp PATH -tier PATH -forkp3 DIR -stdin FILE -out DIR [-go GO] [-v] [-rounds N] [-prov FILE]")
 	os.Exit(2)
 }
 
@@ -459,11 +463,15 @@ func cmdRun(args []string) error {
 // and drops the p-value (measured; scripts/labprov's header). So nothing that names an arm is in it: the
 // file name is the arm, and arms.tsv says what each arm is. The provenance block (-prov) is
 // scripts/labprov's, taken once for the run.
-func runHeader(c common) (string, error) {
+func runHeader(c common) (string, error) { return benchHeader("wasip1", c.prov) }
+
+// benchHeader is runHeader for a set whose guests target goos: Set P's are wasip1, and Set R's are wasip3
+// components (setr.go).
+func benchHeader(goos, prov string) (string, error) {
 	var b strings.Builder
-	b.WriteString("goos: wasip1\ngoarch: wasm\npkg: xbench\n")
-	if c.prov != "" {
-		p, err := os.ReadFile(c.prov)
+	b.WriteString("goos: " + goos + "\ngoarch: wasm\npkg: xbench\n")
+	if prov != "" {
+		p, err := os.ReadFile(prov)
 		if err != nil {
 			return "", err
 		}
