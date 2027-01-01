@@ -209,6 +209,18 @@ cut only on Scott's separate word.
   - **The forecast:** five members are expected to be excluded, and X's per-program clause to fail on `p3multim`.
 
   No threshold changes, and no member or rule of Set P's.
+- **Set R is timed** (R1's harness, [#1941](https://github.com/scttfrdmn/burroughs/issues/1941), under ADR 0196's
+  Amendment 3).
+  - **What runs them:** `xbench setr check|run` runs each census member as a `burroughs run` process on two arms, a
+    default build and a `burroughs_compiler` build.
+  - **The check:** each member is judged by its witness's oracle. `p3multim`'s driver issues the witness's requests and
+    judges every response, and the other members are judged by stock Go's native build of their source.
+  - **Reach:** the tier arm's report must show a compile, with only wit-component's shim and fixup declined. The
+    interpreter arm must print no report, so a tagged binary cannot be timed under its name.
+  - **The rounds:** a run checks first, then times the members in rotated rounds, judging the server members in every
+    round.
+  - **The script:** `scripts/xbench.sh --setr` checks and times Set R after Set P, so one task reads X and re-reads Y.
+    It is run as `make lab-xbench XBENCH=--setr`.
 
 ### Fixed
 
