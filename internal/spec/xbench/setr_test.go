@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // forkP3 is internal/component's committed fork builds and their sources, which Set R's members are.
@@ -178,5 +181,37 @@ func TestSetrBenchLineNamesTheMemberAndNoArm(t *testing.T) {
 	}
 	if p, err := runHeader(common{}); err != nil || !strings.HasPrefix(p, "goos: wasip1\n") {
 		t.Errorf("Set P's header = %q, %v; want it to open goos: wasip1", p, err)
+	}
+}
+
+// TestABoundedMemberThatHangsIsAnError: a member's exit status is a verdict the judge reads, and only a process that
+// does not end by its deadline, or cannot start, is the run's error, so a hang fails the command and a nonzero exit
+// does not.
+func TestABoundedMemberThatHangsIsAnError(t *testing.T) {
+	for _, tool := range []string{"true", "false", "sleep"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("no %s on this host: %v", tool, err)
+		}
+	}
+	run := func(d time.Duration, name string, args ...string) (bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		return exited(ctx, bounded(ctx, name, args...).Run())
+	}
+	if ok, err := run(time.Minute, "true"); !ok || err != nil {
+		t.Errorf("true: %v, %v; want an exit of 0 and no error", ok, err)
+	}
+	if ok, err := run(time.Minute, "false"); ok || err != nil {
+		t.Errorf("false: %v, %v; want a nonzero exit and no error", ok, err)
+	}
+	start := time.Now()
+	if ok, err := run(100*time.Millisecond, "sleep", "60"); ok || err == nil || !strings.Contains(err.Error(), "did not end within") {
+		t.Errorf("a hang: %v, %v; want it reported as not ending", ok, err)
+	}
+	if d := time.Since(start); d > 30*time.Second {
+		t.Errorf("a hang took %v to be ended", d)
+	}
+	if _, err := run(time.Minute, filepath.Join(t.TempDir(), "absent")); err == nil {
+		t.Error("a member that cannot start gave no error")
 	}
 }

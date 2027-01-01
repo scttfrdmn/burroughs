@@ -12,6 +12,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -200,8 +201,8 @@ func (c *setrConfig) setrRun() error {
 			return err
 		}
 	}
-	if err = writeArms(common{out: c.out, arms: armFlags{arms[0], arms[1]}}); err != nil {
-		return err
+	if werr := writeArms(common{out: c.out, arms: armFlags{arms[0], arms[1]}}); werr != nil {
+		return werr
 	}
 	for r := range c.rounds {
 		for _, m := range setR() {
@@ -224,8 +225,8 @@ func (c *setrConfig) setrRun() error {
 	}
 	for i, f := range files {
 		files[i] = nil
-		if err = f.Close(); err != nil {
-			return err
+		if cerr := f.Close(); cerr != nil {
+			return cerr
 		}
 	}
 	return nil
@@ -274,7 +275,9 @@ func (c *setrConfig) runMember(a arm, m member, report bool) (memberRun, error) 
 		args = append(args, "--inherit-network")
 	}
 	args = append(args, filepath.Join(c.forkp3, m.name+".wasm"))
-	cmd := exec.Command(a.path, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), setrGuard)
+	defer cancel()
+	cmd := bounded(ctx, a.path, args...)
 	cmd.Env = setrEnv(os.Environ(), m, a.kind == "tier", report)
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
@@ -287,92 +290,104 @@ func (c *setrConfig) runMember(a arm, m member, report bool) (memberRun, error) 
 		cmd.Stdin = f
 	}
 	if m.server {
-		return c.runServer(cmd, &errb)
+		return c.runServer(ctx, cancel, cmd, &errb)
 	}
 	var outb bytes.Buffer
 	cmd.Stdout = &outb
-	if err := cmd.Start(); err != nil {
-		return memberRun{}, err
-	}
-	exitOK, err := waitBounded(cmd)
+	exitOK, err := exited(ctx, cmd.Run())
 	if err != nil {
 		return memberRun{}, err
 	}
 	return memberRun{stdout: outb.String(), stderr: errb.String(), exitOK: exitOK}, nil
 }
 
-// waitBounded waits for cmd under setrGuard. It reports whether the process exited 0, and an error only when the
-// process did not end, or could not be waited on.
-func waitBounded(cmd *exec.Cmd) (bool, error) {
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		var ee *exec.ExitError
-		if err != nil && !errors.As(err, &ee) {
-			return false, err
-		}
-		return err == nil, nil
-	case <-time.After(setrGuard):
-		_ = cmd.Process.Kill()
-		<-done
-		return false, fmt.Errorf("did not end within %v", setrGuard)
+// bounded is a command that ctx ends: setrGuard's deadline kills it, so a member that hangs fails the command rather
+// than the slot, and its output is waited for a second past the kill at most.
+func bounded(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+// exited reads a bounded command's Run or Wait: whether the process exited 0, and an error only when it did not end
+// within setrGuard, or could not be started or waited on.
+func exited(ctx context.Context, err error) (bool, error) {
+	if err == nil {
+		return true, nil
 	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return false, fmt.Errorf("did not end within %v: %w", setrGuard, err)
+	}
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return false, err
+	}
+	return false, nil
+}
+
+// stop ends a bounded command the driver has given up on, and waits for it. The wait's error is the kill's, which
+// is expected, so only a wait that fails some other way is returned.
+func stop(cancel context.CancelFunc, cmd *exec.Cmd) error {
+	cancel()
+	err := cmd.Wait()
+	var ee *exec.ExitError
+	if err == nil || errors.As(err, &ee) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
+	return fmt.Errorf("ending it: %w", err)
 }
 
 // runServer is the p3multim witness's driver (internal/component's runC3InProcess), against a process: it reads the
 // READY line for the port, sends 64 /work requests over eight goroutines, then the eight /hold requests at once, then
-// /quit, and waits for the process to end.
-func (c *setrConfig) runServer(cmd *exec.Cmd, errb *bytes.Buffer) (memberRun, error) {
+// /quit, reads the rest of the process's stdout, and waits for it to end. ctx is cmd's, and cancel ends it.
+func (c *setrConfig) runServer(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, errb *bytes.Buffer) (memberRun, error) {
 	pr, err := cmd.StdoutPipe()
 	if err != nil {
 		return memberRun{}, err
 	}
-	if err = cmd.Start(); err != nil {
-		return memberRun{}, err
+	if serr := cmd.Start(); serr != nil {
+		return memberRun{}, serr
 	}
 	br := bufio.NewReader(pr)
-	type line struct {
+	type read struct {
 		s   string
 		err error
 	}
-	ready := make(chan line, 1)
+	ready := make(chan read, 1)
 	go func() {
 		s, rerr := br.ReadString('\n')
-		ready <- line{s, rerr}
+		ready <- read{s, rerr}
 	}()
 	var port string
 	select {
 	case l := <-ready:
 		p, ok := strings.CutPrefix(l.s, "READY ")
 		if !ok {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			return memberRun{}, fmt.Errorf("printed %q where its READY line belongs (%v; stderr %q)", l.s, l.err, errb.String())
+			return memberRun{}, errors.Join(fmt.Errorf("printed %q where its READY line belongs (stderr %q)", l.s, errb.String()),
+				l.err, stop(cancel, cmd))
 		}
 		port = strings.TrimSuffix(p, "\n")
-	case <-time.After(setrGuard):
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return memberRun{}, fmt.Errorf("no READY line within %v", setrGuard)
+	case <-ctx.Done():
+		return memberRun{}, errors.Join(fmt.Errorf("no READY line within %v", setrGuard), stop(cancel, cmd))
 	}
-	rest := make(chan string, 1)
+	rest := make(chan read, 1)
 	go func() {
-		b, _ := io.ReadAll(br)
-		rest <- string(b)
+		b, rerr := io.ReadAll(br)
+		rest <- read{string(b), rerr}
 	}()
 	bodies, derr := driveMultim(port)
 	if derr != nil {
 		// No /quit reached the server, so it is ended rather than waited for.
-		_ = cmd.Process.Kill()
-		_, _ = waitBounded(cmd)
-		return memberRun{}, fmt.Errorf("%w (stderr %q)", derr, errb.String())
+		return memberRun{}, errors.Join(fmt.Errorf("%w (stderr %q)", derr, errb.String()), stop(cancel, cmd))
 	}
-	exitOK, werr := waitBounded(cmd)
-	if werr != nil {
-		return memberRun{}, werr
+	// The pipe is read to its end before Wait, which closes it (os/exec's StdoutPipe). A process that never ends is
+	// killed at ctx's deadline, which ends the read.
+	out := <-rest
+	exitOK, werr := exited(ctx, cmd.Wait())
+	if jerr := errors.Join(werr, out.err); jerr != nil {
+		return memberRun{}, jerr
 	}
-	return memberRun{stdout: <-rest, stderr: errb.String(), exitOK: exitOK, bodies: bodies}, nil
+	return memberRun{stdout: out.s, stderr: errb.String(), exitOK: exitOK, bodies: bodies}, nil
 }
 
 // driveMultim issues the witness's requests and returns every response body by path. A request that fails, or whose
@@ -559,11 +574,11 @@ func (c *setrConfig) runNative(m member) (nativeRun, error) {
 	if err != nil {
 		return nativeRun{}, err
 	}
-	if err = os.WriteFile(filepath.Join(dir, "main.go"), src, 0o644); err != nil {
-		return nativeRun{}, err
+	if werr := os.WriteFile(filepath.Join(dir, "main.go"), src, 0o644); werr != nil {
+		return nativeRun{}, werr
 	}
-	if err = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+m.native+"\n\ngo 1.26\n"), 0o644); err != nil {
-		return nativeRun{}, err
+	if werr := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+m.native+"\n\ngo 1.26\n"), 0o644); werr != nil {
+		return nativeRun{}, werr
 	}
 	bin := filepath.Join(dir, "native")
 	build := exec.Command(c.gobin, "build", "-o", bin, ".")
@@ -572,7 +587,9 @@ func (c *setrConfig) runNative(m member) (nativeRun, error) {
 	if b, berr := build.CombinedOutput(); berr != nil {
 		return nativeRun{}, fmt.Errorf("build: %w\n%s", berr, b)
 	}
-	cmd := exec.Command(bin)
+	ctx, cancel := context.WithTimeout(context.Background(), setrGuard)
+	defer cancel()
+	cmd := bounded(ctx, bin)
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	if m.stdin {
@@ -583,10 +600,7 @@ func (c *setrConfig) runNative(m member) (nativeRun, error) {
 		defer f.Close()
 		cmd.Stdin = f
 	}
-	if err = cmd.Start(); err != nil {
-		return nativeRun{}, err
-	}
-	exitOK, err := waitBounded(cmd)
+	exitOK, err := exited(ctx, cmd.Run())
 	if err != nil {
 		return nativeRun{}, err
 	}
