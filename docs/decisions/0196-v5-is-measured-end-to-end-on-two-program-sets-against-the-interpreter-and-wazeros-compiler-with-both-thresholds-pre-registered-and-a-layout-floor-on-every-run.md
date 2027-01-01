@@ -293,8 +293,10 @@ on the dev box (darwin/arm64) at a load set by other sessions. They are sizing a
    - `p3stdin` and `p3stdin-spawn` read `internal/component/testdata/p3cat.stdin`, and are judged by stock Go's
      output on the same input;
    - `p3multim` and `p3multim-1m` run with `--inherit-network`. A driver in the harness issues the witness's
-     requests, and the stdout and every response are judged by `p3multim.reading`;
-   - `p3sleep`, `p3sleep-spawn` and `p3trap` are judged by their witnesses' oracles, `p3trap` with its trap exit.
+     requests: 64 `/work` requests over 8 connections, then the 8 `/hold` requests at once, then `/quit`. Each
+     response is judged as the witness judges it, and the stdout after the READY line by `p3multim.reading`;
+   - `p3sleep` and `p3sleep-spawn` are judged by stock Go's output, and `p3trap` by stock Go's stdout, its panic
+     line, and an exit that is not 0.
 
    The threaded members run with `gate:cm-shared-memory` on, and every member runs with `gate:async` on.
 3. **Sizing is not applied to them.** None has a size parameter except `p3multim`'s procs. Resizing one would mean
