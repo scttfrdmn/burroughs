@@ -54,12 +54,15 @@ import (
 // *authorisation* honest: engine concurrency arrives one decided site at a time, and an undecided
 // `go` anywhere in the module is what it fails on.
 //
-// # Why a `go` statement is the trigger, and why the allow list is keyed by function
+// # Why a `go` statement and a `Go` call are the trigger, and why the allow list is keyed by function
 //
-// A second executor needs a second stack, and inside this module the only way to get one is a `go`
-// statement, so the trigger stays syntactic and total rather than a guess about which function looks
-// concurrent — *a comment's caller list is not the call graph*, and a predicate over names would miss
-// the spawn helper nobody thought of.
+// A second executor needs a second stack, and inside this module the only ways to get one are a `go`
+// statement and a call of a method named `Go`. This said *"the only way … is a `go` statement"* until
+// R1 of #1933 (#1941): Go 1.25's `sync.WaitGroup.Go` runs its `go` in the standard library, so Set R's
+// harness driver started eight goroutines this control could not see, while the two `go` statements
+// beside them failed it. Both are in the trigger now, so it stays syntactic and total rather than a
+// guess about which function looks concurrent — *a comment's caller list is not the call graph*, and a
+// predicate over names would miss the spawn helper nobody thought of.
 //
 // The census is no longer zero, so the allow list this control did not need now exists — and its key
 // is `(path, enclosing function)`. Not a path alone, which would authorise every future `go` in
@@ -385,11 +388,23 @@ func TestEveryEngineGoroutineIsAtASiteADecisionAuthorises(t *testing.T) {
 				key.fn = declKey(fn)
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
-				g, isGo := n.(*ast.GoStmt)
-				if !isGo {
+				var at token.Pos
+				switch g := n.(type) {
+				case *ast.GoStmt:
+					at = g.Go
+				case *ast.CallExpr:
+					// A method named Go — `sync.WaitGroup.Go`, or an errgroup's — starts a goroutine with no
+					// `go` statement in this module, so the trigger names it too (R1 of #1933). Any type's Go
+					// method matches, which is the safe direction.
+					sel, isSel := g.Fun.(*ast.SelectorExpr)
+					if !isSel || sel.Sel.Name != "Go" {
+						return true
+					}
+					at = sel.Sel.Pos()
+				default:
 					return true
 				}
-				pos := fset.Position(g.Go)
+				pos := fset.Position(at)
 				if _, ok := authorised[key]; ok {
 					seen[key]++
 					return true

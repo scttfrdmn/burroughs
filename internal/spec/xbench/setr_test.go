@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -186,32 +185,44 @@ func TestSetrBenchLineNamesTheMemberAndNoArm(t *testing.T) {
 
 // TestABoundedMemberThatHangsIsAnError: a member's exit status is a verdict the judge reads, and only a process that
 // does not end by its deadline, or cannot start, is the run's error, so a hang fails the command and a nonzero exit
-// does not.
+// does not. The processes are this test's own binary, re-run as a child that exits 0, exits 3, or hangs, so the test
+// asks its question on every host.
 func TestABoundedMemberThatHangsIsAnError(t *testing.T) {
-	for _, tool := range []string{"true", "false", "sleep"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("no %s on this host: %v", tool, err)
-		}
+	switch os.Getenv("XBENCH_SETR_CHILD") {
+	case "":
+	case "exit0":
+		os.Exit(0)
+	case "exit3":
+		os.Exit(3)
+	case "hang":
+		time.Sleep(time.Hour)
+		os.Exit(0)
+	default:
+		os.Exit(2)
 	}
-	run := func(d time.Duration, name string, args ...string) (bool, error) {
+	run := func(d time.Duration, child string) (bool, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), d)
 		defer cancel()
-		return exited(ctx, bounded(ctx, name, args...).Run())
+		cmd := bounded(ctx, os.Args[0], "-test.run=^TestABoundedMemberThatHangsIsAnError$")
+		cmd.Env = append(os.Environ(), "XBENCH_SETR_CHILD="+child)
+		return exited(ctx, cmd.Run())
 	}
-	if ok, err := run(time.Minute, "true"); !ok || err != nil {
-		t.Errorf("true: %v, %v; want an exit of 0 and no error", ok, err)
+	if ok, err := run(time.Minute, "exit0"); !ok || err != nil {
+		t.Errorf("an exit of 0: %v, %v; want it read as 0 with no error", ok, err)
 	}
-	if ok, err := run(time.Minute, "false"); ok || err != nil {
-		t.Errorf("false: %v, %v; want a nonzero exit and no error", ok, err)
+	if ok, err := run(time.Minute, "exit3"); ok || err != nil {
+		t.Errorf("an exit of 3: %v, %v; want it read as nonzero with no error", ok, err)
 	}
 	start := time.Now()
-	if ok, err := run(100*time.Millisecond, "sleep", "60"); ok || err == nil || !strings.Contains(err.Error(), "did not end within") {
+	if ok, err := run(500*time.Millisecond, "hang"); ok || err == nil || !strings.Contains(err.Error(), "did not end within") {
 		t.Errorf("a hang: %v, %v; want it reported as not ending", ok, err)
 	}
 	if d := time.Since(start); d > 30*time.Second {
 		t.Errorf("a hang took %v to be ended", d)
 	}
-	if _, err := run(time.Minute, filepath.Join(t.TempDir(), "absent")); err == nil {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if _, err := exited(ctx, bounded(ctx, filepath.Join(t.TempDir(), "absent")).Run()); err == nil {
 		t.Error("a member that cannot start gave no error")
 	}
 }

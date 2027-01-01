@@ -221,6 +221,12 @@ cut only on Scott's separate word.
     round.
   - **The script:** `scripts/xbench.sh --setr` checks and times Set R after Set P, so one task reads X and re-reads Y.
     It is run as `make lab-xbench XBENCH=--setr`.
+  - **No goroutines:** the harness starts none. Each process is bounded by a context that kills it at ten minutes.
+    `p3multim`'s driver writes a request on each of its eight keep-alive connections before it reads any response,
+    so eight are in flight at once.
+  - **The goroutine census sees a `Go` method call.** `TestEveryEngineGoroutineIsAtASiteADecisionAuthorises`
+    counted only `go` statements, so the driver's first draft started eight goroutines through `sync.WaitGroup.Go`
+    that it could not see. A call of any method named `Go` is now in its trigger, and a scratch `wg.Go` fails it.
 
 ### Fixed
 

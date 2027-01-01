@@ -19,13 +19,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -338,8 +338,9 @@ func stop(cancel context.CancelFunc, cmd *exec.Cmd) error {
 }
 
 // runServer is the p3multim witness's driver (internal/component's runC3InProcess), against a process: it reads the
-// READY line for the port, sends 64 /work requests over eight goroutines, then the eight /hold requests at once, then
-// /quit, reads the rest of the process's stdout, and waits for it to end. ctx is cmd's, and cancel ends it.
+// READY line for the port, issues the witness's requests (driveMultim), reads the rest of the process's stdout, and
+// waits for it to end. ctx is cmd's, and cancel ends it. It starts no goroutine: every read it makes ends by ctx's
+// deadline at the latest, since the deadline kills the process and so closes the pipe.
 func (c *setrConfig) runServer(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, errb *bytes.Buffer) (memberRun, error) {
 	pr, err := cmd.StdoutPipe()
 	if err != nil {
@@ -349,98 +350,105 @@ func (c *setrConfig) runServer(ctx context.Context, cancel context.CancelFunc, c
 		return memberRun{}, serr
 	}
 	br := bufio.NewReader(pr)
-	type read struct {
-		s   string
-		err error
+	line, rerr := br.ReadString('\n')
+	p, ok := strings.CutPrefix(line, "READY ")
+	if !ok {
+		return memberRun{}, errors.Join(fmt.Errorf("printed %q where its READY line belongs (stderr %q)", line, errb.String()),
+			rerr, stop(cancel, cmd))
 	}
-	ready := make(chan read, 1)
-	go func() {
-		s, rerr := br.ReadString('\n')
-		ready <- read{s, rerr}
-	}()
-	var port string
-	select {
-	case l := <-ready:
-		p, ok := strings.CutPrefix(l.s, "READY ")
-		if !ok {
-			return memberRun{}, errors.Join(fmt.Errorf("printed %q where its READY line belongs (stderr %q)", l.s, errb.String()),
-				l.err, stop(cancel, cmd))
-		}
-		port = strings.TrimSuffix(p, "\n")
-	case <-ctx.Done():
-		return memberRun{}, errors.Join(fmt.Errorf("no READY line within %v", setrGuard), stop(cancel, cmd))
-	}
-	rest := make(chan read, 1)
-	go func() {
-		b, rerr := io.ReadAll(br)
-		rest <- read{string(b), rerr}
-	}()
-	bodies, derr := driveMultim(port)
+	bodies, derr := driveMultim(strings.TrimSuffix(p, "\n"))
 	if derr != nil {
 		// No /quit reached the server, so it is ended rather than waited for.
 		return memberRun{}, errors.Join(fmt.Errorf("%w (stderr %q)", derr, errb.String()), stop(cancel, cmd))
 	}
-	// The pipe is read to its end before Wait, which closes it (os/exec's StdoutPipe). A process that never ends is
-	// killed at ctx's deadline, which ends the read.
-	out := <-rest
+	// The pipe is read to its end before Wait, which closes it (os/exec's StdoutPipe). What the server printed while
+	// it was driven waited in the pipe: p3multim.reading's is a few hundred bytes, far under a pipe's buffer.
+	out, oerr := io.ReadAll(br)
 	exitOK, werr := exited(ctx, cmd.Wait())
-	if jerr := errors.Join(werr, out.err); jerr != nil {
+	if jerr := errors.Join(werr, oerr); jerr != nil {
 		return memberRun{}, jerr
 	}
-	return memberRun{stdout: out.s, stderr: errb.String(), exitOK: exitOK, bodies: bodies}, nil
+	return memberRun{stdout: string(out), stderr: errb.String(), exitOK: exitOK, bodies: bodies}, nil
 }
 
-// driveMultim issues the witness's requests and returns every response body by path. A request that fails, or whose
-// status is not 200, is an error.
-func driveMultim(port string) (map[string]string, error) {
-	tr := &http.Transport{MaxIdleConnsPerHost: 2 * multimHolds, DisableCompression: true}
-	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: setrGuard}
-	var mu sync.Mutex
-	bodies := map[string]string{}
-	get := func(path string) error {
-		resp, err := client.Get("http://127.0.0.1:" + port + path)
+// driveMultim issues the witness's requests over multimHolds keep-alive connections and returns every response body
+// by path: 64 /work requests, then the eight /hold requests at once, then /quit. A request that fails, or whose status
+// is not 200, is an error.
+//
+// It starts no goroutine. Where the witness runs one per connection, this writes a request on every connection before
+// it reads any response, so the server has eight in flight at once, and connection i carries /work ids i, i+8, …
+// in order, as the witness's goroutine i does. The difference is a barrier between rounds, which both arms share.
+func driveMultim(port string) (bodies map[string]string, err error) {
+	addr := "127.0.0.1:" + port
+	conns := make([]net.Conn, multimHolds)
+	readers := make([]*bufio.Reader, multimHolds)
+	defer func() {
+		for _, cn := range conns {
+			if cn != nil {
+				err = errors.Join(err, cn.Close())
+			}
+		}
 		if err != nil {
-			return fmt.Errorf("GET %s: %w", path, err)
+			bodies = nil
 		}
-		defer resp.Body.Close()
-		b, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return fmt.Errorf("GET %s: reading the body: %w", path, err)
+	}()
+	for i := range conns {
+		cn, derr := net.DialTimeout("tcp", addr, setrGuard)
+		if derr != nil {
+			return nil, fmt.Errorf("dialling %s: %w", addr, derr)
 		}
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("GET %s: %s %q", path, resp.Status, b)
+		conns[i], readers[i] = cn, bufio.NewReader(cn)
+		if serr := cn.SetDeadline(time.Now().Add(setrGuard)); serr != nil {
+			return nil, serr
 		}
-		mu.Lock()
-		bodies[path] = string(b)
-		mu.Unlock()
+	}
+	bodies = map[string]string{}
+	// round issues paths[i] on connection i, every request written before any response is read.
+	round := func(paths []string) error {
+		reqs := make([]*http.Request, len(paths))
+		for i, path := range paths {
+			req, nerr := http.NewRequest(http.MethodGet, "http://"+addr+path, http.NoBody)
+			if nerr != nil {
+				return nerr
+			}
+			if werr := req.Write(conns[i]); werr != nil {
+				return fmt.Errorf("GET %s: %w", path, werr)
+			}
+			reqs[i] = req
+		}
+		for i, path := range paths {
+			resp, rerr := http.ReadResponse(readers[i], reqs[i])
+			if rerr != nil {
+				return fmt.Errorf("GET %s: %w", path, rerr)
+			}
+			b, berr := io.ReadAll(resp.Body)
+			if jerr := errors.Join(berr, resp.Body.Close()); jerr != nil {
+				return fmt.Errorf("GET %s: reading the body: %w", path, jerr)
+			}
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("GET %s: %s %q", path, resp.Status, b)
+			}
+			bodies[path] = string(b)
+		}
 		return nil
 	}
-	for _, row := range []func(i int) error{
-		func(i int) error {
-			for j := range multimHolds {
-				if err := get("/work?id=" + strconv.Itoa(i+multimHolds*j)); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
-		func(i int) error { return get("/hold?id=" + strconv.Itoa(i)) },
-	} {
-		errs := make([]error, multimHolds)
-		var wg sync.WaitGroup
-		for i := range multimHolds {
-			wg.Go(func() { errs[i] = row(i) })
+	for j := range multimHolds {
+		paths := make([]string, multimHolds)
+		for i := range paths {
+			paths[i] = "/work?id=" + strconv.Itoa(i+multimHolds*j)
 		}
-		wg.Wait()
-		if err := errors.Join(errs...); err != nil {
-			return nil, err
+		if werr := round(paths); werr != nil {
+			return nil, werr
 		}
 	}
-	if err := get("/quit"); err != nil {
-		return nil, err
+	holds := make([]string, multimHolds)
+	for i := range holds {
+		holds[i] = "/hold?id=" + strconv.Itoa(i)
 	}
-	return bodies, nil
+	if herr := round(holds); herr != nil {
+		return nil, herr
+	}
+	return bodies, round([]string{"/quit"})
 }
 
 // multimWant is the body the witness requires of each of its requests (internal/component's c3WorkChain and its
