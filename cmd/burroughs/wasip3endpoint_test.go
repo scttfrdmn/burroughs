@@ -71,15 +71,12 @@ func (s *endpointServer) close() {
 	s.wg.Wait()
 }
 
-// reserveClosedAddr is `_reserve_closed_addr`: a port that was bound and released, so a
-// connection to it is refused.
-func reserveClosedAddr() (string, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
-	a := ln.Addr().String()
-	return a, ln.Close()
+// reserveClosedAddr is `_reserve_closed_addr`: a port bound here, whose address is the guest's closed one once the
+// listener is closed, since a connection to it is then refused. Upstream closes it at once. This returns it still
+// bound, so the caller can close it after the case's own `burroughs serve` has bound its port, which the kernel then
+// cannot draw from the released one (#1921, `caseRunner.releaseClosed`).
+func reserveClosedAddr() (net.Listener, error) {
+	return net.Listen("tcp", "127.0.0.1:0")
 }
 
 type header struct{ name, value string }

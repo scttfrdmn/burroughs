@@ -230,6 +230,13 @@ cut only on Scott's separate word.
 
 ### Fixed
 
+- **The WASI 0.3 lane keeps a service case's closed address bound until its `burroughs serve` has announced**
+  ([#1921](https://github.com/scttfrdmn/burroughs/issues/1921)). The runner reserved the address by binding and
+  releasing a port, then started serve on `127.0.0.1:0`, so the kernel could hand serve that same port.
+  `http-client-send-errors`'s own server drew it once on CI, and its guest's request to the dead address reached its
+  own server, which timed the driver out. The reservation's listener now closes at serve's announcement, before any
+  request. A command case's closes before its spawn, as upstream's does. This changes only the harness, and no engine
+  code.
 - **On amd64, the compiler tier lowers a select's fused compare once**
   ([#1928](https://github.com/scttfrdmn/burroughs/issues/1928)). wazero v1.12.0's `lowerSelect` fused an integer
   compare into the select's flags, then called the instruction's `Lowered` getter where `MarkLowered` was meant, so
