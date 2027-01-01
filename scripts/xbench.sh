@@ -86,6 +86,10 @@ done
 
 sha=$(git -C "$root" rev-parse --verify "$rev^{commit}") || die "$rev is not a commit"
 short=$(git -C "$root" rev-parse --short "$sha")
+# Set R's members are read from this tree, and its arms are built from REV, so the two agree only at the tree's own
+# commit: a spawn build rebuilt since REV would be timed on an engine older than it.
+[ -z "$setr" ] || [ "$sha" = "$(git -C "$root" rev-parse HEAD)" ] ||
+	die "--setr reads Set R's members from this tree, so it runs at HEAD, not at $rev"
 [ -n "$out" ] || out=${XBENCH_OUT:-${TMPDIR:-/tmp}}/xbench-$short-$(date +%Y%m%dT%H%M%S)-$$
 mkdir -p "$out/bin"
 out=$(cd "$out" && pwd)
