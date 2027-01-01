@@ -165,9 +165,18 @@ func TestSetrJudgeRefusesWhatItsWitnessRefuses(t *testing.T) {
 	}
 }
 
-// TestSetrBenchLineNamesTheMemberAndNoArm, as benchLine does for Set P.
+// TestSetrBenchLineNamesTheMemberAndNoArm, as benchLine does for Set P, under a header that names Set R's guests as
+// wasip3 where Set P's names wasip1.
 func TestSetrBenchLineNamesTheMemberAndNoArm(t *testing.T) {
 	if got := setrBenchLine("p3multim", 1500); got != "BenchmarkSetR/p3multim 1 1500 ns/op" {
 		t.Errorf("setrBenchLine = %q", got)
+	}
+	for goos, want := range map[string]string{"wasip3": "goos: wasip3\n", "wasip1": "goos: wasip1\n"} {
+		if h, err := benchHeader(goos, ""); err != nil || !strings.HasPrefix(h, want) {
+			t.Errorf("benchHeader(%q) = %q, %v; want it to open %q", goos, h, err, want)
+		}
+	}
+	if p, err := runHeader(common{}); err != nil || !strings.HasPrefix(p, "goos: wasip1\n") {
+		t.Errorf("Set P's header = %q, %v; want it to open goos: wasip1", p, err)
 	}
 }

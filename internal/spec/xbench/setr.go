@@ -179,7 +179,7 @@ func (c *setrConfig) setrCheck() error {
 // setrRun times every member on both arms, round by round, in the rotated order cmdRun uses, and writes
 // interp.bench and tier.bench. A server member's responses are judged in every round, since its driver reads them.
 func (c *setrConfig) setrRun() error {
-	header, err := runHeader(common{prov: c.prov})
+	header, err := benchHeader("wasip3", c.prov)
 	if err != nil {
 		return err
 	}
