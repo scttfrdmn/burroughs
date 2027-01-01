@@ -132,6 +132,8 @@ type caseRunner struct {
 	addrs    []kv // HTTP_SERVER_<NAME> -> host:port, in spec order
 	started  bool
 	httpAddr string
+	// held is each closed address's listener, still bound until releaseClosed (#1921).
+	held []net.Listener
 
 	windowsTerminatedByRunner bool
 }
@@ -181,12 +183,13 @@ func (r *caseRunner) startServers() {
 	for _, sv := range r.spec.servers {
 		env := "HTTP_SERVER_" + strings.ToUpper(sv.name)
 		if sv.closed {
-			a, err := reserveClosedAddr()
+			ln, err := reserveClosedAddr()
 			if err != nil {
 				r.fail("reserving a closed address for %s: %v", sv.name, err)
 				return
 			}
-			r.addrs = append(r.addrs, kv{env, a})
+			r.held = append(r.held, ln)
+			r.addrs = append(r.addrs, kv{env, ln.Addr().String()})
 			continue
 		}
 		s, err := startEndpointServer(sv)
@@ -197,6 +200,25 @@ func (r *caseRunner) startServers() {
 		r.servers = append(r.servers, s)
 		r.addrs = append(r.addrs, kv{env, s.addr()})
 	}
+	if r.spec.world != worldService {
+		// A command's guest runs at spawn, so its closed addresses close before it.
+		r.releaseClosed()
+	}
+}
+
+// releaseClosed closes every closed address's listener, so a connection to one is refused. A service case calls it
+// once its `burroughs serve` child has announced its own address (httpServer): serve binds `127.0.0.1:0`, and while
+// the closed address is still bound the kernel cannot hand it to serve. The guest reaches a closed address only from a
+// handler, which runs on the driver's first request, after the announcement. Before #1921 the address was released at
+// once, and `http-client-send-errors`'s own serve child drew it, so its guest's request to the dead address reached its
+// own server and the driver timed out.
+func (r *caseRunner) releaseClosed() {
+	for _, ln := range r.held {
+		if err := ln.Close(); err != nil {
+			r.fail("closing the closed address %s: %v", ln.Addr(), err)
+		}
+	}
+	r.held = nil
 }
 
 // doRun is `do_run`. The root is copied into the test's own directory, so the fetched corpus is
@@ -396,6 +418,8 @@ func (r *caseRunner) httpServer() (string, bool) {
 		return r.httpAddr, true
 	}
 	line, _ := r.pipes["stderr"].ReadString('\n')
+	// serve has bound its own port by the announcement, or has failed to, so the closed addresses close now.
+	r.releaseClosed()
 	line = strings.TrimSpace(line)
 	i := strings.Index(line, "http://")
 	if i < 0 {
@@ -488,6 +512,7 @@ func (r *caseRunner) doCleanup() {
 			r.fail("no operation waited on the process, so cleanup killed it%s", withOutput(out, errOut))
 		}
 	}
+	r.releaseClosed()
 	for _, s := range r.servers {
 		s.close()
 	}
@@ -557,7 +582,8 @@ var closedAddrLane sync.RWMutex
 // refused. Upstream's runner runs one case at a time. This lane runs its cases in parallel, and another case's endpoint
 // server or `burroughs serve` child bound the released port once: `http-client-send-errors`'s dead address was
 // `http-client-path-none`'s live one, and its guest reached a server where it expected a refusal. Run alone, such a case
-// meets no listener of this lane's. A process outside the lane, such as another package's test binary, can still bind
+// meets no listener of this lane's. Its own `burroughs serve` child is kept off the address by `releaseClosed`, which
+// this said nothing of until #1921. A process outside the lane, such as another package's test binary, can still bind
 // the port. That window is the one upstream's own runner has, and this lock does not close it.
 //
 // NEUTER: none. Without the lock the race needs a parallel case to draw the same ephemeral port, which a run cannot
