@@ -106,7 +106,7 @@ it does not show.
 
 ## Status
 
-*Written against `v0.26.0`.*
+*Written against `v0.27.0`.*
 
 - **A compiler tier**, v5, since 2026-12-22 (decision 0195, superseding 0190), on Scott's word at the approval of the
   v0.25.0 plan (#1845). The tier runs behind a gate with the interpreter kept as its oracle, and it is judged by every
@@ -114,15 +114,23 @@ it does not show.
   first measurement (decision 0194). Scott's bar beside it is parity with wazero's compiler, single-threaded. Both
   thresholds were fixed before B3's first measurement (decision 0196). The tier generates machine code for amd64 and
   arm64 from an SSA pipeline ported from wazero's, entered through Go assembly (decision 0202), and contract §10.1 is
-  resolved on his sign-off. It is behind the `burroughs_compiler` build tag, off by default (decision 0203). Since
-  v0.26.0 it compiles the whole of a single-agent Go program, on arm64 Linux and macOS and on amd64 Linux: memory,
-  imports and host calls, tables and `call_indirect`, and private mutable globals (decisions 0204 and 0205). A module
-  with a shared memory, or one that imports `spawn`, is declined to the interpreter. Every program in Set P, the
-  parity set, compiles whole on both ISAs and gives its oracle's output, and on the core board no answer differs
-  between the tier and the interpreter. On Set P the interpreter is 75.0× slower than wazero's compiler by geomean,
-  and Y's first reading puts the tier at 1.340× wazero's time, against the pre-registered 1.10, with its largest
-  per-program ratio, nbody's, at 1.798, against 1.50. So the tier runs Set P 56× faster than the interpreter. That reading is reported, not
-  judged. v4's remainder runs beside it.
+  resolved on his sign-off. It is behind the `burroughs_compiler` build tag, off by default (decision 0203). It runs
+  on arm64 Linux and macOS and on amd64 Linux.
+  - **Since v0.26.0** it compiles the whole of a single-agent Go program: memory, imports and host calls, tables and
+    `call_indirect`, and private mutable globals (decisions 0204 and 0205).
+  - **Since v0.27.0** it compiles threaded modules too: a shared memory, atomics, `wait` and `notify`, and `spawn`,
+    with a module context per spawned agent (decision 0207). It also compiles a component's core instances
+    (decision 0208). A threaded Go program built by the Phase 4 fork compiles whole and gives its oracle's output,
+    and each of the census's requirement witnesses runs on the tier.
+  - **What the lanes show:** every program in Set P, the parity set, compiles whole on both ISAs and gives its
+    oracle's output. On the core board and the threads lane, no answer differs between the tier and the interpreter.
+  - **v0.27.0's reading of Y:** the tier runs Set P about 57× faster than the interpreter. Its time is 1.305×
+    wazero's compiler's by geomean, against the pre-registered 1.10, and mandelbrot's 1.550 is its only ratio over
+    1.50.
+  - **X's first reading, on Set R:** X is not met. The two members long enough to count read 0.432 and 1.385 of the
+    interpreter's time, against a bar that each be faster, with a geomean of at most 0.5. The tier's startup, which
+    includes compiling the module, dominates the rest.
+  - **Both readings are reported, not judged.** v4's remainder runs beside the tier.
 - **The Go port's host contract**, v4, from 2026-12-19 to 2026-12-22 (decision 0190). Contract §10.6 asks which of §§2–8 a Go port
   needs from its host, and v0.24.0 answers it for `GOOS=wasip3` (decision 0191). Each clause is classed for two ports:
   a single-agent one, the stock-shaped port an upstream proposal would start from, and the Phase 4 fork's threaded one,
