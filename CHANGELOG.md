@@ -62,15 +62,18 @@ contain the tier.
   - **It is reported, not judged.** Judging belongs to the flip, which is no part of this release.
 - **Y, re-read in the same run:** the tier's time is **1.305×** wazero's compiler's over Set P, against a
   pre-registered 1.10. mandelbrot, at **1.550**, is the only program over 1.50. At v0.26.0 it read 1.340, with three
-  programs over. The layout floor is +0.19%, so neither margin is within it. Beside it, the tier runs Set P in 0.0174
+  programs over. The layout floor, read on the interpreter's pad arm, is +0.19%, and the tier's own, in A3's task
+  438, is −0.06%, so neither margin is within it. Beside it, the tier runs Set P in 0.0174
   of the interpreter's time, about 57× faster by geomean.
 - **Y's gap is attributed by seam** (ADR 0209; A2, [#1944](https://github.com/scttfrdmn/burroughs/issues/1944), task
   435). Its reading is posted on #1931.
   - **#1931's second trigger does not fire:** with all three of Burroughs's changes to wazevo removed, the residual,
     corrected for startup, is 1.039 by geomean.
-  - **Each change's share:** NaN canonicalisation −9.28%, the poll −7.17%, and the call-depth count −2.47%.
-  - **The largest is repaired on amd64** (A3, [#1945](https://github.com/scttfrdmn/burroughs/issues/1945)), by eliding
-    each canonicalisation no use can observe. Its share fell to −4.35% (task 438).
+  - **Each change's geomean delta:** removing it makes the tier this much faster by geomean. NaN canonicalisation
+    −9.28%, the poll −7.17%, and the call-depth count −2.47%, all read before the poll was weighted.
+  - **The largest is reduced on amd64** (A3, [#1945](https://github.com/scttfrdmn/burroughs/issues/1945)), by eliding
+    each canonicalisation no use can observe. Its delta fell to −4.35% (task 438). In the same task, with the poll this
+    release ships, the poll's rose to −9.56%, which is noted and not attributed.
 - **The owned pipeline's requirements are tracked, not implemented,** by Scott's ask: seven families, #1948 to #1954,
   each a sub-issue of #1931 with its source and status.
   - **At the cut:** each family is re-read against its sources at ee90eff8, and none of #1931's four triggers has
@@ -82,21 +85,23 @@ contain the tier.
   ([#1963](https://github.com/scttfrdmn/burroughs/issues/1963)), and so did compiled code under CPU contention
   ([#1965](https://github.com/scttfrdmn/burroughs/issues/1965)). Neither reaches a default build.
 
-  Three harness defects are repaired too: #1921, the amd64 pad arm's two defects, and #1928, a defect copied from
-  wazero that lowered a select's compare twice.
+  Two harness repairs land as well: #1921, and the amd64 tier-pad arm's two defects. So does one tier defect copied
+  from wazero, #1928, which lowered a select's fused compare twice on amd64. Answers were unaffected.
 
 No gate flips, and `DefaultFeatures` does not move.
 
-**The plan's closing conditions are read against main on #1933.** All seven are met. Issues carried past the tag,
-with their reasons:
+**The plan's closing conditions are read against main on #1933.** All seven are met. Condition 1's litmus battery is
+met for its one-memory modules: its two two-memory modules are declined `multi-memory`, which the plan did not
+schedule. Issues carried past the tag, with their reasons:
 - #1831 waits on component-model#786.
 - #1871 and #1957 are one rebuild of the fork's threaded artifacts. It was not started in this release, and the
   engine is unchanged by either.
 - #1967, a hang under `burroughs_endtable` seen once on CI with no dump, waits on its trigger.
 - #1931 and its seven families stay open by design, and are read at each plan.
 
-**What changes by default.** Nothing a default build does changes. Two interpreter files gained a call each, grow's
-store to a shared memory's binding and the context made at spawn, and `tier_off.go` makes both empty.
+**What changes by default.** Nothing a default build does changes. Two interpreter files gained a zero-width field
+and a call each, for grow's store to a shared memory's binding and the context made at spawn, and `tier_off.go` makes
+both calls no-ops.
 
 **Instruments:**
 - **`xbench setr check|run`** (R1, [#1941](https://github.com/scttfrdmn/burroughs/issues/1941)) runs Set R's members as
@@ -376,18 +381,28 @@ other platform declines each module and runs the interpreter.
 
     On every other platform, a module inside the subset is declined as `isa`.
   - **A compiled frame is not a record,** so §7 S-3's walk cannot present one
-    ([#1948](https://github.com/scttfrdmn/burroughs/issues/1948)). Stack switching is declined, so no compiled frame
-    is ever on a continuation.
-  - **Witnesses pinned to the interpreter in a tagged build,** each with its reason at its pin. They are clause 2's
-    arms, H2's stop-predicate tail, C1's chunks-in-flight floor, the two run-slot result-store witnesses, the two
-    frame-record witnesses and clause 3's. Most are pinned because compiled code finishes inside the window their
-    reading samples.
+    ([#1948](https://github.com/scttfrdmn/burroughs/issues/1948)). A module using stack switching is declined, but a
+    compiled frame can still sit on an interpreted continuation's fiber through a cross-instance call. A suspend
+    whose handler is below it is refused as an unhandled suspension (ADR 0204, Amendment 1, item 5).
+  - **Witnesses pinned to the interpreter in a tagged build,** each with its reason at its pin.
+    - New in this release: clause 2's arms, H2's stop-predicate tail, C1's chunks-in-flight floor, the two run-slot
+      result-store witnesses, the two frame-record witnesses and clause 3's.
+    - Since v0.26.0: the three global tear controls, whose compiled trips ended before the other agent started.
+
+    Most are pinned because compiled code finishes inside the window their reading samples.
   - **On amd64, a float result that a use can observe still pays a NaN select** (ADR 0205, Amendment 2). Only a
     canonicalisation whose every use is a compare, a conversion to an integer or canonicalised arithmetic is elided.
-    In A3's re-read, NaN canonicalisation carries −4.35% of Y's geomean.
+    In A3's re-read, removing the rest makes the tier 4.35% faster by geomean.
   - **The poll's own cost on a tight loop is recorded, not repaired:** +50% on arm64 and +117% on amd64 against no
-    poll, on loopbench's Tight, unmeasured, read at v0.26.0 before polls were weighted (ADR 0206, Amendments 1 and 2).
-    A2 puts the poll's share of Y's gap at −7.17% of the geomean.
+    poll, on loopbench's Tight, unmeasured, read at v0.26.0 (ADR 0206, Amendment 1, item 7). Amendment 2's re-read,
+    after polls were weighted, found arm64's Tight within noise. Removing the poll made the tier 7.17% faster by geomean
+    in A2, before the weighting. With the poll this release ships, A3's task 438 read 9.56%, which is not attributed.
+  - **What the readings leave unattributed:**
+    - `p3multim` runs 1.106 s slower on the tier in R2. About 0.59 s of that is startup, and about 0.5 s is not
+      attributed.
+    - A2 and A3 cannot bound the emitted code's layout, and some per-program shares point the wrong way. In A2,
+      mandelbrot's for the call-depth count is −0.19. In A3, flate's and sort's for NaN canonicalisation are −0.29
+      and −0.18, though both programs canonicalise little or nothing.
 
 ### Added
 
